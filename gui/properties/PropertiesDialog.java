@@ -185,7 +185,7 @@ public class PropertiesDialog extends JDialog
 		{
 			tabbedPane = new JTabbedPane();
 			tabbedPane.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-			// TORCS has no Local Info, Lights or Sectors; only TORCS has a Georeference
+			// TORCS has no Local Info, Lights or Sectors; TORCS and CSR have a Georeference
 			boolean extensions = editorFrame.getGameType().hasSpeedDreamsExtensions();
 			addTab("General", getGeneralProperties());
 			addTab("Track", getTrackProperties());
@@ -205,7 +205,7 @@ public class PropertiesDialog extends JDialog
 			addTab("Lights", extensions ? getTrackLightProperties() : null);
 			addTab("Sectors", extensions ? getSectorProperties() : null);
 			addTab("Image", getImageProperties());
-			addTab("Georeference", editorFrame.getGameType() == GameType.TORCS ? getGeoreferenceProperties() : null);
+			addTab("Georeference", editorFrame.hasGeoreference() ? getGeoreferenceProperties() : null);
 			// leaving the Pit tab: its segments have to exist
 			tabbedPane.addChangeListener(new javax.swing.event.ChangeListener()
 			{
@@ -665,6 +665,9 @@ public class PropertiesDialog extends JDialog
 		// Ok is one undo step; converting the track's version clears the undo list
 		UndoProperties undo = new UndoProperties(editorFrame);
 		int version = editorFrame.getTrackData().getHeader().getVersion();
+		// CSR, experimental: the locked barriers stay where they are when the Main
+		// Track's widths change (BarrierLock)
+		utils.circuit.BarrierLock.Held held = utils.circuit.BarrierLock.hold(editorFrame);
 
 		this.generalProperties.exit();
 		this.trackProperties.exit();
@@ -689,8 +692,20 @@ public class PropertiesDialog extends JDialog
 			this.georeferenceProperties.exit();
 
 		undo.captureAfter();
-		if (version == editorFrame.getTrackData().getHeader().getVersion() && undo.changed())
-			Undo.add(undo);
+		utils.circuit.BarrierLock.Result kept = version == editorFrame.getTrackData().getHeader().getVersion()
+			? utils.circuit.BarrierLock.restore(editorFrame, held, null) : null;
+		if (version == editorFrame.getTrackData().getHeader().getVersion() && (undo.changed() || kept.step != null))
+		{
+			utils.undo.UndoGroup group = new utils.undo.UndoGroup();
+			if (undo.changed())
+				group.add(undo);
+			group.add(kept.step);
+			Undo.add(group);
+		}
+		if (kept != null && !kept.problems.isEmpty())
+			javax.swing.JOptionPane.showMessageDialog(this, "<html>The border and the track now reach past the locked barrier at:<br>"
+				+ String.join("<br>", kept.problems) + "<br>The side is 0 wide there, and the barrier has moved.</html>",
+				"Locked barrier", javax.swing.JOptionPane.WARNING_MESSAGE);
 
 		Properties.getInstance().valueChanged();
 		APPROVE = true;

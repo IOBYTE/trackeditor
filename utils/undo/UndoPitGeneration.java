@@ -20,6 +20,13 @@ import utils.circuit.Segment;
  */
 public class UndoPitGeneration implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "generating the pits";
+	}
+
 	private final EditorFrame editorFrame;
 
 	// state before generation: the segments and their values

@@ -37,6 +37,26 @@ public class TerrainGeneration
 		{"acc group 1 distance", "acc group 2 distance", "acc group 3 distance"};
 	public static final String		ACC_SPLIT_DISTANCE_KEY			= "acc terrain split distance";
 	public static final String		ACC_EXTENDED_STRIPS_KEY			= "acc extended strips";
+	// CSR, experimental: how trackgen builds the road's surface (the editor's 3D view
+	// builds it so; the track loader and the physics never read them)
+	public static final String		ROAD_LANES_KEY					= "road lanes";
+	public static final String		STEP_SPACING_KEY				= "step spacing";
+	public static final String		MIN_STEP_KEY					= "min step";
+	public static final String		TEXTURE_ALONG_KEY				= "texture along";
+	/** the road in one lane, between its two edges, as trackgen has always built it */
+	public static final int			DEFAULT_ROAD_LANES				= 1;
+	/** the most lanes the road is built in (the editor's choices go up to it) */
+	public static final int			MAX_ROAD_LANES					= 16;
+	/** a curve's points at the same angles on every line, a track step apart on its outside edge */
+	public static final String		STEP_SPACING_OUTSIDE			= "outside";
+	/** each line between the lanes its own points, a track step apart along it */
+	public static final String		STEP_SPACING_EACH_LINE			= "each line";
+	public static final String		DEFAULT_STEP_SPACING			= STEP_SPACING_OUTSIDE;
+	/** the texture's position along the road from the center line's length */
+	public static final String		TEXTURE_ALONG_CENTER_LINE		= "center line";
+	/** the texture's position along the road from each line's own length */
+	public static final String		TEXTURE_ALONG_EACH_LINE			= "each line";
+	public static final String		DEFAULT_TEXTURE_ALONG			= TEXTURE_ALONG_CENTER_LINE;
 
 	private double					trackStep						= Double.NaN;
 	private double					borderMargin					= Double.NaN;
@@ -61,6 +81,10 @@ public class TerrainGeneration
 	private double[]				accGroupDistances				= {Double.NaN, Double.NaN, Double.NaN};
 	private double					accSplitDistance				= Double.NaN;
 	private String					accExtendedStrips				= null;
+	private int						roadLanes						= Integer.MAX_VALUE;
+	private String					stepSpacing						= null;
+	private double					minStep							= Double.NaN;
+	private String					textureAlong					= null;
 	private Vector<ObjectMap>		objectMaps						= new Vector<ObjectMap>();
 	private Vector<GraphicObject>	graphicObjects					= new Vector<GraphicObject>();
 
@@ -363,6 +387,60 @@ public class TerrainGeneration
 		this.accExtendedStrips = accExtendedStrips;
 	}
 
+	/**
+	 * @return the road lanes to suggest for a road at most widest m wide: an even number,
+	 *         so the middle is a line between two, of lanes no wider than 3 m
+	 */
+	public static int suggestedRoadLanes(double widest)
+	{
+		int lanes = (int) Math.ceil(widest / 3.0);
+		return Math.max(2, lanes + lanes % 2);
+	}
+
+	/** @return CSR's "road lanes": how many lanes trackgen builds the road in; Integer.MAX_VALUE when not set */
+	public int getRoadLanes()
+	{
+		return roadLanes;
+	}
+
+	public void setRoadLanes(int roadLanes)
+	{
+		this.roadLanes = roadLanes;
+	}
+
+	/** @return CSR's "step spacing": STEP_SPACING_OUTSIDE or STEP_SPACING_EACH_LINE; null when not set */
+	public String getStepSpacing()
+	{
+		return stepSpacing;
+	}
+
+	public void setStepSpacing(String stepSpacing)
+	{
+		this.stepSpacing = stepSpacing;
+	}
+
+	/** @return CSR's "min step": the closest two points on a line can be, m; NaN when not set */
+	public double getMinStep()
+	{
+		return minStep;
+	}
+
+	public void setMinStep(double minStep)
+	{
+		this.minStep = minStep;
+	}
+
+	/** @return CSR's "texture along": TEXTURE_ALONG_CENTER_LINE or TEXTURE_ALONG_EACH_LINE; null when not set */
+	public String getTextureAlong()
+	{
+		return textureAlong;
+	}
+
+	public void setTextureAlong(String textureAlong)
+	{
+		this.textureAlong = textureAlong;
+	}
+
 	public Vector<GraphicObject> getGraphicObjects()
 	{
 		return graphicObjects;
@@ -399,6 +477,10 @@ public class TerrainGeneration
 			System.out.println(indent + "  " + ACC_GROUP_DISTANCE_KEYS[i] + " : " + accGroupDistances[i]);
 		System.out.println(indent + "  " + ACC_SPLIT_DISTANCE_KEY + " : " + accSplitDistance);
 		System.out.println(indent + "  " + ACC_EXTENDED_STRIPS_KEY + " : " + accExtendedStrips);
+		System.out.println(indent + "  " + ROAD_LANES_KEY + " : " + roadLanes);
+		System.out.println(indent + "  " + STEP_SPACING_KEY + " : " + stepSpacing);
+		System.out.println(indent + "  " + MIN_STEP_KEY + " : " + minStep);
+		System.out.println(indent + "  " + TEXTURE_ALONG_KEY + " : " + textureAlong);
 		System.out.println(indent + "  objectMaps           : " + objectMaps.size());
 		for (int i = 0; i < objectMaps.size(); i++)
 		{

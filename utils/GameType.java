@@ -222,6 +222,17 @@ public enum GameType
 	}
 
 	/**
+	 * @return whether the track file has a Georeference section: where the main road
+	 *         center is at the start (latitude, longitude, altitude) and the heading
+	 *         there. TORCS reads it; CSR's track files carry it too, for the tools
+	 *         that place the track on a map (Speed Dreams' files have none)
+	 */
+	public boolean hasGeoreference()
+	{
+		return this == TORCS || this == CARS_SPORTS_RACING;
+	}
+
+	/**
 	 * @return whether trackgen reads the terrain's "use object materials" and an
 	 * object's border distance and scale settings (not TORCS')
 	 */

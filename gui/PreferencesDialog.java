@@ -494,10 +494,11 @@ public class PreferencesDialog extends JDialog
 		{
 			variableBorderCheckBox = new JCheckBox();
 			variableBorderCheckBox.setBounds(fieldX, 304, 400, 23);
-			variableBorderCheckBox.setText("CSR: variable-width borders (experimental)");
-			variableBorderCheckBox.setToolTipText("A segment's borders can have a start and an end width, and a start and an end "
-				+ "height, as CSR's version 4 track loader reads them: the segment dialog shows them, and the track is drawn and "
-				+ "checked with them");
+			variableBorderCheckBox.setText("CSR: variable-width track and borders (experimental)");
+			variableBorderCheckBox.setToolTipText("<html>CSR's version 4 tracks: a segment's track can have a start and an end width "
+				+ "on each side of its center line<br>(width start left, width start right, width end left, width end right), "
+				+ "and its borders a start and an end width and height.<br>The track is drawn, checked and saved with them; "
+				+ "when this is off the track is the Main Track's width all round,<br>and the file keeps the values it has.</html>");
 			variableBorderCheckBox.setSelected(editorFrame.getVariableBorderWidthPreference());
 		}
 		return variableBorderCheckBox;

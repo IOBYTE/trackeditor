@@ -8,6 +8,13 @@ import utils.circuit.GraphicObject;
  */
 public class UndoEditGraphicObject implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "editing " + object.getName();
+	}
+
 	private GraphicObject	object;
 	private GraphicObject	before;	// the values before the edit
 	private GraphicObject	after;	// the values when it was undone

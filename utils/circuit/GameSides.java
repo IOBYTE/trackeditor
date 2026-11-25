@@ -44,7 +44,7 @@ import utils.check.TrackContext;
  */
 public final class GameSides
 {
-	public static final class State
+	public static final class State implements Cloneable
 	{
 		public double	sideStartWidth;
 		public double	sideEndWidth;
@@ -69,6 +69,18 @@ public final class GameSides
 		public double	barrierHeight;
 		public String	barrierSurface;
 		public String	barrierStyle;
+
+		State copy()
+		{
+			try
+			{
+				return (State) super.clone();
+			}
+			catch (CloneNotSupportedException e)
+			{
+				throw new AssertionError(e);
+			}
+		}
 	}
 
 	private GameSides()
@@ -98,6 +110,29 @@ public final class GameSides
 			apply(state, right ? s.getRight() : s.getLeft(), game, version3, variable);
 		}
 
+		return state;
+	}
+
+	/**
+	 * @return the values the game starts the right or left side with, before the
+	 *         first segment: the Main Track's (see next)
+	 */
+	public static State first(boolean right, TrackContext trackContext)
+	{
+		MainTrack mainTrack = trackContext.getTrackData().getMainTrack();
+		return start(right ? mainTrack.getRight() : mainTrack.getLeft(), trackContext.getGameType(),
+			trackContext.getTrackData().getHeader().getVersion() == 3);
+	}
+
+	/**
+	 * @return the values the game uses for the segment's right or left side, from
+	 *         the side before's: as of, for going along the segments in order
+	 */
+	public static State next(State before, Segment segment, boolean right, TrackContext trackContext)
+	{
+		State state = before.copy();
+		apply(state, right ? segment.getRight() : segment.getLeft(), trackContext.getGameType(),
+			trackContext.getTrackData().getHeader().getVersion() == 3, trackContext.getVariableBorderWidth());
 		return state;
 	}
 
@@ -300,8 +335,15 @@ public final class GameSides
 	{
 		if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
 			return;
+		// a spline side's steps aren't built from its width, so it doesn't fold over
+		// the center (SplineSides; Check reports where one overlaps)
+		SegmentSide part = right ? segment.getRight() : segment.getLeft();
+		if (trackContext.getVariableBorderWidth() && part.isSplineSide() && part.getSideOutline() != null)
+			return;
 		Curve curve = (Curve) segment;
-		double halfWidth = trackContext.getTrackData().getMainTrack().getValidWidth() / 2;
+		// the track's half width on this side at the start and end (variable track width)
+		double[] mainWidths = segment.getValidMainWidths(trackContext);
+		double[] halfWidths = right ? new double[] { mainWidths[1], mainWidths[3] } : new double[] { mainWidths[0], mainWidths[2] };
 		// a border's width can change along the segment (CSR, experimental)
 		double[] borders = { state.borderStartWidth, state.borderEndWidth };
 		// the games whose segments can have no barrier (version 3 tracks take the barrier from the Main Track)
@@ -313,17 +355,17 @@ public final class GameSides
 		for (int i = 0; i < 2; i++)
 		{
 			// the same radius at both ends is reported once, at the end that is wider
-			if (i == 0 && radii[0] == radii[1] && sides[1] + borders[1] >= sides[0] + borders[0])
+			if (i == 0 && radii[0] == radii[1] && sides[1] + borders[1] + halfWidths[1] >= sides[0] + borders[0] + halfWidths[0])
 				continue;
-			if (i == 1 && radii[0] == radii[1] && sides[0] + borders[0] > sides[1] + borders[1])
+			if (i == 1 && radii[0] == radii[1] && sides[0] + borders[0] + halfWidths[0] > sides[1] + borders[1] + halfWidths[1])
 				continue;
-			double toBorder = halfWidth + borders[i];
+			double toBorder = halfWidths[i] + borders[i];
 			double side = toBorder + sides[i];
 			double reach = side + state.barrierWidth;
 			if (!(reach > radii[i]))
 				continue;
 			boolean sideReaches = side > radii[i];
-			String at = radii[0] == radii[1] && borders[0] == borders[1] ? "" : " at its " + ends[i];
+			String at = radii[0] == radii[1] && borders[0] == borders[1] && halfWidths[0] == halfWidths[1] ? "" : " at its " + ends[i];
 			String radius = radii[0] == radii[1] ? "radius" : ends[i] + " radius";
 			String widthName = "the side's " + (sides[0] == sides[1] ? "" : ends[i] + " ") + "width";
 			String fix;
@@ -349,6 +391,75 @@ public final class GameSides
 			String field = sides[0] != sides[1] ? ends[i] : !Double.isNaN(own.getSideStartWidth()) || Double.isNaN(own.getSideEndWidth()) ? "start" : "end";
 			problems.add(new Problem(sideReaches ? "side " + field + " width" : "barrier width", text, true));
 		}
+	}
+
+	/** how far inside the curve's center a folded side's edge and barrier are left by fixFolds, m */
+	private static final double	FOLD_MARGIN	= 0.1;
+
+	/**
+	 * Narrows the sides that reach past a curve's center (insideCurve) so they and
+	 * their wall barriers stop just short of it, at the start or end that does. A
+	 * side beside one, whose width met it there, is made to meet it again: the one
+	 * before's end, or the one after's start (a spline side's run then starts or
+	 * ends there). A side that can't be narrowed enough (its border or the track
+	 * reaches past the center) is left at no width.
+	 *
+	 * @return { how many sides were narrowed, how many still reach past a center }
+	 */
+	public static int[] fixFolds(TrackContext trackContext)
+	{
+		utils.SegmentVector segments = trackContext.getTrackData().getSegments();
+		int count = segments.size(), fixed = 0, left = 0;
+		for (int s = 0; s < count; s++)
+		{
+			Segment segment = segments.get(s);
+			for (int hand = 0; hand < 2; hand++)
+			{
+				boolean right = hand == 1;
+				if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
+					continue;
+				SegmentSide part = right ? segment.getRight() : segment.getLeft();
+				if (trackContext.getVariableBorderWidth() && part.isSplineSide() && part.getSideOutline() != null)
+					continue;
+				Curve curve = (Curve) segment;
+				State state = of(segment, right, trackContext);
+				double[] main = segment.getValidMainWidths(trackContext);
+				double[] half = right ? new double[] { main[1], main[3] } : new double[] { main[0], main[2] };
+				double[] borders = { state.borderStartWidth, state.borderEndWidth };
+				double[] radii = { curve.getRadiusStart(), curve.getValidRadiusEnd() };
+				double[] widths = { state.sideStartWidth, state.sideEndWidth };
+				double[] now = widths.clone();
+				for (int i = 0; i < 2; i++)
+					if (half[i] + borders[i] + widths[i] + state.barrierWidth > radii[i])
+						now[i] = Math.max(0, Math.floor((radii[i] - half[i] - borders[i] - state.barrierWidth - FOLD_MARGIN) * 100) / 100);
+				if (now[0] == widths[0] && now[1] == widths[1])
+					continue;
+				Segment previous = segments.get((s - 1 + count) % count), next = segments.get((s + 1) % count);
+				SegmentSide before = right ? previous.getRight() : previous.getLeft(), after = right ? next.getRight() : next.getLeft();
+				double beforeEnd = of(previous, right, trackContext).sideEndWidth;
+				State afterState = of(next, right, trackContext);
+				part.setSideStartWidth(now[0]);
+				part.setSideEndWidth(now[1]);
+				if (now[0] != widths[0] && previous != segment && Math.abs(beforeEnd - widths[0]) < 1e-6)
+					before.setSideEndWidth(now[0]);
+				if (now[1] != widths[1] && next != segment && Math.abs(afterState.sideStartWidth - widths[1]) < 1e-6)
+				{
+					// its end kept as it is, not following its start
+					after.setSideEndWidth(afterState.sideEndWidth);
+					after.setSideStartWidth(now[1]);
+				}
+				fixed++;
+			}
+		}
+		for (int s = 0; s < count; s++)
+			for (int hand = 0; hand < 2; hand++)
+				for (Problem problem : problems(segments.get(s), s > 0 ? segments.get(s - 1) : null, hand == 1, trackContext))
+					if (problem.folds)
+					{
+						left++;
+						break;
+					}
+		return new int[] { fixed, left };
 	}
 
 	/**

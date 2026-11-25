@@ -37,6 +37,8 @@ public class GroupButton extends JPanel
 {
 	private JRadioButton		leftButton	= null;
 	private JRadioButton		rightButton	= null;
+	/** a curve made a straight, or picked on a straight */
+	private JRadioButton		straightButton	= null;
 	Action						leftAction	= null;
 	Action						rightAction	= null;
 	ButtonGroup					group		= null;
@@ -58,13 +60,27 @@ public class GroupButton extends JPanel
 	private void initialize()
 	{
 		setLayout(null);
-		setBounds(0, 0, 70, 32);
+		setBounds(0, 0, 70, 48);
 		setBorder(javax.swing.BorderFactory.createEtchedBorder(javax.swing.border.EtchedBorder.LOWERED));
 		add(getLeftButton(), null);
 		add(getRightButton(), null);
+		add(getStraightButton(), null);
 		group = new ButtonGroup();
 		group.add(rightButton);
 		group.add(leftButton);
+		group.add(straightButton);
+		// as wide as its widest button needs, whatever the font
+		int wide = 0;
+		for (JRadioButton b : new JRadioButton[] { rightButton, leftButton, straightButton })
+			wide = Math.max(wide, b.getPreferredSize().width);
+		for (JRadioButton b : new JRadioButton[] { rightButton, leftButton, straightButton })
+			b.setSize(wide, b.getHeight());
+		setSize(wide + 9, getHeight());
+		setToolTipText("Which way the segment turns, or Straight: a curve made a straight keeps its length (and a straight made a curve "
+			+ "turns a little, at a large radius), and everything else it has");
+		rightButton.setToolTipText(getToolTipText());
+		leftButton.setToolTipText(getToolTipText());
+		straightButton.setToolTipText(getToolTipText());
 	}
 
 	private JRadioButton getLeftButton()
@@ -81,7 +97,7 @@ public class GroupButton extends JPanel
 				}
 
 			});
-			leftButton.setBounds(5, 16, 50, 15);
+			leftButton.setBounds(5, 16, 70, 15);
 		}
 		return leftButton;
 	}
@@ -100,9 +116,27 @@ public class GroupButton extends JPanel
 				}
 
 			});
-			rightButton.setBounds(5, 2, 50, 15);
+			rightButton.setBounds(5, 2, 70, 15);
 		}
 		return rightButton;
+	}
+
+	private JRadioButton getStraightButton()
+	{
+		if (straightButton == null)
+		{
+			straightButton = new JRadioButton("Straight");
+			straightButton.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					selected = "str";
+					parent.groupChanged();
+				}
+			});
+			straightButton.setBounds(5, 30, 70, 15);
+		}
+		return straightButton;
 	}
 
 	/**
@@ -122,6 +156,9 @@ public class GroupButton extends JPanel
 		if (selected.equals("rgt"))
 		{
 			group.setSelected(getRightButton().getModel(),true);
+		} else if (selected.equals("str"))
+		{
+			group.setSelected(getStraightButton().getModel(),true);
 		} else
 		{
 			group.setSelected(getLeftButton().getModel(),true);
@@ -149,6 +186,7 @@ public class GroupButton extends JPanel
 		this.enabled = enabled;
 		getRightButton().setEnabled(enabled);
 		getLeftButton().setEnabled(enabled);
+		getStraightButton().setEnabled(enabled);
 		if (!enabled)
 			group.clearSelection();
 	}

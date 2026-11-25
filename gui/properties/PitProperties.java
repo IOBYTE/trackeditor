@@ -1737,7 +1737,7 @@ public class PitProperties extends PropertyPanel
 				continue;
 			before.setLength(lengthBefore);
 			after.setLength(lengthAfter);
-			getEditorFrame().getTrackData().calculateSegmentValues();
+			getEditorFrame().getTrackData().calculateSegmentValues(getEditorFrame());
 			return new String[] { String.format("The end of %s was moved %s m %s, so it's %s m long and %s %s m.", before.getName(),
 				meters(Math.abs(shift)), shift < 0 ? "earlier" : "later", meters(lengthBefore), after.getName(), meters(lengthAfter)), null };
 		}

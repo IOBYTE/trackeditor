@@ -192,6 +192,12 @@ public class EditorFrame extends JFrame implements TrackContext
 	public JToggleButton		toggleButtonCreateRightSegment		= null;
 	public JToggleButton		toggleButtonDelete					= null;
 	public JToggleButton 		toggleButtonSubdivide				= null;
+	/** CSR, experimental: the 2D view's Edit edges mode (spline sides' points) */
+	public JToggleButton		toggleButtonEditEdges				= null;
+	/** shows OpenStreetMap's barriers as red lines on the 2D view */
+	private JToggleButton		toggleButtonOsmBarriers				= null;
+	/** the barriers file shown and when it was changed, so another track's (or a new download) is read again */
+	private String				osmBarriersShown					= null;
 	JButton						undoButton							= null;
 	JButton						redoButton							= null;
 	JMenu						viewMenu							= new JMenu();
@@ -200,6 +206,12 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	private JToolBar			jToolBar							= null;
 	private JMenuItem			newMenuItem							= null;
+	/** File > Import's TUM Racetrack CSV and Track from OpenStreetMap: only with the experimental CSR preference */
+	private JMenuItem			tumftmMenuItem						= null, osmTrackMenuItem = null;
+	/** File > Import's Barriers from OpenStreetMap: only where the track keeps its Georeference (see barriersShown) */
+	private JMenuItem			barriersMenuItem					= null;
+	/** View > Get background image: only where the track keeps its Georeference */
+	private JMenuItem			getBackgroundMenuItem				= null;
 	private JMenuItem			openMenuItem						= null;
 	private JMenu				recentFilesMenu						= null;
 	private JButton				saveButton							= null;
@@ -460,6 +472,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		// (sd2-trackeditor, csr-trackeditor, Eclipse); the app name only supplies
 		// the default until a game type has been chosen
 		gameType = readGameType();
+		// the menu was made before the preferences were read
+		updateExperimentalTools();
 		if (originalTitle != null)
 			showTitle(titleProject);
 		readDirectories();
@@ -950,7 +964,126 @@ public class EditorFrame extends JFrame implements TrackContext
 		variableBorderWidth = value;
 
 		preferences.putBoolean(VARIABLE_BORDER_WIDTH, variableBorderWidth);
+		updateExperimentalTools();
 	}
+
+	/**
+	 * Shows File > Import's TUM Racetrack CSV and the Edit edges button (spline
+	 * sides) only for CSR with the experimental preference (Preferences: CSR:
+	 * variable-width track and borders) on: the tracks they make have variable widths
+	 * and spline sides. The preference counts for no other game. (Barriers from
+	 * OpenStreetMap is there either way: it makes spline sides and side heights
+	 * only with the preference on.)
+	 */
+	private void updateExperimentalTools()
+	{
+		boolean on = getCsrExperimental();
+		// both make tracks of variable width, which need it
+		if (tumftmMenuItem != null)
+			tumftmMenuItem.setVisible(on);
+		if (osmTrackMenuItem != null)
+			osmTrackMenuItem.setVisible(on);
+		// shown where the track's file keeps a Georeference, and usable when the open
+		// track has one they can place things by
+		boolean placed = placed();
+		if (barriersMenuItem != null)
+		{
+			barriersMenuItem.setVisible(barriersShown());
+			placedOnly(barriersMenuItem, placed);
+		}
+		// placed by the Georeference too
+		if (getBackgroundMenuItem != null)
+		{
+			getBackgroundMenuItem.setVisible(hasGeoreference());
+			placedOnly(getBackgroundMenuItem, placed);
+		}
+		if (toggleButtonOsmBarriers != null)
+		{
+			placedOnly(toggleButtonOsmBarriers, placed);
+			if ((!barriersShown() || !placed) && toggleButtonOsmBarriers.isSelected())
+			{
+				// the 2D view stops drawing them, as clicking it off does
+				toggleButtonOsmBarriers.setSelected(false);
+				osmBarriersShown = null;
+				if (view != null)
+					view.setOsmBarriers(null);
+			}
+			show(toggleButtonOsmBarriers, barriersShown());
+		}
+		if (toggleButtonEditEdges != null)
+		{
+			if (!on && toggleButtonEditEdges.isSelected())
+			{
+				// out of editing edges, as clicking it off does
+				toggleButtonEditEdges.setSelected(false);
+				if (view != null)
+					view.setState(CircuitView.STATE_NONE);
+			}
+			show(toggleButtonEditEdges, on);
+		}
+	}
+
+	/**
+	 * Shows or hides a tool bar button, the tool bar closing up without it; laid out
+	 * again only when it changes, as this is done on each redraw.
+	 */
+	private static void show(javax.swing.JComponent button, boolean shown)
+	{
+		if (button.isVisible() == shown)
+			return;
+		button.setVisible(shown);
+		if (button.getParent() != null)
+			button.getParent().revalidate();
+	}
+
+	/**
+	 * @return whether File > Import's Barriers from OpenStreetMap and the Show
+	 *         OpenStreetMap barriers button are shown: for
+	 *         TORCS, and CSR with the experimental preference on, whose track files
+	 *         keep the Georeference it places the barriers by (Speed Dreams' don't:
+	 *         after the track is saved and opened again, where it is on the earth is
+	 *         gone)
+	 */
+	boolean barriersShown()
+	{
+		return hasGeoreference();
+	}
+
+	/** @return whether the open track has a Georeference to place things by: its latitude, longitude and heading */
+	private boolean placed()
+	{
+		return trackData != null && BackgroundImageDialog.problem(this) == null;
+	}
+
+	/** the tooltip a Georeference item has when it can be used */
+	private static final String	PLACED_TIP	= "placedTip";
+
+	/**
+	 * Greys out an item that places things by the track's Georeference when the track
+	 * has none (or one without its latitude, longitude or heading), its tooltip saying
+	 * where to set it.
+	 */
+	private void placedOnly(javax.swing.JComponent item, boolean placed)
+	{
+		String tip = (String) item.getClientProperty(PLACED_TIP);
+		if (tip == null)
+		{
+			tip = item.getToolTipText() == null ? "" : item.getToolTipText();
+			item.putClientProperty(PLACED_TIP, tip);
+		}
+		item.setEnabled(placed);
+		String body = tip.replaceFirst("^<html>", "").replaceFirst("</html>$", "");
+		String now = placed ? tip
+			: "<html>" + body + (body.isEmpty() ? "" : "<br>") + "<i>" + (trackData == null || trackData.getSegments().isEmpty() ? "There's no track."
+				: "The track has no place on the earth: set its latitude, longitude and heading in Properties &gt; Georeference.") + "</i></html>";
+		// only when it changes: this is done on each redraw
+		if (!now.equals(item.getToolTipText()))
+			item.setToolTipText(now);
+	}
+
+	private static final String	EDIT_EDGES_TIP	= "<html>Edit edges: drag a spline side's points, click its edge to add one,<br>"
+		+ "right-click a point to delete it or make it a corner, or a side's edge to make it a spline<br>"
+		+ "(CSR, experimental: variable-width track and borders)";
 
 	/**
 	 * @return whether acc files are made with accc from trackgen's ac files: always for
@@ -978,6 +1111,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		gameType = value;
 		if (originalTitle != null)
 			showTitle(titleProject);
+		updateExperimentalTools();
 
 		// always saved, so a choice that matches this app's default still applies
 		// when the editor is run another way
@@ -1461,6 +1595,249 @@ public class EditorFrame extends JFrame implements TrackContext
 	/**
 	 *
 	 */
+	/**
+	 * Imports a track from the TUM racetrack database (a CSV of the center line with
+	 * the widths to its right and left): fits straights and curves to it, with the
+	 * track's width at each segment's ends (variable track width), as a new project.
+	 */
+	protected void importTumftm()
+	{
+		if (!getCsrExperimental())
+			return;
+		if (trackData != null && !canClose())
+			return;
+
+		// the file, where it is on the earth (OpenStreetMap's raceway), the heights
+		// of a 2D file's edges (USGS) and the import's options
+		TumImportDialog dialog = new TumImportDialog(this, tumftmDirectory != null ? tumftmDirectory : tracksChooserDirectory());
+		dialog.setVisible(true);
+		utils.TumftmImporter.Result imported = dialog.getResult();
+		if (imported == null)
+			return;
+		File file = dialog.getFile();
+		tumftmDirectory = file.getParentFile();
+		createImported(dialog, imported, ", from the TUM racetrack database", "Import TUM Track");
+	}
+
+	/**
+	 * Imports a track from OpenStreetMap's raceway, with no file: the main
+	 * circuit's center line (its widths where OpenStreetMap has them), with the
+	 * start where it's clicked, as a new project, like a TUM track.
+	 */
+	protected void importOsmTrack()
+	{
+		if (!getCsrExperimental())
+			return;
+		if (trackData != null && !canClose())
+			return;
+		TumImportDialog dialog = new TumImportDialog(this, tracksChooserDirectory(), true);
+		dialog.setVisible(true);
+		utils.TumftmImporter.Result imported = dialog.getResult();
+		if (imported == null)
+			return;
+		createImported(dialog, imported, ", from OpenStreetMap", "Import Track from OpenStreetMap");
+	}
+
+	/** the imported track as a new project, named after the track (with barriers when asked) */
+	private void createImported(TumImportDialog dialog, utils.TumftmImporter.Result imported, String from, String title)
+	{
+		NewProjectInfo newProjectInfo = new NewProjectInfo();
+		String name = dialog.getTrackName();
+		newProjectInfo.name = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+		if (newProjectInfo.name.isEmpty())
+			newProjectInfo.name = "track";
+		newProjectInfo.description = name + from;
+		NewProjectDialog newProject = new NewProjectDialog(this, newProjectInfo);
+		newProject.setVisible(true);
+		if (!NewProjectDialog.APPROVE)
+			return;
+
+		showTitle(null);
+		try
+		{
+			createNewCircuit(newProjectInfo, imported);
+			// where its heights are from, for the barriers' side heights (CSR, experimental)
+			Properties.getInstance().setElevationSource(dialog.elevationSource());
+			String filename = Properties.getInstance().getPath();
+			String trackname = filename.substring(filename.lastIndexOf(sep) + 1);
+			showTitle(filename + sep + trackname + ".prj.xml");
+		}
+		catch (Exception e1)
+		{
+			e1.printStackTrace();
+		}
+		refresh();
+		fitView();
+		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary(), title, JOptionPane.INFORMATION_MESSAGE);
+		if (dialog.wantsBarriers())
+		{
+			// once the barriers are here, the track is imported again with segments
+			// ending where they end (rather than split afterwards), unless it's been
+			// changed since
+			final Imported built = new Imported(trackData, imported);
+			importBarriers(true, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
+		}
+	}
+
+	/** how far a barrier's end may move as the track is imported again and still be the same end, m */
+	private static final double	BREAK_MOVES	= 3;
+
+	/** an imported track, as it was built, and what the import made */
+	static final class Imported
+	{
+		utils.TrackData					track;
+		utils.TumftmImporter.Result	result;
+		/** where it was asked to end segments, m along the data's center line */
+		final List<Double>				breaks	= new ArrayList<Double>();
+
+		Imported(utils.TrackData track, utils.TumftmImporter.Result result)
+		{
+			this.track = track;
+			this.result = result;
+		}
+	}
+
+	/**
+	 * Imports the track again, with segments that end at breaks, as the track
+	 * imported (built) was built, unless it's been changed since.
+	 *
+	 * @param reimport the import again, with breaks m along the data's center line
+	 * @param built the track as imported, then as imported again
+	 * @param breaks where segments are to end, m along the track as it is
+	 * @param starts where its segments start along it, and the lap's length last, m
+	 * @return whether it was imported again
+	 */
+	boolean rebuildImported(java.util.function.Function<double[], utils.TumftmImporter.Result> reimport, NewProjectInfo newProjectInfo,
+		Imported built, double[] breaks, double[] starts)
+	{
+		utils.TumftmImporter.Result first = built.result;
+		if (trackData != built.track || utils.undo.Undo.canUndo() || first.startsAlong == null
+			|| first.startsAlong.length != trackData.getSegments().size() + 1 || starts.length != first.startsAlong.length)
+			return false;
+		// where the ends are along the data's center line, segment by segment: the
+		// segments' lengths were nudged to close the track
+		// each moves the one asked for before it is near (the barrier's end moves a
+		// little with the segments), and the ones not found again stay
+		List<Double> asked = new ArrayList<Double>(built.breaks);
+		boolean[] moved = new boolean[asked.size()];
+		for (int b = 0; b < breaks.length; b++)
+		{
+			int s = java.util.Arrays.binarySearch(starts, breaks[b]);
+			if (s < 0)
+				s = -s - 2;
+			s = Math.max(0, Math.min(starts.length - 2, s));
+			double t = (breaks[b] - starts[s]) / (starts[s + 1] - starts[s]);
+			double d = first.startsAlong[s] + t * (first.startsAlong[s + 1] - first.startsAlong[s]);
+			int near = -1;
+			for (int i = 0; i < built.breaks.size(); i++)
+				if (!moved[i] && Math.abs(built.breaks.get(i) - d) < BREAK_MOVES
+					&& (near < 0 || Math.abs(built.breaks.get(i) - d) < Math.abs(built.breaks.get(near) - d)))
+					near = i;
+			if (near >= 0)
+			{
+				asked.set(near, d);
+				moved[near] = true;
+			}
+			else
+				asked.add(d);
+		}
+		double[] onData = new double[asked.size()];
+		for (int i = 0; i < onData.length; i++)
+			onData[i] = asked.get(i);
+		utils.TumftmImporter.Result again = reimport.apply(onData);
+		if (again == null || again.segments.isEmpty())
+			return false;
+		createNewCircuit(newProjectInfo, again);
+		refresh();
+		built.track = trackData;
+		built.result = again;
+		built.breaks.clear();
+		built.breaks.addAll(asked);
+		return true;
+	}
+
+	/**
+	 * Makes the spline sides that can be ordinary sides, as they are now
+	 * (SplineSides.toOrdinary), as one edit Undo puts back.
+	 */
+	private void ordinarySides()
+	{
+		String title = "Ordinary Sides Where Spline Sides Fit";
+		int splines = 0;
+		if (trackData != null)
+			for (utils.circuit.Segment s : trackData.getSegments())
+				splines += (s.getLeft().isSplineSide() ? 1 : 0) + (s.getRight().isSplineSide() ? 1 : 0);
+		if (splines == 0 || !getVariableBorderWidth())
+		{
+			JOptionPane.showMessageDialog(this, splines == 0 ? "The track has no spline sides." : "Spline sides are only used with variable widths (CSR).",
+				title, JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		utils.undo.UndoSidePoints undo = new utils.undo.UndoSidePoints(this);
+		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+		int[] result;
+		try
+		{
+			result = utils.circuit.SplineSides.toOrdinary(this, () -> getCircuitView().redrawCircuit(), utils.circuit.SplineSides.ORDINARY_TOLERANCE);
+		}
+		finally
+		{
+			setCursor(null);
+		}
+		if (result[0] > 0)
+		{
+			utils.undo.Undo.add(undo, "making spline sides ordinary sides");
+			documentIsModified = true;
+			refresh();
+		}
+		JOptionPane.showMessageDialog(this, (result[0] == 0 ? "No spline side can be an ordinary side as it is."
+			: result[0] + " spline side" + (result[0] == 1 ? " is an ordinary side" : "s are ordinary sides") + " now, where they were (Undo puts them back).")
+			+ (result[1] > 0 ? " " + result[1] + " spline side" + (result[1] == 1 ? " is" : "s are") + " left: their steps can't be in line with the track's "
+				+ "(the inside of tight bends), their edge doesn't go evenly from the start's width to the end's or bends between steps, or they overlap."
+				: ""), title, JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	/**
+	 * The sides from OpenStreetMap's barriers (BarrierDialog).
+	 *
+	 * @param now download straight away (after an import)
+	 */
+	protected void importBarriers(boolean now)
+	{
+		if (!barriersShown())
+			return;
+		importBarriers(now, null);
+	}
+
+	/**
+	 * @param rebuild after an import: builds the track again with segments that end
+	 *            where barriers end (BarrierDialog.setRebuild), or null
+	 */
+	private void importBarriers(boolean now, java.util.function.BiPredicate<double[], double[]> rebuild)
+	{
+		String problem = trackData == null || trackData.getSegments().isEmpty() ? "There's no track." : BarrierDialog.problem(this);
+		if (problem != null)
+		{
+			JOptionPane.showMessageDialog(this, problem, "Barriers from OpenStreetMap", JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		BarrierDialog dialog = new BarrierDialog(this);
+		dialog.setRebuild(rebuild);
+		if (now)
+			dialog.downloadNow();
+		dialog.setVisible(true);
+	}
+
+	/** @return a width for a message: to 0.1 m, without a needless ".0" */
+	private static String number(double v)
+	{
+		double r = Math.round(v * 10) / 10.0;
+		return r == Math.rint(r) ? Long.toString((long) r) : Double.toString(r);
+	}
+
+	/** the folder the last TUM track was imported from */
+	private File	tumftmDirectory;
+
 	protected void newProjectDialog()
 	{
 		if (!canClose())
@@ -1475,7 +1852,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			showTitle(null);
 			try
 			{
-				createNewCircuit(newProjectInfo);
+				createNewCircuit(newProjectInfo, null);
 				String filename = Properties.getInstance().getPath();
 				String trackname = filename.substring(filename.lastIndexOf(sep) + 1);
 				filename = filename + sep + trackname + ".prj.xml";
@@ -1491,7 +1868,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	/**
 	 *
 	 */
-	private void createNewCircuit(NewProjectInfo newProjectInfo)
+	private void createNewCircuit(NewProjectInfo newProjectInfo, utils.TumftmImporter.Result imported)
 	{
 		Segment shape;
 		// a new track has none of the open track's project settings: no background
@@ -1499,6 +1876,24 @@ public class EditorFrame extends JFrame implements TrackContext
 		// again at "straight 1" and "curve 1"
 		Properties.setInstance(new Properties());
 		SegmentVector track = new SegmentVector();
+
+		if (imported != null)
+		{
+			// an imported track: its segments, with the surface and the sides the Main
+			// Track has (the later segments keep them)
+			for (Segment segment : imported.segments)
+				track.add(segment);
+			Segment first = track.get(0), last = track.get(track.size() - 1);
+			first.setSurface(MainTrack.DEFAULT_SURFACE);
+			// flat, unless the file has heights: then the segments set their edges' heights
+			if (!imported.hasHeights)
+			{
+				first.setHeightStart(0);
+				last.setHeightEnd(0);
+			}
+		}
+		else
+		{
 
 		shape = new Straight();
 		shape.setLength(100);
@@ -1533,6 +1928,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		shape.getLeft().setNewTrackDefaults();
 		shape.getRight().setNewTrackDefaults();
 		track.add(shape);
+		}
 
 		trackData = null;
 		trackData = new TrackData();
@@ -1553,7 +1949,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		trackData.getHeader().setDescription(newProjectInfo.description);
 
 		trackData.getMainTrack().setProfilStepsLength(MainTrack.DEFAULT_PROFIL_STEPS_LENGTH);
-		trackData.getMainTrack().setWidth(MainTrack.DEFAULT_WIDTH);
+		// an imported track's segments set its width where it changes: this is its typical width
+		trackData.getMainTrack().setWidth(imported != null ? imported.typicalWidth : MainTrack.DEFAULT_WIDTH);
 		trackData.getMainTrack().setSurface(MainTrack.DEFAULT_SURFACE);
 		trackData.getMainTrack().getLeft().setNewTrackDefaults();
 		trackData.getMainTrack().getRight().setNewTrackDefaults();
@@ -1565,6 +1962,54 @@ public class EditorFrame extends JFrame implements TrackContext
 		trackData.setHasObjectsReference(true);
 
 		trackData.setSegments(track);
+
+		// an imported track: no run-off folded over the center of a tight curve
+		if (imported != null)
+		{
+			// where it is on the earth, when the file says: the Georeference (TORCS
+			// reads it, CSR's file carries it), and Local Info's latitude and longitude
+			// for the sun (Speed Dreams and CSR)
+			if (imported.georeference != null)
+			{
+				trackData.setGeoreference(imported.georeference);
+				if (getGameType().hasSpeedDreamsExtensions())
+				{
+					trackData.getLocalInfo().setLatitude(imported.georeference.getLatitude());
+					trackData.getLocalInfo().setLongitude(imported.georeference.getLongitude());
+					if (!Double.isNaN(imported.georeference.getAltitude()))
+						trackData.getLocalInfo().setAltitude(Math.round(imported.georeference.getAltitude()));
+				}
+				if (!getGameType().hasGeoreference())
+					imported.warnings.add(getGameType().getName() + "'s track file has no Georeference: the start's place is in Local Info.");
+			}
+			// the half widths, only where they're used: with the experimental preference
+			// on, and a width that changes (else the Main Track's width is the track's)
+			boolean varies = imported.maxWidth > imported.minWidth;
+			if (imported.hasWidths && (!getVariableTrackWidth() || !varies))
+			{
+				for (Segment s : track)
+				{
+					s.setWidthStartLeft(Double.NaN);
+					s.setWidthStartRight(Double.NaN);
+					s.setWidthEndLeft(Double.NaN);
+					s.setWidthEndRight(Double.NaN);
+				}
+				// what the import said about them no longer applies
+				imported.warnings.removeIf(w -> w.contains("half width"));
+				if (varies)
+					imported.warnings.add(String.format(java.util.Locale.US, "The file's width varies from %s to %s m, but the track is %s m wide all round "
+						+ "(the width most of it has): to build it with its widths, turn on \"CSR: variable-width track and borders (experimental)\" in Preferences%s "
+						+ "and import it again.", number(imported.minWidth), number(imported.maxWidth), number(trackData.getMainTrack().getWidth()),
+						getCarsSportsRacing() ? (newProjectInfo.version == 4 ? "" : " (for a version 4 track)") : " (CSR's version 4 tracks)"));
+			}
+			// CSR, experimental: a road whose width changes is built in lanes, so a line painted
+			// down its middle doesn't zigzag (Terrain Generation's road lanes)
+			if (imported.hasWidths && getCarsSportsRacing() && varies && getVariableTrackWidth())
+				trackData.getGraphic().getTerrainGeneration().setRoadLanes(utils.circuit.TerrainGeneration.suggestedRoadLanes(imported.maxWidth));
+			int narrowed = utils.TumftmImporter.fitSidesToCurves(track, this);
+			if (narrowed > 0)
+				imported.warnings.add(narrowed + " curves have their inside side narrowed so it doesn't reach past the curve's center.");
+		}
 
 		documentIsModified = true;
    }
@@ -1721,6 +2166,32 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(getShowReliefsMenuItem());
 		viewMenu.add(menuItemShoStartPoint);
 		viewMenu.add(menuItemAddBackground);
+		JMenuItem getBackground = new JMenuItem("Get background image...");
+		getBackgroundMenuItem = getBackground;
+		getBackground.setToolTipText("An aerial image where the track is (its Georeference), turned and scaled to the track: "
+			+ "USGS in the United States, PDOK in the Netherlands, Sentinel-2 elsewhere, or your own with its world file");
+		getBackground.addActionListener(e -> {
+			String problem = BackgroundImageDialog.problem(this);
+			if (problem != null)
+			{
+				JOptionPane.showMessageDialog(this, problem, "Get Background Image", JOptionPane.INFORMATION_MESSAGE);
+				return;
+			}
+			new BackgroundImageDialog(this).setVisible(true);
+		});
+		viewMenu.add(getBackground);
+		JMenuItem alignBackground = new JMenuItem("Align background image...");
+		alignBackground.setToolTipText("A picture of the circuit without a world file (a screenshot, a scanned map): placed under the track "
+			+ "by matching points on it and on the track");
+		alignBackground.addActionListener(e -> {
+			if (trackData == null || trackData.getSegments().isEmpty())
+			{
+				JOptionPane.showMessageDialog(this, "There's no track.", "Align Background Image", JOptionPane.INFORMATION_MESSAGE);
+				return;
+			}
+			new AlignImageDialog(this).setVisible(true);
+		});
+		viewMenu.add(alignBackground);
 		viewMenu.addSeparator();
 		viewMenu.add(getView3DMenuItem());
 		viewMenu.addSeparator();
@@ -1753,6 +2224,23 @@ public class EditorFrame extends JFrame implements TrackContext
 		getProject().setCheckDialogY(preferences.getInt("CheckDialogY", 0));
 		getProject().setCheckDialogWidth(preferences.getInt("CheckDialogWidth", 500));
 		getProject().setCheckDialogHeight(preferences.getInt("CheckDialogHeight", 500));
+		getProject().setBarrierDialogX(preferences.getInt("BarrierDialogX", 0));
+		getProject().setBarrierDialogY(preferences.getInt("BarrierDialogY", 0));
+		getProject().setBarrierDialogWidth(preferences.getInt("BarrierDialogWidth", 0));
+		getProject().setBarrierDialogHeight(preferences.getInt("BarrierDialogHeight", 0));
+		getProject().setTumImportDialogX(preferences.getInt("TumImportDialogX", 0));
+		getProject().setTumImportDialogY(preferences.getInt("TumImportDialogY", 0));
+		getProject().setTumImportDialogWidth(preferences.getInt("TumImportDialogWidth", 0));
+		getProject().setTumImportDialogHeight(preferences.getInt("TumImportDialogHeight", 0));
+		getProject().setBackgroundImageDialogX(preferences.getInt("BackgroundImageDialogX", 0));
+		getProject().setBackgroundImageDialogY(preferences.getInt("BackgroundImageDialogY", 0));
+		getProject().setBackgroundImageDialogWidth(preferences.getInt("BackgroundImageDialogWidth", 0));
+		getProject().setBackgroundImageDialogHeight(preferences.getInt("BackgroundImageDialogHeight", 0));
+		getProject().setAlignImageDialogX(preferences.getInt("AlignImageDialogX", 0));
+		getProject().setAlignImageDialogY(preferences.getInt("AlignImageDialogY", 0));
+		getProject().setAlignImageDialogWidth(preferences.getInt("AlignImageDialogWidth", 0));
+		getProject().setAlignImageDialogHeight(preferences.getInt("AlignImageDialogHeight", 0));
+		getProject().setAlignImageDialogFilled(preferences.getBoolean("AlignImageDialogFilled", false));
 		getProject().setDeltaDialogX(preferences.getInt("DeltaDialogX", 0));
 		getProject().setDeltaDialogY(preferences.getInt("DeltaDialogY", 0));
 	}
@@ -1931,6 +2419,11 @@ public class EditorFrame extends JFrame implements TrackContext
 			segmentMenu.add(getMoveMenuItem());
 			segmentMenu.add(getDeleteMenuItem());
 			segmentMenu.add(getSubdivideMenuItem());
+			JMenuItem ordinary = new JMenuItem("Ordinary Sides Where Spline Sides Fit");
+			ordinary.setToolTipText("<html>Each spline side whose steps are in line with the track's and whose edge goes evenly from its start's<br>"
+				+ "width to its end's becomes an ordinary side with those widths, as it is now (CSR, experimental)</html>");
+			ordinary.addActionListener(e -> ordinarySides());
+			segmentMenu.add(ordinary);
 			segmentMenu.addSeparator();
 			segmentMenu.add(getDumpTextMenuItem());
 			segmentMenu.add(getDumpAC3DMenuItem());
@@ -2374,7 +2867,9 @@ public class EditorFrame extends JFrame implements TrackContext
 			setCursorNames(preferencesDialog.getCursorNames());
 			setCheckDefaultObjects(preferencesDialog.getCheckDefaultObjects());
 			setSpeedDreamsAccWithAccc(preferencesDialog.getSpeedDreamsAccWithAccc());
-			// (redrawn below: the borders, and the segment dialog's fields for them)
+			// (redrawn below: the track's widths, the borders, and the segment dialog's
+			// fields for them)
+			boolean oldVariableWidth = getVariableTrackWidth();
 			setVariableBorderWidthPreference(preferencesDialog.getVariableBorderWidth());
 			readDefaultSurfaces();
 			readDefaultObjects();
@@ -2389,6 +2884,9 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 			if (trackFile != null)
 				readFile(trackFile);
+			else if (trackData != null && oldVariableWidth != getVariableTrackWidth())
+				// a track not saved yet (an import): its heights with the widths it's built with now
+				trackData.calculateSegmentValues(this);
 			view.redrawCircuit();
 			if (view.segmentParamDialog != null)
 				view.segmentParamDialog.refresh();
@@ -2470,6 +2968,26 @@ public class EditorFrame extends JFrame implements TrackContext
 			importMenu = new JMenu();
 			importMenu.setText("Import");
 			importMenu.add(getImportMenuItem());
+			JMenuItem tumftm = new JMenuItem("TUM Racetrack CSV...");
+			tumftm.setToolTipText("<html>A track from the TUM racetrack database, or a 2D or 3D track from TUMRT's online_3D_racing_line_planning:<br>"
+				+ "its center line, widths and heights, as segments of variable width (CSR, experimental)</html>");
+			tumftm.addActionListener(e -> importTumftm());
+			importMenu.add(tumftm);
+			tumftmMenuItem = tumftm;
+			JMenuItem osmTrack = new JMenuItem("Track from OpenStreetMap...");
+			osmTrack.setToolTipText("A circuit's center line from OpenStreetMap's raceway, with no file: its widths where OpenStreetMap has them, "
+				+ "the start where you click it, and the heights and barriers too if you like");
+			osmTrack.addActionListener(e -> importOsmTrack());
+			importMenu.add(osmTrack);
+			osmTrackMenuItem = osmTrack;
+			JMenuItem barriers = new JMenuItem("Barriers from OpenStreetMap...");
+			barriers.setToolTipText("<html>The walls, guard rails, tyre walls and fences OpenStreetMap has beside the track (where its Georeference "
+				+ "puts it):<br>the sides they're beside get their widths and barrier from them, and with CSR's spline sides (experimental) "
+				+ "follow them</html>");
+			barriers.addActionListener(e -> importBarriers(false));
+			importMenu.add(barriers);
+			barriersMenuItem = barriers;
+			updateExperimentalTools();
 		}
 		return importMenu;
 	}
@@ -3262,6 +3780,8 @@ public class EditorFrame extends JFrame implements TrackContext
 				toggleButtonDelete.setSelected(false);
 			if (toggleButtonSubdivide != button)
 				toggleButtonSubdivide.setSelected(false);
+			if (toggleButtonEditEdges != null && toggleButtonEditEdges != button)
+				toggleButtonEditEdges.setSelected(false);
 		} else
 		{
 			view.setState(CircuitView.STATE_NONE);
@@ -3345,6 +3865,162 @@ public class EditorFrame extends JFrame implements TrackContext
 	void toggleButtonSubdivide_actionPerformed(ActionEvent e)
 	{
 		checkButtons(toggleButtonSubdivide, CircuitView.STATE_SUBDIVIDE);
+	}
+
+	/**
+	 * The Edit edges button: the 2D view shows the spline sides' points, to drag,
+	 * add (click a spline edge) and delete or make corners (right-click). A side
+	 * becomes a spline from the right-click menu on its edge, or its Shape in the
+	 * segment dialog. CSR, experimental: only with variable widths on.
+	 */
+	private JToggleButton getToggleButtonEditEdges()
+	{
+		if (toggleButtonEditEdges == null)
+		{
+			toggleButtonEditEdges = new JToggleButton(editEdgesIcon());
+			toggleButtonEditEdges.setToolTipText(EDIT_EDGES_TIP + "</html>");
+			toggleButtonEditEdges.addActionListener(e -> {
+				if (toggleButtonEditEdges.isSelected() && (trackData == null || !getVariableBorderWidth()))
+				{
+					toggleButtonEditEdges.setSelected(false);
+					message("Edit edges", trackData == null ? "There's no track." : "Spline edges are CSR's, experimental: turn on \"CSR: variable-width track and borders "
+						+ "(experimental)\" in Preferences, for a version 4 track.");
+					return;
+				}
+				checkButtons(toggleButtonEditEdges, CircuitView.STATE_EDIT_EDGES);
+			});
+			updateExperimentalTools();
+		}
+		return toggleButtonEditEdges;
+	}
+
+	/**
+	 * The Show OpenStreetMap barriers button: the 2D view draws the barriers
+	 * downloaded for the track (File &gt; Import &gt; Barriers from OpenStreetMap,
+	 * kept beside it as osm_barriers.json) as red lines, where they are on the
+	 * earth by the track's georeference.
+	 */
+	private JToggleButton getToggleButtonOsmBarriers()
+	{
+		if (toggleButtonOsmBarriers == null)
+		{
+			toggleButtonOsmBarriers = new JToggleButton(osmBarriersIcon());
+			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines: the ones Barriers from OpenStreetMap<br>"
+				+ "downloaded for the track (File &gt; Import), where they are by its georeference</html>");
+			toggleButtonOsmBarriers.addActionListener(e -> {
+				if (toggleButtonOsmBarriers.isSelected())
+				{
+					if (!showOsmBarriers(false))
+						toggleButtonOsmBarriers.setSelected(false);
+				}
+				else
+				{
+					osmBarriersShown = null;
+					view.setOsmBarriers(null);
+				}
+			});
+			updateExperimentalTools();
+		}
+		return toggleButtonOsmBarriers;
+	}
+
+	/**
+	 * Reads the track's OpenStreetMap barriers and has the 2D view draw them, unless
+	 * they're the ones it already shows.
+	 *
+	 * @param quiet whether to say nothing when there are none (on a refresh)
+	 * @return whether there are some to show
+	 */
+	private boolean showOsmBarriers(boolean quiet)
+	{
+		String title = "Show OpenStreetMap barriers";
+		String path = Properties.getInstance().getPath();
+		File file = path == null ? null : new File(path, BarrierDialog.SAVED);
+		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
+		if (trackData == null || geo == null || file == null || !file.isFile())
+		{
+			osmBarriersShown = null;
+			view.setOsmBarriers(null);
+			if (!quiet)
+				message(title, trackData == null ? "There's no track."
+					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its barriers can't be found."
+						: "There are no barriers downloaded for this track: File > Import > Barriers from OpenStreetMap downloads them.");
+			return false;
+		}
+		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading();
+		if (key.equals(osmBarriersShown))
+			return true;
+		try
+		{
+			List<utils.geo.Barriers.Barrier> barriers = utils.geo.Barriers.parse(new String(Files.readAllBytes(file.toPath()),
+				java.nio.charset.StandardCharsets.UTF_8));
+			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			List<double[][]> lines = new ArrayList<double[][]>();
+			for (utils.geo.Barriers.Barrier b : barriers)
+			{
+				double[][] points = new double[b.lat.length][];
+				for (int i = 0; i < points.length; i++)
+					points[i] = frame.xy(b.lat[i], b.lon[i]);
+				lines.add(points);
+			}
+			osmBarriersShown = key;
+			view.setOsmBarriers(lines);
+			return true;
+		}
+		catch (Exception ex)
+		{
+			osmBarriersShown = null;
+			view.setOsmBarriers(null);
+			if (!quiet)
+				message(title, "Couldn't read " + file.getName() + ": " + ex.getMessage());
+			return false;
+		}
+	}
+
+	/** @return the Show OpenStreetMap barriers button's picture: a red barrier line beside a road */
+	private static javax.swing.Icon osmBarriersIcon()
+	{
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		java.awt.Graphics2D g = image.createGraphics();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setColor(new java.awt.Color(0x60, 0x60, 0x60));
+		g.setStroke(new java.awt.BasicStroke(5f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_ROUND));
+		java.awt.geom.Path2D.Double road = new java.awt.geom.Path2D.Double();
+		road.moveTo(2, 21);
+		road.curveTo(8, 10, 14, 16, 22, 6);
+		g.draw(road);
+		g.setColor(java.awt.Color.RED);
+		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		java.awt.geom.Path2D.Double barrier = new java.awt.geom.Path2D.Double();
+		barrier.moveTo(2, 13);
+		barrier.curveTo(7, 3, 13, 9, 19, 1);
+		g.draw(barrier);
+		g.dispose();
+		return new ImageIcon(image);
+	}
+
+	/** @return the Edit edges button's picture: a curve through points */
+	private static javax.swing.Icon editEdgesIcon()
+	{
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		java.awt.Graphics2D g = image.createGraphics();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setColor(new java.awt.Color(0x44, 0x44, 0x44));
+		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		java.awt.geom.Path2D.Double curve = new java.awt.geom.Path2D.Double();
+		curve.moveTo(2, 20);
+		curve.curveTo(7, 4, 14, 22, 22, 5);
+		g.draw(curve);
+		g.setStroke(new java.awt.BasicStroke(1.2f));
+		for (int[] p : new int[][] { { 7, 12 }, { 17, 13 } })
+		{
+			g.setColor(java.awt.Color.WHITE);
+			g.fillRect(p[0] - 3, p[1] - 3, 6, 6);
+			g.setColor(new java.awt.Color(0x18, 0x5F, 0xA5));
+			g.drawRect(p[0] - 3, p[1] - 3, 6, 6);
+		}
+		g.dispose();
+		return new ImageIcon(image);
 	}
 
 	void dumpText_actionPerformed(ActionEvent e)
@@ -3484,6 +4160,8 @@ public class EditorFrame extends JFrame implements TrackContext
 			jToolBar.add(getRedoButton());
 			jToolBar.add(getToggleButtonDelete());
 			jToolBar.add(getToggleButtonSubdivide());
+			jToolBar.add(getToggleButtonEditEdges());
+			jToolBar.add(getToggleButtonOsmBarriers());
 			jToolBar.add(getButtonZoomPlus());
 			jToolBar.add(getButtonZoomOne());
 			jToolBar.add(getButtonZoomMinus());
@@ -3868,6 +4546,20 @@ public class EditorFrame extends JFrame implements TrackContext
 		calcDeltaAction = new CalcDeltaAction("Deltas", createNavigationIcon("Calc24"), "Calculate the deltas for x, y, z and angle.", KeyEvent.VK_S);
 		importAction = new ImportAction("Track XML", null, "Track xml file", null);
 		exportAction = new ExportAction("Track XML", null, "Track xml file", null);
+
+		// undo and redo are greyed out when there is nothing to undo or redo
+		Undo.addListener(this::updateUndoActions);
+		updateUndoActions();
+	}
+
+	private void updateUndoActions()
+	{
+		undoAction.setEnabled(Undo.canUndo());
+		redoAction.setEnabled(Undo.canRedo());
+		// the tooltips say what's undone or redone
+		String undo = Undo.undoDescription(), redo = Undo.redoDescription();
+		undoAction.putValue(javax.swing.Action.SHORT_DESCRIPTION, !Undo.canUndo() ? "Nothing to undo." : undo == null ? "Undo." : "Undo " + undo + ".");
+		redoAction.putValue(javax.swing.Action.SHORT_DESCRIPTION, !Undo.canRedo() ? "Nothing to redo." : redo == null ? "Redo." : "Redo " + redo + ".");
 	}
 
 	public class UndoAction extends AbstractAction
@@ -4985,6 +5677,11 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public void refresh()
 	{
+		// a track opened, made or imported, or its Georeference changed (Properties,
+		// undo, redo)
+		updateExperimentalTools();
+		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
+			showOsmBarriers(true);
 		view.redrawCircuit();
 		this.validate();
 		this.repaint();
@@ -5185,6 +5882,23 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putInt("CheckDialogY", getProject().getCheckDialogY());
 		preferences.putInt("CheckDialogWidth", getProject().getCheckDialogWidth());
 		preferences.putInt("CheckDialogHeight", getProject().getCheckDialogHeight());
+		preferences.putInt("BarrierDialogX", getProject().getBarrierDialogX());
+		preferences.putInt("BarrierDialogY", getProject().getBarrierDialogY());
+		preferences.putInt("BarrierDialogWidth", getProject().getBarrierDialogWidth());
+		preferences.putInt("BarrierDialogHeight", getProject().getBarrierDialogHeight());
+		preferences.putInt("TumImportDialogX", getProject().getTumImportDialogX());
+		preferences.putInt("TumImportDialogY", getProject().getTumImportDialogY());
+		preferences.putInt("TumImportDialogWidth", getProject().getTumImportDialogWidth());
+		preferences.putInt("TumImportDialogHeight", getProject().getTumImportDialogHeight());
+		preferences.putInt("BackgroundImageDialogX", getProject().getBackgroundImageDialogX());
+		preferences.putInt("BackgroundImageDialogY", getProject().getBackgroundImageDialogY());
+		preferences.putInt("BackgroundImageDialogWidth", getProject().getBackgroundImageDialogWidth());
+		preferences.putInt("BackgroundImageDialogHeight", getProject().getBackgroundImageDialogHeight());
+		preferences.putInt("AlignImageDialogX", getProject().getAlignImageDialogX());
+		preferences.putInt("AlignImageDialogY", getProject().getAlignImageDialogY());
+		preferences.putInt("AlignImageDialogWidth", getProject().getAlignImageDialogWidth());
+		preferences.putInt("AlignImageDialogHeight", getProject().getAlignImageDialogHeight());
+		preferences.putBoolean("AlignImageDialogFilled", getProject().isAlignImageDialogFilled());
 		preferences.putInt("DeltaDialogX", getProject().getDeltaDialogX());
 		preferences.putInt("DeltaDialogY", getProject().getDeltaDialogY());
 

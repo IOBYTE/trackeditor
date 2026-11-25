@@ -6,6 +6,13 @@ import utils.circuit.GraphicObject;
 
 public class UndoDeleteAllGraphicObjects implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "deleting objects";
+	}
+
 	Vector<GraphicObject>	graphicObjects;
 	Vector<DeletedObject>	undo;
 	Vector<DeletedObject>	redo;

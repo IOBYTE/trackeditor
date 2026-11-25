@@ -39,6 +39,13 @@ public final class CheckMessage
 	/** How the messages suggesting converting a texture to png end */
 	public static final String		PNG_MESSAGE			= " should be converted to png format";
 
+	/** what a spline side overlap says (TrackChecker.checkSplineSides): Fix Spline Sides fixes it */
+	public static final String		SPLINE_OVERLAP		= " Side: the side overlaps itself or another spline side",
+		SPLINE_ON_ROAD = " Side: the side crosses the road";
+
+	/** what a side past a curve's center says (GameSides.insideCurve): Fix Folded Sides fixes it */
+	public static final String		FOLDS				= "so the game folds the side and its barrier over";
+
 	/** A value too large to be a number, as Java prints it: "Infinity", with its unit */
 	private static final Pattern	INFINITY			= Pattern.compile("(-?)\\bInfinity( (m|deg))?\\b");
 
@@ -59,6 +66,10 @@ public final class CheckMessage
 	private final boolean			saving;
 	// says a texture isn't found
 	private final boolean			texture;
+	// says a spline side overlaps
+	private final boolean			splineOverlap;
+	// says a side reaches past a curve's center
+	private final boolean			fold;
 
 	/**
 	 * @param subject what it is about, or null
@@ -73,6 +84,8 @@ public final class CheckMessage
 		this.png = text.endsWith(PNG_MESSAGE);
 		this.saving = SAVING_MESSAGE.matcher(text).find();
 		this.texture = TEXTURE_NOT_FOUND.matcher(text).find();
+		this.splineOverlap = text.contains(SPLINE_OVERLAP) || text.contains(SPLINE_ON_ROAD);
+		this.fold = text.contains(FOLDS);
 	}
 
 	/**
@@ -143,6 +156,16 @@ public final class CheckMessage
 	public boolean isTexture()
 	{
 		return texture;
+	}
+
+	public boolean isSplineOverlap()
+	{
+		return splineOverlap;
+	}
+
+	public boolean isFold()
+	{
+		return fold;
 	}
 
 	@Override

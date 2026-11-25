@@ -82,7 +82,14 @@ public class NewProjectDialog extends JDialog
 		super();
 		this.editorFrame = editorFrame;
 		this.newProjectInfo = newProjectInfo;
+		// a dialog that is cancelled doesn't approve: an earlier one may have
+		APPROVE = false;
 		initialize();
+		// an imported track suggests its name and description
+		if (newProjectInfo.name != null)
+			getProjectNameTextField().setText(newProjectInfo.name);
+		if (newProjectInfo.description != null)
+			getDescriptionTextField().setText(newProjectInfo.description);
 	}
 	/**
 	 * This method initializes this

@@ -1,0 +1,751 @@
+package utils.geo;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A track's center line from OpenStreetMap's raceway, for importing a track with
+ * no TUM file: the main circuit's ways (Raceways.mainCircuit) chained into one
+ * closed loop, the way cars go round it when the ways' one-way tags say, its width
+ * from their width tags, else a width given. Points are in meters east (x) and
+ * north (y) of a reference, a few meters apart, as the TUM importer takes them.
+ */
+public final class RacewayLoop
+{
+	/** how far apart the loop's points are, m */
+	public static final double	SPACING		= 2;
+	/** how near two ways' ends must be to join, m: OpenStreetMap's ways share their end nodes */
+	public static final double	JOIN		= 0.5;
+	/** how near a line the loop must keep to be made straight there, m (straighten) */
+	public static final double	STRAIGHTEN	= 1;
+	/** how long a straight must be to be made one, m */
+	public static final double	MIN_STRAIGHT	= 50;
+	/** how far the ends of a straight ease into it, m */
+	public static final double	EASE		= 10;
+
+	/** the reference the points are east and north of */
+	public final double			lat0, lon0;
+	/** the points: east and north of the reference, m */
+	public final double[]		x, y;
+	/** the width at each point, m */
+	public final double[]		width;
+	/** whether each point's width came from a way's width tag */
+	public final boolean[]		tagged;
+	/** whether the ways' one-way tags said which way round it goes */
+	public final boolean		directed;
+	/** the name most of the loop's ways have, or null */
+	public final String			name;
+
+	private final double		kx, ky;
+
+	/** CSR, experimental: the track surface's outline (Raceways.Outline), its pieces x1, y1, x2, y2 in meters, by grid cell; null for none */
+	private Map<Long, List<double[]>>	outline;
+	/** the half widths to the right and left of each point (halfWidths), worked out when first asked for */
+	private double[][]					halves;
+	/** how many points have both edges from the outline (halfWidths) */
+	private int							outlined;
+
+	/** the outline's grid cells' size, m */
+	private static final double	CELL			= 25;
+	/** how far out from the center line an edge of the outline is looked for, m */
+	public static final double	MAX_HALF		= 30;
+	/** how near the center line an edge of the outline can be, m: a nearer one is an island or a mistake */
+	public static final double	MIN_HALF		= 1.5;
+	/** how far a half width can be from those around it (OUTLIER_SPAN) and be used, m: more is a gap in the outline, a pit lane's or another road's */
+	public static final double	OUTLIER			= 2.5;
+	/** how far either way along the loop the half widths an outlier is checked against go, m */
+	public static final double	OUTLIER_SPAN	= 15;
+	/** how long a gap in the outline's edges can be and have them carried across it, m; a longer one has half the width */
+	public static final double	GAP				= 60;
+
+	private RacewayLoop(double lat0, double lon0, double[] x, double[] y, double[] width, boolean[] tagged, boolean directed, String name)
+	{
+		this.lat0 = lat0;
+		this.lon0 = lon0;
+		this.x = x;
+		this.y = y;
+		this.width = width;
+		this.tagged = tagged;
+		this.directed = directed;
+		this.name = name;
+		ky = RacewayFit.EARTH_RADIUS * Math.PI / 180;
+		kx = ky * Math.cos(Math.toRadians(lat0));
+	}
+
+	/** @return latitude and longitude of a point east and north of the reference, m */
+	public double[] latLon(double east, double north)
+	{
+		return new double[] { lat0 + north / ky, lon0 + east / kx };
+	}
+
+	/** @return east and north of the reference, m, of a latitude and longitude */
+	public double[] xy(double lat, double lon)
+	{
+		return new double[] { (lon - lon0) * kx, (lat - lat0) * ky };
+	}
+
+	public int size()
+	{
+		return x.length;
+	}
+
+	/** @return how long the loop is, m */
+	public double length()
+	{
+		double l = 0;
+		for (int i = 0; i < x.length; i++)
+			l += Math.hypot(x[(i + 1) % x.length] - x[i], y[(i + 1) % x.length] - y[i]);
+		return l;
+	}
+
+	/** @return the point nearest (east, north), m */
+	public int nearest(double east, double north)
+	{
+		int best = 0;
+		double d = Double.MAX_VALUE;
+		for (int i = 0; i < x.length; i++)
+		{
+			double e = Math.hypot(x[i] - east, y[i] - north);
+			if (e < d)
+			{
+				d = e;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * @return the middle of the longest straight: where a start line usually is,
+	 *         on the pit straight (often, not always). Straight is where the line
+	 *         strays less than half a meter from the chord 40 m either side.
+	 */
+	public int longestStraightMiddle()
+	{
+		int n = x.length;
+		int w = Math.max(2, (int) Math.round(40 / SPACING));
+		boolean[] straight = new boolean[n];
+		for (int i = 0; i < n; i++)
+		{
+			int a = (i - w + n) % n, b = (i + w) % n;
+			double dx = x[b] - x[a], dy = y[b] - y[a], lg = Math.hypot(dx, dy);
+			double worst = 0;
+			for (int k = -w + 1; k < w && lg > 0; k++)
+			{
+				int j = ((i + k) % n + n) % n;
+				worst = Math.max(worst, Math.abs((x[j] - x[a]) * dy - (y[j] - y[a]) * dx) / lg);
+			}
+			straight[i] = lg > 0 && worst < 0.5;
+		}
+		// the longest run of straight points, round the loop
+		int bestStart = 0, bestLength = 0;
+		int first = 0;
+		while (first < n && straight[first])
+			first++;
+		if (first == n)
+			return 0;
+		for (int k = 1, run = 0, runStart = 0; k <= n; k++)
+		{
+			int i = (first + k) % n;
+			if (straight[i])
+			{
+				if (run == 0)
+					runStart = i;
+				run++;
+				if (run > bestLength)
+				{
+					bestLength = run;
+					bestStart = runStart;
+				}
+			}
+			else
+				run = 0;
+		}
+		return (bestStart + bestLength / 2) % n;
+	}
+
+	/**
+	 * CSR, experimental: the track surface's outline, where OpenStreetMap maps it
+	 * (area:highway=raceway), for the edges: each point's half widths to the right
+	 * and left are as far as the outline is from it, square to the loop, where that
+	 * is near enough and like its neighbours'.
+	 */
+	public void setOutlines(List<Raceways.Outline> lines)
+	{
+		halves = null;
+		outline = null;
+		if (lines == null || lines.isEmpty())
+			return;
+		outline = new HashMap<Long, List<double[]>>();
+		for (Raceways.Outline line : lines)
+			for (int i = 0; i + 1 < line.lat.length; i++)
+			{
+				double[] a = xy(line.lat[i], line.lon[i]), b = xy(line.lat[i + 1], line.lon[i + 1]);
+				double[] piece = { a[0], a[1], b[0], b[1] };
+				for (long cx = cell(Math.min(a[0], b[0])); cx <= cell(Math.max(a[0], b[0])); cx++)
+					for (long cy = cell(Math.min(a[1], b[1])); cy <= cell(Math.max(a[1], b[1])); cy++)
+						outline.computeIfAbsent(key(cx, cy), k -> new ArrayList<double[]>()).add(piece);
+			}
+	}
+
+	private static long cell(double v)
+	{
+		return (long) Math.floor(v / CELL);
+	}
+
+	private static long key(long cx, long cy)
+	{
+		return (cx << 32) ^ (cy & 0xffffffffL);
+	}
+
+	/** @return how many of the points have both edges from the outline (setOutlines) */
+	public int outlined()
+	{
+		halfWidths();
+		return outlined;
+	}
+
+	/**
+	 * @return the half widths to the right and left of each point, the way the loop
+	 *         goes round: from the outline (setOutlines) where it gives them, carried
+	 *         across short gaps in it, else half the width
+	 */
+	public double[][] halfWidths()
+	{
+		if (halves != null)
+			return halves;
+		int n = x.length;
+		double[] right = new double[n], left = new double[n];
+		outlined = 0;
+		for (int i = 0; i < n; i++)
+		{
+			double tx = x[(i + 1) % n] - x[(i - 1 + n) % n], ty = y[(i + 1) % n] - y[(i - 1 + n) % n], lg = Math.hypot(tx, ty);
+			if (outline == null || lg < 1e-9)
+			{
+				right[i] = left[i] = Double.NaN;
+				continue;
+			}
+			tx /= lg;
+			ty /= lg;
+			right[i] = edge(x[i], y[i], ty, -tx);
+			left[i] = edge(x[i], y[i], -ty, tx);
+		}
+		if (outline != null)
+		{
+			right = settle(right);
+			left = settle(left);
+			for (int i = 0; i < n; i++)
+				if (!Double.isNaN(right[i]) && !Double.isNaN(left[i]))
+					outlined++;
+		}
+		for (int i = 0; i < n; i++)
+		{
+			if (Double.isNaN(right[i]))
+				right[i] = width[i] / 2;
+			if (Double.isNaN(left[i]))
+				left[i] = width[i] / 2;
+		}
+		halves = new double[][] { right, left };
+		return halves;
+	}
+
+	/** @return how far the outline is from (px, py) the way (dx, dy) goes, NaN when it's nearer than MIN_HALF or further than MAX_HALF */
+	private double edge(double px, double py, double dx, double dy)
+	{
+		double qx = px + dx * MAX_HALF, qy = py + dy * MAX_HALF;
+		double best = Double.NaN;
+		java.util.Set<double[]> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<double[], Boolean>());
+		for (long cx = cell(Math.min(px, qx)); cx <= cell(Math.max(px, qx)); cx++)
+			for (long cy = cell(Math.min(py, qy)); cy <= cell(Math.max(py, qy)); cy++)
+			{
+				List<double[]> pieces = outline.get(key(cx, cy));
+				if (pieces == null)
+					continue;
+				for (double[] s : pieces)
+				{
+					if (!seen.add(s))
+						continue;
+					double ex = s[2] - s[0], ey = s[3] - s[1];
+					double denom = dx * ey - dy * ex;
+					if (Math.abs(denom) < 1e-12)
+						continue;
+					double ax = s[0] - px, ay = s[1] - py;
+					double t = (ax * ey - ay * ex) / denom, u = (ax * dy - ay * dx) / denom;
+					if (t > 0 && t <= MAX_HALF && u >= 0 && u <= 1 && (Double.isNaN(best) || t < best))
+						best = t;
+				}
+			}
+		return Double.isNaN(best) || best < MIN_HALF ? Double.NaN : best;
+	}
+
+	/**
+	 * @return the half widths found, without those far from the ones around them,
+	 *         and with short gaps between them filled in linearly; NaN where none
+	 */
+	private static double[] settle(double[] found)
+	{
+		int n = found.length;
+		int span = (int) Math.max(1, Math.round(OUTLIER_SPAN / SPACING));
+		double[] kept = new double[n];
+		List<Double> around = new ArrayList<Double>();
+		for (int i = 0; i < n; i++)
+		{
+			kept[i] = Double.NaN;
+			if (Double.isNaN(found[i]))
+				continue;
+			around.clear();
+			for (int k = -span; k <= span; k++)
+			{
+				double v = found[((i + k) % n + n) % n];
+				if (!Double.isNaN(v))
+					around.add(v);
+			}
+			java.util.Collections.sort(around);
+			double median = around.get(around.size() / 2);
+			if (Math.abs(found[i] - median) <= OUTLIER)
+				kept[i] = found[i];
+		}
+		// the gaps: carried across a short one, from the edge before it to the one after
+		int first = -1;
+		for (int i = 0; i < n && first < 0; i++)
+			if (!Double.isNaN(kept[i]))
+				first = i;
+		if (first < 0)
+			return kept;
+		int gap = (int) Math.round(GAP / SPACING);
+		double[] filled = kept.clone();
+		int from = first;
+		for (int k = 1; k <= n; k++)
+		{
+			int i = (first + k) % n;
+			if (Double.isNaN(kept[i]))
+				continue;
+			int missing = ((i - from) % n + n) % n - 1;
+			if (missing > 0 && missing <= gap)
+				for (int j = 1; j <= missing; j++)
+					filled[(from + j) % n] = kept[from] + (kept[i] - kept[from]) * j / (missing + 1);
+			from = i;
+		}
+		return filled;
+	}
+
+	/**
+	 * @param start the point the track starts at
+	 * @param reverse the other way round
+	 * @return the TUM importer's data from the start round (TumftmImporter.importData):
+	 *         x, y, the widths to the right and left (half each), and no heights
+	 */
+	public double[][] data(int start, boolean reverse)
+	{
+		int n = x.length;
+		double[][] c = new double[6][];
+		c[0] = new double[n];
+		c[1] = new double[n];
+		c[2] = new double[n];
+		c[3] = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			int i = reverse ? ((start - k) % n + n) % n : (start + k) % n;
+			c[0][k] = x[i];
+			c[1][k] = y[i];
+			// (the other way round, the right edge is the left)
+			c[2][k] = halfWidths()[reverse ? 1 : 0][i];
+			c[3][k] = halfWidths()[reverse ? 0 : 1][i];
+		}
+		return c;
+	}
+
+	/**
+	 * Chains the ways into a closed loop: from a way's end, on along the way that
+	 * goes on from there, round to the start; where more than one does (a
+	 * layout's junction), the one that goes on straightest.
+	 *
+	 * @param ways the main circuit's
+	 * @param defaultWidth the width where a way has none, m
+	 * @return the loop, or null when the ways don't make one
+	 */
+	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth)
+	{
+		return build(ways, defaultWidth, STRAIGHTEN);
+	}
+
+	/**
+	 * @param straighten how near a line (m) the loop must keep for MIN_STRAIGHT m to
+	 *            be made straight there; 0 to leave it as OpenStreetMap has it
+	 */
+	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten)
+	{
+		if (ways.isEmpty())
+			return null;
+		double lat0 = 0, lon0 = 0;
+		int count = 0;
+		for (Raceways.Way w : ways)
+			for (int i = 0; i < w.lat.length; i++, count++)
+			{
+				lat0 += w.lat[i];
+				lon0 += w.lon[i];
+			}
+		lat0 /= count;
+		lon0 /= count;
+		double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(lat0));
+
+		// the ways' points in meters, and which ways start or end where
+		int m = ways.size();
+		double[][][] p = new double[m][][];
+		for (int k = 0; k < m; k++)
+		{
+			Raceways.Way w = ways.get(k);
+			p[k] = new double[w.lat.length][];
+			for (int i = 0; i < w.lat.length; i++)
+				p[k][i] = new double[] { (w.lon[i] - lon0) * kx, (w.lat[i] - lat0) * ky };
+		}
+		// the loop: from the first way's start, along it, then on from each end
+		List<double[]> line = new ArrayList<double[]>();
+		List<Integer> wayOf = new ArrayList<Integer>();
+		List<Boolean> forward = new ArrayList<Boolean>();
+		boolean[] used = new boolean[m];
+		int current = longest(p);
+		boolean along = true;
+		double[] first = p[current][0];
+		for (int guard = 0; guard <= m; guard++)
+		{
+			used[current] = true;
+			double[][] q = p[current];
+			int from = line.isEmpty() ? 0 : 1;
+			for (int i = from; i < q.length; i++)
+			{
+				line.add(q[along ? i : q.length - 1 - i]);
+				wayOf.add(current);
+				forward.add(along);
+			}
+			double[] end = line.get(line.size() - 1);
+			if (line.size() > 2 && distance(end, first) <= JOIN)
+			{
+				line.remove(line.size() - 1);
+				wayOf.remove(wayOf.size() - 1);
+				forward.remove(forward.size() - 1);
+				RacewayLoop loop = loop(ways, p, line, wayOf, forward, lat0, lon0, defaultWidth);
+				if (loop != null && straighten > 0)
+					loop.straights = straighten(loop.x, loop.y, straighten);
+				return loop;
+			}
+			// the ways that go on from here, the straightest first
+			double[] before = line.get(Math.max(0, line.size() - 2));
+			double heading = Math.atan2(end[1] - before[1], end[0] - before[0]);
+			int next = -1;
+			boolean nextAlong = true;
+			double bestTurn = Double.MAX_VALUE;
+			for (int k = 0; k < m; k++)
+			{
+				if (used[k])
+					continue;
+				for (int e = 0; e < 2; e++)
+				{
+					double[][] q2 = p[k];
+					double[] a = e == 0 ? q2[0] : q2[q2.length - 1], b = e == 0 ? q2[1] : q2[q2.length - 2];
+					if (distance(a, end) > JOIN)
+						continue;
+					double turn = Math.abs(Math.IEEEremainder(Math.atan2(b[1] - a[1], b[0] - a[0]) - heading, 2 * Math.PI));
+					if (turn < bestTurn)
+					{
+						bestTurn = turn;
+						next = k;
+						nextAlong = e == 0;
+					}
+				}
+			}
+			if (next < 0 || used[next])
+				return null;
+			current = next;
+			along = nextAlong;
+		}
+		return null;
+	}
+
+	/** how many straights were made straight, and how long they are in all, m */
+	public int		straights;
+
+	/**
+	 * Makes the loop straight where it keeps within tolerance of a line for
+	 * MIN_STRAIGHT or more: OpenStreetMap's points are a little off a straight's
+	 * line, and a curve through them wanders from side to side, which the import
+	 * makes into large curves turning one way then the other. The ends ease into
+	 * the line over EASE, so it joins the corners smoothly.
+	 *
+	 * @return how many straights it made
+	 */
+	static int straighten(double[] x, double[] y, double tolerance)
+	{
+		int n = x.length;
+		int min = (int) Math.ceil(MIN_STRAIGHT / SPACING), ease = (int) Math.round(EASE / SPACING);
+		// from the most curved point: a straight doesn't run across where it begins
+		int first = 0;
+		double most = -1;
+		for (int i = 0; i < n; i++)
+		{
+			int a = (i - 3 + n) % n, b = (i + 3) % n;
+			double turn = Math.abs(Math.IEEEremainder(Math.atan2(y[b] - y[i], x[b] - x[i]) - Math.atan2(y[i] - y[a], x[i] - x[a]), 2 * Math.PI));
+			if (turn > most)
+			{
+				most = turn;
+				first = i;
+			}
+		}
+		double[] px = new double[n], py = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			px[k] = x[(first + k) % n];
+			py[k] = y[(first + k) % n];
+		}
+		int made = 0;
+		for (int i = 0; i < n - min;)
+		{
+			// as far on as it keeps within tolerance of the chord
+			int j = i + min;
+			if (!within(px, py, i, j, tolerance))
+			{
+				i++;
+				continue;
+			}
+			while (j + 1 < n && within(px, py, i, j + 1, tolerance))
+				j++;
+			// the line that fits it best, and the points onto it, easing in and out
+			double mx = 0, my = 0;
+			for (int k = i; k <= j; k++)
+			{
+				mx += px[k];
+				my += py[k];
+			}
+			mx /= j - i + 1;
+			my /= j - i + 1;
+			double sxx = 0, sxy = 0, syy = 0;
+			for (int k = i; k <= j; k++)
+			{
+				double dx = px[k] - mx, dy = py[k] - my;
+				sxx += dx * dx;
+				sxy += dx * dy;
+				syy += dy * dy;
+			}
+			double angle = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(angle), uy = Math.sin(angle);
+			for (int k = i; k <= j; k++)
+			{
+				double t = (px[k] - mx) * ux + (py[k] - my) * uy;
+				double w = Math.min(1, Math.min(k - i, j - k) / (double) Math.max(1, ease));
+				px[k] += (mx + t * ux - px[k]) * w;
+				py[k] += (my + t * uy - py[k]) * w;
+			}
+			made++;
+			i = j;
+		}
+		for (int k = 0; k < n; k++)
+		{
+			x[(first + k) % n] = px[k];
+			y[(first + k) % n] = py[k];
+		}
+		return made;
+	}
+
+	/**
+	 * Makes the loop exactly straight between two of its points (a straight the
+	 * user marked): the line between them, so the ends stay where they are, with
+	 * the points moved straight across onto it, easing in over EASE at each end.
+	 * It goes the shorter way round from one to the other.
+	 *
+	 * @return how long the straight is, m (0 when the points are too near)
+	 */
+	public double straightBetween(int a, int b)
+	{
+		// the edges are found again from where the points are now
+		halves = null;
+		int n = x.length;
+		int count = ((b - a) % n + n) % n;
+		if (count > n / 2)
+		{
+			int t = a;
+			a = b;
+			b = t;
+			count = n - count;
+		}
+		if (count < 3)
+			return 0;
+		int ease = (int) Math.max(1, Math.round(EASE / SPACING));
+		double ax = x[a], ay = y[a], dx = x[b] - ax, dy = y[b] - ay, lg2 = dx * dx + dy * dy;
+		if (lg2 < 1e-9)
+			return 0;
+		for (int k = 1; k < count; k++)
+		{
+			int i = (a + k) % n;
+			double t = Math.max(0, Math.min(1, ((x[i] - ax) * dx + (y[i] - ay) * dy) / lg2));
+			double w = Math.min(1, Math.min(k, count - k) / (double) ease);
+			x[i] += (ax + t * dx - x[i]) * w;
+			y[i] += (ay + t * dy - y[i]) * w;
+		}
+		return Math.sqrt(lg2);
+	}
+
+	/** @return whether the points from i to j keep within tolerance of the line between them */
+	private static boolean within(double[] x, double[] y, int i, int j, double tolerance)
+	{
+		double dx = x[j] - x[i], dy = y[j] - y[i], lg = Math.hypot(dx, dy);
+		if (lg < 1e-9)
+			return false;
+		for (int k = i + 1; k < j; k++)
+			if (Math.abs((x[k] - x[i]) * dy - (y[k] - y[i]) * dx) / lg > tolerance)
+				return false;
+		return true;
+	}
+
+	/** @return the way with the most points, to start from */
+	private static int longest(double[][][] p)
+	{
+		int best = 0;
+		for (int k = 1; k < p.length; k++)
+			if (p[k].length > p[best].length)
+				best = k;
+		return best;
+	}
+
+	/** the loop from the chained points: resampled, in the direction cars go when the ways say, with widths */
+	private static RacewayLoop loop(List<Raceways.Way> ways, double[][][] wayPoints, List<double[]> line, List<Integer> wayOf,
+		List<Boolean> forward, double lat0, double lon0, double defaultWidth)
+	{
+		// the way cars go: the one-way tags, weighted by how much of the loop each has
+		double vote = 0;
+		Map<String, Double> names = new HashMap<String, Double>();
+		int n = line.size();
+		for (int i = 0; i < n; i++)
+		{
+			double lg = distance(line.get(i), line.get((i + 1) % n));
+			Raceways.Way w = ways.get(wayOf.get(i));
+			if (w.oneway != 0)
+				vote += lg * w.oneway * (forward.get(i) ? 1 : -1);
+			if (w.name != null && !w.name.trim().isEmpty())
+				names.put(w.name, (names.containsKey(w.name) ? names.get(w.name) : 0) + lg);
+		}
+		boolean directed = vote != 0;
+		if (vote < 0)
+		{
+			java.util.Collections.reverse(line);
+			java.util.Collections.reverse(wayOf);
+		}
+		// OpenStreetMap's ways are straight between their nodes: a smooth curve
+		// through the nodes (centripetal Catmull-Rom, which doesn't overshoot), else
+		// every node is a kink
+		List<double[]> nodes = new ArrayList<double[]>();
+		List<Integer> nodeWay = new ArrayList<Integer>();
+		for (int i = 0; i < n; i++)
+			if (nodes.isEmpty() || distance(line.get(i), nodes.get(nodes.size() - 1)) > 0.5)
+			{
+				nodes.add(line.get(i));
+				nodeWay.add(wayOf.get(i));
+			}
+		if (nodes.size() > 2 && distance(nodes.get(0), nodes.get(nodes.size() - 1)) <= 0.5)
+		{
+			nodes.remove(nodes.size() - 1);
+			nodeWay.remove(nodeWay.size() - 1);
+		}
+		int m = nodes.size();
+		if (m < 4)
+			return null;
+		List<double[]> fine = new ArrayList<double[]>();
+		List<Integer> fineWay = new ArrayList<Integer>();
+		for (int i = 0; i < m; i++)
+		{
+			double[] p0 = nodes.get((i - 1 + m) % m), p1 = nodes.get(i), p2 = nodes.get((i + 1) % m), p3 = nodes.get((i + 2) % m);
+			int steps = (int) Math.max(1, Math.ceil(distance(p1, p2) / 0.5));
+			for (int k = 0; k < steps; k++)
+			{
+				fine.add(catmullRom(p0, p1, p2, p3, (double) k / steps));
+				fineWay.add(nodeWay.get(i));
+			}
+		}
+		// evenly round it, about SPACING m apart, with the width of the way each is on
+		int f = fine.size();
+		double[] at = new double[f + 1];
+		for (int i = 0; i < f; i++)
+			at[i + 1] = at[i] + distance(fine.get(i), fine.get((i + 1) % f));
+		double total = at[f];
+		int count = (int) Math.max(10, Math.round(total / SPACING));
+		List<double[]> points = new ArrayList<double[]>();
+		List<Double> widths = new ArrayList<Double>();
+		List<Boolean> tags = new ArrayList<Boolean>();
+		int piece = 0;
+		for (int k = 0; k < count; k++)
+		{
+			double s = total * k / count;
+			while (piece < f - 1 && at[piece + 1] <= s)
+				piece++;
+			double[] a = fine.get(piece), b = fine.get((piece + 1) % f);
+			double lg = at[piece + 1] - at[piece], t = lg > 0 ? (s - at[piece]) / lg : 0;
+			double[] point = { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t };
+			points.add(point);
+			// its way's width there: a taper's (width:start, width:end) by how far along it is
+			Raceways.Way w = ways.get(fineWay.get(piece));
+			boolean tagged = w.hasWidth();
+			widths.add(tagged ? w.widthAt(along(wayPoints[fineWay.get(piece)], point)) : defaultWidth);
+			tags.add(tagged);
+		}
+		if (points.size() < 10)
+			return null;
+		double[] x = new double[points.size()], y = new double[points.size()], width = new double[points.size()];
+		boolean[] tagged = new boolean[points.size()];
+		for (int i = 0; i < x.length; i++)
+		{
+			x[i] = points.get(i)[0];
+			y[i] = points.get(i)[1];
+			width[i] = widths.get(i);
+			tagged[i] = tags.get(i);
+		}
+		String name = null;
+		for (Map.Entry<String, Double> e : names.entrySet())
+			if (name == null || e.getValue() > names.get(name))
+				name = e.getKey();
+		return new RacewayLoop(lat0, lon0, x, y, width, tagged, directed, name);
+	}
+
+	/** @return how far along the line its nearest point to p is, 0 at its first point to 1 at its last */
+	static double along(double[][] line, double[] p)
+	{
+		double total = 0, best = Double.MAX_VALUE, at = 0;
+		for (int i = 0; i + 1 < line.length; i++)
+		{
+			double[] a = line[i], b = line[i + 1];
+			double dx = b[0] - a[0], dy = b[1] - a[1], lg = Math.hypot(dx, dy);
+			double t = lg > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (lg * lg))) : 0;
+			double d = Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+			if (d < best)
+			{
+				best = d;
+				at = total + lg * t;
+			}
+			total += lg;
+		}
+		return total > 0 ? at / total : 0;
+	}
+
+	/** @return the point t (0 to 1) between p1 and p2 on a centripetal Catmull-Rom curve */
+	private static double[] catmullRom(double[] p0, double[] p1, double[] p2, double[] p3, double t)
+	{
+		double t0 = 0, t1 = t0 + Math.sqrt(Math.max(distance(p0, p1), 1e-6)), t2 = t1 + Math.sqrt(Math.max(distance(p1, p2), 1e-6)),
+			t3 = t2 + Math.sqrt(Math.max(distance(p2, p3), 1e-6));
+		double u = t1 + (t2 - t1) * t;
+		double[] r = new double[2];
+		for (int c = 0; c < 2; c++)
+		{
+			double a1 = (t1 - u) / (t1 - t0) * p0[c] + (u - t0) / (t1 - t0) * p1[c];
+			double a2 = (t2 - u) / (t2 - t1) * p1[c] + (u - t1) / (t2 - t1) * p2[c];
+			double a3 = (t3 - u) / (t3 - t2) * p2[c] + (u - t2) / (t3 - t2) * p3[c];
+			double b1 = (t2 - u) / (t2 - t0) * a1 + (u - t0) / (t2 - t0) * a2;
+			double b2 = (t3 - u) / (t3 - t1) * a2 + (u - t1) / (t3 - t1) * a3;
+			r[c] = (t2 - u) / (t2 - t1) * b1 + (u - t1) / (t2 - t1) * b2;
+		}
+		return r;
+	}
+
+	private static double distance(double[] a, double[] b)
+	{
+		return Math.hypot(a[0] - b[0], a[1] - b[1]);
+	}
+}

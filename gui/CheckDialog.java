@@ -53,6 +53,10 @@ public class CheckDialog extends JDialog
 	private final JButton		savingButton		= showHideButton(false);
 	// shown at first: a missing texture is a real problem, unless the data folder isn't set
 	private final JButton		textureButton		= showHideButton(true);
+	// pulls in the spline sides that overlap, when any do
+	private final JButton		fixSplinesButton	= new JButton("Fix Spline Sides");
+	// narrows the sides that reach past a curve's center, when any do
+	private final JButton		fixFoldsButton		= new JButton("Fix Folded Sides");
 	private final JList<CheckMessage>	list			= new JList<CheckMessage>(messages);
 	private EditorFrame			editorFrame		= null;
 
@@ -192,6 +196,16 @@ public class CheckDialog extends JDialog
 		JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		left.add(recheck);
 		left.add(copy);
+		fixSplinesButton.setToolTipText("<html>Keeps each spline side that overlaps to its own part of the track: where two parts share an infield, their sides<br>"
+			+ "meet along the middle of it. Any still overlapping are pulled in towards the track until none does (Undo puts them back)</html>");
+		fixSplinesButton.addActionListener(e -> fixSplineSides());
+		fixSplinesButton.setVisible(false);
+		left.add(fixSplinesButton);
+		fixFoldsButton.setToolTipText("Narrows the sides that reach past a curve's center so they stop just short of it, and the sides beside them "
+			+ "to meet them (Undo puts them back)");
+		fixFoldsButton.addActionListener(e -> fixFolds());
+		fixFoldsButton.setVisible(false);
+		left.add(fixFoldsButton);
 		left.add(new JLabel("Double-click a message to show what it is about, right-click to copy it"));
 		JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
 		right.add(close);
@@ -226,7 +240,72 @@ public class CheckDialog extends JDialog
 		if (editorFrame.getTrackData() == null)
 			return;
 		allMessages.addAll(new TrackChecker(editorFrame).check());
+		boolean overlaps = false, folds = false;
+		for (CheckMessage message : allMessages)
+		{
+			overlaps |= message.isSplineOverlap();
+			folds |= message.isFold();
+		}
+		fixSplinesButton.setVisible(overlaps);
+		fixFoldsButton.setVisible(folds);
 		showMessages();
+	}
+
+	/** Narrows the sides past a curve's center (GameSides.fixFolds), as one edit Undo puts back, and checks again. */
+	private void fixFolds()
+	{
+		if (editorFrame.getTrackData() == null)
+			return;
+		utils.undo.UndoSidePoints undo = new utils.undo.UndoSidePoints(editorFrame);
+		int[] result = utils.circuit.GameSides.fixFolds(editorFrame);
+		if (result[0] > 0)
+		{
+			utils.undo.Undo.add(undo, "fixing folded sides");
+			editorFrame.documentIsModified = true;
+			editorFrame.getCircuitView().redrawCircuit();
+			editorFrame.refresh();
+		}
+		recheck();
+		String text = result[0] == 0 ? "No side could be narrowed."
+			: result[0] + " side" + (result[0] == 1 ? " was" : "s were") + " narrowed to stop short of the curve's center"
+				+ (result[1] == 0 ? "." : ", but " + result[1] + (result[1] == 1 ? " still reaches" : " still reach")
+					+ " past it: the border or the track does there, so make it narrower or the radius larger.")
+				+ " Undo puts them back.";
+		JOptionPane.showMessageDialog(this, text, "Fix Folded Sides", JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	/**
+	 * Pulls in the spline sides that overlap (SplineSides.fixOverlaps), as one edit
+	 * Undo puts back, and checks again.
+	 */
+	private void fixSplineSides()
+	{
+		if (editorFrame.getTrackData() == null)
+			return;
+		utils.undo.UndoSidePoints undo = new utils.undo.UndoSidePoints(editorFrame);
+		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+		int[] result;
+		try
+		{
+			result = utils.circuit.SplineSides.fixOverlaps(editorFrame, () -> editorFrame.getCircuitView().redrawCircuit());
+		}
+		finally
+		{
+			setCursor(null);
+		}
+		if (result[0] > 0)
+		{
+			utils.undo.Undo.add(undo, "fixing spline sides");
+			editorFrame.documentIsModified = true;
+			editorFrame.refresh();
+		}
+		recheck();
+		String text = result[0] == 0 ? "Nothing could be pulled in: the sides are as near the track as they can be."
+			: result[0] + " segment side" + (result[0] == 1 ? " was" : "s were") + " pulled in towards the track"
+				+ (result[1] == 0 ? ", and no spline side overlaps now." : ", but " + result[1] + " overlap" + (result[1] == 1 ? " is" : "s are")
+					+ " left: move those sides' points by hand (Edit edges).")
+				+ " Undo puts them back.";
+		JOptionPane.showMessageDialog(this, text, "Fix Spline Sides", JOptionPane.INFORMATION_MESSAGE);
 	}
 	private void showMessages()
 	{

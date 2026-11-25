@@ -11,6 +11,13 @@ import utils.circuit.ObjShapeRelief;
  */
 public class UndoEditRelief implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "editing a relief";
+	}
+
 	private ObjShapeRelief	relief;
 	private ObjShapeRelief	before;	// the values before the edit
 	private ObjShapeRelief	after;	// the values when it was undone

@@ -176,6 +176,8 @@ public final class TrackCheck
 	private boolean					noPrefs			= false;
 	private boolean					checkDefaultObjectsOption	= false;
 	private boolean					variableBordersOption		= false;
+	/** the option's name as given: --variable-width or --variable-borders */
+	private String					variableBordersName			= "--variable-width";
 	private boolean					trackgen		= false;
 	// how long trackgen may take for a track before it's stopped, 0 for as long as it takes
 	private long					trackgenTimeout	= 300;
@@ -391,8 +393,10 @@ public final class TrackCheck
 				checkDefaultObjectsOption = true;
 				break;
 			case "--variable-borders":
+			case "--variable-width":
 				noValue(name, value);
 				variableBordersOption = true;
+				variableBordersName = name;
 				break;
 			case "--show":
 				for (String kind : (value != null ? value : next(args, ++i, name)).split(","))
@@ -543,17 +547,17 @@ public final class TrackCheck
 			if (variableBordersOption)
 			{
 				variableBorderWidth = true;
-				settings.add("Variable-width borders: yes (--variable-borders)");
+				settings.add("Variable-width track and borders: yes (" + variableBordersName + ")");
 			}
 			else if (preferences != null && preferences.getBoolean(VARIABLE_BORDER_WIDTH, false))
 			{
 				variableBorderWidth = true;
-				settings.add("Variable-width borders: yes (the editor's preferences)");
+				settings.add("Variable-width track and borders: yes (the editor's preferences)");
 			}
 		}
 		else if (variableBordersOption)
 		{
-			err.println(slashes("--variable-borders isn't used: only CSR's track loader reads a border's start and end widths"));
+			err.println(slashes(variableBordersName + " isn't used: it's for CSR's version 4 tracks (the track's and the borders' start and end widths)"));
 		}
 
 		if (trackgen)
@@ -1513,8 +1517,10 @@ public final class TrackCheck
 			+ "  --check-default-objects" + n
 			+ "                       check the default objects' models too (default: the editor's" + n
 			+ "                       preference)" + n
-			+ "  --variable-borders   CSR: borders can have a start and an end width (experimental;" + n
-			+ "                       default: the editor's preference)" + n
+			+ "  --variable-width, --variable-borders" + n
+			+ "                       CSR: the track (each side of its center line) and its borders" + n
+			+ "                       can have a start and an end width (experimental; default: the" + n
+			+ "                       editor's preference)" + n
 			+ n
 			+ "Output:" + n
 			+ "  --format FORMAT      text (default), or github: annotations for GitHub Actions," + n

@@ -32,6 +32,13 @@ import utils.circuit.Segment;
  */
 public class UndoSegmentChange implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "changes to " + clone.getName();
+	}
+
 	private SegmentVector	data;
 	private utils.TrackData	trackData;
 	private Segment 		original;

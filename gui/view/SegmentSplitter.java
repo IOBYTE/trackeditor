@@ -54,6 +54,17 @@ public class SegmentSplitter
 	 */
 	String split(Segment shape, Point2D.Double point)
 	{
+		return split(shape, point, false);
+	}
+
+	/**
+	 * As split, but exact: true splits a segment with a spline side or road edge
+	 * where asked too, not on the nearest step boundary (its steps are worked out
+	 * again, so its corners move to where the new step lines meet its spline). A
+	 * spiral is always split on a step boundary.
+	 */
+	String split(Segment shape, Point2D.Double point, boolean exact)
+	{
 		SegmentVector data = editorFrame.getTrackData().getSegments();
 		int pos = data.indexOf(shape);
 		if (pos < 0)
@@ -78,11 +89,21 @@ public class SegmentSplitter
 		// fraction (0..1) of the length nearest the click
 		double t;
 		boolean spiral = false;
+		// a segment with a spline side or road edge is split on the step boundary
+		// nearest the click, so its corners and spline stay where they are
+		java.util.List<double[]>[][] splines = utils.circuit.EdgeSplines.globalPoints(shape);
+		boolean onSteps = !exact && (splines[0][0] != null || splines[0][1] != null || splines[1][0] != null || splines[1][1] != null);
+
+		if (onSteps && steps < 2)
+			return "The segment is a single step, and it has a spline side or road edge: it can only be split on a step\n"
+				+ "boundary, so its corners stay where they are. Give it more steps first (profil steps).";
 
 		if (!(shape instanceof Curve))
 		{
 			double dx = Math.cos(a0), dy = Math.sin(a0);
 			t = ((point.x - x0) * dx + (point.y - y0) * dy) / length;
+			if (onSteps)
+				t = (double) Math.max(1, Math.min(steps - 1, (int) Math.round(t * steps))) / steps;
 		}
 		else
 		{
@@ -126,7 +147,7 @@ public class SegmentSplitter
 
 			// the steps are equal in length, so this is also the fraction of the steps
 			t = bestDist / dist;
-			if (spiral)
+			if (spiral || onSteps)
 			{
 				// the step boundary nearest the click, but not either end
 				int steps1 = Math.max(1, Math.min(steps - 1, (int) Math.round(t * steps)));
@@ -137,7 +158,7 @@ public class SegmentSplitter
 		// don't make pieces shorter than a step (or a quarter of the segment);
 		// a spiral is split on the step boundary nearest the click
 		double minimum = Math.min(length / Math.max(steps, 1), length / 4);
-		if (!spiral && (t * length < minimum || (1 - t) * length < minimum))
+		if (!spiral && !onSteps && !exact && (t * length < minimum || (1 - t) * length < minimum))
 			return "Too close to the end of the segment to split it";
 
 		Segment original = (Segment) shape.clone();
@@ -171,6 +192,8 @@ public class SegmentSplitter
 	public Segment splitAtFraction(Segment shape, double t)
 	{
 		problem = null;
+		// the spline edges' points where they are on the map, for the pieces after
+		java.util.List<double[]>[][] splinePoints = utils.circuit.EdgeSplines.globalPoints(shape);
 
 		SegmentVector data = editorFrame.getTrackData().getSegments();
 		int pos = data.indexOf(shape);
@@ -191,6 +214,13 @@ public class SegmentSplitter
 		double arc1 = 0, arc2 = 0, radiusEnd1 = 0, radiusStart2 = 0;
 		int steps1 = 0, steps2 = 0;
 		boolean spiral = false;
+		// on a step boundary: each piece keeps the steps it covered, so nothing built moves
+		int onStep = (int) Math.round(t * steps);
+		if (steps > 1 && onStep > 0 && onStep < steps && Math.abs(t * steps - onStep) < 1e-6)
+		{
+			steps1 = onStep;
+			steps2 = steps - onStep;
+		}
 
 		if (isCurve)
 		{
@@ -269,10 +299,34 @@ public class SegmentSplitter
 
 		// make sure the pieces end at the original's heights: a piece without an
 		// explicit end height gets one from the grade, which needn't follow the spline
-		editorFrame.getTrackData().calculateSegmentValues();
-		fixHeight(shape.getCalculatedHeightEnd(), splitHeights[0], () -> shape.setHeightEnd(splitHeights[0]));
-		fixHeight(piece2.getCalculatedHeightEnd(), original.getCalculatedHeightEnd(), () -> piece2.setHeightEnd(original.getCalculatedHeightEnd()));
-		editorFrame.getTrackData().calculateSegmentValues();
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+		fixEndHeights(shape, splitHeights[0], splitHeights[1], splitHeights[2]);
+		// the second piece starts where the first ends now
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+		fixEndHeights(piece2, original.getCalculatedHeightEnd(), original.getCalculatedHeightEndLeft(), original.getCalculatedHeightEndRight());
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+
+		// spline sides and road edges: splines on both pieces, each point on the piece
+		// it's along, where it was (the pieces' shapes first, to tell)
+		try
+		{
+			// from where the segment started, as a redraw builds them, just these two
+			utils.Properties properties = utils.Properties.getInstance();
+			double x = properties.getCurrentX(), y = properties.getCurrentY(), a = properties.getCurrentA();
+			properties.setCurrentX(original.startTrackCenter.x);
+			properties.setCurrentY(original.startTrackCenter.y);
+			properties.setCurrentA(original.startTrackAlpha);
+			shape.calcShape(editorFrame);
+			piece2.calcShape(editorFrame);
+			properties.setCurrentX(x);
+			properties.setCurrentY(y);
+			properties.setCurrentA(a);
+			utils.circuit.EdgeSplines.sharePoints(editorFrame, original, shape, piece2, splinePoints);
+		}
+		catch (Exception e)
+		{
+			e.printStackTrace();
+		}
 
 		return piece2;
 	}
@@ -357,6 +411,28 @@ public class SegmentSplitter
 			set.run();
 	}
 
+	/**
+	 * Gives a piece the end heights wanted (center, left and right) where it doesn't
+	 * end at them: the center's when the edges are level with it, else the left's and
+	 * the right's, as an end height ("z end") makes both edges that high and so would
+	 * flatten a banked or tilted end (and the next segment then starts lower or higher
+	 * on one side: a step across the road and its sides).
+	 */
+	private void fixEndHeights(Segment piece, double center, double left, double right)
+	{
+		boolean level = !Double.isNaN(left) && !Double.isNaN(right) && Math.abs(left - right) <= 0.0005 && Math.abs(center - left) <= 0.0005;
+		if (Double.isNaN(left) || Double.isNaN(right) || level && !piece.hasHeightEndLeft() && !piece.hasHeightEndRight())
+		{
+			fixHeight(piece.getCalculatedHeightEnd(), center, () -> piece.setHeightEnd(center));
+			return;
+		}
+		if (Math.abs(piece.getCalculatedHeightEndLeft() - left) <= 0.0005 && Math.abs(piece.getCalculatedHeightEndRight() - right) <= 0.0005)
+			return;
+		piece.setHeightEnd(Double.NaN);
+		piece.setHeightEndLeft(left);
+		piece.setHeightEndRight(right);
+	}
+
 	private static boolean differ(double a, double b)
 	{
 		return Math.abs(a - b) > 1e-9;
@@ -377,8 +453,9 @@ public class SegmentSplitter
 		piece2.setEnvMapIndex(original.getEnvMapIndex());
 		piece2.setDovFactor(original.getDovFactor());
 
-		// steps: a spiral keeps the steps each piece covered; otherwise keep an explicit count roughly in proportion
-		if (spiral)
+		// steps: a spiral, or a split on a step boundary, keeps the steps each piece
+		// covered; otherwise keep an explicit count roughly in proportion
+		if (spiral || steps1 > 0)
 		{
 			if (original.hasProfilSteps() || steps(piece1, length1) != steps1)
 				piece1.setProfilSteps(steps1);
@@ -398,6 +475,25 @@ public class SegmentSplitter
 				original.getValidRightSideStartWidth(editorFrame), original.getValidRightSideEndWidth(editorFrame), t);
 		splitBorder(original, original.getLeft(), piece1.getLeft(), piece2.getLeft(), false, t);
 		splitBorder(original, original.getRight(), piece1.getRight(), piece2.getRight(), true, t);
+
+		// variable track width: the half widths change linearly along the segment, so the
+		// first piece ends at the width where it is split, and the second ends at the
+		// original's end (its start is the first piece's end)
+		if (original.hasMainWidths())
+		{
+			// the values, kept whether or not the track is built with them
+			double[] w = original.getValidMainWidths(editorFrame.getTrackData());
+			if (!Double.isNaN(original.getWidthEndLeft()))
+			{
+				piece1.setWidthEndLeft(w[0] + (w[2] - w[0]) * t);
+				piece2.setWidthEndLeft(original.getWidthEndLeft());
+			}
+			if (!Double.isNaN(original.getWidthEndRight()))
+			{
+				piece1.setWidthEndRight(w[1] + (w[3] - w[1]) * t);
+				piece2.setWidthEndRight(original.getWidthEndRight());
+			}
+		}
 
 		// banking changes linearly over the steps
 		double bankingStart = original.getValidBankingStart(editorFrame);
@@ -430,26 +526,25 @@ public class SegmentSplitter
 		splitHeights[1] = zl;
 		splitHeights[2] = zr;
 
-		if (!Double.isNaN(original.getValidHeightStart()))
+		// the original's end heights are the second piece's, and the first ends where
+		// it's split; the second starts where the first ends, as a segment without
+		// start heights does: given its own, the two could differ (where the center's
+		// end height overrides the edges', the center's spline isn't halfway between
+		// theirs), a step across the road and its sides
+		if (original.hasHeightEnd())
 		{
-			if (original.hasHeightEnd())
-			{
-				piece1.setHeightEnd(zc);
-				piece2.setHeightStart(zc);
-				piece2.setHeightEnd(original.getHeightEnd());
-			}
-			if (original.hasHeightEndLeft())
-			{
-				piece1.setHeightEndLeft(zl);
-				piece2.setHeightStartLeft(zl);
-				piece2.setHeightEndLeft(original.getHeightEndLeft());
-			}
-			if (original.hasHeightEndRight())
-			{
-				piece1.setHeightEndRight(zr);
-				piece2.setHeightStartRight(zr);
-				piece2.setHeightEndRight(original.getHeightEndRight());
-			}
+			piece1.setHeightEnd(zc);
+			piece2.setHeightEnd(original.getHeightEnd());
+		}
+		if (original.hasHeightEndLeft())
+		{
+			piece1.setHeightEndLeft(zl);
+			piece2.setHeightEndLeft(original.getHeightEndLeft());
+		}
+		if (original.hasHeightEndRight())
+		{
+			piece1.setHeightEndRight(zr);
+			piece2.setHeightEndRight(original.getHeightEndRight());
 		}
 
 		if (!spline)
@@ -531,6 +626,17 @@ public class SegmentSplitter
 			side1.setSideEndWidth(width);
 			side2.setSideStartWidth(width);
 			side2.setSideEndWidth(endWidth);
+		}
+
+		// CSR, experimental: the outer edge's heights change linearly along the segment,
+		// so the first piece ends where it is split and the second ends at the original's end
+		double outsideStart = side.getSideStartHeight(), outsideEnd = side.getSideEndHeight();
+		if (!Double.isNaN(outsideStart) || !Double.isNaN(outsideEnd))
+		{
+			double split = Double.isNaN(outsideStart) || Double.isNaN(outsideEnd) ? Double.NaN : outsideStart + (outsideEnd - outsideStart) * t;
+			side1.setSideEndHeight(split);
+			side2.setSideStartHeight(split);
+			side2.setSideEndHeight(outsideEnd);
 		}
 
 		side2.setSideSurface(side.getSideSurface());

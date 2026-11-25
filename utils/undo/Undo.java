@@ -20,7 +20,11 @@
  */
 package utils.undo;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Vector;
+
+import javax.swing.SwingUtilities;
 
 
 /**
@@ -33,6 +37,10 @@ public class Undo
 {
 	private static Vector<UndoInterface>	undoSegments	= new Vector<UndoInterface>();
 	private static Vector<UndoInterface>	redoSegments	= new Vector<UndoInterface>();
+	/** Told whenever there may be a different step to undo or redo, for the buttons and menu items */
+	private static List<Runnable>			listeners		= new ArrayList<Runnable>();
+	/** what the steps added with one say they undo, in place of their own (getDescription) */
+	private static java.util.Map<UndoInterface, String>	descriptions	= new java.util.IdentityHashMap<UndoInterface, String>();
 
 	/**
 	 *  
@@ -58,6 +66,7 @@ public class Undo
 			undoSegments.remove(last);
 			redoSegments.add(last);
 			last.undo();
+			changed();
 			return last;
 		}
 		return null;
@@ -79,6 +88,7 @@ public class Undo
 			redoSegments.remove(last);
 			undoSegments.add(last);
 			last.redo();
+			changed();
 			return last;
 		}
 		return null;
@@ -92,7 +102,39 @@ public class Undo
 	public static void add(UndoInterface undo)
 	{
 		undoSegments.add(undo);
+		for (UndoInterface dropped : redoSegments)
+			descriptions.remove(dropped);
 		redoSegments.clear();
+		changed();
+	}
+
+	/**
+	 * Adds the step, saying what undoing it undoes for the buttons' tooltips, when
+	 * its own getDescription doesn't say it well (a step used for several things).
+	 */
+	public static void add(UndoInterface undo, String description)
+	{
+		if (description != null)
+			descriptions.put(undo, description);
+		add(undo);
+	}
+
+	/** @return what undoing the next step undoes, or null when it doesn't say or there's none */
+	public static String undoDescription()
+	{
+		return undoSegments.isEmpty() ? null : describe(undoSegments.lastElement());
+	}
+
+	/** @return what redoing the next step redoes, or null when it doesn't say or there's none */
+	public static String redoDescription()
+	{
+		return redoSegments.isEmpty() ? null : describe(redoSegments.lastElement());
+	}
+
+	private static String describe(UndoInterface step)
+	{
+		String description = descriptions.get(step);
+		return description != null ? description : step.getDescription();
 	}
 
 	/**
@@ -102,6 +144,8 @@ public class Undo
 	{
 		undoSegments.clear();
 		redoSegments.clear();
+		descriptions.clear();
+		changed();
 	}
 
 	public static void pop()
@@ -110,6 +154,8 @@ public class Undo
 		{
 			UndoInterface last = undoSegments.lastElement();
 			undoSegments.remove(last);
+			descriptions.remove(last);
+			changed();
 		}
 	}
 
@@ -118,7 +164,40 @@ public class Undo
 	{
 		if (redoSegments.size() > 0)
 		{
-			redoSegments.remove(redoSegments.size() - 1);
+			descriptions.remove(redoSegments.remove(redoSegments.size() - 1));
+			changed();
+		}
+	}
+
+	/** @return whether there is a step to undo */
+	public static boolean canUndo()
+	{
+		return !undoSegments.isEmpty();
+	}
+
+	/** @return whether there is a step to redo */
+	public static boolean canRedo()
+	{
+		return !redoSegments.isEmpty();
+	}
+
+	/**
+	 * Tells the listener whenever there may be a different step to undo or redo,
+	 * on the event dispatch thread.
+	 */
+	public static void addListener(Runnable listener)
+	{
+		listeners.add(listener);
+	}
+
+	private static void changed()
+	{
+		for (Runnable listener : listeners)
+		{
+			if (SwingUtilities.isEventDispatchThread())
+				listener.run();
+			else
+				SwingUtilities.invokeLater(listener);
 		}
 	}
 }

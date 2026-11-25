@@ -69,6 +69,13 @@ public class ProfileButton extends JPanel
 		group.add(noneButton);
 		group.add(linearButton);
 		group.add(splineButton);
+		// as wide as its widest button needs, whatever the font
+		int wide = 0;
+		for (JRadioButton b : new JRadioButton[] { noneButton, linearButton, splineButton })
+			wide = Math.max(wide, b.getPreferredSize().width);
+		for (JRadioButton b : new JRadioButton[] { noneButton, linearButton, splineButton })
+			b.setSize(wide, b.getHeight());
+		setSize(wide + 9, getHeight());
 	}
 
 	private JRadioButton getNoneButton()

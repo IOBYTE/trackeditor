@@ -57,7 +57,7 @@ def camera(name, segment, start, end, to_start=10, height=5):
         num('height', height, 'm'), text('fov start', start), text('fov end', end))
 
 def track(name, segments=None, cameras=None, surfaces=None, objects='', pits='', main_extra=(), terrain='', graphic_extra=(),
-        main_width=10, category='road', header_extra=()):
+        main_width=10, category='road', header_extra=(), root_extra=()):
     segments = segments if segments is not None else [straight('front'), curve('turn 1'), straight('back'), curve('turn 2')]
     cameras = cameras if cameras is not None else [camera('cam 1', 'front', 'front', 'back'), camera('cam 2', 'back', 'back', 'front')]
     surfaces = surfaces if surfaces is not None else [surface('road', 'road.png'), surface('grass', 'grass.png'),
@@ -70,6 +70,7 @@ def track(name, segments=None, cameras=None, surfaces=None, objects='', pits='',
         section('Objects', objects) if objects else '<section name="Objects"/>',
         section('Header', text('name', name), text('category', category), num('version', 4), text('author', 'track checker tests'),
             text('description', 'A test track'), *header_extra),
+        *root_extra,
         section('Graphic', text('3d description', name + '.ac'), *graphic_extra,
             section('Terrain Generation', terrain) if terrain else '<section name="Terrain Generation"/>',
             '<section name="Environment Mapping"/>'),
@@ -147,6 +148,32 @@ CASES = [
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     ('border-variable-width-off-csr', '--game csr oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
+    # the track's half widths (an import's): CSR's version 4 track with --variable-width; else the Main Track width all round
+    ('track-variable-width-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+        extra=[num('width start left', 5, 'm'), num('width start right', 5, 'm'), num('width end left', 7, 'm'), num('width end right', 6, 'm')]),
+        turn1=curve('turn 1', extra=[num('width end left', 5, 'm'), num('width end right', 5, 'm')])))),
+    ('track-variable-width-off-csr', '--game csr oval/oval.xml', track('oval', oval(front=straight('front',
+        extra=[num('width start left', 5, 'm'), num('width start right', 5, 'm'), num('width end left', 7, 'm'), num('width end right', 6, 'm')]),
+        turn1=curve('turn 1', extra=[num('width end left', 5, 'm'), num('width end right', 5, 'm')])))),
+    ('track-variable-width-torcs', '--game torcs oval/oval.xml', track('oval', oval(front=straight('front',
+        extra=[num('width end left', 7, 'm')])))),
+    # a half width that steps where segments meet: turn 1 starts narrower than the front straight ends, and the
+    # front straight starts wider than the last segment ends (at the start line)
+    ('track-width-jump-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+        extra=[num('width end left', 7, 'm')]),
+        turn1=curve('turn 1', extra=[num('width start left', 6, 'm'), num('width start right', 4, 'm')])))),
+    ('track-width-jump-start-line-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+        extra=[num('width start left', 6, 'm'), num('width end left', 5, 'm')])))),
+    # the Georeference: TORCS reads it, CSR's file carries it for tools (experimental); both need the latitude and the longitude
+    ('georeference-csr', '--game csr --variable-width oval/oval.xml', track('oval', root_extra=[section('Georeference',
+        num('latitude', 30.1335687, 'deg'), num('longitude', -97.6423095, 'deg'), num('altitude', 154.9, 'm'), num('heading', 128, 'deg'))])),
+    ('georeference-latitude-only-csr', '--game csr --variable-width oval/oval.xml', track('oval', root_extra=[section('Georeference',
+        num('latitude', 30.1335687, 'deg'))])),
+    # without the experimental option CSR's Georeference isn't checked
+    ('georeference-latitude-only-csr-not-experimental', '--game csr oval/oval.xml', track('oval', root_extra=[section('Georeference',
+        num('latitude', 30.1335687, 'deg'))])),
+    ('georeference-latitude-only-torcs', '--game torcs oval/oval.xml', track('oval', root_extra=[section('Georeference',
+        num('latitude', 30.1335687, 'deg'))])),
     # a border's width is both of its widths, so CSR doesn't read a start or end width with it
     ('border-width-and-start-end-csr', '--game csr --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 1, 'm'), num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),

@@ -155,6 +155,19 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/** mouse presses point */
 	private Point 				origin							= new Point();
+
+	// Edit edges (STATE_EDIT_EDGES): the point being dragged, where on it the press
+	// was, the undo step its first move adds, and the point under the cursor
+	private utils.circuit.EdgeSplines.Handle	edgeDrag;
+	private final Point2D.Double				edgeDragOffset		= new Point2D.Double();
+	private utils.undo.UndoSidePoints			pendingEdgeUndo;
+	private utils.circuit.EdgeSplines.Handle	edgeHover;
+	/** a spline side's corner under the cursor (no point there), and the one being dragged along its line across the track */
+	private utils.circuit.EdgeSplines.Vertex	vertexHover, vertexDrag;
+	/** whether the point being dragged has moved: the track is built again when it's let go */
+	private boolean								edgeMoved;
+	/** how near a point or an edge the pointer must be to pick it, pixels */
+	private static final int					EDGE_PICK			= 7;
 	/** mouse pressed point, in meters */
 	Point2D.Double				clickPoint						= new Point2D.Double(0, 0);
 	/** mouse current point, in meters */
@@ -187,6 +200,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	static public final int		STATE_MOVE_SEGMENTS				= 6;
 	static public final int		STATE_SUBDIVIDE					= 7;
 	static public final int		STATE_FINISH_LINE				= 8;
+	/** CSR, experimental: moving, adding and deleting spline sides' points (EdgeSplines) */
+	static public final int		STATE_EDIT_EDGES				= 9;
 //	static public final int		STATE_SHOW_OBJECTS				= 9;
 //	static public final int		STATE_SHOW_RELIEFSS				= 10;
 
@@ -449,7 +464,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							Segment.Carried carried = null;
 							if (next != null)
 							{
-								editorFrame.getTrackData().calculateSegmentValues();
+								editorFrame.getTrackData().calculateSegmentValues(editorFrame);
 								carried = next.getCarried(editorFrame);
 							}
 							UndoDeleteSegment undo = new UndoDeleteSegment(editorFrame, handledShape, next);
@@ -457,7 +472,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							data.remove(pos);
 							if (next != null)
 							{
-								editorFrame.getTrackData().calculateSegmentValues();
+								editorFrame.getTrackData().calculateSegmentValues(editorFrame);
 								next.keep(editorFrame, carried);
 								undo.nextChanged();
 							}
@@ -485,7 +500,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						{
 							return;
 						}
-						String error = new SegmentSplitter(editorFrame).split(handledShape, mousePoint);
+						// with Shift: exactly where clicked, even on a segment with a spline (not on
+						// the nearest step boundary)
+						String error = new SegmentSplitter(editorFrame).split(handledShape, mousePoint, e.isShiftDown());
 						handledShape = null;
 						editorFrame.toggleButtonSubdivide.setSelected(false);
 						setState(STATE_NONE);
@@ -684,6 +701,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		
 		origin = e.getPoint();
 
+		// Edit edges: the points and edges, not the segments (the middle button still pans)
+		if (currentState == STATE_EDIT_EDGES && e.getButton() != MouseEvent.BUTTON2)
+		{
+			edgePressed(e);
+			return;
+		}
+
 		if (e.getButton() == MouseEvent.BUTTON3)
 		{
 			Segment obj = findObjAtMousePos();
@@ -733,6 +757,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				screenToReal(e, tmp);
 				imgOffsetStart.setLocation(tmp.getX(),tmp.getY());
 				imgOffsetPrev.setLocation(Properties.getInstance().getImgOffset());
+				// moving it is undone like any other edit: the step goes on when it first moves
+				pendingDragUndo = new utils.undo.UndoImageOffset(Properties.getInstance().getImgOffset());
 			}
 		}
 		if (e.getButton() == MouseEvent.BUTTON1)
@@ -844,6 +870,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					{
 						// the dialog adds the undo step when something is actually changed
 						openSegmentDialog(selectedShape);
+						// a click on a side shows that side's tab, on the road the segment's own
+						String side = selectedShape.sideAt(clickPoint);
+						if (segmentParamDialog != null)
+							segmentParamDialog.showTab(side != null ? side : "Center");
 					}
 				}
 
@@ -896,6 +926,20 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (editorFrame.getTrackData() == null)
 			return;
 
+		if (currentState == STATE_EDIT_EDGES && e.getButton() == MouseEvent.BUTTON1)
+		{
+			edgeDrag = null;
+			vertexDrag = null;
+			pendingEdgeUndo = null;
+			// built once it's let go: building the sides takes too long to do at every move
+			if (edgeMoved)
+			{
+				edgeMoved = false;
+				edgesChanged();
+			}
+			return;
+		}
+
 		if (e.getButton() == MouseEvent.BUTTON1)
 		{
 			switch (currentState)
@@ -943,6 +987,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			reliefDragging = false;
 			reliefShape = null;
 			reliefPointIndex = -1;
+		}
+		else if (e.getButton() == MouseEvent.BUTTON3)
+		{
+			// the background image: a press without a move isn't an edit
+			pendingDragUndo = null;
 		}
 	}
 
@@ -1028,6 +1077,60 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (editorFrame.getTrackData() == null)
 			return;
 
+		// Edit edges: the right button is for its menu, so a drag with it doesn't move
+		// the background image (the press didn't start that)
+		if (currentState == STATE_EDIT_EDGES && SwingUtilities.isRightMouseButton(e))
+			return;
+
+		if (currentState == STATE_EDIT_EDGES && SwingUtilities.isLeftMouseButton(e))
+		{
+			if (vertexDrag != null)
+			{
+				// a corner: out and in along its line across the track
+				if (pendingEdgeUndo != null)
+				{
+					Undo.add(pendingEdgeUndo, "moving a corner of the " + edgeName(vertexDrag.segment, vertexDrag.right, false));
+					pendingEdgeUndo = null;
+				}
+				Point2D.Double real = new Point2D.Double();
+				screenToReal(e, real);
+				double[] line = vertexDrag.segment.stepLine(vertexDrag.right, vertexDrag.step);
+				if (line != null)
+				{
+					double out = (real.x + edgeDragOffset.x - line[0]) * line[2] + (real.y + edgeDragOffset.y - line[1]) * line[3];
+					utils.circuit.EdgeSplines.Handle moved = utils.circuit.EdgeSplines.setVertex(editorFrame, vertexDrag.segment, vertexDrag.right,
+						vertexDrag.step, out);
+					edgeDrag = edgeHover = moved;
+					edgeMoved = true;
+					editorFrame.documentIsModified = true;
+					// a width (where a run starts or ends) has no spline to show: built now
+					if (moved == null)
+						redrawCircuit();
+				}
+				repaint();
+				return;
+			}
+			if (edgeDrag != null)
+			{
+				// the first move is the edit: its undo step goes on then, not on a click
+				if (pendingEdgeUndo != null)
+				{
+					Undo.add(pendingEdgeUndo, "moving a point of the " + edgeName(edgeDrag.segment, edgeDrag.right, edgeDrag.road));
+					pendingEdgeUndo = null;
+				}
+				Point2D.Double real = new Point2D.Double();
+				screenToReal(e, real);
+				utils.circuit.EdgeSplines.Handle moved = utils.circuit.EdgeSplines.move(editorFrame, edgeDrag,
+					real.x + edgeDragOffset.x, real.y + edgeDragOffset.y);
+				if (moved != null)
+					edgeDrag = edgeHover = moved;
+				edgeMoved = true;
+				editorFrame.documentIsModified = true;
+				repaint();
+			}
+			return;
+		}
+
 		if (SwingUtilities.isRightMouseButton(e)) // right button, with or without a modifier key
 		{
 			if (objectShape != null && objectDragging == true)
@@ -1091,6 +1194,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				{
 					// saved with the project, like the offset in Properties > Image
 					editorFrame.documentIsModified = true;
+					addPendingDragUndo();
 				}
 				offset.setLocation(x, y);
 				Properties.getInstance().setImgOffset(offset);
@@ -1148,6 +1252,21 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		screenToReal(e, mousePoint);
 		showCameraTip(e);
 
+		if (currentState == STATE_EDIT_EDGES)
+		{
+			utils.circuit.EdgeSplines.Handle over = edgeHandleAt(e.getX(), e.getY());
+			utils.circuit.EdgeSplines.Vertex vertex = over == null ? vertexAt(e.getX(), e.getY()) : null;
+			Object[] edge = over == null && vertex == null ? edgeAt(e.getX(), e.getY(), true) : null;
+			setCursor(java.awt.Cursor.getPredefinedCursor(over != null || vertex != null ? java.awt.Cursor.MOVE_CURSOR
+				: edge != null ? java.awt.Cursor.CROSSHAIR_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+			if (!sameHandle(over, edgeHover) || !sameVertex(vertex, vertexHover))
+			{
+				edgeHover = over;
+				vertexHover = vertex;
+				repaint();
+			}
+		}
+
 		if (editorFrame.getCursorCoordinates())
 		{
 			invalidate();
@@ -1158,6 +1277,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		{
 			switch (currentState)
 			{
+				// Edit edges: the name under the cursor too
+				case STATE_EDIT_EDGES :
 				case STATE_NONE :
 				{
 					// must check for a object under the mouse
@@ -1830,54 +1951,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			inverseAffineTransform.transform(mousePoint, mousePoint);
 		}
 
-		if (editorFrame.getCursorCoordinates() && mouse != null)
-		{
-			if (editorFrame.getTrackData() != null && editorFrame.getTrackData().getSegments() != null)
-			{
-				String coordinates = null;
-
-				// must check for a object under the mouse
-				Segment obj = findObjAtMousePos();
-
-				if (obj != null)
-				{
-					if (obj.getType().equals("rgt") ||
-						obj.getType().equals("lft") ||
-						obj.getType().equals("str"))
-					{
-						MutableDouble height = new MutableDouble();
-						MutableDouble slopeLeft = new MutableDouble();
-						MutableDouble slopeRight = new MutableDouble();
-						if (obj.getHeightAndSlopeAt(mousePoint.x, mousePoint.y, height, slopeLeft, slopeRight))
-						{
-							double slope = (slopeLeft.getValue() + slopeRight.getValue()) / 2.0;
-
-							coordinates = String.format("x: %.3f y: %.3f z: %.3f grade: %.3f", mousePoint.x, mousePoint.y, height.getValue(), slope);
-						}
-					}
-				}
-
-				if (coordinates == null)
-				{
-					coordinates = String.format("x: %.3f y: %.3f", mousePoint.x, mousePoint.y);
-				}
-
-				graphics.drawString(coordinates, r.x + 10, r.y + 20);
-			}
-		}
-		
-		if (editorFrame.getCursorNames())
-		{
-			if (objectName != null)
-			{
-				graphics.drawString(objectName, r.x + 10, r.y + 40);			
-			}
-		}
-		
 		if (editorFrame.getTrackData() != null && editorFrame.getTrackData().getSegments() != null)
 		{
 			if (boundingRectangle == null)
 			{
+				drawCursorText(g, r, mouse);
 				return;
 			}
 			
@@ -1916,6 +1994,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			// over the background image, only the road when the project says so (Properties > Image)
 			boolean roadOnly = Properties.getInstance().isRoadOnly() && showBackground && backgroundImg != null;
+			// Edit edges: each segment's sides filled with a light color, so where one
+			// ends and the next starts shows
+			if (currentState == STATE_EDIT_EDGES && !roadOnly)
+				fillSides((Graphics2D) g);
 			Iterator<Segment> i = editorFrame.getTrackData().getSegments().iterator();
 			while (i.hasNext())
 			{
@@ -1963,6 +2045,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			{
 				i.next().draw(g, affineTransform);
 			}
+
+			if (currentState == STATE_EDIT_EDGES)
+				drawEdges((Graphics2D) g);
+
+			if (osmBarriers != null)
+				drawOsmBarriers((Graphics2D) g);
 
 			if (showObjects)
 			{
@@ -2020,6 +2108,58 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				}
 			}
 		}
+		// over the track (Edit edges fills the sides), so it can be read
+		drawCursorText(g, r, mouse);
+	}
+
+	/** The cursor's coordinates and the name of what's under it, when the preferences say */
+	private void drawCursorText(Graphics g, Rectangle r, Point mouse)
+	{
+		g.setColor(getForeground());
+		if (editorFrame.getCursorCoordinates() && mouse != null)
+		{
+			if (editorFrame.getTrackData() != null && editorFrame.getTrackData().getSegments() != null)
+			{
+				String coordinates = null;
+
+				// must check for a object under the mouse
+				Segment obj = findObjAtMousePos();
+
+				if (obj != null)
+				{
+					if (obj.getType().equals("rgt") ||
+						obj.getType().equals("lft") ||
+						obj.getType().equals("str"))
+					{
+						MutableDouble height = new MutableDouble();
+						MutableDouble slopeLeft = new MutableDouble();
+						MutableDouble slopeRight = new MutableDouble();
+						if (obj.getHeightAndSlopeAt(mousePoint.x, mousePoint.y, height, slopeLeft, slopeRight))
+						{
+							double slope = (slopeLeft.getValue() + slopeRight.getValue()) / 2.0;
+
+							coordinates = String.format("x: %.3f y: %.3f z: %.3f grade: %.3f", mousePoint.x, mousePoint.y, height.getValue(), slope);
+						}
+					}
+				}
+
+				if (coordinates == null)
+				{
+					coordinates = String.format("x: %.3f y: %.3f", mousePoint.x, mousePoint.y);
+				}
+
+				graphics.drawString(coordinates, r.x + 10, r.y + 20);
+			}
+		}
+		
+		if (editorFrame.getCursorNames())
+		{
+			if (objectName != null)
+			{
+				graphics.drawString(objectName, r.x + 10, r.y + 40);			
+			}
+		}
+		
 	}
 
 //	public Dimension getPreferredScrollableViewportSize()
@@ -2085,6 +2225,16 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void setState(int state)
 	{
 		currentState = state;
+		edgeDrag = edgeHover = null;
+		pendingEdgeUndo = null;
+		if (edgeMoved)
+		{
+			edgeMoved = false;
+			redrawCircuit();
+		}
+		if (state != STATE_EDIT_EDGES)
+			setCursor(java.awt.Cursor.getDefaultCursor());
+		repaint();
 
 		boolean mustFire = (selectedShape != null);
 		selectedShape = null;
@@ -2718,6 +2868,590 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		g2.setFont(oldFont);
 	}
 
+	/** the spline sides' outer edges and their points, over the track (Edit edges) */
+	/** OpenStreetMap's barriers, in the track's frame, m: drawn as red lines; null for none */
+	private List<double[][]>	osmBarriers	= null;
+
+	/** Shows OpenStreetMap's barriers (the Show OpenStreetMap barriers button), or none (null). */
+	public void setOsmBarriers(List<double[][]> barriers)
+	{
+		osmBarriers = barriers;
+		repaint();
+	}
+
+	/** Draws OpenStreetMap's barriers as red lines, over the track. */
+	private void drawOsmBarriers(Graphics2D g)
+	{
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		g.setColor(Color.RED);
+		for (double[][] line : osmBarriers)
+		{
+			if (line.length < 2)
+				continue;
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int i = 0; i < line.length; i++)
+			{
+				Point2D.Double p = new Point2D.Double(line[i][0], line[i][1]);
+				affineTransform.transform(p, p);
+				if (i == 0)
+					path.moveTo(p.x, p.y);
+				else
+					path.lineTo(p.x, p.y);
+			}
+			g.draw(path);
+			// its ends, which a segment can be split at (Edit edges)
+			for (double[] end : new double[][] { line[0], line[line.length - 1] })
+			{
+				Point2D.Double p = new Point2D.Double(end[0], end[1]);
+				affineTransform.transform(p, p);
+				g.drawOval((int) Math.round(p.x) - 3, (int) Math.round(p.y) - 3, 6, 6);
+			}
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** @return the end of one of OpenStreetMap's barriers (shown) at (x, y) on the screen, or null */
+	private double[] osmBarrierEndAt(int x, int y)
+	{
+		if (osmBarriers == null)
+			return null;
+		double[] best = null;
+		double bestDistance = EDGE_PICK;
+		for (double[][] line : osmBarriers)
+		{
+			if (line.length < 2)
+				continue;
+			for (double[] end : new double[][] { line[0], line[line.length - 1] })
+			{
+				Point2D s = affineTransform.transform(new Point2D.Double(end[0], end[1]), null);
+				double d = Math.hypot(s.getX() - x, s.getY() - y);
+				if (d <= bestDistance)
+				{
+					bestDistance = d;
+					best = end;
+				}
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * @return the segment whose lines across the track, where it starts and ends,
+	 *         the place is between (carried on out), the nearest of them; or null
+	 */
+	private Segment segmentAcross(double x, double y)
+	{
+		Segment best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (Segment segment : editorFrame.getTrackData().getSegments())
+		{
+			double[] start = segment.stepLine(false, 0), end = segment.stepLine(false, segment.nbSteps);
+			if (start == null || end == null)
+				continue;
+			// the track's way across a line on the left is its out turned a quarter clockwise
+			double afterStart = (x - start[0]) * start[3] - (y - start[1]) * start[2];
+			double beforeEnd = (x - end[0]) * end[3] - (y - end[1]) * end[2];
+			if (afterStart < 0 || beforeEnd > 0)
+				continue;
+			double d = Math.hypot(x - segment.startTrackCenter.x, y - segment.startTrackCenter.y);
+			if (d < bestDistance)
+			{
+				bestDistance = d;
+				best = segment;
+			}
+		}
+		return best;
+	}
+
+	/** Splits the segment a barrier's end is beside, exactly level with it. */
+	private void splitAtBarrierEnd(double[] end)
+	{
+		Segment segment = segmentAcross(end[0], end[1]);
+		if (segment == null)
+		{
+			JOptionPane.showMessageDialog(editorFrame, "No segment is level with this barrier end.", "Split segment", JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		String error = new SegmentSplitter(editorFrame).split(segment, new Point2D.Double(end[0], end[1]), true);
+		if (error != null)
+		{
+			redrawCircuit();
+			JOptionPane.showMessageDialog(editorFrame, error, "Split segment", JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		edgesChanged();
+	}
+
+	/** light colors for the segments' sides in turn (Edit edges) */
+	private static final Color[]	SIDE_FILLS	= { new Color(0xFF, 0xD6, 0xD6), new Color(0xD6, 0xEC, 0xFF), new Color(0xFF, 0xF1, 0xC2),
+		new Color(0xDC, 0xF5, 0xD6), new Color(0xEB, 0xDD, 0xFF), new Color(0xD3, 0xF4, 0xF0) };
+
+	/** Fills each segment's sides with a light color, the next segment's another. */
+	private void fillSides(Graphics2D g)
+	{
+		java.util.List<Segment> segments = editorFrame.getTrackData().getSegments();
+		int n = segments.size();
+		for (int k = 0; k < n; k++)
+		{
+			int color = k % SIDE_FILLS.length;
+			// the last isn't the first's color, round the lap
+			if (k == n - 1 && k > 0 && color == 0)
+				color = (k - 1) % SIDE_FILLS.length == 1 ? 2 : 1;
+			segments.get(k).fillSides(g, affineTransform, SIDE_FILLS[color]);
+		}
+	}
+
+	private void drawEdges(Graphics2D g)
+	{
+		java.awt.Stroke stroke = g.getStroke();
+		g.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		for (utils.circuit.EdgeSplines.Edge edge : utils.circuit.EdgeSplines.edges(editorFrame))
+		{
+			if (!edge.spline)
+				continue;
+			// sides' edges orange, road edges green
+			g.setColor(edge.road ? new Color(0x3B, 0xA0, 0x3B) : new Color(0xD8, 0x5A, 0x30));
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int k = 0; k < edge.points.length; k++)
+			{
+				Point2D s = affineTransform.transform(new Point2D.Double(edge.points[k][0], edge.points[k][1]), null);
+				if (k == 0)
+					path.moveTo(s.getX(), s.getY());
+				else
+					path.lineTo(s.getX(), s.getY());
+			}
+			g.draw(path);
+		}
+		// the dragged point's spline as it is now (the sides are built when it's let go)
+		if (edgeDrag != null && edgeMoved)
+		{
+			java.util.List<double[]> preview = utils.circuit.EdgeSplines.preview(editorFrame, edgeDrag);
+			if (preview != null && preview.size() > 1)
+			{
+				java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+				for (int k = 0; k < preview.size(); k++)
+				{
+					Point2D s = affineTransform.transform(new Point2D.Double(preview.get(k)[0], preview.get(k)[1]), null);
+					if (k == 0)
+						path.moveTo(s.getX(), s.getY());
+					else
+						path.lineTo(s.getX(), s.getY());
+				}
+				g.setColor(Color.YELLOW);
+				g.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[] { 8, 5 }, 0));
+				g.draw(path);
+			}
+		}
+		g.setStroke(new BasicStroke(1.5f));
+		for (utils.circuit.EdgeSplines.Handle h : utils.circuit.EdgeSplines.handles(editorFrame))
+		{
+			Point2D s = affineTransform.transform(new Point2D.Double(h.x, h.y), null);
+			int r = sameHandle(h, edgeHover) ? 6 : 4, x = (int) Math.round(s.getX()), y = (int) Math.round(s.getY());
+			java.awt.Shape mark = h.corner ? new java.awt.Polygon(new int[] { x, x + r + 1, x, x - r - 1 }, new int[] { y - r - 1, y, y + r + 1, y }, 4)
+				: new Rectangle(x - r, y - r, 2 * r, 2 * r);
+			g.setColor(sameHandle(h, edgeHover) ? Color.YELLOW : Color.WHITE);
+			g.fill(mark);
+			g.setColor(h.road ? new Color(0x1E, 0x6B, 0x1E) : new Color(0x18, 0x5F, 0xA5));
+			g.draw(mark);
+		}
+		// the spline sides' corners, which can be dragged out and in along their lines
+		// across the track (small circles; points are squares)
+		for (utils.circuit.EdgeSplines.Vertex v : utils.circuit.EdgeSplines.vertices(editorFrame))
+		{
+			Point2D s = affineTransform.transform(new Point2D.Double(v.x, v.y), null);
+			boolean over = sameVertex(v, vertexHover);
+			int r = over ? 5 : 3, x = (int) Math.round(s.getX()), y = (int) Math.round(s.getY());
+			if (over)
+			{
+				g.setColor(Color.YELLOW);
+				g.fillOval(x - r, y - r, 2 * r, 2 * r);
+			}
+			g.setColor(new Color(0x18, 0x5F, 0xA5));
+			g.drawOval(x - r, y - r, 2 * r, 2 * r);
+		}
+		g.setStroke(stroke);
+	}
+
+	/** @return whether two corners are the same */
+	private static boolean sameVertex(utils.circuit.EdgeSplines.Vertex a, utils.circuit.EdgeSplines.Vertex b)
+	{
+		return a == b || a != null && b != null && a.segment == b.segment && a.right == b.right && a.step == b.step;
+	}
+
+	/**
+	 * @return whether a side's outer edge can't be edited: its barrier is locked
+	 *         where the georeferenced data put it (CSR, experimental: BarrierLock)
+	 */
+	private boolean lockedEdge(Segment segment, boolean right, boolean road)
+	{
+		return !road && (right ? segment.getRight() : segment.getLeft()).isBarrierLocked()
+			&& utils.circuit.BarrierLock.available(editorFrame);
+	}
+
+	/** @return the spline side's corner at (x, y) on the screen, or null */
+	private utils.circuit.EdgeSplines.Vertex vertexAt(int x, int y)
+	{
+		utils.circuit.EdgeSplines.Vertex best = null;
+		double bestDistance = EDGE_PICK;
+		for (utils.circuit.EdgeSplines.Vertex v : utils.circuit.EdgeSplines.vertices(editorFrame))
+		{
+			if (lockedEdge(v.segment, v.right, false))
+				continue;
+			Point2D s = affineTransform.transform(new Point2D.Double(v.x, v.y), null);
+			double d = Math.hypot(s.getX() - x, s.getY() - y);
+			if (d <= bestDistance)
+			{
+				bestDistance = d;
+				best = v;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * Splits a segment at one of its spline side's corners: on that step's line
+	 * across the track. The segment's spline points (sides and road edges) are
+	 * shared out to the piece they're along.
+	 */
+	private void splitAtVertex(utils.circuit.EdgeSplines.Vertex vertex, boolean breakSpline)
+	{
+		Segment shape = vertex.segment;
+		int steps = shape.nbSteps;
+		if (vertex.step <= 0 || vertex.step >= steps)
+			return;
+		// the splitter shares the spline points out to the pieces
+		Segment original = (Segment) shape.clone();
+		utils.undo.NameCounters counters = new utils.undo.NameCounters();
+		SegmentSplitter splitter = new SegmentSplitter(editorFrame);
+		Segment piece = splitter.splitAtFraction(shape, (double) vertex.step / steps);
+		if (piece == null)
+		{
+			JOptionPane.showMessageDialog(editorFrame, splitter.getProblem() != null ? splitter.getProblem() : "The segment can't be split there.",
+				"Split segment", JOptionPane.WARNING_MESSAGE);
+			return;
+		}
+		redrawCircuit();
+		utils.undo.UndoSplitSegment split = new utils.undo.UndoSplitSegment(editorFrame, shape, original, piece, counters);
+		if (!breakSpline)
+			Undo.add(split, "splitting " + original.getName() + " at a corner");
+		else
+		{
+			// the split and the break one step to undo
+			redrawCircuit();
+			utils.undo.UndoGroup both = new utils.undo.UndoGroup();
+			both.add(split);
+			both.add(new utils.undo.UndoSidePoints(editorFrame));
+			utils.circuit.EdgeSplines.breakSpline(editorFrame, piece, vertex.right);
+			Undo.add(both, "splitting " + original.getName() + " and breaking its spline at a corner");
+		}
+		edgesChanged();
+	}
+
+	/** @return whether two handles are the same point */
+	private static boolean sameHandle(utils.circuit.EdgeSplines.Handle a, utils.circuit.EdgeSplines.Handle b)
+	{
+		return a == b || a != null && b != null && a.segment == b.segment && a.right == b.right && a.road == b.road && a.index == b.index;
+	}
+
+	/** @return the spline point at (x, y) on the screen, or null */
+	private utils.circuit.EdgeSplines.Handle edgeHandleAt(int x, int y)
+	{
+		utils.circuit.EdgeSplines.Handle best = null;
+		double bestDistance = EDGE_PICK;
+		for (utils.circuit.EdgeSplines.Handle h : utils.circuit.EdgeSplines.handles(editorFrame))
+		{
+			if (lockedEdge(h.segment, h.right, h.road))
+				continue;
+			Point2D s = affineTransform.transform(new Point2D.Double(h.x, h.y), null);
+			double d = Math.hypot(s.getX() - x, s.getY() - y);
+			if (d <= bestDistance)
+			{
+				bestDistance = d;
+				best = h;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * @param splineOnly only spline sides' edges
+	 * @return the side's outer edge at (x, y) on the screen, { Edge }, or null
+	 */
+	private Object[] edgeAt(int x, int y, boolean splineOnly)
+	{
+		utils.circuit.EdgeSplines.Edge best = null;
+		double bestDistance = EDGE_PICK;
+		for (utils.circuit.EdgeSplines.Edge edge : utils.circuit.EdgeSplines.edges(editorFrame))
+		{
+			if (splineOnly && !edge.spline || lockedEdge(edge.segment, edge.right, edge.road))
+				continue;
+			Point2D prev = null;
+			for (double[] p : edge.points)
+			{
+				Point2D s = affineTransform.transform(new Point2D.Double(p[0], p[1]), null);
+				if (prev != null)
+				{
+					double d = java.awt.geom.Line2D.ptSegDist(prev.getX(), prev.getY(), s.getX(), s.getY(), x, y);
+					if (d <= bestDistance)
+					{
+						bestDistance = d;
+						best = edge;
+					}
+				}
+				prev = s;
+			}
+		}
+		return best == null ? null : new Object[] { best };
+	}
+
+	/**
+	 * @return the edges within reach of (x, y) on the screen, one each per segment,
+	 *         hand and kind: sides' outer edges first, then road edges, each nearest
+	 *         first
+	 */
+	private java.util.List<utils.circuit.EdgeSplines.Edge> edgesAt(int x, int y)
+	{
+		java.util.Map<String, Object[]> best = new java.util.LinkedHashMap<String, Object[]>();
+		for (utils.circuit.EdgeSplines.Edge edge : utils.circuit.EdgeSplines.edges(editorFrame))
+		{
+			if (lockedEdge(edge.segment, edge.right, edge.road))
+				continue;
+			Point2D prev = null;
+			double distance = Double.MAX_VALUE;
+			for (double[] p : edge.points)
+			{
+				Point2D s = affineTransform.transform(new Point2D.Double(p[0], p[1]), null);
+				if (prev != null)
+					distance = Math.min(distance, java.awt.geom.Line2D.ptSegDist(prev.getX(), prev.getY(), s.getX(), s.getY(), x, y));
+				prev = s;
+			}
+			if (distance > EDGE_PICK)
+				continue;
+			String key = edge.segment.getUid() + (edge.right ? "R" : "L") + (edge.road ? "road" : "side") + edge.spline;
+			Object[] was = best.get(key);
+			if (was == null || (Double) was[1] > distance)
+				best.put(key, new Object[] { edge, distance });
+		}
+		java.util.List<Object[]> found = new java.util.ArrayList<Object[]>(best.values());
+		found.sort((a, b) -> {
+			utils.circuit.EdgeSplines.Edge ea = (utils.circuit.EdgeSplines.Edge) a[0], eb = (utils.circuit.EdgeSplines.Edge) b[0];
+			if (ea.road != eb.road)
+				return ea.road ? 1 : -1;
+			return Double.compare((Double) a[1], (Double) b[1]);
+		});
+		java.util.List<utils.circuit.EdgeSplines.Edge> edges = new java.util.ArrayList<utils.circuit.EdgeSplines.Edge>();
+		for (Object[] f : found)
+			edges.add((utils.circuit.EdgeSplines.Edge) f[0]);
+		return edges;
+	}
+
+	/** Edit edges: a press picks a point to drag, adds one on a spline edge, or (the right button) offers what can be done there. */
+	private void edgePressed(MouseEvent e)
+	{
+		if (!editorFrame.getVariableBorderWidth())
+			return;
+		Point2D.Double real = new Point2D.Double();
+		screenToReal(e, real);
+		utils.circuit.EdgeSplines.Handle handle = edgeHandleAt(e.getX(), e.getY());
+		utils.circuit.EdgeSplines.Vertex vertex = handle == null ? vertexAt(e.getX(), e.getY()) : null;
+		// a point that's a corner (on a step's line across) is that corner
+		if (handle != null && utils.circuit.EdgeSplines.stepOf(handle) >= 0)
+			vertex = new utils.circuit.EdgeSplines.Vertex(handle.segment, handle.right, utils.circuit.EdgeSplines.stepOf(handle), handle.x, handle.y);
+		Object[] edge = handle == null && vertex == null ? edgeAt(e.getX(), e.getY(), false) : null;
+		utils.circuit.EdgeSplines.Edge onEdge = edge == null ? null : (utils.circuit.EdgeSplines.Edge) edge[0];
+		if (e.getButton() == MouseEvent.BUTTON1)
+		{
+			if (vertex != null)
+			{
+				// moves out and in along its line across the track
+				vertexDrag = vertex;
+				edgeDrag = handle;
+				edgeDragOffset.setLocation(vertex.x - real.x, vertex.y - real.y);
+				pendingEdgeUndo = new utils.undo.UndoSidePoints(editorFrame);
+			}
+			else if (handle != null)
+			{
+				edgeDrag = handle;
+				edgeDragOffset.setLocation(handle.x - real.x, handle.y - real.y);
+				pendingEdgeUndo = new utils.undo.UndoSidePoints(editorFrame);
+			}
+			else if (onEdge != null && onEdge.spline)
+			{
+				// a new point where the edge is, which a drag goes on to move
+				Undo.add(new utils.undo.UndoSidePoints(editorFrame), "adding a point to the " + edgeName(onEdge.segment, onEdge.right, onEdge.road));
+				edgeDrag = edgeHover = utils.circuit.EdgeSplines.add(editorFrame, onEdge.segment, onEdge.right, onEdge.road, real.x, real.y, false);
+				edgeDragOffset.setLocation(0, 0);
+				edgesChanged();
+			}
+			return;
+		}
+		if (e.getButton() != MouseEvent.BUTTON3)
+			return;
+		JPopupMenu menu = new JPopupMenu();
+		// an OpenStreetMap barrier's end: the segment beside it split level with it
+		final double[] barrierEnd = osmBarrierEndAt(e.getX(), e.getY());
+		if (barrierEnd != null)
+		{
+			Segment beside = segmentAcross(barrierEnd[0], barrierEnd[1]);
+			if (beside != null)
+			{
+				JMenuItem split = new JMenuItem("Split " + beside.getName() + " level with this barrier end");
+				split.setToolTipText("The segment ends where the track is level with the barrier's end (not on a step: its corners move to its new steps)");
+				split.addActionListener(a -> splitAtBarrierEnd(barrierEnd));
+				menu.add(split);
+				menu.addSeparator();
+			}
+		}
+		// a corner inside a segment: the segment split there; the spline broken there
+		// into two (or joined again)
+		if (vertex != null)
+		{
+			// a segment's end is the next one's start
+			final utils.circuit.EdgeSplines.Vertex v = utils.circuit.EdgeSplines.atStart(editorFrame, vertex);
+			boolean inside = v.step > 0 && v.step < v.segment.nbSteps;
+			if (inside)
+			{
+				JMenuItem split = new JMenuItem("Split " + v.segment.getName() + " at this corner");
+				split.setToolTipText("The segment ends here and the next starts: the corner's line across the track is where they meet");
+				split.addActionListener(a -> splitAtVertex(v, false));
+				menu.add(split);
+			}
+			if (v.step == 0 && utils.circuit.EdgeSplines.isBroken(editorFrame, v.segment, v.right))
+			{
+				JMenuItem join = new JMenuItem("Join the spline at this corner");
+				join.setToolTipText("The two splines that meet here become one that goes on smoothly through it");
+				join.addActionListener(a -> edgeEdit("joining the spline of the " + edgeName(v.segment, v.right, false),
+					() -> utils.circuit.EdgeSplines.joinSpline(editorFrame, v.segment, v.right)));
+				menu.add(join);
+			}
+			else if (inside || v.step == 0 && utils.circuit.EdgeSplines.canBreak(editorFrame, v.segment, v.right))
+			{
+				JMenuItem cut = new JMenuItem("Break the spline at this corner");
+				cut.setToolTipText("<html>Two splines that meet at this corner, each with its own shape: the side turns there"
+					+ (inside ? " (the segment is split here first)" : "") + "</html>");
+				cut.addActionListener(a -> {
+					if (inside)
+						splitAtVertex(v, true);
+					else
+						edgeEdit("breaking the spline of the " + edgeName(v.segment, v.right, false),
+							() -> utils.circuit.EdgeSplines.breakSpline(editorFrame, v.segment, v.right));
+				});
+				menu.add(cut);
+			}
+			if (menu.getComponentCount() > 0)
+				menu.addSeparator();
+		}
+		if (handle != null)
+		{
+			final utils.circuit.EdgeSplines.Handle h = handle;
+			JMenuItem delete = new JMenuItem("Delete point");
+			delete.addActionListener(a -> edgeEdit("deleting a point of the " + edgeName(h.segment, h.right, h.road), () -> utils.circuit.EdgeSplines.delete(h)));
+			menu.add(delete);
+			javax.swing.JCheckBoxMenuItem corner = new javax.swing.JCheckBoxMenuItem("Corner", h.corner);
+			corner.setToolTipText("The edge turns at a corner; elsewhere it goes on smoothly");
+			corner.addActionListener(a -> edgeEdit((h.corner ? "making a point smooth on the " : "making a point a corner on the ") + edgeName(h.segment, h.right, h.road), () -> utils.circuit.EdgeSplines.setCorner(h, !h.corner)));
+			menu.add(corner);
+			menu.addSeparator();
+			menu.add(offsetItem(h.segment, h.right, h.road));
+			if (!h.road)
+				menu.add(ordinaryItem(h.segment, h.right));
+		}
+		else if (vertex == null || menu.getComponentCount() == 0)
+		{
+			// every edge within reach: zoomed out, a side's outer edge and the road's edge
+			// are a few pixels apart, so the one nearest the click may not be the one meant
+			java.util.List<utils.circuit.EdgeSplines.Edge> near = edgesAt(e.getX(), e.getY());
+			if (near.isEmpty())
+			{
+				if (menu.getComponentCount() > 0)
+					menu.show(this, e.getX(), e.getY());
+				return;
+			}
+			final double x = real.x, y = real.y;
+			boolean added = false;
+			for (utils.circuit.EdgeSplines.Edge ed : near)
+			{
+				if (ed.spline)
+				{
+					if (!added)
+					{
+						JMenuItem add = new JMenuItem("Add point to the " + edgeName(ed.segment, ed.right, ed.road) + " here");
+						add.addActionListener(a -> edgeEdit("adding a point to the " + edgeName(ed.segment, ed.right, ed.road), () -> utils.circuit.EdgeSplines.add(editorFrame, ed.segment, ed.right, ed.road, x, y, false)));
+						menu.add(add);
+						added = true;
+					}
+					menu.add(offsetItem(ed.segment, ed.right, ed.road));
+					if (!ed.road)
+						menu.add(ordinaryItem(ed.segment, ed.right));
+				}
+				else
+				{
+					JMenuItem spline = new JMenuItem("Make the " + edgeName(ed.segment, ed.right, ed.road) + " a spline");
+					spline.setToolTipText(ed.road ? "<html>The road's edge becomes a smooth curve through points that start where it is now: the half widths where<br>"
+						+ "the segments of a run of road edge splines meet follow it (the run's ends keep theirs)</html>"
+						: "Its outer edge becomes a smooth curve through points that start where the edge is now");
+					spline.addActionListener(a -> edgeEdit("making the " + edgeName(ed.segment, ed.right, ed.road) + " a spline", () -> utils.circuit.EdgeSplines.makeSpline(ed.segment, ed.right, ed.road)));
+					menu.add(spline);
+				}
+			}
+		}
+		menu.show(this, e.getX(), e.getY());
+	}
+
+	private JMenuItem offsetItem(Segment segment, boolean right, boolean road)
+	{
+		JMenuItem offset = new JMenuItem(road ? "Make the " + edgeName(segment, right, true) + " follow its half widths again"
+			: "Make the " + edgeName(segment, right, false) + " an offset again");
+		offset.setToolTipText(road ? "The road's edge goes back to the half widths the segment has; its points are kept, for if it's made a spline again"
+			: "Its outer edge goes back to its widths from the border; its points are kept, for if it's made a spline again");
+		offset.addActionListener(a -> edgeEdit(road ? "making the " + edgeName(segment, right, true) + " follow its half widths"
+			: "making the " + edgeName(segment, right, false) + " an offset", () -> utils.circuit.EdgeSplines.makeOffset(segment, right, road)));
+		return offset;
+	}
+
+	/** @return the item that makes a spline side ordinary as it is, enabled where it can be */
+	private JMenuItem ordinaryItem(Segment segment, boolean right)
+	{
+		JMenuItem ordinary = new JMenuItem("Make the " + edgeName(segment, right, false) + " an ordinary side as it is");
+		boolean fits = utils.circuit.SplineSides.ordinaryWidths(segment, right, utils.circuit.SplineSides.ORDINARY_TOLERANCE) != null;
+		ordinary.setEnabled(fits);
+		ordinary.setToolTipText(fits ? "It gets the start and end widths that put its edge where the spline is now, and works in every game"
+			: "<html>It can't be: its steps aren't in line with the track's, or its edge doesn't go evenly<br>"
+				+ "from the start's width to the end's, or bends between steps</html>");
+		ordinary.addActionListener(a -> edgeEdit("making the " + edgeName(segment, right, false) + " an ordinary side", () -> utils.circuit.SplineSides.toOrdinary(editorFrame, segment, right,
+			utils.circuit.SplineSides.ORDINARY_TOLERANCE)));
+		return ordinary;
+	}
+
+	/** @return "left side of curve 3" or "right road edge of straight 2" */
+	private static String edgeName(Segment segment, boolean right, boolean road)
+	{
+		return (right ? "right " : "left ") + (road ? "road edge" : "side") + " of " + segment.getName();
+	}
+
+	/** an edit of the spline sides from the menu: its undo step, the change, the track built again */
+	private void edgeEdit(String what, Runnable change)
+	{
+		Undo.add(new utils.undo.UndoSidePoints(editorFrame), what);
+		change.run();
+		edgeHover = null;
+		edgesChanged();
+	}
+
+	/** the spline sides changed: the track built again with them */
+	private void edgesChanged()
+	{
+		editorFrame.documentIsModified = true;
+		redrawCircuit();
+		invalidate();
+		repaint();
+	}
+
 	public void redrawCircuit()
 	{
 		if (editorFrame.getTrackData() == null)
@@ -2735,7 +3469,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			return;
 		}
 
-		editorFrame.getTrackData().calculateSegmentValues();
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
 		
 		// the segments change, so the pit buildings and the cameras may move
 		pitOutlinesKey = null;
@@ -2760,6 +3494,29 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				e.printStackTrace();
 			}
 		}
+		// road edges that are splines set the half widths where their segments meet,
+		// from the segments' start frames, which the widths don't move (CSR,
+		// experimental): built again with them when they changed
+		if (utils.circuit.RoadSplines.apply(editorFrame))
+		{
+			Properties.getInstance().setCurrentA(0);
+			Properties.getInstance().setCurrentY(0);
+			Properties.getInstance().setCurrentX(0);
+			editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+			for (int i = 0; i < size; i++)
+			{
+				try
+				{
+					track.get(i).calcShape(editorFrame);
+				}
+				catch (Exception e)
+				{
+					e.printStackTrace();
+				}
+			}
+		}
+		// spline sides' outer edges, which a run of segments shares (CSR, experimental)
+		utils.circuit.SplineSides.apply(editorFrame);
 		
 		// calculate the bounding rectangle
 		boundingRectangle = null;
@@ -2910,6 +3667,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 		Segment shape = segmentParamDialog.getSegment();
 		SegmentVector track = editorFrame.getTrackData().getSegments();
+
+		// made another kind and back (undone): the segment in its place, by its identity
+		if (shape != null && track != null && !track.contains(shape))
+			for (Segment s : track)
+				if (s.getUid() == shape.getUid())
+				{
+					if (selectedShape == shape)
+						selectedShape = s;
+					shape = s;
+					break;
+				}
 
 		if (shape == null || track == null || !track.contains(shape))
 		{

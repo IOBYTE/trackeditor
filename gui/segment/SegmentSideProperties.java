@@ -115,6 +115,10 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	private SurfaceComboBox		sideSurfaceComboBox		= null;
 	private SurfaceComboBox		barrierSurfaceComboBox	= null;
 	private JComboBox<String>	barrierStyleComboBox	= null;
+	/** CSR, experimental: the side's outer edge, an offset from the border (its widths) or a spline (its points) */
+	private JLabel				sideShapeLabel			= null;
+	private JComboBox<String>	sideShapeComboBox		= null;
+	private static final String	SHAPE_OFFSET			= "offset", SHAPE_SPLINE = "spline";
 	private SegmentSlider		sideStartWidthSlider	= null;
 	private SegmentSlider		borderWidthSlider		= null;
 	private SegmentSlider		sideEndWidthSlider		= null;
@@ -126,6 +130,11 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	// and its start and end heights, the same way
 	private SegmentSlider		borderStartHeightSlider	= null;
 	private SegmentSlider		borderEndHeightSlider	= null;
+	// CSR, experimental: how high the side's outer edge is raised
+	private SegmentSlider		sideStartHeightSlider	= null;
+	private SegmentSlider		sideEndHeightSlider		= null;
+	// CSR, experimental: the barrier is kept where the georeferenced data put it
+	private javax.swing.JCheckBox	barrierLockCheckBox		= null;
 	// where the border's label and its height and width sliders are with one width
 	private int					borderLabelX, borderHeightX, borderWidthX;
 	private java.awt.Component[]	borderBelow;
@@ -244,6 +253,10 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderSurfaceComboBox(), null);
 			panel.add(getBorderStyleComboBox(), null);
 			panel.add(getSideSurfaceComboBox(), null);
+			sideShapeLabel = new JLabel("Shape");
+			sideShapeLabel.setBounds(396, 375, 55, 23);
+			panel.add(sideShapeLabel, null);
+			panel.add(getSideShapeComboBox(), null);
 			panel.add(getBarrierSurfaceComboBox(), null);
 			panel.add(getBarrierStyleComboBox(), null);
 			panel.add(getSideStartWidthSlider(), null);
@@ -255,6 +268,9 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderEndWidthSlider(), null);
 			panel.add(getBorderStartHeightSlider(), null);
 			panel.add(getBorderEndHeightSlider(), null);
+			panel.add(getSideStartHeightSlider(), null);
+			panel.add(getSideEndHeightSlider(), null);
+			panel.add(getBarrierLockCheckBox(), null);
 
 			// laid out as the track is seen from above: the left side goes barrier,
 			// side, border towards the track, and the right side border, side,
@@ -264,7 +280,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 				// the barrier and border columns are the same distance from the side
 				int shift = getBorderSurfaceComboBox().getX() - getBarrierSurfaceComboBox().getX();
 				for (java.awt.Component c : new java.awt.Component[] { barrierLabel, barrierSurfaceLabel, barrierStyleLabel,
-					getBarrierSurfaceComboBox(), getBarrierStyleComboBox(), getBarrierHeightSlider(), getBarrierWidthSlider() })
+					getBarrierSurfaceComboBox(), getBarrierStyleComboBox(), getBarrierHeightSlider(), getBarrierWidthSlider(),
+					getBarrierLockCheckBox() })
 					c.setLocation(c.getX() + shift, c.getY());
 				for (java.awt.Component c : new java.awt.Component[] { borderLabel, borderSurfaceLabel, borderStyleLabel,
 					getBorderSurfaceComboBox(), getBorderStyleComboBox(), getBorderHeightSlider(), getBorderWidthSlider() })
@@ -443,6 +460,40 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		}
 		return sideSurfaceComboBox;
 	}
+	/**
+	 * CSR, experimental: the side's outer edge. Spline makes it a smooth curve through
+	 * points, which the 2D view's Edit edges mode moves; they start where the edge is
+	 * now, so it hardly moves. Offset makes it the side's widths again; its points are
+	 * kept, for if it's made a spline again.
+	 */
+	private JComboBox<String> getSideShapeComboBox()
+	{
+		if (sideShapeComboBox == null)
+		{
+			sideShapeComboBox = new JComboBox<String>(new String[] { SHAPE_OFFSET, SHAPE_SPLINE });
+			sideShapeComboBox.setBounds(351, 400, 120, 23);
+			sideShapeComboBox.setToolTipText("<html>The side's outer edge: offset, its widths from the border; or spline, a smooth curve through points<br>"
+				+ "that the 2D view's Edit edges mode moves (CSR, experimental)</html>");
+			sideShapeComboBox.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					if (filling || segment == null || side == null)
+						return;
+					boolean spline = SHAPE_SPLINE.equals(sideShapeComboBox.getSelectedItem());
+					if (spline == side.isSplineSide())
+						return;
+					if (spline)
+						utils.circuit.EdgeSplines.makeSpline(segment, side.isRight(), false);
+					else
+						utils.circuit.EdgeSplines.makeOffset(segment, side.isRight(), false);
+					parent.sideChanged();
+				}
+			});
+		}
+		return sideShapeComboBox;
+	}
+
 	/**
 	 * This method initializes barrierSurfaceComboBox
 	 *
@@ -899,6 +950,106 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return borderEndHeightSlider;
 	}
 
+	private SegmentSlider getSideStartHeightSlider()
+	{
+		if (sideStartHeightSlider == null)
+		{
+			sideStartHeightSlider = new SegmentSlider(-5, 5, 0, 0.001, side.getSideStartHeight(), "Height", "Start", "SideStartHeight", true, false);
+			sideStartHeightSlider.setBounds(303, 25, 50, 290);
+			sideStartHeightSlider.addSliderListener(this);
+			sideStartHeightSlider.setVisible(false);
+		}
+		return sideStartHeightSlider;
+	}
+
+	private SegmentSlider getSideEndHeightSlider()
+	{
+		if (sideEndHeightSlider == null)
+		{
+			sideEndHeightSlider = new SegmentSlider(-5, 5, 0, 0.001, side.getSideEndHeight(), "Height", "End", "SideEndHeight", true, false);
+			sideEndHeightSlider.setBounds(358, 25, 50, 290);
+			sideEndHeightSlider.addSliderListener(this);
+			sideEndHeightSlider.setVisible(false);
+		}
+		return sideEndHeightSlider;
+	}
+
+	private static final String	LOCKED_TIP	= "<html>The barrier is locked where the georeferenced data (OpenStreetMap) put it:<br>"
+		+ "the side's widths follow the border's and the track's to keep it there.<br>Uncheck Locked under Barrier to edit them.</html>";
+
+	/** CSR, experimental: whether the barrier is kept where it is, the side's widths following the border's and the track's */
+	private javax.swing.JCheckBox getBarrierLockCheckBox()
+	{
+		if (barrierLockCheckBox == null)
+		{
+			barrierLockCheckBox = new javax.swing.JCheckBox("Locked");
+			barrierLockCheckBox.setBounds(135, 2, 70, 23);
+			barrierLockCheckBox.setToolTipText("<html>Keep the barrier where it is: where the georeferenced data (OpenStreetMap) put it.<br>"
+				+ "Changing the border's or the track's width changes the side's widths instead,<br>and the side's widths can't be edited.</html>");
+			barrierLockCheckBox.setVisible(false);
+			barrierLockCheckBox.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					if (filling)
+						return;
+					side.setBarrierLocked(barrierLockCheckBox.isSelected());
+					showSideWidths();
+					parent.sideChanged();
+				}
+			});
+		}
+		return barrierLockCheckBox;
+	}
+
+	/** @return whether the side's barrier is locked and kept where it is (CSR, experimental) */
+	private boolean barrierLocked()
+	{
+		return segment != null && side.isBarrierLocked() && utils.circuit.BarrierLock.available(parent.editorFrame);
+	}
+
+	/**
+	 * Shows the side's widths: with its barrier locked, the widths the game uses,
+	 * which can't be changed here, and the border's widths only as wide as keep the
+	 * side 0 wide or more; else the widths as they are, to edit.
+	 */
+	void showSideWidths()
+	{
+		if (panel == null)
+			return;
+		boolean available = segment != null && utils.circuit.BarrierLock.available(parent.editorFrame);
+		boolean locked = barrierLocked();
+		boolean wasFilling = filling;
+		filling = true;
+		try
+		{
+			getBarrierLockCheckBox().setVisible(available);
+			getBarrierLockCheckBox().setSelected(side.isBarrierLocked());
+		}
+		finally
+		{
+			filling = wasFilling;
+		}
+		if (locked)
+		{
+			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
+			getSideStartWidthSlider().setValueFrozen(Double.isNaN(side.getSideStartWidth()) ? state.sideStartWidth : side.getSideStartWidth());
+			getSideEndWidthSlider().setValueFrozen(Double.isNaN(side.getSideEndWidth()) ? state.sideEndWidth : side.getSideEndWidth());
+		}
+		else
+		{
+			getSideStartWidthSlider().setEnabled(true);
+			getSideEndWidthSlider().setEnabled(true);
+			getSideStartWidthSlider().setValue(side.getSideStartWidth());
+			getSideEndWidthSlider().setValue(side.getSideEndWidth());
+		}
+		double[] limits = locked ? utils.circuit.BarrierLock.limits(parent.editorFrame, segment, side.isRight()) : null;
+		double start = limits == null ? Double.NaN : limits[0], end = limits == null ? Double.NaN : limits[1];
+		getBorderStartWidthSlider().setLimits(Double.NaN, start, false);
+		getBorderEndWidthSlider().setLimits(Double.NaN, end, false);
+		getBorderWidthSlider().setLimits(Double.NaN, Double.isNaN(start) ? end : Double.isNaN(end) ? start : Math.min(start, end), false);
+	}
+
 	/** @return whether the border's start and end widths and heights are shown: CSR's, with the experimental preference on */
 	private boolean variableBorder()
 	{
@@ -931,10 +1082,19 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderEndWidthSlider().setLocation(borderHeightX + move + 3 * slider, getBorderEndWidthSlider().getY());
 		getBorderHeightSlider().setVisible(!variable);
 		getBorderWidthSlider().setVisible(!variable);
+		// spline sides are built only with the experimental preference
+		sideShapeLabel.setVisible(variable);
+		getSideShapeComboBox().setVisible(variable);
 		getBorderStartHeightSlider().setVisible(variable);
 		getBorderEndHeightSlider().setVisible(variable);
 		getBorderStartWidthSlider().setVisible(variable);
 		getBorderEndWidthSlider().setVisible(variable);
+		// the side's outer edge's start and end heights go before its widths, the
+		// four centred where the two widths are without them
+		getSideStartHeightSlider().setVisible(variable);
+		getSideEndHeightSlider().setVisible(variable);
+		getSideStartWidthSlider().setLocation(variable ? 413 : 358, getSideStartWidthSlider().getY());
+		getSideEndWidthSlider().setLocation(variable ? 468 : 413, getSideEndWidthSlider().getY());
 		boolean enabled = getBorderWidthSlider().isEnabled();
 		getBorderStartWidthSlider().setEnabled(enabled);
 		getBorderEndWidthSlider().setEnabled(enabled);
@@ -981,6 +1141,14 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		double height = side.getBorderHeight();
 		getBorderStartHeightSlider().setValue(Double.isNaN(height) ? side.getBorderStartHeight() : shownHeights != null ? shownHeights[0] : height);
 		getBorderEndHeightSlider().setValue(Double.isNaN(height) ? side.getBorderEndHeight() : shownHeights != null ? shownHeights[1] : height);
+		// the side's outer edge: raised from where the side's tilt puts it, by 0 when not set
+		getSideStartHeightSlider().setValue(side.getSideStartHeight());
+		getSideEndHeightSlider().setValue(side.getSideEndHeight());
+		getSideStartHeightSlider().setInherited(0,
+			"Not set: the side's outer edge starts where the side's tilt puts it, 0 higher. Check the box to raise or lower it.");
+		getSideEndHeightSlider().setInherited(0,
+			"Not set: the side's outer edge ends where the side's tilt puts it, 0 higher. Check the box to raise or lower it.");
+		showSideWidths();
 	}
 
 	// the border's start and end heights as the sliders show them (showBorderWidths)
@@ -1112,6 +1280,14 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderEndWidthSlider().setProblem(tip(tips.get("border width")));
 		getSideStartWidthSlider().setProblem(tip(tips.get("side start width")));
 		getSideEndWidthSlider().setProblem(tip(tips.get("side end width")));
+		// a locked barrier's side widths say why they can't be changed
+		if (barrierLocked())
+		{
+			if (tips.get("side start width") == null)
+				setToolTip(getSideStartWidthSlider(), LOCKED_TIP);
+			if (tips.get("side end width") == null)
+				setToolTip(getSideEndWidthSlider(), LOCKED_TIP);
+		}
 		getBorderHeightSlider().setProblem(tip(tips.get("border height")));
 		getBorderStartHeightSlider().setProblem(tip(tips.get("border height")));
 		getBorderEndHeightSlider().setProblem(tip(tips.get("border height")));
@@ -1185,6 +1361,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 		this.getSideStartWidthSlider().setValue(side.getSideStartWidth());
 		this.getSideEndWidthSlider().setValue(side.getSideEndWidth());
+		getSideShapeComboBox().setSelectedItem(side.isSplineSide() ? SHAPE_SPLINE : SHAPE_OFFSET);
 
 		// update border
 		surface = this.side.getBorderSurface();
@@ -1770,6 +1947,11 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 			line.eval(command);
 			side = (SegmentSide) line.get("side");
+
+			// inside a run of spline sides a width isn't used: the spline goes through
+			// it instead (CSR, experimental)
+			if (segment != null && (method.equals("SideStartWidth") || method.equals("SideEndWidth")))
+				utils.circuit.EdgeSplines.pinWidth(parent.editorFrame, segment, side.isRight(), method.equals("SideStartWidth"), slider.getValue());
 
 			// a start or end width takes the place of the width, which was both; the same
 			// at both ends is the width again (SegmentSide keeps one or the other)

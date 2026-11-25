@@ -9,6 +9,13 @@ import utils.circuit.Reliefs;
  */
 public class UndoDeleteRelief implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "deleting a relief";
+	}
+
 	private Reliefs			reliefs;
 	private ObjShapeRelief	undo;
 	private ObjShapeRelief	redo;

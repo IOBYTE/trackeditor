@@ -31,4 +31,13 @@ public interface UndoInterface
 {
 	public void undo();
 	public void redo();
+
+	/**
+	 * @return what undoing it undoes, in a few words ("deleting curve 3"), for the
+	 *         Undo and Redo buttons' tooltips; null when it doesn't say
+	 */
+	public default String getDescription()
+	{
+		return null;
+	}
 }

@@ -154,6 +154,15 @@ public class SegmentSlider extends JPanel
 
 	private void setSliderValue(double value)
 	{
+		// a value past the slider's ends (set, typed, or used without being set): the
+		// slider reaches it, so it can be dragged from there
+		if (!Double.isNaN(value) && max > min)
+		{
+			if (value > max)
+				setMax(Math.ceil(value));
+			else if (value < min)
+				setMin(Math.floor(value));
+		}
 		getSlider().setValue((int) Math.round(value / resolution));
 	}
 
@@ -517,7 +526,7 @@ public class SegmentSlider extends JPanel
 		{
 			setTextQuietly(nf.format(inherited));
 			getTextField().setCaretPosition(0);
-			setSliderValue(Math.max(getMin(), Math.min(getMax(), inherited)));
+			setSliderValue(inherited);
 		}
 		else
 		{
@@ -773,6 +782,10 @@ public class SegmentSlider extends JPanel
 	{
 		double before = value;
 		value = val;
+		// typed past the slider's end: the slider goes that far now, so it can be
+		// dragged back from there
+		if (value > getMax())
+			setMax(Math.ceil(value));
 		setSliderValue(value);
 		if (fileText != null && Double.compare(value, fileValue) != 0)
 		{

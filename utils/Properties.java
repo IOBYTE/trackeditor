@@ -48,6 +48,13 @@ public  class Properties
 	private boolean				startBridge				= true;
 	// whether the track is drawn as its road only while the background image is shown
 	private boolean				roadOnly				= false;
+	/** the picture the background was aligned from, and its matching points */
+	private String				alignImage				= "";
+	private String				alignPoints				= "";
+	/** how far out from the border's edge barriers from OpenStreetMap are looked for, m (BarrierDialog) */
+	private double				barrierDistance			= 80;
+	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
+	private String				elevationSource			= null;
 	// whether the background image is shown (the Show background button)
 	private boolean				showBackground			= true;
 	// trackgen -H: height bands in the stepped elevation map (-E 4, -E 0); 0 is trackgen's default
@@ -399,6 +406,61 @@ public  class Properties
 	public void setRoadOnly(boolean roadOnly)
 	{
 		this.roadOnly = roadOnly;
+	}
+
+	/** @return the picture the background image was aligned from: its name in the track's folder, or its whole path */
+	public String getAlignImage()
+	{
+		return alignImage;
+	}
+
+	/** @param alignImage the picture the background image was aligned from */
+	public void setAlignImage(String alignImage)
+	{
+		this.alignImage = alignImage == null ? "" : alignImage;
+	}
+
+	/**
+	 * @return the matching points of the alignment, "ix iy tx ty" a pair, the pairs
+	 *         split by ';': the picture's pixels (y down), then the track's m ("- -"
+	 *         for an end not yet picked)
+	 */
+	public String getAlignPoints()
+	{
+		return alignPoints;
+	}
+
+	/** @param alignPoints the matching points of the alignment */
+	public void setAlignPoints(String alignPoints)
+	{
+		this.alignPoints = alignPoints == null ? "" : alignPoints;
+	}
+
+	/** @return how far out from the border's edge barriers from OpenStreetMap are looked for, m */
+	public double getBarrierDistance()
+	{
+		return barrierDistance;
+	}
+
+	/** @param barrierDistance how far out from the border's edge barriers from OpenStreetMap are looked for, m */
+	public void setBarrierDistance(double barrierDistance)
+	{
+		this.barrierDistance = barrierDistance > 0 ? barrierDistance : 80;
+	}
+
+	/**
+	 * @return the elevation source the track's heights were imported from
+	 *         (ElevationSource.name), or null when not known: the barrier dialog's
+	 *         side heights come from it too (CSR, experimental)
+	 */
+	public String getElevationSource()
+	{
+		return elevationSource;
+	}
+
+	public void setElevationSource(String elevationSource)
+	{
+		this.elevationSource = elevationSource;
 	}
 
 	/** @return whether trackgen makes the start bridge */

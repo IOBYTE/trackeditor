@@ -5,6 +5,13 @@ import utils.circuit.ObjectMap;
 
 public class UndoAddObject implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "adding an object";
+	}
+
 	private ObjectMap		objectMap;
 	private ObjShapeObject	undo;
 	private ObjShapeObject	redo;

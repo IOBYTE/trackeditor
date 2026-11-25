@@ -50,6 +50,27 @@ public class Project
 	private int checkDialogWidth = 0;
 	private int checkDialogHeight = 0;
 	private int deltaDialogX = 0;
+	// the Barriers from OpenStreetMap dialog: 0 wide until it has been opened
+	private int barrierDialogX = 0;
+	private int barrierDialogY = 0;
+	private int barrierDialogWidth = 0;
+	private int barrierDialogHeight = 0;
+	// the Import TUM Track dialog: 0 wide until it has been opened
+	private int tumImportDialogX = 0;
+	private int tumImportDialogY = 0;
+	private int tumImportDialogWidth = 0;
+	private int tumImportDialogHeight = 0;
+	// the Get Background Image and Align Background Image dialogs: 0 wide until opened
+	private int backgroundImageDialogX = 0;
+	private int backgroundImageDialogY = 0;
+	private int backgroundImageDialogWidth = 0;
+	private int backgroundImageDialogHeight = 0;
+	private int alignImageDialogX = 0;
+	private int alignImageDialogY = 0;
+	private int alignImageDialogWidth = 0;
+	private int alignImageDialogHeight = 0;
+	// whether it was filling the screen (the place above is its size before)
+	private boolean alignImageDialogFilled = false;
 	private int deltaDialogY = 0;
 	private int propertiesEditorSurfaceTab = 0;
 	private int propertiesEditorObjectTab = 0;
@@ -283,6 +304,176 @@ public class Project
 	public int getCheckDialogHeight()
 	{
 		return checkDialogHeight;
+	}
+
+	public int getBarrierDialogX()
+	{
+		return barrierDialogX;
+	}
+
+	public void setBarrierDialogX(int barrierDialogX)
+	{
+		this.barrierDialogX = barrierDialogX;
+	}
+
+	public int getBarrierDialogY()
+	{
+		return barrierDialogY;
+	}
+
+	public void setBarrierDialogY(int barrierDialogY)
+	{
+		this.barrierDialogY = barrierDialogY;
+	}
+
+	public int getBarrierDialogWidth()
+	{
+		return barrierDialogWidth;
+	}
+
+	public void setBarrierDialogWidth(int barrierDialogWidth)
+	{
+		this.barrierDialogWidth = barrierDialogWidth;
+	}
+
+	public int getBarrierDialogHeight()
+	{
+		return barrierDialogHeight;
+	}
+
+	public void setBarrierDialogHeight(int barrierDialogHeight)
+	{
+		this.barrierDialogHeight = barrierDialogHeight;
+	}
+
+	public int getTumImportDialogX()
+	{
+		return tumImportDialogX;
+	}
+
+	public void setTumImportDialogX(int tumImportDialogX)
+	{
+		this.tumImportDialogX = tumImportDialogX;
+	}
+
+	public int getTumImportDialogY()
+	{
+		return tumImportDialogY;
+	}
+
+	public void setTumImportDialogY(int tumImportDialogY)
+	{
+		this.tumImportDialogY = tumImportDialogY;
+	}
+
+	public int getTumImportDialogWidth()
+	{
+		return tumImportDialogWidth;
+	}
+
+	public void setTumImportDialogWidth(int tumImportDialogWidth)
+	{
+		this.tumImportDialogWidth = tumImportDialogWidth;
+	}
+
+	public int getTumImportDialogHeight()
+	{
+		return tumImportDialogHeight;
+	}
+
+	public void setTumImportDialogHeight(int tumImportDialogHeight)
+	{
+		this.tumImportDialogHeight = tumImportDialogHeight;
+	}
+
+	public int getBackgroundImageDialogX()
+	{
+		return backgroundImageDialogX;
+	}
+
+	public void setBackgroundImageDialogX(int backgroundImageDialogX)
+	{
+		this.backgroundImageDialogX = backgroundImageDialogX;
+	}
+
+	public int getBackgroundImageDialogY()
+	{
+		return backgroundImageDialogY;
+	}
+
+	public void setBackgroundImageDialogY(int backgroundImageDialogY)
+	{
+		this.backgroundImageDialogY = backgroundImageDialogY;
+	}
+
+	public int getBackgroundImageDialogWidth()
+	{
+		return backgroundImageDialogWidth;
+	}
+
+	public void setBackgroundImageDialogWidth(int backgroundImageDialogWidth)
+	{
+		this.backgroundImageDialogWidth = backgroundImageDialogWidth;
+	}
+
+	public int getBackgroundImageDialogHeight()
+	{
+		return backgroundImageDialogHeight;
+	}
+
+	public void setBackgroundImageDialogHeight(int backgroundImageDialogHeight)
+	{
+		this.backgroundImageDialogHeight = backgroundImageDialogHeight;
+	}
+
+	public int getAlignImageDialogX()
+	{
+		return alignImageDialogX;
+	}
+
+	public void setAlignImageDialogX(int alignImageDialogX)
+	{
+		this.alignImageDialogX = alignImageDialogX;
+	}
+
+	public int getAlignImageDialogY()
+	{
+		return alignImageDialogY;
+	}
+
+	public void setAlignImageDialogY(int alignImageDialogY)
+	{
+		this.alignImageDialogY = alignImageDialogY;
+	}
+
+	public int getAlignImageDialogWidth()
+	{
+		return alignImageDialogWidth;
+	}
+
+	public void setAlignImageDialogWidth(int alignImageDialogWidth)
+	{
+		this.alignImageDialogWidth = alignImageDialogWidth;
+	}
+
+	public int getAlignImageDialogHeight()
+	{
+		return alignImageDialogHeight;
+	}
+
+	public void setAlignImageDialogHeight(int alignImageDialogHeight)
+	{
+		this.alignImageDialogHeight = alignImageDialogHeight;
+	}
+
+	public boolean isAlignImageDialogFilled()
+	{
+		return alignImageDialogFilled;
+	}
+
+	public void setAlignImageDialogFilled(boolean alignImageDialogFilled)
+	{
+		this.alignImageDialogFilled = alignImageDialogFilled;
 	}
 
 	public void setCheckDialogHeight(int checkDialogHeight)

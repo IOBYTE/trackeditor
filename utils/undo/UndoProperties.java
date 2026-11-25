@@ -26,6 +26,13 @@ import utils.circuit.Reliefs;
  */
 public class UndoProperties implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "changes to the properties";
+	}
+
 	private final EditorFrame	editorFrame;
 	private final TrackData		trackData;
 	private final Snapshot		before;

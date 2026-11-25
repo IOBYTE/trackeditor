@@ -77,6 +77,29 @@ public class SegmentVector extends Vector<Segment>
     	return super.add(segment);
     }
 
+	/**
+	 * Puts another segment object in a segment's place, keeping the links: for a
+	 * segment made another kind (set copies values into the segment that's there,
+	 * which can't change its kind).
+	 *
+	 * @return the segment that was there
+	 */
+	public synchronized Segment replace(int index, Segment segment)
+	{
+		Segment current = elementAt(index);
+		Segment previous = current.previousShape, next = current.nextShape;
+		super.set(index, segment);
+		segment.previousShape = previous;
+		segment.nextShape = next;
+		if (previous != null)
+			previous.nextShape = segment;
+		if (next != null)
+			next.previousShape = segment;
+		current.previousShape = null;
+		current.nextShape = null;
+		return current;
+	}
+
     public synchronized void insertElementAt(Segment segment, int index)
     {
     	Segment current = null;

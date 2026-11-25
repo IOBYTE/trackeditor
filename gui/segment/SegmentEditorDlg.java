@@ -50,6 +50,7 @@ import utils.circuit.Curve;
 import utils.circuit.MainTrack;
 import utils.circuit.Segment;
 import utils.circuit.Surface;
+import utils.SegmentVector;
 import utils.undo.Undo;
 import utils.undo.UndoInterface;
 import utils.undo.UndoSegmentChange;
@@ -76,6 +77,12 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	private UndoSegmentChange.Rename	rename						= null;
 	// true while setShape fills in the fields
 	private boolean					filling						= false;
+	// the shown segment's undo step and those keeping the locked barriers where
+	// they are on other segments (BarrierLock): one step, and whether it has been added
+	private utils.undo.UndoGroup	undoGroup					= null;
+	private boolean					undoGroupAdded				= false;
+	// where the locked barriers are, as of the last edit (BarrierLock)
+	private utils.circuit.BarrierLock.Held	barriersHeld		= null;
 
 	private JPanel					jContentPane				= null;	//  @jve:decl-index=0:visual-constraint="377,10"
 
@@ -107,6 +114,15 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	private SegmentSlider			heightEndRightSlider		= null;
 	private SegmentSlider			profilStepsSlider			= null;
 	private SegmentSlider			profilStepsLengthSlider		= null;
+	// CSR, experimental: the track's half widths from its center line, at the start and
+	// end (see TrackContext.getVariableTrackWidth)
+	private SegmentSlider			widthStartLeftSlider		= null;
+	private SegmentSlider			widthEndLeftSlider			= null;
+	private SegmentSlider			widthStartRightSlider		= null;
+	private SegmentSlider			widthEndRightSlider			= null;
+	/** the dialog's width without the half widths, and the room they take */
+	private static final int		DIALOG_WIDTH				= 1180;
+	private static final int		MAIN_WIDTHS_ROOM			= 4 * 55;
 
 	private SegmentSideProperties	rightPanel					= null;
 	private SegmentSideProperties	leftPanel					= null;
@@ -182,6 +198,108 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 		rightPanel.refresh();
 		leftPanel.refresh();
+		layOutMainWidths();
+	}
+
+	/**
+	 * CSR, experimental: the track's half widths, each side of its center line, at the
+	 * segment's start and end ("width start left" and so on), after the heights. They
+	 * show with variable track width on, and the dialog widens for them.
+	 */
+	private SegmentSlider getWidthStartLeftSlider()
+	{
+		if (widthStartLeftSlider == null)
+			widthStartLeftSlider = mainWidthSlider("L Width", "Start", "WidthStartLeft", 0);
+		return widthStartLeftSlider;
+	}
+
+	private SegmentSlider getWidthEndLeftSlider()
+	{
+		if (widthEndLeftSlider == null)
+			widthEndLeftSlider = mainWidthSlider("L Width", "End", "WidthEndLeft", 1);
+		return widthEndLeftSlider;
+	}
+
+	private SegmentSlider getWidthStartRightSlider()
+	{
+		if (widthStartRightSlider == null)
+			widthStartRightSlider = mainWidthSlider("R Width", "Start", "WidthStartRight", 2);
+		return widthStartRightSlider;
+	}
+
+	private SegmentSlider getWidthEndRightSlider()
+	{
+		if (widthEndRightSlider == null)
+			widthEndRightSlider = mainWidthSlider("R Width", "End", "WidthEndRight", 3);
+		return widthEndRightSlider;
+	}
+
+	/** a half width's slider, the index-th of the four after the heights */
+	private SegmentSlider mainWidthSlider(String section, String attr, String method, int index)
+	{
+		double value = (double) invokeGetter(method);
+		double half = editorFrame.getTrackData().getMainTrack().getValidWidth() / 2;
+		SegmentSlider slider = new SegmentSlider(0, 30, half, 0.001, value, section, attr, method, true, false);
+		slider.setBounds(DIALOG_WIDTH - 20 + index * 55, 64, 50, 390);
+		slider.addSliderListener(this);
+		slider.setVisible(false);
+		limit(slider, 0, 1000, true);
+		return slider;
+	}
+
+	private Object invokeGetter(String method)
+	{
+		try
+		{
+			return Segment.class.getMethod("get" + method).invoke(shape);
+		}
+		catch (ReflectiveOperationException e)
+		{
+			return Double.NaN;
+		}
+	}
+
+	/**
+	 * Shows the half widths with variable track width on, widening the dialog for
+	 * them, and what an unset one is: a start that isn't set is the previous segment's
+	 * end (the first segment's is half the Main Track width), and an end that isn't
+	 * set is the start. They show greyed out.
+	 */
+	private void layOutMainWidths()
+	{
+		boolean variable = editorFrame.getVariableTrackWidth();
+		SegmentSlider[] sliders = { getWidthStartLeftSlider(), getWidthEndLeftSlider(), getWidthStartRightSlider(), getWidthEndRightSlider() };
+		for (SegmentSlider slider : sliders)
+			slider.setVisible(variable);
+		int width = DIALOG_WIDTH + (variable ? MAIN_WIDTHS_ROOM : 0);
+		if (getWidth() != width)
+			setSize(width, getHeight());
+		if (!variable || shape == null)
+			return;
+		// the values, then what the game uses for those not set (left start, right
+		// start, left end, right end)
+		sliders[0].setValue(shape.getWidthStartLeft());
+		sliders[1].setValue(shape.getWidthEndLeft());
+		sliders[2].setValue(shape.getWidthStartRight());
+		sliders[3].setValue(shape.getWidthEndRight());
+		showMainWidthsUsed();
+	}
+
+	/** What the half widths not set are: the greyed out values (see layOutMainWidths) */
+	private void showMainWidthsUsed()
+	{
+		if (!editorFrame.getVariableTrackWidth() || shape == null)
+			return;
+		SegmentSlider[] sliders = { getWidthStartLeftSlider(), getWidthEndLeftSlider(), getWidthStartRightSlider(), getWidthEndRightSlider() };
+		double[] used = shape.getValidMainWidths(editorFrame.getTrackData());
+		boolean first = editorFrame.getTrackData().getSegments().indexOf(shape) == 0;
+		String startTip = first ? "Not set: the first segment starts half the Main Track width wide each side. Check the box to set it."
+			: "Not set: the track starts as wide as the previous segment ends. Check the box to set it.";
+		String endTip = "Not set: the track ends as wide as it starts. Check the box to set it.";
+		sliders[0].setInherited(used[0], startTip);
+		sliders[1].setInherited(used[2], endTip);
+		sliders[2].setInherited(used[1], startTip);
+		sliders[3].setInherited(used[3], endTip);
 	}
 
 	/** the surfaces the track can use: the default ones only when it includes them */
@@ -217,7 +335,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	 */
 	private void initialize()
 	{
-		this.setSize(1180, 536);
+		this.setSize(DIALOG_WIDTH + (editorFrame.getVariableTrackWidth() ? MAIN_WIDTHS_ROOM : 0), 536);
 		Point p = editorFrame.getLocation();
 		p.x = editorFrame.getProject().getSegmentEditorX();
 		p.y = editorFrame.getProject().getSegmentEditorY();
@@ -410,6 +528,22 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			centerPanel.add(getProfileButton(), null);
 			centerPanel.add(getProfileStepsSlider(), null);
 			centerPanel.add(getProfileStepsLengthSlider(), null);
+			centerPanel.add(getWidthStartLeftSlider(), null);
+			centerPanel.add(getWidthEndLeftSlider(), null);
+			centerPanel.add(getWidthStartRightSlider(), null);
+			centerPanel.add(getWidthEndRightSlider(), null);
+			// the boxes are as wide as their text: Marks and Comment start after them,
+			// and their fields end where they did
+			int after = getProfileButton().getX() + getProfileButton().getWidth() + 6;
+			if (after > marksLabel.getX())
+			{
+				int labelX = after, fieldX = after + 70;
+				int fieldEnd = getMarksTextField().getX() + getMarksTextField().getWidth();
+				marksLabel.setLocation(labelX, marksLabel.getY());
+				commentLabel.setLocation(labelX, commentLabel.getY());
+				getMarksTextField().setBounds(fieldX, getMarksTextField().getY(), fieldEnd - fieldX, getMarksTextField().getHeight());
+				getCommentTextField().setBounds(fieldX, getCommentTextField().getY(), fieldEnd - fieldX, getCommentTextField().getHeight());
+			}
 		}
 		return centerPanel;
 	}
@@ -1073,7 +1207,10 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	 */
 	public void setPendingUndo(UndoInterface undo)
 	{
-		pendingUndo = undo;
+		undoGroup = new utils.undo.UndoGroup();
+		undoGroup.add(undo);
+		undoGroupAdded = false;
+		pendingUndo = undoGroup;
 		currentUndo = undo;
 		rename = null;
 	}
@@ -1098,7 +1235,55 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		if (pendingUndo != null)
 		{
 			Undo.add(pendingUndo);
+			undoGroupAdded = pendingUndo == undoGroup;
 			pendingUndo = null;
+		}
+	}
+
+	/**
+	 * CSR, experimental: gives the locked barriers' sides the widths that keep the
+	 * barriers where they were before the edit (BarrierLock), as part of the edit's
+	 * undo step, and shows them.
+	 */
+	private void keepBarriers()
+	{
+		if (filling || shape == null)
+			return;
+		if (barriersHeld != null)
+		{
+			utils.circuit.BarrierLock.Result result = utils.circuit.BarrierLock.restore(editorFrame, barriersHeld, shape);
+			if (result.step != null)
+			{
+				if (undoGroup != null && (pendingUndo == undoGroup || undoGroupAdded))
+					undoGroup.add(result.step);
+				else
+					Undo.add(result.step);
+			}
+			if (result.changed)
+			{
+				getRightPanel().showSideWidths();
+				getLeftPanel().showSideWidths();
+			}
+			if (!result.problems.isEmpty())
+				javax.swing.JOptionPane.showMessageDialog(this, "<html>The border and the track now reach past the locked barrier at:<br>"
+					+ String.join("<br>", result.problems) + "<br>The side is 0 wide there, and the barrier has moved.</html>",
+					"Locked barrier", javax.swing.JOptionPane.WARNING_MESSAGE);
+		}
+		holdBarriers();
+	}
+
+	/** Holds where the locked barriers are now, and limits the track's widths to what keeps them there */
+	private void holdBarriers()
+	{
+		barriersHeld = utils.circuit.BarrierLock.hold(editorFrame);
+		if (shape == null || !editorFrame.getVariableTrackWidth())
+			return;
+		SegmentSlider[] sliders = { getWidthStartLeftSlider(), getWidthEndLeftSlider(), getWidthStartRightSlider(), getWidthEndRightSlider() };
+		for (int i = 0; i < sliders.length; i++)
+		{
+			double[] limits = utils.circuit.BarrierLock.limits(editorFrame, shape, i >= 2);
+			double highest = limits == null || Double.isNaN(limits[2 + i % 2]) ? 1000 : Math.min(1000, limits[2 + i % 2]);
+			limit(sliders[i], 0, highest, true);
 		}
 	}
 
@@ -1134,6 +1319,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		{
 			filling = false;
 		}
+		holdBarriers();
 	}
 
 	/**
@@ -1180,6 +1366,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		if (pendingUndo != null)
 		{
 			Undo.add(pendingUndo);
+			undoGroupAdded = pendingUndo == undoGroup;
 			pendingUndo = null;
 		}
 	}
@@ -1218,7 +1405,9 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 				this.getRadiusEndSlider().setEnabled(false);
 				this.getArcSlider().setEnabled(false);
 				this.getLengthSlider().setEnabled(true);
-				getGroupButton().setEnabled(false);
+				// Left or Right makes it a curve
+				getGroupButton().setEnabled(true);
+				getGroupButton().setSelected("str");
 
 				this.getLengthSlider().setValue(shape.getLength());
 				this.getMarksTextField().setEnabled(false);
@@ -1278,6 +1467,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			this.getHeightEndRightSlider().setValue(shape.getHeightEndRight());
 			this.getProfileStepsSlider().setValue(shape.getProfilSteps());
 			this.getProfileStepsLengthSlider().setValue(shape.getProfilStepsLength());
+			layOutMainWidths();
 			if (shape.getProfil() == null || shape.getProfil().isEmpty())
 			{
 				getProfileButton().setSelected("none");
@@ -1305,6 +1495,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 	public void update()
 	{
+		keepBarriers();
 		try
 		{
 			view.redrawCircuit();
@@ -1360,6 +1551,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	 */
 	public void sideChanged()
 	{
+		keepBarriers();
 		view.redrawCircuit();
 		changed();
 		dirty = true;
@@ -1375,7 +1567,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		if (groupButton == null)
 		{
 			groupButton = new GroupButton();
-			groupButton.setBounds(270, 2, 70, 33);
+			groupButton.setBounds(280, 2, Math.max(70, groupButton.getWidth()), 49);
 			groupButton.setParent(this);
 		}
 		return groupButton;
@@ -1383,8 +1575,40 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 	public void groupChanged()
 	{
-		shape.setType(getGroupButton().getSelected());
-		changed();
+		if (filling)
+			return;
+		String type = getGroupButton().getSelected();
+		if (type == null || type.equals(shape.getType()))
+			return;
+		boolean straight = "str".equals(type), wasStraight = "str".equals(shape.getType());
+		if (!straight && !wasStraight)
+		{
+			// the other way round
+			shape.setType(type);
+			changed();
+			view.redrawCircuit();
+			return;
+		}
+		// another kind: a new segment in its place, with everything both kinds have
+		SegmentVector data = editorFrame.getTrackData().getSegments();
+		int pos = data.indexOf(shape);
+		if (pos < 0)
+			return;
+		// an edit already made to it is its own undo step, before this one; with
+		// none, there's nothing to undo but this
+		pendingUndo = null;
+		Segment before = shape;
+		Segment after = utils.circuit.SegmentKind.to(before, type);
+		data.replace(pos, after);
+		after.setCount(pos + 1);
+		Undo.add(new utils.undo.UndoReplaceSegment(editorFrame, before, after));
+		editorFrame.documentIsModified = true;
+		dirty = true;
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+		if (view.selectedShape == before)
+			view.selectedShape = after;
+		// the fields for its kind, and its own undo step from here
+		setShape(after, false);
 		view.redrawCircuit();
 	}
 
@@ -1398,7 +1622,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		if (profileButton == null)
 		{
 			profileButton = new ProfileButton();
-			profileButton.setBounds(350, 2, 70, 49);
+			profileButton.setBounds(getGroupButton().getX() + getGroupButton().getWidth() + 4, 2, Math.max(70, profileButton.getWidth()), 49);
 			profileButton.setParent(this);
 		}
 		return profileButton;
@@ -1489,6 +1713,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			// TODO Auto-generated catch block
 			e.printStackTrace();
 		}
+		keepBarriers();
 		double length = shape.getLength();
 		view.redrawCircuit();
 		double newLength = shape.getLength();
@@ -1496,6 +1721,9 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		{
 			getLengthSlider().setValue(newLength);
 		}
+		// (a half width set or cleared changes what the others not set are)
+		if (slider.getSection().endsWith(" Width"))
+			showMainWidthsUsed();
 		changed();
 		dirty = true;
 	}
@@ -1744,6 +1972,12 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		{
 			exit();
 			view.segmentParamDialog = null;
+		}
+		// back from the main window, where the track may have been changed: the
+		// locked barriers are kept from where they are now
+		else if (e.getID() == WindowEvent.WINDOW_ACTIVATED && !filling && shape != null)
+		{
+			holdBarriers();
 		}
 	}
 

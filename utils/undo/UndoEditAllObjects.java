@@ -10,6 +10,13 @@ import utils.circuit.ObjShapeObject;
  */
 public class UndoEditAllObjects implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "editing objects";
+	}
+
 	private Vector<ObjectMapObject>	objects;
 	private Vector<ObjShapeObject>	before;	// the values before the edit
 	private Vector<ObjShapeObject>	after;	// the values when it was undone

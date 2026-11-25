@@ -33,6 +33,13 @@ import utils.circuit.Segment;
  */
 public class UndoAddSegment implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "adding " + (undo != null ? undo : redo).getName();
+	}
+
 	private SegmentVector	data;
 	private Segment 		undo;
 	private Segment 		redo;

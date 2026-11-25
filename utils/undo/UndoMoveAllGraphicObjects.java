@@ -6,6 +6,13 @@ import utils.circuit.GraphicObject;
 
 public class UndoMoveAllGraphicObjects implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "moving objects";
+	}
+
 	private Vector<GraphicObject>	graphicObjects;
 	private Vector<MovedObject>		undo;
 	private Vector<MovedObject>		redo;

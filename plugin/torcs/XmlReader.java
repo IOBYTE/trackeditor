@@ -502,7 +502,7 @@ public class XmlReader
         setMainTrack(root);
         setSectors(root);
         setGeoreference(root);
-        trackContext.getTrackData().calculateSegmentValues();
+		trackContext.getTrackData().calculateSegmentValues(trackContext);
     }
 
 	/**
@@ -1022,6 +1022,12 @@ public class XmlReader
 				data.getTerrainGeneration().setAccGroupDistance(i, getAttrNumValue(terrain, utils.circuit.TerrainGeneration.ACC_GROUP_DISTANCE_KEYS[i], "m"));
 			data.getTerrainGeneration().setAccSplitDistance(getAttrNumValue(terrain, utils.circuit.TerrainGeneration.ACC_SPLIT_DISTANCE_KEY, "m"));
 			data.getTerrainGeneration().setAccExtendedStrips(getAttrStrValue(terrain, utils.circuit.TerrainGeneration.ACC_EXTENDED_STRIPS_KEY));
+			// CSR, experimental: how trackgen builds the road's surface (kept for every game, so
+			// a track opened as another game's doesn't lose them)
+			data.getTerrainGeneration().setRoadLanes(getAttrIntValue(terrain, utils.circuit.TerrainGeneration.ROAD_LANES_KEY));
+			data.getTerrainGeneration().setStepSpacing(getAttrStrValue(terrain, utils.circuit.TerrainGeneration.STEP_SPACING_KEY));
+			data.getTerrainGeneration().setMinStep(getAttrNumValue(terrain, utils.circuit.TerrainGeneration.MIN_STEP_KEY, "m"));
+			data.getTerrainGeneration().setTextureAlong(getAttrStrValue(terrain, utils.circuit.TerrainGeneration.TEXTURE_ALONG_KEY));
 
 	        Element objects = getChildWithName(terrain, "Objects");
 
@@ -1310,7 +1316,7 @@ public class XmlReader
         }
 
         trackContext.getTrackData().setSegments(trackData);
-        trackContext.getTrackData().calculateSegmentValues();
+		trackContext.getTrackData().calculateSegmentValues(trackContext);
 
         for (Segment segment : trackContext.getTrackData().getSegments())
         {
@@ -1323,6 +1329,8 @@ public class XmlReader
                 e.printStackTrace();
             }
         }
+		// spline sides' outer edges, which a run of segments shares (CSR, experimental)
+		utils.circuit.SplineSides.apply(trackContext);
     }
 
     private Segment setSegment(Element seg, Segment shape,
@@ -1401,6 +1409,15 @@ public class XmlReader
         shape.setHeightEndLeft(getAttrNumValue(seg, "z end left", "m"));
         shape.setHeightEndRight(getAttrNumValue(seg, "z end right", "m"));
 
+		// variable track width: the main track's half widths from the center line
+		shape.setWidthStartLeft(getAttrNumValue(seg, "width start left", "m"));
+		shape.setWidthStartRight(getAttrNumValue(seg, "width start right", "m"));
+		shape.setWidthEndLeft(getAttrNumValue(seg, "width end left", "m"));
+		shape.setWidthEndRight(getAttrNumValue(seg, "width end right", "m"));
+		// CSR, experimental: a road edge that's a spline (see Segment.roadShapeLeft)
+		readRoadEdge(seg, shape, false);
+		readRoadEdge(seg, shape, true);
+
         shape.setGrade(getAttrNumValue(seg, "grade", "%"));
         shape.setBankingStart(getAttrNumValue(seg, "banking start", "deg"));
         shape.setBankingEnd(getAttrNumValue(seg, "banking end", "deg"));
@@ -1471,6 +1488,10 @@ public class XmlReader
                 part.setSideEndWidth(width);
             }
             part.setSideSurface(getAttrStrValue(el, "surface"));
+			// CSR, experimental: a spline outer edge (see SegmentSide.sideShape); its
+			// outline is written for the game and worked out again, so only marked read
+			if (!mainTrack)
+				readSplineSide(el, part);
 			// the games only read the Main Track's banking type, not a segment's
 			if (mainTrack)
 				part.setSideBankingType(getAttrStrValue(el, "banking type"));
@@ -1532,6 +1553,70 @@ public class XmlReader
 			if (first.equals(name) || second.equals(name))
 				ignoredKeys.put(key, why);
 		}
+	}
+
+	/** A road edge's spline shape and points (see Segment.roadShapeLeft): "Left Road Edge" and "Right Road Edge". */
+	private void readRoadEdge(Element seg, Segment shape, boolean right)
+	{
+		Element edge = getChildWithName(seg, (right ? "Right" : "Left") + " Road Edge");
+		if (edge == null)
+			return;
+		shape.setRoadShape(right, getAttrStrValue(edge, "shape"));
+		shape.setRoadPoints(right, readSplinePoints(edge));
+	}
+
+	/** @return the points of a section's "spline" section: x, y (m) and 1 for a corner, else 0 */
+	private java.util.List<double[]> readSplinePoints(Element owner)
+	{
+		java.util.List<double[]> points = new java.util.ArrayList<double[]>();
+		Element spline = getChildWithName(owner, "spline");
+		if (spline != null)
+		{
+			for (Object o : spline.getChildren())
+			{
+				Element point = (Element) o;
+				if (!point.getName().equals("section"))
+					continue;
+				read.add(point);
+				double x = getAttrNumValue(point, "x", "m"), y = getAttrNumValue(point, "y", "m");
+				if (!Double.isNaN(x) && !Double.isNaN(y))
+					points.add(new double[] { x, y, "yes".equals(getAttrStrValue(point, "corner")) ? 1 : 0 });
+			}
+		}
+		return points;
+	}
+
+	/** A side's spline shape and points, and its outline marked read (see SegmentSide.sideShape). */
+	private void readSplineSide(Element side, SegmentSide part)
+	{
+		part.setSideShape(getAttrStrValue(side, "shape"));
+		part.setSplineStep("yes".equals(getAttrStrValue(side, "step at start")));
+		java.util.List<double[]> points = new java.util.ArrayList<double[]>();
+		Element spline = getChildWithName(side, "spline");
+		if (spline != null)
+		{
+			for (Object o : spline.getChildren())
+			{
+				Element point = (Element) o;
+				if (!point.getName().equals("section"))
+					continue;
+				read.add(point);
+				double x = getAttrNumValue(point, "x", "m"), y = getAttrNumValue(point, "y", "m");
+				if (!Double.isNaN(x) && !Double.isNaN(y))
+					points.add(new double[] { x, y, "yes".equals(getAttrStrValue(point, "corner")) ? 1 : 0 });
+			}
+		}
+		part.setSidePoints(points);
+		// and how high its outer edge is raised, as a border's heights are
+		// read: "height", else "start height" and "end height" (see SegmentSide.sideStartHeight)
+		double height = getAttrNumValue(side, "height", "m");
+		part.setSideStartHeight(Double.isNaN(height) ? getAttrNumValue(side, "start height", "m") : height);
+		part.setSideEndHeight(Double.isNaN(height) ? getAttrNumValue(side, "end height", "m") : height);
+		// and whether its barrier is kept where it is (see SegmentSide.barrierLocked)
+		part.setBarrierLocked("yes".equals(getAttrStrValue(side, "barrier locked")));
+		Element outline = getChildWithName(side, "outline");
+		if (outline != null)
+			getAttrStrValue(outline, "points");
 	}
 
     private Element getChildWithName(Element element,

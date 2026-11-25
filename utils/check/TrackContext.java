@@ -114,6 +114,27 @@ public interface TrackContext
 	}
 
 	/**
+	 * @return whether CSR's experimental features are on: the preference counts only
+	 *         when the game is CSR, so it stays set for when CSR is chosen again
+	 */
+	default boolean getCsrExperimental()
+	{
+		return getCarsSportsRacing() && getVariableBorderWidthPreference();
+	}
+
+	/**
+	 * @return whether the track has a Georeference (where it is on the earth): TORCS
+	 *         reads one; for CSR it's experimental, with the experimental preference on
+	 *         (its file carries it for the tools that place the track on a map); Speed
+	 *         Dreams' file has none. The barriers and the background image from
+	 *         OpenStreetMap and the map services are placed by it.
+	 */
+	default boolean hasGeoreference()
+	{
+		return getGameType() == GameType.TORCS || getCsrExperimental();
+	}
+
+	/**
 	 * @return whether a segment's borders can have a start and an end width: CSR's
 	 *         version 4 track loader reads "start width" and "end width" in a segment's
 	 *         Border (like a side's), and the editor uses them when the experimental
@@ -121,7 +142,20 @@ public interface TrackContext
 	 */
 	default boolean getVariableBorderWidth()
 	{
-		return getCarsSportsRacing() && getVariableBorderWidthPreference() && getTrackData() != null
+		return getCsrExperimental() && getTrackData() != null
 			&& getTrackData().getHeader().getVersion() == 4;
+	}
+
+	/**
+	 * @return whether the main track's width can vary: a segment's "width start
+	 *         left", "width start right", "width end left" and "width end right"
+	 *         (half widths from the center line). The same experimental CSR
+	 *         preference as the borders' (see getVariableBorderWidth): CSR's version 4
+	 *         track only. When it's off the track is built with the Main Track
+	 *         width all round, and the file keeps the values it has.
+	 */
+	default boolean getVariableTrackWidth()
+	{
+		return getVariableBorderWidth();
 	}
 }

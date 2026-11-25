@@ -169,8 +169,9 @@ public class XmlWriter
 		root.addContent(getSurfaces());
 		root.addContent(getObjects());
 		root.addContent(getHeader());
-		// only TORCS reads it; its track manual puts it after the header
-		if (torcs && !trackContext.getTrackData().getGeoreference().isEmpty())
+		// TORCS reads it, and CSR's files carry it too (experimental: only with the
+		// experimental preference on); TORCS's track manual puts it after the header
+		if (trackContext.hasGeoreference() && !trackContext.getTrackData().getGeoreference().isEmpty())
 			root.addContent(getGeoreference());
 		if (extensions)
 			root.addContent(getLocal());
@@ -443,6 +444,16 @@ public class XmlWriter
 		addContent(segment, "z end left", "m", shape.getHeightEndLeft());
 		addContent(segment, "z end right", "m", shape.getHeightEndRight());
 
+		// variable track width: the main track's half widths from the center line
+		addContent(segment, "width start left", "m", shape.getWidthStartLeft());
+		addContent(segment, "width start right", "m", shape.getWidthStartRight());
+		addContent(segment, "width end left", "m", shape.getWidthEndLeft());
+		addContent(segment, "width end right", "m", shape.getWidthEndRight());
+		// CSR, experimental: a road edge that's a spline; the half widths above are what
+		// it gives where segments meet (see Segment.roadShapeLeft)
+		addRoadEdge(segment, shape, false);
+		addRoadEdge(segment, shape, true);
+
 		addContent(segment, "grade", "%", shape.getGrade());
 		addContent(segment, "banking start", "deg", shape.getBankingStart());
 		addContent(segment, "banking end", "deg", shape.getBankingEnd());
@@ -667,8 +678,96 @@ public class XmlWriter
 		// the games only read the Main Track's banking type
 		if (mainTrack)
 			addContent(side, "banking type", part.getSideBankingType());
+		else if (trackContext.getVariableBorderWidth())
+		{
+			// CSR, experimental (only with the experimental preference on, as the
+			// Georeference): how high its outer edge is raised, as a
+			// border's heights are written ("height" when they're the same)
+			double start = part.getSideStartHeight(), end = part.getSideEndHeight();
+			if (!Double.isNaN(start) && start == end)
+				addContent(side, "height", "m", start);
+			else
+			{
+				addContent(side, "start height", "m", start);
+				addContent(side, "end height", "m", end);
+			}
+			// and whether its barrier is kept where it is
+			if (part.isBarrierLocked())
+				addContent(side, "barrier locked", "yes");
+			addSplineSide(side, part);
+		}
 
 		return side;
+	}
+
+	/** CSR, experimental: a road edge's spline shape and points, as a side's are written (see Segment.roadShapeLeft). */
+	private void addRoadEdge(Element segment, Segment shape, boolean right)
+	{
+		// only with the experimental preference on, as the Georeference
+		if (!trackContext.getVariableBorderWidth() || shape.getRoadShape(right) == null && shape.getRoadPoints(right).isEmpty())
+			return;
+		Element edge = new Element("section");
+		edge.setAttribute(new Attribute("name", (right ? "Right" : "Left") + " Road Edge"));
+		addContent(edge, "shape", shape.getRoadShape(right));
+		if (!shape.getRoadPoints(right).isEmpty())
+		{
+			Element spline = new Element("section");
+			spline.setAttribute(new Attribute("name", "spline"));
+			int n = 0;
+			for (double[] p : shape.getRoadPoints(right))
+			{
+				Element point = new Element("section");
+				point.setAttribute(new Attribute("name", Integer.toString(++n)));
+				addContent(point, "x", "m", p[0]);
+				addContent(point, "y", "m", p[1]);
+				if (p.length > 2 && p[2] != 0)
+					addContent(point, "corner", "yes");
+				spline.addContent(point);
+			}
+			edge.addContent(spline);
+		}
+		segment.addContent(edge);
+	}
+
+	/**
+	 * CSR, experimental: a spline side's shape, its points and the outline the game
+	 * builds the side to (see SegmentSide.sideShape and SplineSides): x and y pairs in
+	 * the segment's start frame, so the game needs no spline.
+	 */
+	private void addSplineSide(Element side, SegmentSide part)
+	{
+		if (part.getSideShape() == null)
+			return;
+		addContent(side, "shape", part.getSideShape());
+		if (part.isSplineStep())
+			addContent(side, "step at start", "yes");
+		if (!part.getSidePoints().isEmpty())
+		{
+			Element spline = new Element("section");
+			spline.setAttribute(new Attribute("name", "spline"));
+			int n = 0;
+			for (double[] p : part.getSidePoints())
+			{
+				Element point = new Element("section");
+				point.setAttribute(new Attribute("name", Integer.toString(++n)));
+				addContent(point, "x", "m", p[0]);
+				addContent(point, "y", "m", p[1]);
+				if (p[2] != 0)
+					addContent(point, "corner", "yes");
+				spline.addContent(point);
+			}
+			side.addContent(spline);
+		}
+		if (part.getSideOutline() != null && !part.getSideOutline().isEmpty())
+		{
+			StringBuilder points = new StringBuilder();
+			for (double[] p : part.getSideOutline())
+				points.append(points.length() == 0 ? "" : " ").append(String.format(java.util.Locale.US, "%.3f %.3f", p[0], p[1]));
+			Element outline = new Element("section");
+			outline.setAttribute(new Attribute("name", "outline"));
+			addContent(outline, "points", points.toString());
+			side.addContent(outline);
+		}
 	}
 
 	private synchronized Element getSurfaces()
@@ -1226,6 +1325,11 @@ public class XmlWriter
 			addContent(element, TerrainGeneration.ACC_GROUP_DISTANCE_KEYS[i], "m", trackContext.getTerrainGeneration().getAccGroupDistance(i));
 		addContent(element, TerrainGeneration.ACC_SPLIT_DISTANCE_KEY, "m", trackContext.getTerrainGeneration().getAccSplitDistance());
 		addContent(element, TerrainGeneration.ACC_EXTENDED_STRIPS_KEY, trackContext.getTerrainGeneration().getAccExtendedStrips());
+		// CSR, experimental: how trackgen builds the road's surface, written when set
+		addContent(element, TerrainGeneration.ROAD_LANES_KEY, null, trackContext.getTerrainGeneration().getRoadLanes());
+		addContent(element, TerrainGeneration.STEP_SPACING_KEY, trackContext.getTerrainGeneration().getStepSpacing());
+		addContent(element, TerrainGeneration.MIN_STEP_KEY, "m", trackContext.getTerrainGeneration().getMinStep());
+		addContent(element, TerrainGeneration.TEXTURE_ALONG_KEY, trackContext.getTerrainGeneration().getTextureAlong());
 
 		if (!torcs || !trackContext.getTerrainGeneration().getObjectMaps().isEmpty())
 			element.addContent(getObjectMaps());

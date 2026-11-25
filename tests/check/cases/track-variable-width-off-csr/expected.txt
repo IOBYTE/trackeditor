@@ -1,0 +1,3 @@
+oval/oval.xml: 2 segments, from front, set the track's half widths (width start left, width start right, width end left, width end right), but the editor draws and checks the track with the Main Track width all round. Turn on "CSR: variable-width track and borders (experimental)" in Preferences to see the track with them.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

@@ -10,6 +10,9 @@ find_package(Java 1.8 REQUIRED COMPONENTS Development)
 include(UseJava)
 
 set(_JAVA_SRC
+      gui/AlignImageDialog.java
+      gui/BackgroundImageDialog.java
+      gui/BarrierDialog.java
       gui/CheckDialog.java
       gui/DefaultObjectsDialog.java
       gui/DefaultSurfacesDialog.java
@@ -17,10 +20,12 @@ set(_JAVA_SRC
       gui/EditorFrame.java
       gui/MenuScroller.java
       gui/NewProjectDialog.java
+      gui/OsmMapPanel.java
       gui/PreferencesDialog.java
       gui/TrackgenPanel.java
       gui/TrackMapImage.java
       gui/TrackObjectDialog.java
+      gui/TumImportDialog.java
       gui/properties/CameraProperties.java
       gui/properties/EnvMapProperties.java
       gui/properties/GeneralProperties.java
@@ -107,11 +112,28 @@ set(_JAVA_SRC
       utils/check/Trackgen.java
       utils/check/TrackgenOutput.java
       utils/TrackEditor.java
+      utils/TumftmImporter.java
+      utils/geo/BarrierHeights.java
+      utils/geo/Barriers.java
+      utils/geo/EdgeHeights.java
+      utils/geo/ElevationSource.java
+      utils/geo/GeoTiff.java
+      utils/geo/Imagery.java
+      utils/geo/Json.java
+      utils/geo/KnownCircuits.java
+      utils/geo/RacewayFit.java
+      utils/geo/RacewayLoop.java
+      utils/geo/Places.java
+      utils/geo/RdNew.java
+      utils/geo/Raceways.java
+      utils/geo/Web.java
       utils/ac3d/Ac3d.java
       utils/ac3d/Ac3dException.java
       utils/ac3d/Ac3dMaterial.java
       utils/ac3d/Ac3dObject.java
       utils/ac3d/Ac3dSurface.java
+      utils/circuit/BarrierLock.java
+      utils/circuit/BarrierSides.java
       utils/circuit/Camera.java
       utils/circuit/Curve.java
       utils/circuit/EnvironmentMapping.java
@@ -132,6 +154,7 @@ set(_JAVA_SRC
       utils/circuit/Pits.java
       utils/circuit/Point3D.java
       utils/circuit/Reliefs.java
+      utils/circuit/RoadSurface.java
       utils/circuit/RoadTexture.java
       utils/circuit/Sector.java
       utils/circuit/Segment.java
@@ -139,7 +162,12 @@ set(_JAVA_SRC
       utils/circuit/SegmentSide.java
       utils/circuit/SegmentSideListener.java
       utils/circuit/StartingGrid.java
+      utils/circuit/SplineEdge.java
+      utils/circuit/SplineSides.java
       utils/circuit/Straight.java
+      utils/circuit/SegmentKind.java
+      utils/circuit/EdgeSplines.java
+      utils/circuit/RoadSplines.java
       utils/circuit/Surface.java
       utils/circuit/TerrainGeneration.java
       utils/circuit/TrackCrossing.java
@@ -174,6 +202,10 @@ set(_JAVA_SRC
       utils/undo/UndoPitGeneration.java
       utils/undo/UndoProperties.java
       utils/undo/UndoSegmentChange.java
+      utils/undo/UndoReplaceSegment.java
+      utils/undo/UndoSidePoints.java
+      utils/undo/UndoImageOffset.java
+      utils/undo/UndoGroup.java
       utils/undo/UndoSplitSegment.java)
 
 set(_PNGS gui/splash/Splash.png icon.png)

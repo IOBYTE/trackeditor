@@ -1,0 +1,1194 @@
+package gui;
+
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingWorker;
+
+import utils.Properties;
+import utils.circuit.BarrierSides;
+import utils.circuit.Georeference;
+import utils.circuit.Point3D;
+import utils.circuit.RoadSurface;
+import utils.circuit.Segment;
+import utils.geo.BarrierHeights;
+import utils.geo.Barriers;
+import utils.geo.ElevationSource;
+import utils.geo.Raceways;
+import utils.geo.Imagery;
+
+/**
+ * Sides from OpenStreetMap's barriers (Track > Barriers from OpenStreetMap, and
+ * after a TUM import): downloads the walls, guard rails, tyre walls and fences
+ * around the track (where its Georeference puts it), finds which segments' sides
+ * have one beside them, shows what it found, and on Apply gives those sides their
+ * widths, barrier and, with spline sides (CSR, experimental), a spline along the
+ * barrier (see BarrierSides). The download is kept in the track's folder, to find
+ * again without it.
+ */
+public class BarrierDialog extends JDialog
+{
+	private static final long		serialVersionUID	= 1L;
+	private static final String		TITLE				= "Barriers from OpenStreetMap";
+	/** the download kept in the track's folder */
+	static final String				SAVED				= "osm_barriers.json";
+
+	private final EditorFrame		editorFrame;
+	private final Imagery.Frame		frame;
+	private final JTextField		distanceField		= new JTextField("80", 4);
+	private final JCheckBox			wallsCheck			= new JCheckBox("Walls, guard rails and tyre walls", true);
+	private final JCheckBox			fencesCheck			= new JCheckBox("Fences", true);
+	private final JCheckBox			gapsCheck			= new JCheckBox("No barrier where OpenStreetMap has none", true);
+	private final JCheckBox			endsCheck			= new JCheckBox("Segment ends where barriers end", true);
+	private final JCheckBox			heightsCheck		= new JCheckBox("Side heights from the ground at the barriers", true);
+	private final JCheckBox			fitCheck			= new JCheckBox("Split segments where a side's edge is more than", true);
+	private final JTextField		offField			= new JTextField("0.25", 4);
+	// CSR, experimental: the track's widths from the outline of its surface, and curbs from the kerbs
+	private final JCheckBox			widthsCheck			= new JCheckBox("Track widths from the outline of its surface", true);
+	private final JCheckBox			curbsCheck			= new JCheckBox("Curbs where OpenStreetMap has kerbs", true);
+	/** the kerbs and the outline of the track's surface in the download (CSR, experimental) */
+	private List<Barriers.Kerb>		kerbs				= new ArrayList<Barriers.Kerb>();
+	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
+	/** what the outline and the kerbs give the track, null when they can't (not CSR, experimental) */
+	private RoadSurface.Plan		road;
+	/** how far off the ground a side's edge may be when the field has no number, m */
+	private static final double		OFF					= 0.25;
+	/** how long each piece of a segment split for the ground has to be, m */
+	private static final double		MIN_PIECE			= 2;
+	/** how many times the sides are compared with the ground and split at most */
+	private static final int		FIT_ROUNDS			= 12;
+	/** the barriers chosen, in the editor's frame, as the plan was made with them */
+	private List<BarrierSides.Line>	lines				= null;
+	/** the same barriers, as OpenStreetMap has them */
+	private List<Barriers.Barrier>	chosen				= null;
+	/** the ground's heights along the barriers, kept in the track's folder (null until there are some) */
+	private BarrierHeights			heights;
+	/** a barrier further from the track than the distance and this is left out of the heights, m */
+	private static final double		HEIGHTS_MARGIN		= 20;
+	/** the most a side's outer corner may be from a barrier and take the ground's height there, m */
+	private static final double		ON_BARRIER			= 2;
+	/** a segment end nearer a barrier's end than this is left where it is, m */
+	private static final double		NEAR_END			= 0.5;
+	/** how many times at most an imported track is built again for the barriers' ends */
+	private static final int		REBUILDS			= 4;
+	private final JButton			downloadButton		= new JButton("Download");
+	private final JLabel			status				= new JLabel(" ");
+	private final JTextArea			summary				= new JTextArea(14, 56);
+	private final JButton			applyButton			= new JButton("Apply");
+
+	private List<Barriers.Barrier>	barriers;
+	private BarrierSides.Plan		plan;
+	private SwingWorker<String, Void>	worker;
+	/**
+	 * builds the track again with segments that end where barriers end (m along
+	 * it, then where the segments start), once, when it's just been imported: true when it did
+	 */
+	private java.util.function.BiPredicate<double[], double[]>	rebuild;
+
+	public BarrierDialog(EditorFrame editorFrame)
+	{
+		this(editorFrame, editorFrame);
+	}
+
+	/** @param owner the window it is in front of: the editor's, or another for a test */
+	BarrierDialog(java.awt.Window owner, EditorFrame editorFrame)
+	{
+		super(owner, TITLE, ModalityType.APPLICATION_MODAL);
+		this.editorFrame = editorFrame;
+		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+		Georeference geo = editorFrame.getTrackData().getGeoreference();
+		frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+
+		JPanel options = new JPanel(new GridBagLayout());
+		GridBagConstraints c = new GridBagConstraints();
+		c.anchor = GridBagConstraints.WEST;
+		c.insets = new Insets(2, 0, 2, 8);
+		c.gridx = 0;
+		c.gridy = 0;
+		options.add(new JLabel("Barriers up to"), c);
+		c.gridx = 1;
+		JPanel distanceRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		distanceRow.add(distanceField);
+		distanceRow.add(new JLabel("m out from the border's edge"));
+		options.add(distanceRow, c);
+		distanceField.setToolTipText("A barrier further out is left out: often the perimeter fence, the only one some circuits have mapped. "
+			+ "Kept in the project.");
+		distanceField.setText(format(Properties.getInstance().getBarrierDistance()).replaceFirst("\\.0$", ""));
+		c.gridx = 1;
+		c.gridy = 1;
+		options.add(wallsCheck, c);
+		c.gridy = 2;
+		options.add(fencesCheck, c);
+		c.gridy = 3;
+		options.add(gapsCheck, c);
+		if (BarrierSides.noBarrierStyle(editorFrame) == null)
+		{
+			gapsCheck.setSelected(false);
+			gapsCheck.setEnabled(false);
+			gapsCheck.setToolTipText("TORCS builds every barrier style but a fence as a wall, and a fence is a barrier too: its sides keep their barriers");
+		}
+		else
+			gapsCheck.setToolTipText("The sides with no barrier beside them (the inside of a corner, a gap for a service road) get no barrier, "
+				+ "their edges going on from the sides beside them; else they're left as they are. OpenStreetMap may just not have them.");
+		c.gridy = 4;
+		options.add(endsCheck, c);
+		endsCheck.setToolTipText("<html>Splits segments where the barrier nearest the track ends or starts, so the side's width steps there,<br>"
+			+ "across the track, with no barrier along the step (where two overlap, an opening to get on and off the track)</html>");
+		c.gridy = 5;
+		options.add(heightsCheck, c);
+		if (!editorFrame.getVariableBorderWidth())
+		{
+			heightsCheck.setSelected(false);
+			heightsCheck.setEnabled(false);
+			heightsCheck.setToolTipText("CSR, experimental: needs CSR's version 4 file with the experimental preference on");
+		}
+		else
+			heightsCheck.setToolTipText("<html>CSR, experimental: each side that follows a barrier gets the ground's height where its outer edge<br>"
+				+ "is at the segment's start and end, as a height above the side's edge there like a curb's (the Side's \"start height\" and \"end height\"),<br>"
+				+ "from the elevation source that covers the track. The heights along the barriers are kept in the track's folder (" + BarrierHeights.SAVED + ").</html>");
+		c.gridy = 6;
+		JPanel fitRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		fitRow.add(fitCheck);
+		fitRow.add(offField);
+		fitRow.add(new JLabel("m off the ground"));
+		options.add(fitRow, c);
+		fitCheck.setToolTipText("<html>CSR, experimental: a side's height changes linearly between its segment's ends, so where the ground<br>"
+			+ "at the barrier rises or falls in between, the side's edge leaves it. The segment is split at the step where the edge<br>"
+			+ "is furthest off the ground (no piece shorter than " + format(MIN_PIECE).replaceFirst("\\.0$", "") + " m), and again until no edge is further off than this.</html>");
+		offField.setToolTipText(fitCheck.getToolTipText());
+		Runnable fitEnabled = () -> {
+			fitCheck.setEnabled(heightsCheck.isEnabled() && heightsCheck.isSelected());
+			offField.setEnabled(fitCheck.isEnabled() && fitCheck.isSelected());
+		};
+		heightsCheck.addActionListener(e -> fitEnabled.run());
+		fitCheck.addActionListener(e -> fitEnabled.run());
+		fitEnabled.run();
+		c.gridy = 7;
+		options.add(widthsCheck, c);
+		c.gridy = 8;
+		options.add(curbsCheck, c);
+		if (!editorFrame.getVariableBorderWidth())
+		{
+			for (JCheckBox check : new JCheckBox[] { widthsCheck, curbsCheck })
+			{
+				check.setSelected(false);
+				check.setEnabled(false);
+				check.setToolTipText("CSR, experimental: needs CSR's version 4 file with the experimental preference on");
+			}
+		}
+		else
+		{
+			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
+				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
+				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.</html>");
+			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, barrier=kerb),<br>"
+				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
+				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
+				+ "The other sides' borders stay as they are.</html>");
+		}
+		widthsCheck.addActionListener(e -> match());
+		curbsCheck.addActionListener(e -> match());
+		c.gridx = 0;
+		c.gridy = 9;
+		c.gridwidth = 2;
+		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+		downloadRow.add(downloadButton);
+		options.add(downloadRow, c);
+		c.gridy = 10;
+		options.add(status, c);
+
+		summary.setEditable(false);
+		summary.setLineWrap(true);
+		summary.setWrapStyleWord(true);
+		summary.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+
+		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+		JButton close = new JButton("Close");
+		buttons.add(close);
+		buttons.add(applyButton);
+
+		JPanel content = new JPanel(new BorderLayout(0, 8));
+		content.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+		JPanel top = new JPanel(new BorderLayout());
+		top.add(options, BorderLayout.WEST);
+		content.add(top, BorderLayout.NORTH);
+		content.add(new JScrollPane(summary), BorderLayout.CENTER);
+		content.add(buttons, BorderLayout.SOUTH);
+		setContentPane(content);
+
+		downloadButton.addActionListener(e -> download());
+		applyButton.addActionListener(e -> apply());
+		close.addActionListener(e -> dispose());
+		distanceField.addActionListener(e -> match());
+		// a distance typed in and left, without Enter, counts too
+		distanceField.addFocusListener(new java.awt.event.FocusAdapter()
+		{
+			@Override
+			public void focusLost(java.awt.event.FocusEvent e)
+			{
+				match();
+			}
+		});
+		wallsCheck.addActionListener(e -> match());
+		fencesCheck.addActionListener(e -> match());
+		gapsCheck.addActionListener(e -> match());
+		endsCheck.addActionListener(e -> match());
+		applyButton.setEnabled(false);
+		addWindowListener(new java.awt.event.WindowAdapter()
+		{
+			@Override
+			public void windowClosed(java.awt.event.WindowEvent e)
+			{
+				if (worker != null)
+					worker.cancel(true);
+			}
+		});
+
+		pack();
+		setResizable(true);
+		// where it was last time (the editor keeps it in its preferences, like the other dialogs)
+		utils.Project project = editorFrame.getProject();
+		java.awt.Rectangle last = project == null || project.getBarrierDialogWidth() <= 0 || project.getBarrierDialogHeight() <= 0 ? null
+			: new java.awt.Rectangle(project.getBarrierDialogX(), project.getBarrierDialogY(), project.getBarrierDialogWidth(),
+				project.getBarrierDialogHeight());
+		if (last != null && onScreen(last))
+			setBounds(last);
+		else
+			setLocationRelativeTo(getOwner());
+
+		// the ground's heights along the barriers, when the track's folder has them
+		heights = BarrierHeights.read(heightsFile());
+		// the last download, when the track's folder has it
+		File saved = savedFile();
+		if (saved != null && saved.isFile())
+		{
+			try
+			{
+				String json = new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8);
+				barriers = Barriers.parse(json);
+				readRoad(json);
+				downloadButton.setText("Download again");
+				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's folder.", barriers.size(),
+					saved.lastModified()));
+				match();
+			}
+			catch (IOException e)
+			{
+				barriers = null;
+			}
+		}
+	}
+
+	/** Keeps where it is and how big for next time, however it closes. */
+	@Override
+	public void dispose()
+	{
+		utils.Project project = editorFrame.getProject();
+		if (project != null && isShowing())
+		{
+			project.setBarrierDialogX(getX());
+			project.setBarrierDialogY(getY());
+			project.setBarrierDialogWidth(getWidth());
+			project.setBarrierDialogHeight(getHeight());
+		}
+		super.dispose();
+	}
+
+	/** @return whether enough of the place is on a screen to take hold of: a screen may be gone since */
+	static boolean onScreen(java.awt.Rectangle r)
+	{
+		for (java.awt.GraphicsDevice d : java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
+		{
+			java.awt.Rectangle s = d.getDefaultConfiguration().getBounds().intersection(r);
+			if (s.width >= 100 && s.height >= 50)
+				return true;
+		}
+		return false;
+	}
+
+	/** @return why the track can't have barriers from OpenStreetMap, or null */
+	public static String problem(EditorFrame editorFrame)
+	{
+		return BackgroundImageDialog.problem(editorFrame);
+	}
+
+	/**
+	 * After an import: the track is built again with the barriers' ends as
+	 * segment ends, once the barriers are here, instead of splitting segments.
+	 */
+	public void setRebuild(java.util.function.BiPredicate<double[], double[]> rebuild)
+	{
+		this.rebuild = rebuild;
+	}
+
+	/** Downloads straight away: after an import, where there's nothing to choose first. */
+	public void downloadNow()
+	{
+		if (barriers == null)
+			download();
+	}
+
+	private File savedFile()
+	{
+		String path = Properties.getInstance().getPath();
+		return path == null ? null : new File(path, SAVED);
+	}
+
+	private File heightsFile()
+	{
+		String path = Properties.getInstance().getPath();
+		return path == null ? null : new File(path, BarrierHeights.SAVED);
+	}
+
+	/** @return the track's middle (latitude, longitude) and how far out to look, m */
+	private double[] searchArea(double distance)
+	{
+		double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+		for (Segment s : editorFrame.getTrackData().getSegments())
+			if (s.getPoints() != null)
+				for (Point3D p : s.getPoints())
+				{
+					minX = Math.min(minX, p.x);
+					maxX = Math.max(maxX, p.x);
+					minY = Math.min(minY, p.y);
+					maxY = Math.max(maxY, p.y);
+				}
+		double[] middle = frame.latLon((minX + maxX) / 2, (minY + maxY) / 2);
+		double radius = Math.hypot(maxX - minX, maxY - minY) / 2 + distance + 50;
+		return new double[] { middle[0], middle[1], radius };
+	}
+
+	/** @return the distance asked for, kept in the project when it changes (the project is then modified) */
+	private double distance()
+	{
+		double d;
+		try
+		{
+			d = Double.parseDouble(distanceField.getText().trim());
+			d = d > 0 ? Math.min(d, 500) : Properties.getInstance().getBarrierDistance();
+		}
+		catch (NumberFormatException e)
+		{
+			d = Properties.getInstance().getBarrierDistance();
+		}
+		if (d != Properties.getInstance().getBarrierDistance())
+		{
+			Properties.getInstance().setBarrierDistance(d);
+			editorFrame.documentIsModified = true;
+		}
+		return d;
+	}
+
+	private void download()
+	{
+		if (worker != null)
+			return;
+		final double[] area = searchArea(Math.max(distance(), 100));
+		// the Overpass server searches first, then answers: while it searches
+		// there's only the time to show, then what has arrived
+		final long started = System.currentTimeMillis();
+		final long[] arrived = { -1, 0 };
+		final javax.swing.Timer clock = new javax.swing.Timer(250, null);
+		clock.addActionListener(e -> {
+			long seconds = (System.currentTimeMillis() - started) / 1000;
+			String again = arrived[1] > 0 ? String.format(Locale.US, " (try %d)", arrived[1] + 1) : "";
+			status.setText(arrived[0] < 0 ? String.format(Locale.US, "Waiting for OpenStreetMap to find the barriers%s... %d s", again, seconds)
+				: String.format(Locale.US, "Downloading from OpenStreetMap%s... %,d KB, %d s", again, arrived[0] / 1024, seconds));
+		});
+		clock.setInitialDelay(0);
+		clock.start();
+		downloadButton.setEnabled(false);
+		applyButton.setEnabled(false);
+		worker = new SwingWorker<String, Void>()
+		{
+			@Override
+			protected String doInBackground() throws Exception
+			{
+				return Barriers.download(area[0], area[1], area[2], (bytes, attempt) -> {
+					if (attempt != arrived[1])
+						arrived[0] = -1;
+					arrived[1] = attempt;
+					if (bytes > 0)
+						arrived[0] = bytes;
+				});
+			}
+
+			@Override
+			protected void done()
+			{
+				clock.stop();
+				worker = null;
+				downloadButton.setEnabled(true);
+				if (isCancelled())
+					return;
+				try
+				{
+					String json = get();
+					barriers = Barriers.parse(json);
+					readRoad(json);
+					File saved = savedFile();
+					if (saved != null)
+					{
+						try
+						{
+							Files.write(saved.toPath(), json.getBytes(StandardCharsets.UTF_8));
+						}
+						catch (IOException e)
+						{
+							// not kept: it's downloaded again next time
+						}
+					}
+					downloadButton.setText("Download again");
+					status.setText(String.format(Locale.US, "%d barrier lines within %.0f m of the track's middle.", barriers.size(), area[2]));
+					match();
+				}
+				catch (InterruptedException | ExecutionException | IOException e)
+				{
+					Throwable t = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+					status.setText("<html><span style='color:#a32d2d'>Can't download the barriers: "
+						+ (t.getMessage() == null ? t.toString() : t.getMessage()) + "</span></html>");
+				}
+			}
+		};
+		worker.execute();
+	}
+
+	/** Keeps the download's kerbs and the outline of the track's surface (CSR, experimental). */
+	private void readRoad(String json)
+	{
+		try
+		{
+			kerbs = Barriers.parseKerbs(json);
+			outlines = Raceways.parseOutlines(json);
+		}
+		catch (IOException e)
+		{
+			kerbs = new ArrayList<Barriers.Kerb>();
+			outlines = new ArrayList<Raceways.Outline>();
+		}
+	}
+
+	/**
+	 * @return what the outline and the kerbs asked for give the track as it is now,
+	 *         null when they can't (not CSR, experimental) or neither is asked for
+	 */
+	private RoadSurface.Plan roadPlan(boolean widths, boolean curbs)
+	{
+		if (!editorFrame.getVariableBorderWidth() || !widths && !curbs)
+			return null;
+		List<double[][]> lines = new ArrayList<double[][]>();
+		if (widths)
+			for (Raceways.Outline o : outlines)
+				lines.add(xy(o.lat, o.lon));
+		List<RoadSurface.Kerb> near = new ArrayList<RoadSurface.Kerb>();
+		if (curbs)
+			for (Barriers.Kerb k : kerbs)
+				near.add(new RoadSurface.Kerb(xy(k.lat, k.lon), k.area, k.width));
+		return RoadSurface.plan(editorFrame, lines, near);
+	}
+
+	/** @return the points in the editor's frame */
+	private double[][] xy(double[] lat, double[] lon)
+	{
+		double[][] points = new double[lat.length][];
+		for (int i = 0; i < points.length; i++)
+			points[i] = frame.xy(lat[i], lon[i]);
+		return points;
+	}
+
+	/** @return whether the road's plan changes the track: widths from the outline, or curbs */
+	private boolean roadChanges()
+	{
+		return road != null && (widthsCheck.isSelected() && road.outlined + road.refused > 0 || curbsCheck.isSelected() && !road.curbs.isEmpty());
+	}
+
+	/** Finds the sides that follow the barriers chosen, and shows it. */
+	private void match()
+	{
+		if (barriers == null)
+			return;
+		lines = new ArrayList<BarrierSides.Line>();
+		chosen = new ArrayList<Barriers.Barrier>();
+		int[] counts = new int[2];
+		for (Barriers.Barrier b : barriers)
+		{
+			boolean fence = Barriers.FENCE.equals(b.style);
+			if (fence ? !fencesCheck.isSelected() : !wallsCheck.isSelected())
+				continue;
+			double[][] points = new double[b.lat.length][];
+			for (int i = 0; i < points.length; i++)
+				points[i] = frame.xy(b.lat[i], b.lon[i]);
+			lines.add(new BarrierSides.Line(b.style, b.kind, b.height, points));
+			chosen.add(b);
+			counts[fence ? 1 : 0]++;
+		}
+		plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+		// just imported: built again with segments ending where the barriers end
+		boolean rebuilt = false;
+		java.util.function.BiPredicate<double[], double[]> once = rebuild;
+		rebuild = null;
+		if (once != null && endsCheck.isSelected() && !cuts(plan).isEmpty())
+		{
+			setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+			try
+			{
+				// again while ends are off: where a barrier ends moves a little as the
+				// segments do, and from one round to the next ends are only off by that
+				for (int round = 0; round < REBUILDS && !cuts(plan).isEmpty(); round++)
+				{
+					double[] ends = new double[plan.ends.size()];
+					for (int i = 0; i < ends.length; i++)
+						ends[i] = plan.ends.get(i);
+					if (!once.test(ends, plan.alongStart))
+						break;
+					rebuilt = true;
+					plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+				}
+			}
+			finally
+			{
+				setCursor(null);
+			}
+		}
+		road = roadPlan(widthsCheck.isSelected(), curbsCheck.isSelected());
+		StringBuilder text = new StringBuilder();
+		if (rebuilt)
+			text.append("The track was imported again with its segments ending where the barriers end.\n\n");
+		text.append(String.format(Locale.US, "OpenStreetMap has %d walls and the like and %d fences here (%s).\n\n", counts[0], counts[1], kinds()));
+		text.append(BarrierSides.summary(plan, lines.size()));
+		if (editorFrame.getVariableBorderWidth())
+		{
+			text.append(String.format(Locale.US, "\n\nOpenStreetMap has %d kerb%s here, and %s.", kerbs.size(), kerbs.size() == 1 ? "" : "s",
+				outlines.isEmpty() ? "no outline of the track's surface" : "the outline of the track's surface"));
+			if (road != null && widthsCheck.isSelected() && road.hasOutline)
+				text.append(String.format(Locale.US, "\nTrack widths: the outline gives both at %d of %d segment ends%s.", road.outlined,
+					road.halves.length - 1, road.refused > 0 ? String.format(Locale.US, " (%d width%s too far from the track's, left out)",
+						road.refused, road.refused == 1 ? "" : "s") : ""));
+			if (road != null && curbsCheck.isSelected() && road.hasKerbs)
+				text.append(String.format(Locale.US, "\nCurbs: %d segment side%s, split where kerbs start and end.", road.curbs.size(),
+					road.curbs.size() == 1 ? "" : "s"));
+		}
+		if (endsCheck.isSelected() || roadChanges())
+		{
+			int splits = cuts().size();
+			text.append(splits == 0 ? "\nEvery barrier ends at a segment end already."
+				: String.format(Locale.US, "\n%d segment%s split where barriers end or start.", splits, splits == 1 ? " is" : "s are"));
+		}
+		if (plan.changes.isEmpty())
+			text.append("\n\nNo side has a barrier beside it for most of a segment: nothing to change. "
+				+ "If the barriers are further out than " + format(distance()) + " m, raise the distance.");
+		else
+		{
+			text.append("\n\nSegments:");
+			for (BarrierSides.Change ch : plan.changes)
+				text.append(ch.gap ? String.format(Locale.US, "\n  %s %s: no barrier", ch.segment.getName(), ch.right ? "right" : "left")
+					: String.format(Locale.US, "\n  %s %s: %s, %s to %s m out%s", ch.segment.getName(), ch.right ? "right" : "left",
+						kindsOf(ch), format(ch.startWidth), format(ch.endWidth), ch.found < 0.95 ? String.format(Locale.US, " (%.0f%% of it)", ch.found * 100) : ""));
+		}
+		summary.setText(text.toString());
+		summary.setCaretPosition(0);
+		applyButton.setEnabled(!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty());
+	}
+
+	/**
+	 * @return where along the track segments get split, m, largest first: where
+	 *         barriers end (asked for) and kerbs start and end (curbs asked for)
+	 */
+	private List<Double> cuts()
+	{
+		List<Double> ends = new ArrayList<Double>();
+		if (endsCheck.isSelected())
+			ends.addAll(plan.ends);
+		if (road != null && curbsCheck.isSelected())
+			ends.addAll(road.ends);
+		return cuts(ends, plan.alongStart);
+	}
+
+	/** @return where along the track barriers end, as cuts(List, double[]) */
+	private static List<Double> cuts(BarrierSides.Plan plan)
+	{
+		return cuts(plan.ends, plan.alongStart);
+	}
+
+	/**
+	 * @return where along the track segments get split, m, largest first: the
+	 *         ends, one for those close together, none near a segment end already
+	 */
+	private static List<Double> cuts(List<Double> ends, double[] starts)
+	{
+		List<Double> sorted = new ArrayList<Double>(ends);
+		java.util.Collections.sort(sorted);
+		List<Double> cuts = new ArrayList<Double>();
+		for (double a : sorted)
+		{
+			if (!cuts.isEmpty() && a - cuts.get(cuts.size() - 1) < NEAR_END)
+				continue;
+			int s = java.util.Arrays.binarySearch(starts, a);
+			if (s < 0)
+				s = -s - 2;
+			if (s < 0 || s >= starts.length - 1)
+				continue;
+			if (a - starts[s] < NEAR_END || starts[s + 1] - a < NEAR_END)
+				continue;
+			cuts.add(a);
+		}
+		java.util.Collections.reverse(cuts);
+		return cuts;
+	}
+
+	/**
+	 * Splits the segments where barriers end (cuts), with an undo step for each
+	 * split.
+	 *
+	 * @return how many were split
+	 */
+	private int split(List<Double> cuts, utils.undo.UndoGroup undo)
+	{
+		utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+		double[] starts = plan.alongStart;
+		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(editorFrame);
+		int split = 0;
+		// from the end back, so the segments before each are still where the plan has
+		// them; a segment split already ends at that cut now
+		int lastSegment = -1;
+		double lastCut = 0;
+		for (double a : cuts)
+		{
+			int s = java.util.Arrays.binarySearch(starts, a);
+			if (s < 0)
+				s = -s - 2;
+			Segment shape = segments.get(s);
+			double end = s == lastSegment ? lastCut : starts[s + 1];
+			double t = (a - starts[s]) / (end - starts[s]);
+			Segment original = (Segment) shape.clone();
+			utils.undo.NameCounters counters = new utils.undo.NameCounters();
+			Segment piece = splitter.splitAtFraction(shape, t);
+			if (piece == null)
+				continue;
+			undo.add(new utils.undo.UndoSplitSegment(editorFrame, shape, original, piece, counters));
+			split++;
+			lastSegment = s;
+			lastCut = a;
+		}
+		return split;
+	}
+
+	/** @return how many of each kind the download has, in words */
+	private String kinds()
+	{
+		java.util.Map<String, Integer> count = new java.util.TreeMap<String, Integer>();
+		for (Barriers.Barrier b : barriers)
+			count.put(b.kind, count.containsKey(b.kind) ? count.get(b.kind) + 1 : 1);
+		if (count.isEmpty())
+			return "none";
+		StringBuilder s = new StringBuilder();
+		for (java.util.Map.Entry<String, Integer> e : count.entrySet())
+			s.append(s.length() == 0 ? "" : ", ").append(e.getValue()).append(' ').append(e.getKey());
+		return s.toString();
+	}
+
+	private static String kindsOf(BarrierSides.Change ch)
+	{
+		StringBuilder s = new StringBuilder();
+		for (String k : ch.kinds.keySet())
+			s.append(s.length() == 0 ? "" : " and ").append(k);
+		return s.toString();
+	}
+
+	private static String format(double v)
+	{
+		return String.format(Locale.US, "%.1f", v);
+	}
+
+	/**
+	 * Applies the plan: with side heights, once the ground's heights along the
+	 * barriers near the track are here (downloaded first when the track's folder
+	 * doesn't have them all).
+	 */
+	private void apply()
+	{
+		if (plan == null || worker != null)
+			return;
+		if (!heightsCheck.isSelected())
+		{
+			applyPlan(false);
+			return;
+		}
+		final List<Barriers.Barrier> near = nearTrack(chosen);
+		final ElevationSource source = elevationSource();
+		// the ground under the road ties the heights to the track's (see ground)
+		roadPoints();
+		final double[] lat = roadLat, lon = roadLon;
+		if (heights != null && heights.covers(near, source, lat, lon))
+		{
+			applyPlan(true);
+			return;
+		}
+		final BarrierHeights got = heights != null ? heights : new BarrierHeights();
+		downloadButton.setEnabled(false);
+		applyButton.setEnabled(false);
+		status.setText("Getting the ground's heights along the barriers from " + source.name + "...");
+		worker = new SwingWorker<String, Void>()
+		{
+			@Override
+			protected String doInBackground() throws Exception
+			{
+				got.download(near, source, lat, lon, (count, of) -> {
+					javax.swing.SwingUtilities.invokeLater(() -> status.setText(String.format(Locale.US,
+						"Getting the ground's heights along the barriers from %s... %d of %d", source.name, count, of)));
+					return !isCancelled();
+				});
+				return null;
+			}
+
+			@Override
+			protected void done()
+			{
+				worker = null;
+				downloadButton.setEnabled(true);
+				applyButton.setEnabled(true);
+				if (isCancelled())
+					return;
+				try
+				{
+					get();
+					heights = got;
+					File file = heightsFile();
+					if (file != null)
+					{
+						try
+						{
+							heights.write(file);
+						}
+						catch (IOException e)
+						{
+							// not kept: they're downloaded again next time
+						}
+					}
+					status.setText(String.format(Locale.US, "The ground's heights along %d barriers, from %s.", heights.ways.size(), source.name));
+					applyPlan(true);
+				}
+				catch (InterruptedException | ExecutionException e)
+				{
+					Throwable t = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+					status.setText("<html><span style='color:#a32d2d'>Can't get the ground's heights: "
+						+ (t.getMessage() == null ? t.toString() : t.getMessage()) + "</span></html>");
+				}
+			}
+		};
+		worker.execute();
+	}
+
+	/**
+	 * @return where the heights come from: the one the track's heights were imported
+	 *         from (Properties.elevationSource), else the kept ones' source, when it
+	 *         covers the track; else the best that does
+	 */
+	private ElevationSource elevationSource()
+	{
+		Georeference geo = editorFrame.getTrackData().getGeoreference();
+		for (String name : new String[] { Properties.getInstance().getElevationSource(), heights == null ? null : heights.source })
+			if (name != null)
+				for (ElevationSource s : ElevationSource.ALL)
+					if (s.name.equals(name) && s.covers(geo.getLatitude(), geo.getLongitude()))
+						return s;
+		return ElevationSource.best(geo.getLatitude(), geo.getLongitude());
+	}
+
+	/** how many points around the lap the ground under the road is compared with the track's heights at */
+	private static final int	ROAD_POINTS	= 60;
+	/** the points: where they are on the earth, and in the editor's frame with the road's height there */
+	private double[]			roadLat, roadLon, roadX, roadY, roadZ;
+
+	/**
+	 * Works out the road points: ROAD_POINTS of the track's steps, evenly around the
+	 * lap, at the middle of the road at the step's start, as the game builds it.
+	 */
+	private void roadPoints()
+	{
+		utils.circuit.GameTrack track = utils.circuit.GameTrack.build(editorFrame);
+		List<utils.circuit.GameTrack.Seg> steps = track == null ? new ArrayList<utils.circuit.GameTrack.Seg>() : track.segs;
+		int n = Math.min(ROAD_POINTS, steps.size());
+		roadLat = new double[n];
+		roadLon = new double[n];
+		roadX = new double[n];
+		roadY = new double[n];
+		roadZ = new double[n];
+		for (int i = 0; i < n; i++)
+		{
+			utils.circuit.GameTrack.Seg m = steps.get((int) ((long) i * steps.size() / n));
+			float[] l = m.vertex[utils.circuit.GameTrack.TR_SL], r = m.vertex[utils.circuit.GameTrack.TR_SR];
+			roadX[i] = (l[0] + r[0]) / 2.0;
+			roadY[i] = (l[1] + r[1]) / 2.0;
+			roadZ[i] = (l[2] + r[2]) / 2.0;
+			double[] ll = frame.latLon(roadX[i], roadY[i]);
+			// as the file keeps them, so the next time's points are the same
+			roadLat[i] = Math.round(ll[0] * 1e7) / 1e7;
+			roadLon[i] = Math.round(ll[1] * 1e7) / 1e7;
+		}
+	}
+
+	/** how far the ground's heights were moved to be the track's, m, and from how many road points (see ground) */
+	private double	groundOffset	= Double.NaN;
+	private int		groundPoints;
+
+	/** @return the barriers with a point no further from the track's points than the distance (and a margin) */
+	private List<Barriers.Barrier> nearTrack(List<Barriers.Barrier> all)
+	{
+		double reach = distance() + HEIGHTS_MARGIN;
+		java.util.Set<Long> cells = new java.util.HashSet<Long>();
+		for (Segment s : editorFrame.getTrackData().getSegments())
+			if (s.getPoints() != null)
+				for (Point3D p : s.getPoints())
+					cells.add(cell(Math.floor(p.x / reach), Math.floor(p.y / reach)));
+		List<Barriers.Barrier> near = new ArrayList<Barriers.Barrier>();
+		for (Barriers.Barrier b : all)
+		{
+			boolean in = false;
+			double[][] line = new double[b.lat.length][];
+			for (int i = 0; i < line.length; i++)
+				line[i] = frame.xy(b.lat[i], b.lon[i]);
+			// along the barrier at less than a cell apart, so a long straight piece counts too
+			for (int i = 0; i < line.length && !in; i++)
+			{
+				int pieces = i == 0 ? 1 : (int) Math.ceil(Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]) / reach) + 1;
+				for (int j = 1; j <= pieces && !in; j++)
+				{
+					double t = (double) j / pieces;
+					double x = i == 0 ? line[0][0] : line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t;
+					double y = i == 0 ? line[0][1] : line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t;
+					double cx = Math.floor(x / reach), cy = Math.floor(y / reach);
+					for (int dx = -1; dx <= 1 && !in; dx++)
+						for (int dy = -1; dy <= 1 && !in; dy++)
+							in = cells.contains(cell(cx + dx, cy + dy));
+				}
+			}
+			if (in)
+				near.add(b);
+		}
+		return near;
+	}
+
+	private static long cell(double x, double y)
+	{
+		return ((long) x << 32) ^ ((long) y & 0xffffffffL);
+	}
+
+	/**
+	 * @return the ground's height at a place in the editor's frame, from the heights
+	 *         along the barrier nearest it (no further than ON_BARRIER), made as high as
+	 *         the track is: the track's start is the Georeference's altitude, or the
+	 *         ground's height there when it has none
+	 */
+	private BarrierSides.Ground ground()
+	{
+		// the typical difference between the track's road and the ground under it
+		// (the median, so a bridge or a cutting doesn't count): it takes out the
+		// difference between the source the track's heights are from and this one
+		// (their sea levels, their accuracy), and the track raised or lowered since
+		List<Double> differences = new ArrayList<Double>();
+		if (roadZ != null && heights.road.size() == roadZ.length)
+			for (int i = 0; i < roadZ.length; i++)
+				if (!Double.isNaN(heights.road.get(i)[2]))
+					differences.add(roadZ[i] - heights.road.get(i)[2]);
+		double offset;
+		if (!differences.isEmpty())
+		{
+			java.util.Collections.sort(differences);
+			int n = differences.size();
+			offset = n % 2 == 1 ? differences.get(n / 2) : (differences.get(n / 2 - 1) + differences.get(n / 2)) / 2;
+		}
+		else
+		{
+			// none: the Georeference's altitude is the track's start's
+			Georeference geo = editorFrame.getTrackData().getGeoreference();
+			utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+			offset = segments.isEmpty() || Double.isNaN(geo.getAltitude()) ? 0 : segments.get(0).getCalculatedHeightStart() - geo.getAltitude();
+		}
+		groundOffset = offset;
+		groundPoints = differences.size();
+		final List<double[][]> ways = new ArrayList<double[][]>();
+		for (BarrierHeights.Way w : heights.ways.values())
+		{
+			double[][] points = new double[w.lat.length][];
+			for (int i = 0; i < points.length; i++)
+			{
+				double[] xy = frame.xy(w.lat[i], w.lon[i]);
+				points[i] = new double[] { xy[0], xy[1], w.z[i] };
+			}
+			ways.add(points);
+		}
+		return (x, y) -> {
+			double best = ON_BARRIER * ON_BARRIER, z = Double.NaN;
+			for (double[][] w : ways)
+				for (int i = 1; i < w.length; i++)
+				{
+					double[] a = w[i - 1], b = w[i];
+					double dx = b[0] - a[0], dy = b[1] - a[1], lg = dx * dx + dy * dy;
+					double t = lg > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / lg)) : 0;
+					double ex = a[0] + dx * t - x, ey = a[1] + dy * t - y, d = ex * ex + ey * ey;
+					if (d < best && !Double.isNaN(a[2]) && !Double.isNaN(b[2]))
+					{
+						best = d;
+						z = a[2] + (b[2] - a[2]) * t + offset;
+					}
+				}
+			return z;
+		};
+	}
+
+	/** @return how far off the ground a side's edge may be before its segment is split, m */
+	private double off()
+	{
+		try
+		{
+			double d = Double.parseDouble(offField.getText().trim());
+			return d > 0 ? d : OFF;
+		}
+		catch (NumberFormatException e)
+		{
+			return OFF;
+		}
+	}
+
+	/**
+	 * Splits the segments whose sides' outer edge leaves the ground at the barriers
+	 * between the segment's ends by more than off(): at the step where it's furthest
+	 * off, giving the pieces the ground's heights at their ends, until none is (or it
+	 * has tried FIT_ROUNDS times), with an undo step for each split and the heights.
+	 *
+	 * @return how many segments were split
+	 */
+	private int fit(BarrierSides.Ground ground, utils.undo.UndoGroup undo)
+	{
+		List<BarrierSides.SideRef> sides = new ArrayList<BarrierSides.SideRef>();
+		for (BarrierSides.Change c : plan.changes)
+			if (!c.gap && !c.midline)
+				sides.add(new BarrierSides.SideRef(c.segment, c.right, true));
+		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(editorFrame);
+		double off = off();
+		int split = 0;
+		for (int round = 0; round < FIT_ROUNDS; round++)
+		{
+			editorFrame.refresh();
+			if (round > 0)
+			{
+				// every side's heights again: the pieces' at their ends, and a spline side's
+				// corners move along its barrier where a segment of its run is split
+				int[] count = new int[1];
+				undo.add(BarrierSides.sideHeights(editorFrame, sides, ground, count));
+				plan.heights = count[0];
+				editorFrame.refresh();
+			}
+			progress(String.format(Locale.US, "Comparing the sides' edges with the ground%s...",
+				round == 0 ? "" : " again (" + split + " segment" + (split == 1 ? "" : "s") + " split so far)"));
+			List<BarrierSides.Misfit> misfits = BarrierSides.misfits(editorFrame, sides, ground, off, MIN_PIECE);
+			if (misfits.isEmpty())
+				break;
+			progress("Splitting " + misfits.size() + " segment" + (misfits.size() == 1 ? "" : "s") + " where a side's edge leaves the ground...");
+			int before = split;
+			for (BarrierSides.Misfit m : misfits)
+			{
+				Segment shape = m.segment;
+				double t = (m.step + 1.0) / shape.nbSteps;
+				Segment original = (Segment) shape.clone();
+				utils.undo.NameCounters counters = new utils.undo.NameCounters();
+				Segment piece = splitter.splitAtFraction(shape, t);
+				if (piece == null)
+					continue;
+				undo.add(new utils.undo.UndoSplitSegment(editorFrame, shape, original, piece, counters));
+				split++;
+				// the piece's sides that follow a barrier, as the segment's do
+				for (BarrierSides.SideRef r : new ArrayList<BarrierSides.SideRef>(sides))
+					if (r.segment == shape)
+						sides.add(new BarrierSides.SideRef(piece, r.right, true));
+			}
+			if (split == before)
+				break;
+			if (round == FIT_ROUNDS - 1)
+			{
+				editorFrame.refresh();
+				int[] count = new int[1];
+				undo.add(BarrierSides.sideHeights(editorFrame, sides, ground, count));
+				plan.heights = count[0];
+			}
+		}
+		return split;
+	}
+
+	/** Applies the plan, and with side heights from the ground's heights along the barriers. */
+	/**
+	 * Shows what applying is doing in the status line now: applying runs on the event
+	 * thread, which doesn't paint until it's done.
+	 */
+	private void progress(String text)
+	{
+		status.setText(text);
+		status.paintImmediately(0, 0, status.getWidth(), status.getHeight());
+		if (editorFrame.getContentPane() instanceof javax.swing.JComponent)
+		{
+			// the track as it is so far, behind the dialog
+			javax.swing.JComponent pane = (javax.swing.JComponent) editorFrame.getContentPane();
+			pane.paintImmediately(0, 0, pane.getWidth(), pane.getHeight());
+		}
+	}
+
+	/** Applies the plan, showing how far it has got and when it's done, the dialog busy meanwhile. */
+	private void applyPlan(boolean withHeights)
+	{
+		if (plan == null)
+			return;
+		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+		editorFrame.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+		applyButton.setEnabled(false);
+		downloadButton.setEnabled(false);
+		boolean done = false;
+		try
+		{
+			done = applying(withHeights);
+		}
+		finally
+		{
+			setCursor(null);
+			editorFrame.setCursor(null);
+			applyButton.setEnabled(true);
+			downloadButton.setEnabled(true);
+		}
+		if (done)
+			dispose();
+	}
+
+	/** @return whether it's done (and the dialog can close) */
+	private boolean applying(boolean withHeights)
+	{
+		utils.undo.UndoGroup undo = new utils.undo.UndoGroup();
+		// the locked barriers stay where they are as the road and its curbs change
+		utils.circuit.BarrierLock.Held held = utils.circuit.BarrierLock.hold(editorFrame);
+		List<Double> cuts = cuts();
+		if (!cuts.isEmpty())
+			progress("Splitting " + cuts.size() + " segment" + (cuts.size() == 1 ? "" : "s") + " where barriers or kerbs end...");
+		int splits = cuts.isEmpty() ? 0 : split(cuts, undo);
+		if (splits > 0)
+		{
+			// the sides again, for the segments as they are now
+			editorFrame.refresh();
+			progress("Matching the sides to the barriers again, for the segments as they are now...");
+			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+		}
+		// CSR, experimental: the track's widths from the outline, then the curbs from
+		// the kerbs on the road as it is then, then the barriers beyond them
+		int widened = 0, curbed = 0;
+		if (widthsCheck.isSelected() && editorFrame.getVariableBorderWidth() && !outlines.isEmpty())
+		{
+			editorFrame.refresh();
+			progress("Giving the track the widths of its surface's outline...");
+			road = roadPlan(true, false);
+			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applyWidths(editorFrame, road);
+			if (step != null)
+			{
+				undo.add(step);
+				widened = road.outlined;
+			}
+		}
+		if (curbsCheck.isSelected() && editorFrame.getVariableBorderWidth() && !kerbs.isEmpty())
+		{
+			editorFrame.refresh();
+			progress("Giving the sides the curbs of the kerbs...");
+			road = roadPlan(false, true);
+			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applyCurbs(editorFrame, road);
+			if (step != null)
+			{
+				undo.add(step);
+				curbed = road.curbs.size();
+			}
+		}
+		if (widened + curbed > 0)
+		{
+			utils.circuit.BarrierLock.Result kept = utils.circuit.BarrierLock.restore(editorFrame, held, null);
+			undo.add(kept.step);
+			// the barriers again, out from the road and curbs as they are now
+			editorFrame.refresh();
+			progress("Matching the sides to the barriers again, for the road as it is now...");
+			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+		}
+		if (!plan.changes.isEmpty())
+		{
+			progress("Adding the barriers to " + plan.changes.size() + " segment side" + (plan.changes.size() == 1 ? "" : "s") + "...");
+			undo.add(BarrierSides.apply(editorFrame, plan));
+		}
+		int fitted = 0;
+		if (withHeights && heights != null && !plan.changes.isEmpty())
+		{
+			// the sides built first: their outer corners are on the barriers then
+			editorFrame.refresh();
+			progress("Giving the sides the ground's heights at the barriers...");
+			BarrierSides.Ground ground = ground();
+			undo.add(BarrierSides.sideHeights(editorFrame, plan, ground));
+			if (fitCheck.isSelected())
+				fitted = fit(ground, undo);
+		}
+		if (undo.isEmpty())
+		{
+			progress("Done: nothing to change.");
+			JOptionPane.showMessageDialog(this, "Done: nothing to change. The sides already follow the barriers as planned.", TITLE,
+				JOptionPane.INFORMATION_MESSAGE);
+			return false;
+		}
+		int allSplits = splits + fitted;
+		utils.undo.Undo.add(undo, "adding the barriers from OpenStreetMap" + (allSplits > 0 ? " and splitting " + allSplits + " segment" + (allSplits == 1 ? "" : "s") : ""));
+		editorFrame.documentIsModified = true;
+		progress("Drawing the track...");
+		editorFrame.refresh();
+		progress("Done: the barriers are added.");
+		int follow = plan.matched[0] + plan.matched[1], gaps = plan.gaps[0] + plan.gaps[1];
+		// one result a line
+		List<String> results = new ArrayList<String>();
+		results.add(follow + " segment side" + (follow == 1 ? " follows" : "s follow") + " a barrier now.");
+		if (gaps > 0)
+			results.add(gaps + " segment side" + (gaps == 1 ? " has" : "s have") + " no barrier.");
+		if (splits > 0)
+			results.add(splits + " segment" + (splits == 1 ? " was" : "s were") + " split where barriers or kerbs end.");
+		if (widened > 0)
+			results.add(widened + " segment end" + (widened == 1 ? " has" : "s have") + " the track widths of its surface's outline.");
+		if (curbed > 0)
+			results.add(curbed + " segment side" + (curbed == 1 ? " has a curb" : "s have curbs") + " from the kerbs.");
+		if (withHeights && heights != null)
+		{
+			results.add(plan.heights + " side height" + (plan.heights == 1 ? " is" : "s are") + " the ground's at the barriers (" + heights.source + ").");
+			if (groundPoints > 0)
+				results.add(String.format(Locale.US, "The ground's heights were moved %+.2f m to the road's (the middle difference at %d points around the lap).",
+					groundOffset, groundPoints));
+		}
+		if (fitted > 0)
+			results.add(fitted + " segment" + (fitted == 1 ? " was" : "s were") + " split where a side's edge was more than "
+				+ String.format(Locale.US, "%.2f", off()).replaceFirst("0$", "") + " m off the ground.");
+		StringBuilder message = new StringBuilder("Done: the barriers are added.\n");
+		for (String r : results)
+			message.append("\n\u2022 ").append(r);
+		if (plan.splines)
+			message.append("\n\nCheck lists any spline side that overlaps itself or the road.");
+		JOptionPane.showMessageDialog(this, message.toString(), TITLE, JOptionPane.INFORMATION_MESSAGE);
+		return true;
+	}
+}

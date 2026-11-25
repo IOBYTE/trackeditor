@@ -19,6 +19,13 @@ import utils.circuit.Camera;
  */
 public class UndoCameras implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "changes to the cameras";
+	}
+
 	private final TrackData		trackData;
 	private final Vector<Camera>	before;
 	private Vector<Camera>			after;

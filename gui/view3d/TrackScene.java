@@ -18,6 +18,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +34,7 @@ import utils.ac3d.Ac3dSurface;
 import utils.circuit.MainTrack;
 import utils.circuit.RoadTexture;
 import utils.circuit.Surface;
+import utils.circuit.TerrainGeneration;
 import utils.circuit.TrackCrossing;
 import utils.circuit.TrackLight;
 import utils.circuit.TurnMarks;
@@ -269,11 +271,20 @@ public abstract class TrackScene
 	 */
 	protected void mainTrack()
 	{
+		int lanes = roadLanes();
+		if (lanes > 1)
+		{
+			// CSR, experimental: the road in lanes, so its texture isn't bent where its width changes
+			TerrainGeneration terrain = editorFrame.getTerrainGeneration();
+			mainTrackLanes(lanes, TerrainGeneration.STEP_SPACING_EACH_LINE.equals(terrain.getStepSpacing()),
+				terrain.getMinStep() > 0 ? terrain.getMinStep() : 0,
+				TerrainGeneration.TEXTURE_ALONG_EACH_LINE.equals(terrain.getTextureAlong()));
+			return;
+		}
 		part = Part.ROAD;
 		prevTexId = 0;
 		startNeeded = true;
 		float running = 0;
-		float width = track.width;
 		float texMaxT = 0;
 		RaceLine raceLine = racelineLayer ? raceLine() : null;
 		MainTrack main = editorFrame.getTrackData().getMainTrack();
@@ -291,7 +302,7 @@ public abstract class TrackScene
 			{
 				newDispList(false, "tkMn", i);
 				running = 0;
-				texMaxT = texMaxT(width);
+				texMaxT = texMaxT(GameTrack.width(seg, 0));
 				roadPoint(texLen, texMaxT, seg.vertex[GameTrack.TR_SL], raceLine, rlTexLen, seg.lgfromstart, true, scale, rlOffset);
 				roadPoint(texLen, 0, seg.vertex[GameTrack.TR_SR], raceLine, rlTexLen, seg.lgfromstart, false, scale, rlOffset);
 			}
@@ -302,15 +313,279 @@ public abstract class TrackScene
 				texLen += texStep;
 				rlTexLen += rlTexStep;
 				float lg = seg.lgfromstart + (seg.type == GameTrack.TR_STR ? ts : ts * seg.radius);
-				roadPoint(texLen, texMaxT, point(seg, ts, width), raceLine, rlTexLen, lg, true, scale, rlOffset);
+				// variable track width: the road's width where the point is
+				float w = GameTrack.width(seg, ts);
+				if (seg.startWidth != seg.endWidth)
+					texMaxT = texMaxT(w);
+				roadPoint(texLen, texMaxT, point(seg, ts, w), raceLine, rlTexLen, lg, true, scale, rlOffset);
 				roadPoint(texLen, 0, point(seg, ts, 0), raceLine, rlTexLen, lg, false, scale, rlOffset);
 			}
 			texLen = (curTexSeg + seg.length) / curTexSize;
 			rlTexLen = (curTexSeg + seg.length) / seg.width;
+			if (seg.startWidth != seg.endWidth)
+				texMaxT = texMaxT(GameTrack.width(seg, endToStart(seg)));
 			roadPoint(texLen, texMaxT, seg.vertex[GameTrack.TR_EL], raceLine, rlTexLen, seg.lgfromstart + seg.length, true, scale, rlOffset);
 			roadPoint(texLen, 0, seg.vertex[GameTrack.TR_ER], raceLine, rlTexLen, seg.lgfromstart + seg.length, false, scale, rlOffset);
 			startNeeded = false;
 			running += seg.length;
+		}
+	}
+
+	/**
+	 * CSR, experimental: how many lanes the road is built in (Terrain Generation's "road
+	 * lanes"), or 1 when it's built as trackgen always has, a strip between its two edges.
+	 * The texture is stretched over each triangle on its own, so where the edges spread
+	 * apart a line painted along the road (the center line, the asphalt's grain) runs
+	 * parallel to one edge in one triangle and to the other in the next, and zigzags.
+	 * Lanes, each between two fractions of the width, put points across the road; their
+	 * edges are lines of the texture, so a line painted on one stays straight, and with
+	 * an even number the middle is one of them.
+	 */
+	protected int roadLanes()
+	{
+		if (!editorFrame.getCarsSportsRacing())
+			return 1;
+		int lanes = editorFrame.getTerrainGeneration().getRoadLanes();
+		return lanes == Integer.MAX_VALUE || lanes < 2 ? 1 : Math.min(lanes, TerrainGeneration.MAX_ROAD_LANES);
+	}
+
+	/**
+	 * The main track in lanes (see roadLanes), each between two lines across the road, at
+	 * fractions of its width from its right edge: 0 and 1 are its edges. Every line has a
+	 * point where trackgen has the road's edges' (each segment's ends and its steps
+	 * between), worked out once for the track and shared by the two lanes either side, so
+	 * they meet without a seam. The road's edges keep all of them, as its borders and sides
+	 * share them; a line between lanes leaves out those too close together: with
+	 * stepSpacing "each line" closer than the outside edge's are (so the inside of a turn
+	 * isn't crowded), and closer than minStep. Each lane's triangles zip its two lines
+	 * together, going on along whichever is behind. A lane's run of triangles starts again
+	 * where a strip of trackgen's would (LG_STEP_MAX) and where the texture or its mapping
+	 * changes, with every line's point there. With alongEachLine the texture's u comes from
+	 * each line's own length from the track's start, else from the center line's, as
+	 * trackgen has it.
+	 */
+	private void mainTrackLanes(int lanes, boolean eachLine, double minStep, boolean alongEachLine)
+	{
+		int segCount = track.segs.size();
+		// the places along the track every line has a point at: each segment's start and its
+		// steps, and the last one's end
+		List<int[]> stationSeg = new ArrayList<int[]>();
+		List<Float> stationTs = new ArrayList<Float>();
+		int[] firstStation = new int[segCount + 1];
+		// how far apart the outside edge's points are in each segment, m
+		double[] outsideSpacing = new double[segCount];
+		for (int i = 0; i < segCount; i++)
+		{
+			GameTrack.Seg seg = track.segs.get(i);
+			float[] steps = steps(seg, seg);
+			firstStation[i] = stationTs.size();
+			stationSeg.add(new int[] { i });
+			stationTs.add(0f);
+			for (float ts : steps)
+			{
+				stationSeg.add(new int[] { i });
+				stationTs.add(ts);
+			}
+			outsideSpacing[i] = Math.max(lineLength(seg, 0), lineLength(seg, 1)) / (steps.length + 1);
+		}
+		firstStation[segCount] = stationTs.size();
+		stationSeg.add(new int[] { segCount - 1 });
+		stationTs.add(endToStart(track.segs.get(segCount - 1)));
+		int stations = stationTs.size();
+
+		// each line's points at the places, and how far along it each is from the track's start
+		float[][][] points = new float[lanes + 1][stations][];
+		double[][] fromStart = new double[lanes + 1][stations];
+		for (int k = 0; k <= lanes; k++)
+		{
+			float fraction = (float) k / lanes;
+			for (int j = 0; j < stations; j++)
+			{
+				int i = stationSeg.get(j)[0];
+				GameTrack.Seg seg = track.segs.get(i);
+				float ts = stationTs.get(j);
+				// the track's end is its start, to the bit
+				if (j == stations - 1)
+					points[k][j] = points[k][0];
+				else if (ts == 0)
+					points[k][j] = lanePoint(seg, 0, GameTrack.width(seg, 0), fraction, false);
+				else
+					points[k][j] = point(seg, ts, fraction * GameTrack.width(seg, ts));
+				if (j > 0)
+					fromStart[k][j] = fromStart[k][j - 1] + Math.hypot(points[k][j][0] - points[k][j - 1][0], points[k][j][1] - points[k][j - 1][1]);
+			}
+		}
+
+		// where a run of triangles starts again: lanes' strips start where trackgen's would,
+		// and a texture that changes, or doesn't go on from the last segment's, starts again
+		boolean[] runStarts = new boolean[segCount];
+		float running = 0;
+		for (int i = 0; i < segCount; i++)
+		{
+			GameTrack.Seg seg = track.segs.get(i);
+			Surface surface = seg.surface == null ? null : RoadTexture.findSurface(editorFrame, seg.surface);
+			String link = surface == null ? null : surface.getTextureLinkWithPrevious();
+			boolean linked = (link == null || link.equals("yes")) && !(surface != null && "yes".equals(surface.getTextureStartOnBoundary()));
+			boolean sameSurface = i > 0 && java.util.Objects.equals(seg.surface, track.segs.get(i - 1).surface);
+			runStarts[i] = i == 0 || !sameSurface || !linked || running > LG_STEP_MAX;
+			if (runStarts[i])
+				running = 0;
+			running += seg.length;
+		}
+
+		// which of each line's points it keeps: all on the road's edges and where a run starts
+		// or ends; between lanes, none closer than the spacing asks
+		boolean[][] keep = new boolean[lanes + 1][stations];
+		for (int k = 0; k <= lanes; k++)
+		{
+			double last = 0;
+			for (int j = 0; j < stations; j++)
+			{
+				int i = stationSeg.get(j)[0];
+				boolean runEdge = j == stations - 1 || (stationTs.get(j) == 0 && runStarts[i]) || (j + 1 < stations && stationTs.get(j + 1) == 0 && runStarts[stationSeg.get(j + 1)[0]]);
+				double spacing = Math.max(eachLine ? outsideSpacing[i] * 0.999 : 0, minStep);
+				keep[k][j] = k == 0 || k == lanes || runEdge || fromStart[k][j] - last >= spacing;
+				if (keep[k][j])
+					last = fromStart[k][j];
+			}
+		}
+
+		part = Part.ROAD;
+		RaceLine raceLine = racelineLayer ? raceLine() : null;
+		MainTrack main = editorFrame.getTrackData().getMainTrack();
+		double scale = Double.isNaN(main.getRacelineWidthscale()) ? 1.0 : main.getRacelineWidthscale();
+		float rlOffset = (float) ((1.0 - 1.0 / scale) / 2.0);
+		for (int lane = 0; lane < lanes; lane++)
+		{
+			String name = "tkMnL" + lane + "_";
+			prevTexId = 0;
+			startNeeded = true;
+			Map<Strip, List<Integer>> triangles = new IdentityHashMap<Strip, List<Integer>>();
+			int runStart = 0;
+			while (runStart < segCount)
+			{
+				int runEnd = runStart + 1;
+				while (runEnd < segCount && !runStarts[runEnd])
+					runEnd++;
+				GameTrack.Seg first = track.segs.get(runStart);
+				checkDispList(first.surface, name, runStart, first.lgfromstart);
+				newDispList(false, name, runStart);
+				int before = current.size();
+				int[] counts = new int[2];
+				List<Integer> sideIndices = new ArrayList<Integer>();
+				// the lane's left line, then its right, from the run's first place to its last
+				for (int side = 0; side < 2; side++)
+				{
+					int k = side == 0 ? lane + 1 : lane;
+					for (int j = firstStation[runStart]; j <= firstStation[runEnd]; j++)
+					{
+						if (!keep[k][j])
+							continue;
+						// the run's last place is the next one's first: its texture goes on from this run's
+						int i = j == firstStation[runEnd] ? runEnd - 1 : stationSeg.get(j)[0];
+						GameTrack.Seg seg = track.segs.get(i);
+						float ts = j == firstStation[runEnd] ? endToStart(seg) : stationTs.get(j);
+						stationPoint(seg, ts, (float) k / lanes, points[k][j], fromStart[k][j],
+							fromStart[k][j] - fromStart[k][firstStation[runStart]], alongEachLine, raceLine, scale, rlOffset);
+						sideIndices.add(j);
+						counts[side]++;
+					}
+				}
+				// the points are all there unless the surface has no texture (setPoint adds none then)
+				if (current.size() == before + counts[0] + counts[1])
+				{
+					List<Integer> list = triangles.get(current);
+					if (list == null)
+						triangles.put(current, list = new ArrayList<Integer>());
+					int l = before, r = before + counts[0], lEnd = r - 1, rEnd = r + counts[1] - 1;
+					// as a strip's triangles turn: left, right, next left; next left, right, next right
+					while (l < lEnd || r < rEnd)
+					{
+						boolean nextLeft = r >= rEnd || (l < lEnd && sideIndices.get(l + 1 - before) <= sideIndices.get(r + 1 - before));
+						// where a line has fewer points than the next one on a tight turn, going on
+						// along the one that's further along can fold a triangle over: go on along the
+						// other then
+						if (l < lEnd && r < rEnd && !facesUp(current, l, r, nextLeft ? l + 1 : r + 1) && facesUp(current, l, r, nextLeft ? r + 1 : l + 1))
+							nextLeft = !nextLeft;
+						list.add(l);
+						list.add(r);
+						list.add(nextLeft ? ++l : ++r);
+					}
+				}
+				startNeeded = false;
+				runStart = runEnd;
+			}
+			for (Map.Entry<Strip, List<Integer>> entry : triangles.entrySet())
+				entry.getKey().triangleList = triangleArray(entry.getValue());
+		}
+	}
+
+	/** @return whether a lane's triangle left, right, next is wound as the road's are (not folded over), seen from above */
+	private static boolean facesUp(Strip strip, int left, int right, int next)
+	{
+		double ax = strip.x(right) - strip.x(left), ay = strip.y(right) - strip.y(left);
+		double bx = strip.x(next) - strip.x(left), by = strip.y(next) - strip.y(left);
+		return ax * by - ay * bx > 0;
+	}
+
+	/** How long a line across the road, fraction of its width from its right edge, is in a segment, m. */
+	private double lineLength(GameTrack.Seg seg, float fraction)
+	{
+		final int pieces = 16;
+		float total = endToStart(seg);
+		double length = 0;
+		float[] last = null;
+		for (int j = 0; j <= pieces; j++)
+		{
+			float ts = total * j / pieces;
+			float[] xy = GameTrack.local2Global(seg, ts, fraction * GameTrack.width(seg, ts));
+			if (last != null)
+				length += Math.hypot(xy[0] - last[0], xy[1] - last[1]);
+			last = xy;
+		}
+		return length;
+	}
+
+	/**
+	 * A lane's point p, ts along seg on the line fraction of the road's width from its right
+	 * edge (see mainTrackLanes). Its texture's u is the center line's length, as trackgen
+	 * has it, or with alongEachLine the line's own: lineFromStart from the track's start
+	 * when the texture goes on from segment to segment, else runLength from where the run of
+	 * triangles starts (which is then the segment's start).
+	 */
+	private void stationPoint(GameTrack.Seg seg, float ts, float fraction, float[] p, double lineFromStart, double runLength,
+		boolean alongEachLine, RaceLine raceLine, double scale, float rlOffset)
+	{
+		float curTexSeg = (curTexLink ? seg.lgfromstart : 0) + curTexOffset;
+		float along = ts == endToStart(seg) ? seg.length : seg.type == GameTrack.TR_STR ? ts : ts * seg.radius;
+		double u = alongEachLine ? (curTexLink ? lineFromStart : runLength) + curTexOffset : curTexSeg + along;
+		float texMaxT = texMaxT(seg.startWidth != seg.endWidth ? GameTrack.width(seg, ts) : GameTrack.width(seg, 0));
+		lanePoint((float) (u / curTexSize), texMaxT, fraction, p, raceLine, (curTexSeg + along) / seg.width,
+			seg.lgfromstart + along, scale, rlOffset);
+	}
+
+	/** A lane's point at a segment's start or end: its vertex at an edge, else across the road. */
+	private float[] lanePoint(GameTrack.Seg seg, float toStart, float width, float fraction, boolean atEnd)
+	{
+		if (fraction == 0)
+			return seg.vertex[atEnd ? GameTrack.TR_ER : GameTrack.TR_SR];
+		if (fraction == 1)
+			return seg.vertex[atEnd ? GameTrack.TR_EL : GameTrack.TR_SL];
+		return point(seg, toStart, fraction * width);
+	}
+
+	/**
+	 * A lane's point, fraction of the road's width from its right edge: the texture's
+	 * v and the raceline layer's that fraction across, as roadPoint has them at the edges.
+	 */
+	private void lanePoint(float u, float texMaxT, float fraction, float[] p, RaceLine raceLine, float rlU, float lg, double scale, float rlOffset)
+	{
+		int before = current.size();
+		setPoint(u, fraction * texMaxT, p, 0);
+		if (raceLine != null && current.size() > before)
+		{
+			float rlto = (float) (raceLine.textureOffset(lg) / scale);
+			current.setRaceline(before, rlU, rlOffset + fraction * (1.0f - 2.0f * rlOffset) + rlto);
 		}
 	}
 
@@ -610,19 +885,20 @@ public abstract class TrackScene
 				}
 				String texture;
 				float toRight;
+				float toStart = lgfs - mseg.lgfromstart;
+				if (mseg.type != GameTrack.TR_STR)
+					toStart = toStart / mseg.radius;
 				if (seg.type == GameTrack.TR_RGT)
 				{
 					texture = "turn" + mark + "R";
-					toRight = track.width + tmHSpace + tmWidth;
+					// the track's width where the mark is (variable track width)
+					toRight = GameTrack.width(mseg, toStart) + tmHSpace + tmWidth;
 				}
 				else
 				{
 					texture = "turn" + mark + "L";
 					toRight = -tmHSpace;
 				}
-				float toStart = lgfs - mseg.lgfromstart;
-				if (mseg.type != GameTrack.TR_STR)
-					toStart = toStart / mseg.radius;
 				float[] xy = GameTrack.local2Global(mseg, toStart, toRight);
 				float x = xy[0], y = xy[1];
 				float z = tmVSpace + track.heightL(mseg, toStart, toRight);

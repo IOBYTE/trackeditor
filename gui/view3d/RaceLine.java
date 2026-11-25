@@ -27,6 +27,8 @@ public class RaceLine
 	private final double		sideDistExt;
 	private final double		sideDistInt;
 	private double				trackWidth;
+	/** variable track width: the margins use the road's width where each piece is */
+	private boolean				variableWidth;
 	private int					nSegments;
 	// for each piece: the left and right edges, the racing line and its lane
 	private double[]			lx, ly, rx, ry, tx, ty, lane;
@@ -71,6 +73,15 @@ public class RaceLine
 			length += seg.length;
 		Seg first = track.segs.get(0);
 		trackWidth = first.width;
+		variableWidth = false;
+		for (Seg s : track.segs)
+		{
+			if (s.startWidth != first.width || s.endWidth != first.width)
+			{
+				variableWidth = true;
+				break;
+			}
+		}
 		// a track too long to be one (a broken length or radius in its file) gets
 		// no racing line: smoothing that many pieces would never end
 		double pieces = Math.floor(length / SEG_LENGTH);
@@ -102,6 +113,13 @@ public class RaceLine
 				double dyr = (er[1] - sr[1]) / scale;
 				while (curSegLen < seg.length && id < nSegments)
 				{
+					if (variableWidth)
+					{
+						edges(seg, (float) curSegLen, id++);
+						lastSegLen = curSegLen;
+						curSegLen += SEG_LENGTH;
+						continue;
+					}
 					lx[id] = sl[0] + dxl * curSegLen;
 					ly[id] = sl[1] + dyl * curSegLen;
 					rx[id] = sr[0] + dxr * curSegLen;
@@ -117,6 +135,14 @@ public class RaceLine
 				dphi = seg.type == GameTrack.TR_LFT ? dphi : -dphi;
 				while (curSegLen < seg.length && id < nSegments)
 				{
+					if (variableWidth)
+					{
+						// the edges aren't arcs about the center: the width changes along the step
+						edges(seg, (float) (curSegLen / seg.radius), id++);
+						lastSegLen = curSegLen;
+						curSegLen += SEG_LENGTH;
+						continue;
+					}
 					double phi = curSegLen * dphi, cos = Math.cos(phi), sin = Math.sin(phi);
 					double dx = sl[0] - seg.centerX, dy = sl[1] - seg.centerY;
 					lx[id] = seg.centerX + dx * cos - dy * sin;
@@ -137,6 +163,21 @@ public class RaceLine
 			seg = seg.next;
 		}
 		while (seg != first);
+	}
+
+	/**
+	 * Variable track width: piece i's edges where the game has them, toStart along the
+	 * step (a length on a straight, an angle in a curve).
+	 */
+	private void edges(Seg seg, float toStart, int i)
+	{
+		float[] r = GameTrack.local2Global(seg, toStart, 0);
+		float[] l = GameTrack.local2Global(seg, toStart, GameTrack.width(seg, toStart));
+		rx[i] = r[0];
+		ry[i] = r[1];
+		lx[i] = l[0];
+		ly[i] = l[1];
+		middle(i);
 	}
 
 	private void middle(int i)
@@ -194,8 +235,9 @@ public class RaceLine
 		if (dRInverse > 0.000000001)
 		{
 			lane[i] += (dLane / dRInverse) * targetRInverse;
-			double extLane = Math.min(0.5, (sideDistExt + security) / trackWidth);
-			double intLane = Math.min(0.5, (sideDistInt + security) / trackWidth);
+			double width = variableWidth ? Math.hypot(rx[i] - lx[i], ry[i] - ly[i]) : trackWidth;
+			double extLane = Math.min(0.5, (sideDistExt + security) / width);
+			double intLane = Math.min(0.5, (sideDistInt + security) / width);
 			if (targetRInverse >= 0.0)
 			{
 				if (lane[i] < intLane)

@@ -51,13 +51,16 @@ public class Straight extends Segment
 	public void set(Segment segment)
 	{
 		super.set(segment);
-		Straight straight = (Straight) segment;
 	}
 
 	public boolean contains(Point2D.Double point)
 	{
 		if (points == null)
 			return false;
+
+		// a spline side, which can bulge past the corners and bounds below
+		if (splineSidesContain(point))
+			return true;
 
 		// barriers count too
 		if (!selectionRectangle.contains(point.x, point.y))
@@ -141,6 +144,8 @@ public class Straight extends Segment
 		double currentX = Properties.getInstance().getCurrentX();
 		double currentY = Properties.getInstance().getCurrentY();
 		double currentA = Properties.getInstance().getCurrentA();
+		// where the segment starts and its heading there: the frame of a spline side's points
+		startTrackCenter.setLocation(currentX, currentY);
 		double showArrows = Properties.getInstance().getShowArrows();
 		double trackWidth = trackContext.getTrackData().getMainTrack().getValidWidth();
 		double leftBorderWidth = getValidLeftBorderWidth(trackContext);
@@ -180,6 +185,10 @@ public class Straight extends Segment
 		double rightSideDeltaStep = (rightSideEndWidth - rightSideStartWidth) / nbSteps;
 		double leftBorderDeltaStep = (leftBorderEndWidth - leftBorderWidth) / nbSteps;
 		double rightBorderDeltaStep = (rightBorderEndWidth - rightBorderWidth) / nbSteps;
+		// variable track width: the half widths at the start, changing linearly each step
+		double[] mainWidths = getValidMainWidths(trackContext);
+		double leftWidthDeltaStep = (mainWidths[2] - mainWidths[0]) / nbSteps;
+		double rightWidthDeltaStep = (mainWidths[3] - mainWidths[1]) / nbSteps;
 
 		double leftHeightDeltaStep = (leftEndHeight - leftStartHeight) / nbSteps;
 		double rightHeightDeltaStep = (rightEndHeight - rightStartHeight) / nbSteps;
@@ -210,18 +219,24 @@ public class Straight extends Segment
 
 		for (int nStep = 0; nStep < nbSteps; nStep++)
 		{
+			// the track's half widths at the step's start and end
+			double leftHalf = mainWidths[0] + leftWidthDeltaStep * nStep;
+			double rightHalf = mainWidths[1] + rightWidthDeltaStep * nStep;
+			double leftHalfEnd = leftHalf + leftWidthDeltaStep;
+			double rightHalfEnd = rightHalf + rightWidthDeltaStep;
+
 			// track
-			points[currentSubSeg + TRACK_START_LEFT].x = currentX + cosTransLeft * trackWidth / 2;
-			points[currentSubSeg + TRACK_START_LEFT].y = currentY + sinTransLeft * trackWidth / 2;
+			points[currentSubSeg + TRACK_START_LEFT].x = currentX + cosTransLeft * leftHalf;
+			points[currentSubSeg + TRACK_START_LEFT].y = currentY + sinTransLeft * leftHalf;
 
-			points[currentSubSeg + TRACK_END_LEFT].x = points[currentSubSeg + TRACK_START_LEFT].x + cos;
-			points[currentSubSeg + TRACK_END_LEFT].y = points[currentSubSeg + TRACK_START_LEFT].y + sin;
+			points[currentSubSeg + TRACK_END_LEFT].x = points[currentSubSeg + TRACK_START_LEFT].x + cos + cosTransLeft * leftWidthDeltaStep;
+			points[currentSubSeg + TRACK_END_LEFT].y = points[currentSubSeg + TRACK_START_LEFT].y + sin + sinTransLeft * leftWidthDeltaStep;
 
-			points[currentSubSeg + TRACK_START_RIGHT].x = currentX - cosTransLeft * trackWidth / 2;
-			points[currentSubSeg + TRACK_START_RIGHT].y = currentY - sinTransLeft * trackWidth / 2;
+			points[currentSubSeg + TRACK_START_RIGHT].x = currentX - cosTransLeft * rightHalf;
+			points[currentSubSeg + TRACK_START_RIGHT].y = currentY - sinTransLeft * rightHalf;
 
-			points[currentSubSeg + TRACK_END_RIGHT].x = points[currentSubSeg + TRACK_START_RIGHT].x + cos;
-			points[currentSubSeg + TRACK_END_RIGHT].y = points[currentSubSeg + TRACK_START_RIGHT].y + sin;
+			points[currentSubSeg + TRACK_END_RIGHT].x = points[currentSubSeg + TRACK_START_RIGHT].x + cos - cosTransLeft * rightWidthDeltaStep;
+			points[currentSubSeg + TRACK_END_RIGHT].y = points[currentSubSeg + TRACK_START_RIGHT].y + sin - sinTransLeft * rightWidthDeltaStep;
 
 			if (linear)
 			{
@@ -253,11 +268,11 @@ public class Straight extends Segment
 
 			// left border
 
-			points[currentSubSeg + LEFT_BORDER_START_LEFT].x = currentX + cosTransLeft * (trackWidth / 2 + leftBorder);
-			points[currentSubSeg + LEFT_BORDER_START_LEFT].y = currentY + sinTransLeft * (trackWidth / 2 + leftBorder);
+			points[currentSubSeg + LEFT_BORDER_START_LEFT].x = currentX + cosTransLeft * (leftHalf + leftBorder);
+			points[currentSubSeg + LEFT_BORDER_START_LEFT].y = currentY + sinTransLeft * (leftHalf + leftBorder);
 
-			points[currentSubSeg + LEFT_BORDER_END_LEFT].x = points[currentSubSeg + LEFT_BORDER_START_LEFT].x + cos + cosTransLeft * leftBorderDeltaStep;
-			points[currentSubSeg + LEFT_BORDER_END_LEFT].y = points[currentSubSeg + LEFT_BORDER_START_LEFT].y + sin + sinTransLeft * leftBorderDeltaStep;
+			points[currentSubSeg + LEFT_BORDER_END_LEFT].x = points[currentSubSeg + LEFT_BORDER_START_LEFT].x + cos + cosTransLeft * (leftBorderDeltaStep + leftWidthDeltaStep);
+			points[currentSubSeg + LEFT_BORDER_END_LEFT].y = points[currentSubSeg + LEFT_BORDER_START_LEFT].y + sin + sinTransLeft * (leftBorderDeltaStep + leftWidthDeltaStep);
 
 			points[currentSubSeg + LEFT_BORDER_START_RIGHT].x = points[currentSubSeg + TRACK_START_LEFT].x;
 			points[currentSubSeg + LEFT_BORDER_START_RIGHT].y = points[currentSubSeg + TRACK_START_LEFT].y;
@@ -267,11 +282,11 @@ public class Straight extends Segment
 
 			// left side
 
-			points[currentSubSeg + LEFT_SIDE_START_LEFT].x = currentX + cosTransLeft * (trackWidth / 2 + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep));
-			points[currentSubSeg + LEFT_SIDE_START_LEFT].y = currentY + sinTransLeft * (trackWidth / 2 + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep));
+			points[currentSubSeg + LEFT_SIDE_START_LEFT].x = currentX + cosTransLeft * (leftHalf + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep));
+			points[currentSubSeg + LEFT_SIDE_START_LEFT].y = currentY + sinTransLeft * (leftHalf + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep));
 
-			points[currentSubSeg + LEFT_SIDE_END_LEFT].x = currentX + cos + cosTransLeft * (trackWidth / 2 + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)));
-			points[currentSubSeg + LEFT_SIDE_END_LEFT].y = currentY + sin + sinTransLeft * (trackWidth / 2 + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)));
+			points[currentSubSeg + LEFT_SIDE_END_LEFT].x = currentX + cos + cosTransLeft * (leftHalfEnd + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)));
+			points[currentSubSeg + LEFT_SIDE_END_LEFT].y = currentY + sin + sinTransLeft * (leftHalfEnd + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)));
 
 			points[currentSubSeg + LEFT_SIDE_END_RIGHT].x = points[currentSubSeg + LEFT_BORDER_END_LEFT].x;
 			points[currentSubSeg + LEFT_SIDE_END_RIGHT].y = points[currentSubSeg + LEFT_BORDER_END_LEFT].y;
@@ -281,11 +296,11 @@ public class Straight extends Segment
 
 			// left barrier
 
-			points[currentSubSeg + LEFT_BARRIER_START_LEFT].x = currentX + cosTransLeft * (trackWidth / 2 + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep) + leftBarrierWidth);
-			points[currentSubSeg + LEFT_BARRIER_START_LEFT].y = currentY + sinTransLeft * (trackWidth / 2 + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep) + leftBarrierWidth);
+			points[currentSubSeg + LEFT_BARRIER_START_LEFT].x = currentX + cosTransLeft * (leftHalf + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep) + leftBarrierWidth);
+			points[currentSubSeg + LEFT_BARRIER_START_LEFT].y = currentY + sinTransLeft * (leftHalf + leftBorder + leftSideStartWidth + (leftSideDeltaStep * nStep) + leftBarrierWidth);
 
-			points[currentSubSeg + LEFT_BARRIER_END_LEFT].x = currentX + cos + cosTransLeft * (trackWidth / 2 + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)) + leftBarrierWidth);
-			points[currentSubSeg + LEFT_BARRIER_END_LEFT].y = currentY + sin + sinTransLeft * (trackWidth / 2 + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)) + leftBarrierWidth);
+			points[currentSubSeg + LEFT_BARRIER_END_LEFT].x = currentX + cos + cosTransLeft * (leftHalfEnd + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)) + leftBarrierWidth);
+			points[currentSubSeg + LEFT_BARRIER_END_LEFT].y = currentY + sin + sinTransLeft * (leftHalfEnd + leftBorder + leftBorderDeltaStep + leftSideStartWidth + (leftSideDeltaStep * (nStep + 1)) + leftBarrierWidth);
 
 			points[currentSubSeg + LEFT_BARRIER_START_RIGHT].x = points[currentSubSeg + LEFT_SIDE_START_LEFT].x;
 			points[currentSubSeg + LEFT_BARRIER_START_RIGHT].y = points[currentSubSeg + LEFT_SIDE_START_LEFT].y;
@@ -295,11 +310,11 @@ public class Straight extends Segment
 
 			// right border
 
-			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x = currentX - cosTransLeft * (trackWidth / 2 + rightBorder);
-			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y = currentY - sinTransLeft * (trackWidth / 2 + rightBorder);
+			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x = currentX - cosTransLeft * (rightHalf + rightBorder);
+			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y = currentY - sinTransLeft * (rightHalf + rightBorder);
 
-			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].x = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x + cos - cosTransLeft * rightBorderDeltaStep;
-			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].y = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y + sin - sinTransLeft * rightBorderDeltaStep;
+			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].x = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x + cos - cosTransLeft * (rightBorderDeltaStep + rightWidthDeltaStep);
+			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].y = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y + sin - sinTransLeft * (rightBorderDeltaStep + rightWidthDeltaStep);
 
 			points[currentSubSeg + RIGHT_BORDER_START_LEFT].x = points[currentSubSeg + TRACK_START_RIGHT].x;
 			points[currentSubSeg + RIGHT_BORDER_START_LEFT].y = points[currentSubSeg + TRACK_START_RIGHT].y;
@@ -309,11 +324,11 @@ public class Straight extends Segment
 
 			// right side
 
-			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x = currentX - cosTransLeft * (trackWidth / 2 + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep));
-			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y = currentY - sinTransLeft * (trackWidth / 2 + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep));
+			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x = currentX - cosTransLeft * (rightHalf + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep));
+			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y = currentY - sinTransLeft * (rightHalf + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep));
 
-			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].x = currentX + cos - cosTransLeft * (trackWidth / 2 + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)));
-			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].y = currentY + sin - sinTransLeft * (trackWidth / 2 + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)));
+			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].x = currentX + cos - cosTransLeft * (rightHalfEnd + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)));
+			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].y = currentY + sin - sinTransLeft * (rightHalfEnd + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)));
 
 			points[currentSubSeg + RIGHT_SIDE_END_LEFT].x = points[currentSubSeg + RIGHT_BORDER_END_RIGHT].x;
 			points[currentSubSeg + RIGHT_SIDE_END_LEFT].y = points[currentSubSeg + RIGHT_BORDER_END_RIGHT].y;
@@ -323,11 +338,11 @@ public class Straight extends Segment
 
 			// right barrier
 
-			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].x = currentX - cosTransLeft * (trackWidth / 2 + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep) + rightBarrierWidth);
-			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].y = currentY - sinTransLeft * (trackWidth / 2 + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep) + rightBarrierWidth);
+			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].x = currentX - cosTransLeft * (rightHalf + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep) + rightBarrierWidth);
+			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].y = currentY - sinTransLeft * (rightHalf + rightBorder + rightSideStartWidth + (rightSideDeltaStep * nStep) + rightBarrierWidth);
 
-			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].x = currentX + cos - cosTransLeft * (trackWidth / 2 + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)) + rightBarrierWidth);
-			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].y = currentY + sin - sinTransLeft * (trackWidth / 2 + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)) + rightBarrierWidth);
+			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].x = currentX + cos - cosTransLeft * (rightHalfEnd + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)) + rightBarrierWidth);
+			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].y = currentY + sin - sinTransLeft * (rightHalfEnd + rightBorder + rightBorderDeltaStep + rightSideStartWidth + (rightSideDeltaStep * (nStep + 1)) + rightBarrierWidth);
 
 			points[currentSubSeg + RIGHT_BARRIER_START_LEFT].x = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x;
 			points[currentSubSeg + RIGHT_BARRIER_START_LEFT].y = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y;
@@ -341,14 +356,14 @@ public class Straight extends Segment
 				points[currentSubSeg + ARROW_START_LEFT].x = points[currentSubSeg + TRACK_START_LEFT].x;
 				points[currentSubSeg + ARROW_START_LEFT].y = points[currentSubSeg + TRACK_START_LEFT].y;
 
-				points[currentSubSeg + ARROW_END_LEFT].x = points[currentSubSeg + ARROW_START_LEFT].x + cos - (cosTransLeft * trackWidth / 2) * 0.99999;
-				points[currentSubSeg + ARROW_END_LEFT].y = points[currentSubSeg + ARROW_START_LEFT].y + sin - (sinTransLeft * trackWidth / 2) * 0.99999;
+				points[currentSubSeg + ARROW_END_LEFT].x = points[currentSubSeg + ARROW_START_LEFT].x + cos - (cosTransLeft * leftHalf) * 0.99999;
+				points[currentSubSeg + ARROW_END_LEFT].y = points[currentSubSeg + ARROW_START_LEFT].y + sin - (sinTransLeft * leftHalf) * 0.99999;
 
 				points[currentSubSeg + ARROW_START_RIGHT].x = points[currentSubSeg + TRACK_START_RIGHT].x;
 				points[currentSubSeg + ARROW_START_RIGHT].y = points[currentSubSeg + TRACK_START_RIGHT].y;
 
-				points[currentSubSeg + ARROW_END_RIGHT].x = points[currentSubSeg + ARROW_START_RIGHT].x + cos + (cosTransLeft * trackWidth / 2) * 0.99999;
-				points[currentSubSeg + ARROW_END_RIGHT].y = points[currentSubSeg + ARROW_START_RIGHT].y + sin + (sinTransLeft * trackWidth / 2) * 0.99999;
+				points[currentSubSeg + ARROW_END_RIGHT].x = points[currentSubSeg + ARROW_START_RIGHT].x + cos + (cosTransLeft * rightHalf) * 0.99999;
+				points[currentSubSeg + ARROW_END_RIGHT].y = points[currentSubSeg + ARROW_START_RIGHT].y + sin + (sinTransLeft * rightHalf) * 0.99999;
 
 				currentSubSeg += 32;
 			}

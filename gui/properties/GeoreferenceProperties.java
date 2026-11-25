@@ -8,8 +8,8 @@ import utils.MutableDouble;
 import utils.circuit.Georeference;
 
 /**
- * The TORCS Georeference section: where the main road center is at the start of
- * the first segment, and the heading there.
+ * The Georeference section (TORCS and CSR): where the main road center is at the
+ * start of the first segment, and the heading there.
  */
 public class GeoreferenceProperties extends PropertyPanel
 {
@@ -44,8 +44,10 @@ public class GeoreferenceProperties extends PropertyPanel
 		addLabel(this, 2, altitudeLabel, "Altitude (m)", 150);
 		addLabel(this, 3, headingLabel, "Heading (deg)", 150);
 		addLabel(this, 5, noteLabel, "<html>The main road center at the start of the first segment: north latitude, " +
-			"east longitude, altitude above mean sea level, and heading clockwise from true north.</html>", 10, 480);
-		noteLabel.setSize(480, 50);
+			"east longitude, altitude above mean sea level, and heading clockwise from true north." +
+			(getEditorFrame().getCarsSportsRacing() ? " CSR's track loader doesn't read it: the file carries it for the tools that " +
+				"put the track on a map (the sun's place is Local Info's latitude and longitude)." : "") + "</html>", 10, 480);
+		noteLabel.setSize(480, getEditorFrame().getCarsSportsRacing() ? 80 : 50);
 
 		addTextField(this, 0, latitudeTextField, georeference().getLatitude(), 170, 125);
 		showFileText(latitudeTextField, null, "Georeference/latitude");
@@ -96,7 +98,7 @@ public class GeoreferenceProperties extends PropertyPanel
 		// the one that is set is red: the other is empty
 		if (latitudeProblem == null && longitudeProblem == null && Double.isNaN(latitude) != Double.isNaN(longitude))
 		{
-			String problem = Georeference.problem(latitude, longitude);
+			String problem = Georeference.problem(latitude, longitude, !getEditorFrame().getCarsSportsRacing());
 			if (Double.isNaN(longitude))
 				latitudeProblem = problem;
 			else
@@ -106,17 +108,23 @@ public class GeoreferenceProperties extends PropertyPanel
 		show(longitudeTextField, longitudeProblem);
 	}
 
-	private static void show(JTextField field, String problem)
+	private void show(JTextField field, String problem)
 	{
 		if (problem == null && showFileTextTip(field))
 			return;
 		field.setForeground(problem == null ? javax.swing.UIManager.getColor("TextField.foreground") : java.awt.Color.RED);
-		field.setToolTipText(problem == null ? null : "TORCS ignores the latitude and longitude: " + problem);
+		field.setToolTipText(problem == null ? null : ignoredBy() + " the latitude and longitude: " + problem);
+	}
+
+	/** @return who ignores a latitude and longitude it can't use, as Check says */
+	private String ignoredBy()
+	{
+		return getEditorFrame().getCarsSportsRacing() ? "The tools that read it ignore" : "TORCS ignores";
 	}
 
 	/**
-	 * @return what TORCS can't use, or null. TORCS ignores a latitude or longitude
-	 * out of range, or one without the other.
+	 * @return what TORCS (or a tool reading CSR's file) can't use, or null: a latitude
+	 * or longitude out of range, or one without the other.
 	 */
 	public String problem()
 	{
@@ -124,7 +132,7 @@ public class GeoreferenceProperties extends PropertyPanel
 		double longitude = getDouble(numberText(longitudeTextField).trim());
 
 		// as Check reports one read from the file
-		String problem = Georeference.problem(latitude, longitude);
+		String problem = Georeference.problem(latitude, longitude, !getEditorFrame().getCarsSportsRacing());
 		return problem == null ? null : "Georeference: " + problem + ".";
 	}
 

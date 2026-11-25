@@ -119,6 +119,32 @@ public class Segment implements Cloneable
 	protected int			envMapIndex				= Integer.MAX_VALUE;
 	protected double		dovFactor				= Double.NaN;
 
+	/*
+	 * Variable track width: the main track's half widths, from the center line to
+	 * its left and right edges, at the segment's start and end ("width start left",
+	 * "width start right", "width end left", "width end right"). NaN when not set:
+	 * a start that isn't set is the previous segment's end, an end that isn't set
+	 * is the start, and the first segment starts at half the Main Track width.
+	 * They change linearly along the segment. See getValidMainWidths.
+	 */
+	protected double		widthStartLeft			= Double.NaN;
+	protected double		widthStartRight			= Double.NaN;
+	protected double		widthEndLeft			= Double.NaN;
+	protected double		widthEndRight			= Double.NaN;
+	/**
+	 * CSR, experimental: the road's edge on each hand, as its half widths ("offset",
+	 * null) or a spline through points ("spline"): x along the segment's start
+	 * direction and y out from its center line, m, and 1 for a corner, else 0.
+	 * RoadSplines works out the half widths where segments in a run of spline edges
+	 * meet from where the spline is, so the half widths are what the track is built
+	 * from either way.
+	 */
+	protected String		roadShapeLeft, roadShapeRight;
+	protected java.util.List<double[]>	roadPointsLeft	= new java.util.ArrayList<double[]>(),
+										roadPointsRight	= new java.util.ArrayList<double[]>();
+	/** the road edge spline on the map, for the 2D view (RoadSplines), or null */
+	protected java.util.List<double[]>	roadOutlineLeft, roadOutlineRight;
+
 	// calculated values
 	protected double		calculatedHeightStart 		= Double.NaN;
 	protected double		calculatedHeightStartLeft 	= Double.NaN;
@@ -193,6 +219,73 @@ public class Segment implements Cloneable
 	private static long	nextUid	= 1;
 	private long		uid		= nextUid++;
 
+	/**
+	 * Takes another segment's identity: a segment made another kind (a curve a
+	 * straight) is still the same segment, for undo steps that look for it.
+	 */
+	public void takeUid(Segment other)
+	{
+		uid = other.uid;
+	}
+
+	/** @return the road edge's shape on a hand: "spline", or null for its half widths (see roadShapeLeft) */
+	public String getRoadShape(boolean right)
+	{
+		return right ? roadShapeRight : roadShapeLeft;
+	}
+
+	public void setRoadShape(boolean right, String shape)
+	{
+		if (right)
+			roadShapeRight = shape;
+		else
+			roadShapeLeft = shape;
+	}
+
+	/** @return whether the road's edge on a hand is a spline */
+	public boolean isRoadSpline(boolean right)
+	{
+		return "spline".equals(getRoadShape(right));
+	}
+
+	/** @return the road edge spline's points on a hand: x, y (m) in the start frame and 1 for a corner, else 0 */
+	public java.util.List<double[]> getRoadPoints(boolean right)
+	{
+		return right ? roadPointsRight : roadPointsLeft;
+	}
+
+	public void setRoadPoints(boolean right, java.util.List<double[]> points)
+	{
+		java.util.List<double[]> copy = points == null ? new java.util.ArrayList<double[]>() : points;
+		if (right)
+			roadPointsRight = copy;
+		else
+			roadPointsLeft = copy;
+	}
+
+	/** @return the road edge spline on the map, for the 2D view, or null */
+	public java.util.List<double[]> getRoadOutline(boolean right)
+	{
+		return right ? roadOutlineRight : roadOutlineLeft;
+	}
+
+	public void setRoadOutline(boolean right, java.util.List<double[]> outline)
+	{
+		if (right)
+			roadOutlineRight = outline;
+		else
+			roadOutlineLeft = outline;
+	}
+
+	private static java.util.List<double[]> copyRoadPoints(java.util.List<double[]> points)
+	{
+		java.util.List<double[]> copy = new java.util.ArrayList<double[]>();
+		if (points != null)
+			for (double[] p : points)
+				copy.add(p.clone());
+		return copy;
+	}
+
 	public long getUid()
 	{
 		return uid;
@@ -217,6 +310,17 @@ public class Segment implements Cloneable
 	}
 
 	public void set(Segment segment)
+	{
+		setShared(segment);
+	}
+
+	/**
+	 * Takes the values every kind of segment has (the sides, heights, banking,
+	 * profile, surface, name, widths...) from another, which may be another kind:
+	 * a curve made a straight, or a straight a curve. The type comes too: set it
+	 * after.
+	 */
+	public void setShared(Segment segment)
 	{
 		left.set(segment.left);
 		right.set(segment.right);
@@ -248,6 +352,14 @@ public class Segment implements Cloneable
 		penalty = segment.penalty;
 		envMapIndex = segment.envMapIndex;
 		dovFactor = segment.dovFactor;
+		widthStartLeft = segment.widthStartLeft;
+		widthStartRight = segment.widthStartRight;
+		widthEndLeft = segment.widthEndLeft;
+		widthEndRight = segment.widthEndRight;
+		roadShapeLeft = segment.roadShapeLeft;
+		roadShapeRight = segment.roadShapeRight;
+		roadPointsLeft = copyRoadPoints(segment.roadPointsLeft);
+		roadPointsRight = copyRoadPoints(segment.roadPointsRight);
 		calculatedHeightStart = segment.calculatedHeightStart;
 		calculatedHeightStartLeft = segment.calculatedHeightStartLeft;
 		calculatedHeightStartRight = segment.calculatedHeightStartRight;
@@ -412,6 +524,49 @@ public class Segment implements Cloneable
 				return true;
 		}
 
+		return splineSidesContain(point);
+	}
+
+	/**
+	 * @return whether the point is on a spline side: between its border's outer edge
+	 *         and its outline, which can bulge out between the step ends the
+	 *         segment's own shapes join (a straight's is its ends' corners), and
+	 *         past its bounds, which are worked out before the spline sides are
+	 *         built (SplineSides)
+	 */
+	protected boolean splineSidesContain(Point2D.Double point)
+	{
+		if (points == null)
+			return false;
+		if (nbSteps > 0 && points.length >= nbSteps * 4)
+		{
+			int stride = points.length / nbSteps;
+			for (int hand = 0; hand < 2; hand++)
+			{
+				boolean onRight = hand == 1;
+				SegmentSide side = onRight ? right : left;
+				java.util.List<double[]> outline = side.isSplineSide() ? side.getSideOutline() : null;
+				if (outline == null || outline.size() < 2 || stride <= RIGHT_SIDE_END_LEFT)
+					continue;
+				int innerStart = onRight ? RIGHT_SIDE_START_LEFT : LEFT_SIDE_START_RIGHT;
+				int innerEnd = onRight ? RIGHT_SIDE_END_LEFT : LEFT_SIDE_END_RIGHT;
+				java.awt.geom.Path2D.Double shape = new java.awt.geom.Path2D.Double();
+				shape.moveTo(points[innerStart].x, points[innerStart].y);
+				for (int step = 1; step < nbSteps; step++)
+					shape.lineTo(points[step * stride + innerStart].x, points[step * stride + innerStart].y);
+				Point3D end = points[(nbSteps - 1) * stride + innerEnd];
+				shape.lineTo(end.x, end.y);
+				for (int k = outline.size() - 1; k >= 0; k--)
+				{
+					double[] g = SplineSides.toGlobal(this, onRight, outline.get(k)[0], outline.get(k)[1]);
+					shape.lineTo(g[0], g[1]);
+				}
+				shape.closePath();
+				if (shape.contains(point.x, point.y))
+					return true;
+			}
+		}
+
 		return false;
 	}
 
@@ -545,6 +700,101 @@ public class Segment implements Cloneable
 				g.drawPolygon(xToDraw, yToDraw, 4);
 			}
 		}
+	}
+
+	/**
+	 * @return the line across the track where the side starts or ends, carried on
+	 *         out: { x, y } of the side's inner corner there (the border's outer
+	 *         edge), { dx, dy } the way out, a unit vector, and how far from the inner
+	 *         corner the side's outer corner is now; null when the segment has no
+	 *         shape yet
+	 */
+	public double[] sideLine(boolean right, boolean atStart)
+	{
+		return stepLine(right, atStart ? 0 : nbSteps);
+	}
+
+	/**
+	 * @return as sideLine, the line across the track where step k starts (k ==
+	 *         nbSteps: where the last one ends)
+	 */
+	public double[] stepLine(boolean right, int k)
+	{
+		if (points == null || nbSteps <= 0 || points.length % nbSteps != 0 || k < 0 || k > nbSteps)
+			return null;
+		int stride = points.length / nbSteps;
+		boolean atStart = k < nbSteps;
+		int o = Math.min(k, nbSteps - 1) * stride;
+		Point3D inner = points[o + (right ? (atStart ? RIGHT_SIDE_START_LEFT : RIGHT_SIDE_END_LEFT) : (atStart ? LEFT_SIDE_START_RIGHT : LEFT_SIDE_END_RIGHT))];
+		Point3D from = points[o + (right ? (atStart ? TRACK_START_LEFT : TRACK_END_LEFT) : (atStart ? TRACK_START_RIGHT : TRACK_END_RIGHT))];
+		Point3D to = points[o + (right ? (atStart ? TRACK_START_RIGHT : TRACK_END_RIGHT) : (atStart ? TRACK_START_LEFT : TRACK_END_LEFT))];
+		Point3D outer = points[o + (right ? (atStart ? RIGHT_SIDE_START_RIGHT : RIGHT_SIDE_END_RIGHT) : (atStart ? LEFT_SIDE_START_LEFT : LEFT_SIDE_END_LEFT))];
+		double dx = to.x - from.x, dy = to.y - from.y, lg = Math.hypot(dx, dy);
+		if (lg < 1e-9)
+			return null;
+		dx /= lg;
+		dy /= lg;
+		return new double[] { inner.x, inner.y, dx, dy, Math.hypot(outer.x - inner.x, outer.y - inner.y) };
+	}
+
+	/**
+	 * @return which of the segment's sides the place is on, its border, side or
+	 *         barrier: "Left" or "Right" (as the segment dialog's tabs are named),
+	 *         or null when it's on neither (the road)
+	 */
+	public String sideAt(Point2D.Double place)
+	{
+		if (points == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return null;
+		int stride = points.length / nbSteps;
+		if (stride < RIGHT_BARRIER_START_LEFT + 1)
+			return null;
+		for (int step = 0; step < nbSteps; step++)
+			for (int quad = LEFT_BORDER_START_LEFT; quad <= RIGHT_BARRIER_START_RIGHT; quad += 4)
+			{
+				int first = step * stride + quad;
+				java.awt.geom.Path2D.Double q = new java.awt.geom.Path2D.Double();
+				q.moveTo(points[first].x, points[first].y);
+				for (int j = 1; j < 4; j++)
+					q.lineTo(points[first + j].x, points[first + j].y);
+				q.closePath();
+				if (q.contains(place))
+					return quad < RIGHT_BORDER_START_RIGHT ? "Left" : "Right";
+			}
+		return null;
+	}
+
+	/**
+	 * Fills the sides' steps, left and right, with a color (drawn before the
+	 * outlines, Edit edges shows each segment's sides apart).
+	 */
+	public void fillSides(java.awt.Graphics2D g, AffineTransform affineTransform, java.awt.Color color)
+	{
+		if (points == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return;
+		int stride = points.length / nbSteps;
+		if (stride < RIGHT_SIDE_START_LEFT + 1)
+			return;
+		Rectangle clipBound = g.getClipBounds();
+		java.awt.Color was = g.getColor();
+		g.setColor(color);
+		Point2D.Double s = new Point2D.Double();
+		int[] x = new int[4], y = new int[4];
+		for (int step = 0; step < nbSteps; step++)
+			for (int quad : new int[] { LEFT_SIDE_START_LEFT, RIGHT_SIDE_START_RIGHT })
+			{
+				int first = step * stride + quad;
+				for (int j = 0; j < 4; j++)
+				{
+					affineTransform.transform(points[first + j], s);
+					x[j] = (int) Math.round(s.x);
+					y[j] = (int) Math.round(s.y);
+				}
+				java.awt.Polygon polygon = new java.awt.Polygon(x, y, 4);
+				if (clipBound == null || clipBound.intersects(polygon.getBounds()))
+					g.fillPolygon(polygon);
+			}
+		g.setColor(was);
 	}
 
 	/**
@@ -927,6 +1177,107 @@ public class Segment implements Cloneable
 		this.envMapIndex = envMapIndex;
 	}
 
+	public double getWidthStartLeft()
+	{
+		return widthStartLeft;
+	}
+
+	public void setWidthStartLeft(double widthStartLeft)
+	{
+		this.widthStartLeft = widthStartLeft;
+	}
+
+	public double getWidthStartRight()
+	{
+		return widthStartRight;
+	}
+
+	public void setWidthStartRight(double widthStartRight)
+	{
+		this.widthStartRight = widthStartRight;
+	}
+
+	public double getWidthEndLeft()
+	{
+		return widthEndLeft;
+	}
+
+	public void setWidthEndLeft(double widthEndLeft)
+	{
+		this.widthEndLeft = widthEndLeft;
+	}
+
+	public double getWidthEndRight()
+	{
+		return widthEndRight;
+	}
+
+	public void setWidthEndRight(double widthEndRight)
+	{
+		this.widthEndRight = widthEndRight;
+	}
+
+	/** @return whether the segment sets any of the main track's half widths */
+	public boolean hasMainWidths()
+	{
+		return !Double.isNaN(widthStartLeft) || !Double.isNaN(widthStartRight)
+			|| !Double.isNaN(widthEndLeft) || !Double.isNaN(widthEndRight);
+	}
+
+	/**
+	 * @return the main track's half widths, from the center line to the left and
+	 *         right edges, that this segment is built with: start left, start
+	 *         right, end left, end right. A start that isn't set is the previous
+	 *         segment's end, an end that isn't set is the start, and before the
+	 *         first value set they are half the Main Track width. Without variable
+	 *         track width (TrackContext.getVariableTrackWidth: CSR, experimental)
+	 *         they are all half the Main Track width.
+	 */
+	public double[] getValidMainWidths(TrackContext trackContext)
+	{
+		if (!trackContext.getVariableTrackWidth())
+		{
+			double half = trackContext.getTrackData().getMainTrack().getValidWidth() / 2;
+			return new double[] { half, half, half, half };
+		}
+		return getValidMainWidths(trackContext.getTrackData());
+	}
+
+	/**
+	 * @return the half widths the segment's values give, as getValidMainWidths(TrackContext)
+	 *         with variable track width on: for keeping the values (splitting a
+	 *         segment), whether or not the track is built with them
+	 */
+	public double[] getValidMainWidths(utils.TrackData trackData)
+	{
+		double half = trackData.getMainTrack().getValidWidth() / 2;
+		int limit = trackData.getSegments() == null ? 0 : trackData.getSegments().size();
+		double startLeft = startHalfWidth(true, half, limit);
+		double startRight = startHalfWidth(false, half, limit);
+		double endLeft = Double.isNaN(widthEndLeft) ? startLeft : widthEndLeft;
+		double endRight = Double.isNaN(widthEndRight) ? startRight : widthEndRight;
+		return new double[] { startLeft, startRight, endLeft, endRight };
+	}
+
+	/** @return the half width at the segment's start: its own, else the nearest earlier one set */
+	private double startHalfWidth(boolean left, double half, int limit)
+	{
+		double own = left ? widthStartLeft : widthStartRight;
+		if (!Double.isNaN(own))
+			return own;
+		int guard = 0;
+		for (Segment p = previousShape; p != null && p != this && guard <= limit; p = p.previousShape, guard++)
+		{
+			double end = left ? p.widthEndLeft : p.widthEndRight;
+			if (!Double.isNaN(end))
+				return end;
+			double start = left ? p.widthStartLeft : p.widthStartRight;
+			if (!Double.isNaN(start))
+				return start;
+		}
+		return half;
+	}
+
 	public double getDovFactor()
 	{
 		return dovFactor;
@@ -1095,6 +1446,14 @@ public class Segment implements Cloneable
 			s.penalty = this.penalty;
 			s.envMapIndex = this.envMapIndex;
 			s.dovFactor = this.dovFactor;
+			s.widthStartLeft = this.widthStartLeft;
+			s.widthStartRight = this.widthStartRight;
+			s.widthEndLeft = this.widthEndLeft;
+			s.widthEndRight = this.widthEndRight;
+			s.roadPointsLeft = copyRoadPoints(this.roadPointsLeft);
+			s.roadPointsRight = copyRoadPoints(this.roadPointsRight);
+			s.roadOutlineLeft = this.roadOutlineLeft == null ? null : copyRoadPoints(this.roadOutlineLeft);
+			s.roadOutlineRight = this.roadOutlineRight == null ? null : copyRoadPoints(this.roadOutlineRight);
 			s.calculatedHeightStart = this.calculatedHeightStart;
 			s.calculatedHeightStartLeft = this.calculatedHeightStartLeft;
 			s.calculatedHeightStartRight = this.calculatedHeightStartRight;
@@ -2211,6 +2570,10 @@ public class Segment implements Cloneable
 		printStream.println(indent + "  profilEndTangentLeft        : " + profilEndTangentLeft);
 		printStream.println(indent + "  profilStartTangentRight     : " + profilStartTangentRight);
 		printStream.println(indent + "  profilEndTangentRight       : " + profilEndTangentRight);
+		printStream.println(indent + "  widthStartLeft              : " + widthStartLeft);
+		printStream.println(indent + "  widthStartRight             : " + widthStartRight);
+		printStream.println(indent + "  widthEndLeft                : " + widthEndLeft);
+		printStream.println(indent + "  widthEndRight               : " + widthEndRight);
 		if (dumpCalculated)
 		{
 			printStream.println(indent + "  calculatedHeightStart       : " + calculatedHeightStart);

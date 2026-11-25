@@ -81,6 +81,46 @@ public class SegmentSide implements Cloneable
 	protected boolean			endWidthAsWidth				= false;
 	protected String			sideSurface					= null;
 	protected String			sideBankingType				= null;
+	/**
+	 * CSR, experimental: the side's outer edge, "offset" (null: the default, the
+	 * width from the border's edge) or "spline": a spline through sidePoints, in the
+	 * segment's start frame (x along its start direction, y out from the track on
+	 * this side), from the side's outer corner at the segment's start to its corner
+	 * at the end ("start width", "end width"). See SplineSides.
+	 */
+	protected String			sideShape					= null;
+	/**
+	 * CSR, experimental: whether a spline side's width steps at the segment's start,
+	 * across the track, from the side before's end width to this one's start width:
+	 * its spline starts again there, so the two don't join (where one barrier ends
+	 * and another starts further out or nearer, an opening). See SplineSides.runs.
+	 */
+	protected boolean			splineStep					= false;
+	/** the spline's points between its ends: x, y (m) and 1 for a corner, else 0 */
+	protected java.util.List<double[]>	sidePoints			= new java.util.ArrayList<double[]>();
+	/**
+	 * the outline SplineSides worked out for this segment's part of the spline, in
+	 * the segment's start frame, for saving: not read from the file (null when none)
+	 */
+	protected java.util.List<double[]>	sideOutline			= null;
+	/**
+	 * CSR, experimental: how high the side's outer edge is raised above its inner edge (the
+	 * border's outer edge, or the road's) at the segment's start and end, m, as a
+	 * border's "start height" and "end height" are above the road's edge: the Side's
+	 * "start height" and "end height", or "height" when they're the same. NaN for
+	 * none, which is 0: the outer edge is then as high as the inner edge and the
+	 * side's tilt (its banking type) make it, and a height raises it above that, as
+	 * a curb's is above the road's edge and the banking. Between them the height
+	 * changes linearly along the segment's steps. See GameTrack.sideHeights.
+	 */
+	protected double			sideStartHeight			= Double.NaN;
+	protected double			sideEndHeight			= Double.NaN;
+	/**
+	 * CSR, experimental: the barrier is where the georeferenced data (OpenStreetMap)
+	 * put it, so the side's widths follow the border's and the track's to keep it
+	 * there (BarrierLock), and aren't edited themselves: the Side's "barrier locked"
+	 */
+	protected boolean			barrierLocked			= false;
 
 	//	Barrier
 	private boolean				hasBarrier					= false;
@@ -133,6 +173,13 @@ public class SegmentSide implements Cloneable
 		sideStartWidth = side.sideStartWidth;
 		endWidthAsWidth = side.endWidthAsWidth;
 		sideSurface = side.sideSurface;
+		sideShape = side.sideShape;
+		splineStep = side.splineStep;
+		sidePoints = copyPoints(side.sidePoints);
+		sideOutline = side.sideOutline == null ? null : copyPoints(side.sideOutline);
+		sideStartHeight = side.sideStartHeight;
+		sideEndHeight = side.sideEndHeight;
+		barrierLocked = side.barrierLocked;
 		hasSide = side.hasSide;
 		hasBorder = side.hasBorder;
 		hasBarrier = side.hasBarrier;
@@ -432,7 +479,45 @@ public class SegmentSide implements Cloneable
 		hasSide = !Double.isNaN(sideStartWidth) ||
 				  !Double.isNaN(sideEndWidth) ||
 				  (sideSurface != null && !sideSurface.isEmpty()) ||
-				  (sideBankingType != null && !sideBankingType.isEmpty());
+					(sideBankingType != null && !sideBankingType.isEmpty()) ||
+					sideShape != null ||
+					!Double.isNaN(sideStartHeight) ||
+					!Double.isNaN(sideEndHeight);
+	}
+
+	/** @return whether the barrier is kept where it is, the side's widths following the border's and the track's (CSR, experimental) */
+	public boolean isBarrierLocked()
+	{
+		return barrierLocked;
+	}
+
+	public void setBarrierLocked(boolean barrierLocked)
+	{
+		this.barrierLocked = barrierLocked;
+	}
+
+	/** @return how high the side's outer edge is raised at the segment's start, m (CSR, experimental), NaN for none (0) */
+	public double getSideStartHeight()
+	{
+		return sideStartHeight;
+	}
+
+	public void setSideStartHeight(double sideStartHeight)
+	{
+		this.sideStartHeight = sideStartHeight;
+		checkHasSide();
+	}
+
+	/** @return how high the side's outer edge is raised at the segment's end, m (CSR, experimental), NaN for none (0) */
+	public double getSideEndHeight()
+	{
+		return sideEndHeight;
+	}
+
+	public void setSideEndHeight(double sideEndHeight)
+	{
+		this.sideEndHeight = sideEndHeight;
+		checkHasSide();
 	}
 
 	/**
@@ -526,6 +611,63 @@ public class SegmentSide implements Cloneable
 		checkHasSide();
 	}
 	
+	/** CSR, experimental: "spline", or null for the default ("offset") */
+	public String getSideShape()
+	{
+		return sideShape;
+	}
+
+	public void setSideShape(String sideShape)
+	{
+		this.sideShape = sideShape;
+		checkHasSide();
+	}
+
+	/** @return whether a spline side's width steps at the segment's start (see splineStep) */
+	public boolean isSplineStep()
+	{
+		return splineStep;
+	}
+
+	public void setSplineStep(boolean splineStep)
+	{
+		this.splineStep = splineStep;
+	}
+
+	/** @return whether the side's outer edge is a spline (see sideShape) */
+	public boolean isSplineSide()
+	{
+		return "spline".equals(sideShape);
+	}
+
+	public java.util.List<double[]> getSidePoints()
+	{
+		return sidePoints;
+	}
+
+	public void setSidePoints(java.util.List<double[]> sidePoints)
+	{
+		this.sidePoints = sidePoints == null ? new java.util.ArrayList<double[]>() : sidePoints;
+	}
+
+	public java.util.List<double[]> getSideOutline()
+	{
+		return sideOutline;
+	}
+
+	public void setSideOutline(java.util.List<double[]> sideOutline)
+	{
+		this.sideOutline = sideOutline;
+	}
+
+	private static java.util.List<double[]> copyPoints(java.util.List<double[]> points)
+	{
+		java.util.List<double[]> copy = new java.util.ArrayList<double[]>();
+		for (double[] p : points)
+			copy.add(p.clone());
+		return copy;
+	}
+
 	protected Object clone()
 	{
 		SegmentSide s = null;
@@ -549,6 +691,13 @@ public class SegmentSide implements Cloneable
 			s.sideStartWidth = this.sideStartWidth;
 			s.endWidthAsWidth = this.endWidthAsWidth;
 			s.sideSurface = this.sideSurface;
+			s.sideShape = this.sideShape;
+			s.splineStep = this.splineStep;
+			s.sidePoints = copyPoints(this.sidePoints);
+			s.sideOutline = this.sideOutline == null ? null : copyPoints(this.sideOutline);
+			s.sideStartHeight = this.sideStartHeight;
+			s.sideEndHeight = this.sideEndHeight;
+			s.barrierLocked = this.barrierLocked;
 			s.hasSide = this.hasSide;
 			s.hasBorder = this.hasBorder;
 			s.hasBarrier = this.hasBarrier;

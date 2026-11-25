@@ -8,6 +8,13 @@ import utils.circuit.ObjectMap;
 
 public class UndoMoveGraphicObject implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "moving an object";
+	}
+
 	private Vector<GraphicObject> 	graphicObjects;
 	private MovedObject				undo;
 	private MovedObject				redo;

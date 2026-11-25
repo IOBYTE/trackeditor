@@ -112,6 +112,11 @@ public class TerrainProperties extends PropertyPanel
 	private JTextField[]		accGroupDistanceTextFields	= new JTextField[TerrainGeneration.ACC_GROUP_DISTANCE_KEYS.length];
 	private JTextField			accSplitDistanceTextField	= hintTextField("none (no split)");
 	private JComboBox<String>	accExtendedStripsComboBox	= null;
+	// CSR, experimental: how trackgen builds the road's surface
+	private JComboBox<String>	roadLanesComboBox			= null;
+	private JComboBox<String>	stepSpacingComboBox			= null;
+	private JTextField			minStepTextField			= hintTextField("none (no minimum)");
+	private JComboBox<String>	textureAlongComboBox		= null;
 
 	private final String sep = System.getProperty("file.separator");
 
@@ -746,6 +751,9 @@ public class TerrainProperties extends PropertyPanel
 			if (getEditorFrame().getGameType().hasTorcsTrackgenKeys())
 				tabbedPane.addTab("Bridges", null, getBridgesPanel());
 			tabbedPane.addTab("ACC", null, getAccPanel());
+			// CSR only, experimental
+			if (getEditorFrame().getCarsSportsRacing())
+				tabbedPane.addTab("Road Surface", null, getRoadSurfacePanel());
 			SwingUtilities.invokeLater( new Runnable()
 			{
 				public void run()
@@ -854,6 +862,94 @@ public class TerrainProperties extends PropertyPanel
 		panel.add(note);
 
 		return panel;
+	}
+
+	/**
+	 * @return CSR's experimental settings for how trackgen builds the road's surface: the
+	 *         lanes it's built in, where a curve's points go on each line between them and
+	 *         where the texture's position along the road comes from. Only trackgen reads
+	 *         them (the editor's 3D view builds the road the same way).
+	 */
+	private javax.swing.JPanel getRoadSurfacePanel()
+	{
+		javax.swing.JPanel panel = new javax.swing.JPanel();
+		panel.setLayout(null);
+		TerrainGeneration terrain = getEditorFrame().getTerrainGeneration();
+		String key = "Graphic/Terrain Generation/";
+
+		addLabel(panel, 0, new JLabel(), "Road Lanes", 120);
+		// 1, or an even number up to the most the 3D view builds: the middle is then a line between two
+		Vector<String> lanes = new Vector<String>();
+		lanes.add("none (" + TerrainGeneration.DEFAULT_ROAD_LANES + ")");
+		lanes.add(String.valueOf(TerrainGeneration.DEFAULT_ROAD_LANES));
+		for (int n = 2; n <= TerrainGeneration.MAX_ROAD_LANES; n += 2)
+			lanes.add(String.valueOf(n));
+		roadLanesComboBox = new JComboBox<String>(lanes);
+		roadLanesComboBox.setBounds(140, 10 + 0 * 27, 125, 23);
+		// a value the list doesn't have (an odd number, or more) is added, so it isn't lost
+		selectItem(roadLanesComboBox, terrain.getRoadLanes() == Integer.MAX_VALUE ? null : String.valueOf(terrain.getRoadLanes()));
+		int suggested = suggestedRoadLanes();
+		roadLanesComboBox.setToolTipText("<html>How many lanes the road is built in, side by side: an even number "
+			+ "puts the middle on a line between two,<br>so a line painted down the middle stays straight where the "
+			+ "road's width changes. 1 is the road between its two edges."
+			+ (suggested > 0 ? "<br>This track: " + suggested + " (lanes up to 3 m wide where it's widest)." : "") + "</html>");
+		panel.add(roadLanesComboBox);
+
+		addLabel(panel, 1, new JLabel(), "Step Spacing", 120);
+		String[] spacing = {"none (" + TerrainGeneration.DEFAULT_STEP_SPACING + ")", TerrainGeneration.STEP_SPACING_OUTSIDE,
+			TerrainGeneration.STEP_SPACING_EACH_LINE};
+		stepSpacingComboBox = new JComboBox<String>(spacing);
+		stepSpacingComboBox.setBounds(140, 10 + 1 * 27, 125, 23);
+		selectItem(stepSpacingComboBox, terrain.getStepSpacing());
+		stepSpacingComboBox.setToolTipText("<html>outside: a curve's points at the same angles on every line, a track step "
+			+ "apart on its outside edge (as always).<br>each line: each line between the lanes has its own points, a track "
+			+ "step apart along it, so the inside of a turn isn't crowded.<br>The road's two edges keep the outside's points, "
+			+ "which its borders and sides share.</html>");
+		panel.add(stepSpacingComboBox);
+
+		addLabel(panel, 2, new JLabel(), "Min Step", 120);
+		addTextField(panel, 2, minStepTextField, terrain.getMinStep(), 140, 125);
+		minStepTextField.setToolTipText("<html>The closest two points on a line between the lanes can be, m: "
+			+ "a line on the inside of a tight turn<br>has fewer points when it would have them closer.</html>");
+		showFileText(minStepTextField, null, key + TerrainGeneration.MIN_STEP_KEY);
+
+		addLabel(panel, 3, new JLabel(), "Texture Along", 120);
+		String[] along = {"none (" + TerrainGeneration.DEFAULT_TEXTURE_ALONG + ")", TerrainGeneration.TEXTURE_ALONG_CENTER_LINE,
+			TerrainGeneration.TEXTURE_ALONG_EACH_LINE};
+		textureAlongComboBox = new JComboBox<String>(along);
+		textureAlongComboBox.setBounds(140, 10 + 3 * 27, 125, 23);
+		selectItem(textureAlongComboBox, terrain.getTextureAlong());
+		textureAlongComboBox.setToolTipText("<html>center line: the texture's position along the road from the center line's "
+			+ "length: lines across the road stay square,<br>and the texture is squeezed on the inside of a turn.<br>"
+			+ "each line: from each line's own length: the texture is even, and lines across the road lean in turns.</html>");
+		panel.add(textureAlongComboBox);
+
+		JLabel note = new JLabel("<html>Experimental: how CSR's trackgen is to build the road's surface. The 3D view "
+			+ "builds it so; trackgen doesn't read these yet. The track's shape, physics and the other games aren't "
+			+ "changed by them.</html>");
+		note.setBounds(10, 10 + 5 * 27, 480, 50);
+		panel.add(note);
+
+		return panel;
+	}
+
+	/** @return the road lanes to suggest for the open track (see TerrainGeneration.suggestedRoadLanes), or 0 when it can't be built */
+	private int suggestedRoadLanes()
+	{
+		try
+		{
+			utils.circuit.GameTrack track = utils.circuit.GameTrack.build(getEditorFrame());
+			if (track == null)
+				return 0;
+			float widest = 0;
+			for (utils.circuit.GameTrack.Seg seg : track.segs)
+				widest = Math.max(widest, Math.max(seg.startWidth, seg.endWidth));
+			return Math.min(TerrainGeneration.suggestedRoadLanes(widest), TerrainGeneration.MAX_ROAD_LANES);
+		}
+		catch (RuntimeException e)
+		{
+			return 0;
+		}
 	}
 
 	public void exit()
@@ -1047,6 +1143,32 @@ public class TerrainProperties extends PropertyPanel
 		{
 			accTerrain.setAccExtendedStrips(stringResult.getValue());
 			getEditorFrame().documentIsModified = true;
+		}
+
+		// CSR's road surface: only shown for CSR, so left as they are otherwise
+		if (stepSpacingComboBox != null)
+		{
+			String lanes = chosenItem(roadLanesComboBox);
+			if (isDifferent(lanes == null ? "" : lanes, accTerrain.getRoadLanes(), integerResult))
+			{
+				accTerrain.setRoadLanes(integerResult.getValue());
+				getEditorFrame().documentIsModified = true;
+			}
+			if (isDifferent(chosenItem(stepSpacingComboBox), accTerrain.getStepSpacing(), stringResult))
+			{
+				accTerrain.setStepSpacing(stringResult.getValue());
+				getEditorFrame().documentIsModified = true;
+			}
+			if (isDifferent(numberText(minStepTextField), accTerrain.getMinStep(), doubleResult))
+			{
+				accTerrain.setMinStep(doubleResult.getValue());
+				getEditorFrame().documentIsModified = true;
+			}
+			if (isDifferent(chosenItem(textureAlongComboBox), accTerrain.getTextureAlong(), stringResult))
+			{
+				accTerrain.setTextureAlong(stringResult.getValue());
+				getEditorFrame().documentIsModified = true;
+			}
 		}
 
 		// the Objects tab only exists for Speed Dreams

@@ -1,0 +1,3 @@
+oval/oval.xml: Georeference: set both the latitude and the longitude, or neither (TORCS needs both): TORCS ignores the latitude and longitude
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

@@ -4,6 +4,13 @@ import java.util.Vector;
 
 public class UndoDeleteAllObjects implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "deleting objects";
+	}
+
 	private Vector<ObjectMapObject> undo;
 	private Vector<ObjectMapObject> redo;
 	

@@ -137,6 +137,9 @@ public class TrackChecker
 		check(properties("Cameras"), this::checkCameras);
 		check(null, this::checkTrack);
 		check(null, this::checkVariableBorders);
+		check(null, this::checkVariableTrackWidth);
+		check(null, this::checkWidthJumps);
+		check(null, this::checkSplineSides);
 		check(null, this::checkTaperedCurbs);
 		check(null, this::checkCrossings);
 		check(null, this::checkProfile);
@@ -432,16 +435,21 @@ public class TrackChecker
 
 		// less than half the width: the road's inside edge crosses the curve's centre
 		// (the segment dialog doesn't allow it)
-		double half = trackData.getMainTrack().getValidWidth() / 2;
+		// (variable track width: the half width on the inside, at each end)
+		double[] mainWidths = curve.getValidMainWidths(trackContext);
+		boolean rightTurn = "rgt".equals(curve.getType());
+		double half = rightTurn ? mainWidths[1] : mainWidths[0];
+		double halfEnd = rightTurn ? mainWidths[3] : mainWidths[2];
+		String halfName = trackContext.getVariableTrackWidth() && trackData.hasVariableWidth() ? "the track's inside half width" : "half the track's width";
 		if (radius > 0 && radius < half)
 		{
-			report.append(name + "radius " + format(radius) + " m is less than half the track's width (" + format(half)
+			report.append(name + "radius " + format(radius) + " m is less than " + halfName + " (" + format(half)
 				+ " m): the inside edge of the road crosses the curve's center\n");
 			foldedSegments.add(curve.getName());
 		}
-		if (end > 0 && end < half && end != radius)
+		if (end > 0 && end < halfEnd && (end != radius || halfEnd != half))
 		{
-			report.append(name + "end radius " + format(end) + " m is less than half the track's width (" + format(half)
+			report.append(name + "end radius " + format(end) + " m is less than " + halfName + " (" + format(halfEnd)
 				+ " m): the inside edge of the road crosses the curve's center\n");
 			foldedSegments.add(curve.getName());
 		}
@@ -977,7 +985,128 @@ public class TrackChecker
 			return;
 		report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
 			+ " a start or end width or height, which CSR uses, but the editor draws and checks the track with one width and one height for each border. "
-			+ "Turn on \"CSR: variable-width borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
+			+ "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
+	}
+
+	/**
+	 * A segment's "width start left", "width start right", "width end left" and
+	 * "width end right" (the main track's half widths, from an import) are for
+	 * CSR's version 4 track, with the editor's experimental preference on
+	 * (TrackContext.getVariableTrackWidth); without it the track is built with the
+	 * Main Track width all round.
+	 */
+	private void checkVariableTrackWidth()
+	{
+		if (trackContext.getVariableTrackWidth() || !trackData.hasVariableWidth())
+			return;
+		Segment first = null;
+		int count = 0;
+		for (int i = 0; i < trackData.getSegments().size(); i++)
+		{
+			Segment segment = trackData.getSegments().get(i);
+			if (segment.hasMainWidths())
+			{
+				if (first == null)
+					first = segment;
+				count++;
+			}
+		}
+		String what = (count == 1 ? "Segment " + first.getName() + " sets" : count + " segments, from " + first.getName() + ", set")
+			+ " the track's half widths (width start left, width start right, width end left, width end right), but the editor "
+			+ "draws and checks the track with the Main Track width all round. ";
+		if (trackContext.getCarsSportsRacing() && trackData.getHeader().getVersion() == 4)
+			what += "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to see the track with them.";
+		else
+			what += "Only CSR's version 4 track, with the experimental preference on, is built with them"
+				+ (trackContext.getCarsSportsRacing() ? " (this track is version " + trackData.getHeader().getVersion() + ")." : ".");
+		report.append(what + "\n", segment(first));
+	}
+
+	/**
+	 * Variable track width: where one segment meets the next, each half of the road
+	 * should be as wide at the next one's start as at this one's end. A "width start
+	 * left" or "width start right" that isn't the previous segment's end leaves a step
+	 * in the road's edge; so does the last segment's end against the first segment's
+	 * start, at the start line (the track is a loop, as for the borders). Reported
+	 * only when the track is built with the half widths (TrackContext.getVariableTrackWidth):
+	 * otherwise the road has the Main Track width all round, so there's no step, and
+	 * checkVariableTrackWidth reports that the half widths aren't used.
+	 */
+	private void checkWidthJumps()
+	{
+		if (!trackContext.getVariableTrackWidth() || !trackData.hasVariableWidth())
+			return;
+		SegmentVector segments = trackData.getSegments();
+		int count = segments.size();
+		if (count < 2)
+			return;
+		double[][] halves = new double[count][];
+		for (int i = 0; i < count; i++)
+			halves[i] = segments.get(i).getValidMainWidths(trackData);
+		for (int i = 0; i < count; i++)
+		{
+			Segment segment = segments.get(i);
+			int p = (i + count - 1) % count;
+			Segment previous = segments.get(p);
+			List<String> jumps = new ArrayList<String>();
+			List<String> keys = new ArrayList<String>();
+			// whether the segment sets the start it jumps to: else it is the first one's,
+			// half the Main Track width
+			boolean set = false;
+			for (int j = 0; j < 2; j++)
+			{
+				double end = halves[p][2 + j], start = halves[i][j];
+				if (Math.abs(start - end) > WIDTH_JUMP_TOLERANCE)
+				{
+					String side = j == 0 ? "left" : "right";
+					jumps.add(side + " half width jumps from " + metres(end) + " to " + metres(start));
+					keys.add("\"width start " + side + "\"");
+					set |= !Double.isNaN(j == 0 ? segment.getWidthStartLeft() : segment.getWidthStartRight());
+				}
+			}
+			if (jumps.isEmpty())
+				continue;
+			String key = String.join(" and ", keys), them = keys.size() == 2 ? "them" : "it";
+			// (the first segment's start doesn't carry on from the last's end: unset, it is
+			// half the Main Track width)
+			String advice = i > 0 ? "Leave its " + key + " unset to carry on from " + previous.getName() + "'s end, or set " + them + " to match."
+				: (set ? "Set " : "Its start is half the Main Track width, as " + key + (keys.size() == 2 ? " aren't" : " isn't") + " set: set ")
+					+ them + " to " + previous.getName() + "'s end, or end " + previous.getName() + " as wide.";
+			report.append("Segment " + segment.getName() + ": the track's " + String.join(" and ", jumps)
+				+ (i == 0 ? " at the start line, from the last segment " + previous.getName() + "'s end"
+					: " where it starts, from " + previous.getName() + "'s end")
+				+ ", so the road's edge has a step. " + advice + "\n", segment(segment));
+		}
+	}
+
+	/**
+	 * CSR, experimental: a spline side's steps pair the border's edge with the spline
+	 * by how far along each they are (SplineSides). Where the spline runs ahead of the
+	 * border's edge or falls back, a step's lines across cross and the side overlaps
+	 * itself: the game would put a point there on two steps.
+	 */
+	private void checkSplineSides()
+	{
+		for (Object[] overlap : utils.circuit.SplineSides.overlaps(trackContext))
+		{
+			int count = (Integer) overlap[3];
+			String steps = count == 1 ? "step " + ((Integer) overlap[4] + 1) : count + " steps, from step " + ((Integer) overlap[4] + 1);
+			boolean road = utils.circuit.SplineSides.OVERLAPS_ROAD.equals(overlap[2]);
+			report.append("Segment " + overlap[0] + " " + overlap[1] + (road
+				? CheckMessage.SPLINE_ON_ROAD + " in " + steps + ": its spline is on the road's other side there, or runs across it."
+					+ " Move its points off the road (Edit edges), or Fix Spline Sides pulls it in."
+				: CheckMessage.SPLINE_OVERLAP + " in " + steps + ": the spline gets ahead of the border's edge or falls"
+					+ " behind it, or doubles back. Move its points so the spline goes along with the edge (Edit edges), or Fix Spline Sides"
+					+ " pulls it in.") + "\n", segment((String) overlap[0]));
+		}
+	}
+
+	/** how far a half width may move where segments meet before it is a step, m */
+	private static final double	WIDTH_JUMP_TOLERANCE	= 0.001;
+
+	private static String metres(double value)
+	{
+		return String.format(java.util.Locale.US, "%.2f m", value);
 	}
 
 	/**
@@ -1258,16 +1387,18 @@ public class TrackChecker
 	}
 
 	/**
-	 * The Georeference the track's file has (only TORCS reads one): the
+	 * The Georeference the track's file has (TORCS reads one; CSR's files carry it for
+	 * tools): the
 	 * Properties dialog checks the values typed there, but not those read.
 	 */
 	private void checkGeoreference()
 	{
-		if (trackContext.getGameType() != GameType.TORCS)
+		if (!trackContext.hasGeoreference())
 			return;
-		String problem = trackData.getGeoreference().problem();
+		String problem = trackData.getGeoreference().problem(!trackContext.getCarsSportsRacing());
 		if (problem != null)
-			report.append("Georeference: " + problem + ": TORCS ignores the latitude and longitude\n");
+			report.append("Georeference: " + problem + ": " + (trackContext.getCarsSportsRacing() ? "the tools that read it ignore" : "TORCS ignores")
+				+ " the latitude and longitude\n");
 	}
 
 	public void checkHeader()
@@ -1991,7 +2122,7 @@ public class TrackChecker
 		if (lastGiven && firstGiven)
 			return;
 
-		trackData.calculateSegmentValues();
+		trackData.calculateSegmentValues(trackContext);
 		double endLeft = last.getCalculatedHeightEndLeft();
 		double endRight = last.getCalculatedHeightEndRight();
 		double startLeft = first.getCalculatedHeightStartLeft();
@@ -2254,8 +2385,70 @@ public class TrackChecker
 		return count;
 	}
 
+	/**
+	 * CSR's experimental road surface settings (Terrain Generation's road lanes, step
+	 * spacing, min step and texture along): values the editor's 3D view (and CSR's trackgen
+	 * when it reads them) can't use or won't use as meant.
+	 */
+	private void checkRoadSurface()
+	{
+		if (!trackContext.getCarsSportsRacing())
+			return;
+		utils.circuit.TerrainGeneration terrain = trackData.getGraphic().getTerrainGeneration();
+		Subject where = properties("Terrain", "Road Surface");
+		String spacing = terrain.getStepSpacing();
+		if (spacing != null && !spacing.equals(utils.circuit.TerrainGeneration.STEP_SPACING_OUTSIDE)
+			&& !spacing.equals(utils.circuit.TerrainGeneration.STEP_SPACING_EACH_LINE))
+			report.append("Terrain Generation step spacing \"" + spacing + "\" isn't \"outside\" or \"each line\": the 3D view uses outside.\n", where);
+		String along = terrain.getTextureAlong();
+		if (along != null && !along.equals(utils.circuit.TerrainGeneration.TEXTURE_ALONG_CENTER_LINE)
+			&& !along.equals(utils.circuit.TerrainGeneration.TEXTURE_ALONG_EACH_LINE))
+			report.append("Terrain Generation texture along \"" + along + "\" isn't \"center line\" or \"each line\": the 3D view uses center line.\n", where);
+		double minStep = terrain.getMinStep();
+		if (!Double.isNaN(minStep) && !(minStep > 0))
+			report.append("Terrain Generation min step " + minStep + " must be greater than 0: the 3D view uses no minimum.\n", where);
+		int lanes = terrain.getRoadLanes();
+		if (lanes == Integer.MAX_VALUE)
+			return;
+		if (lanes < 1)
+		{
+			report.append("Terrain Generation road lanes " + lanes + " must be 1 or more: the 3D view builds the road between its edges.\n", where);
+			return;
+		}
+		int most = utils.circuit.TerrainGeneration.MAX_ROAD_LANES;
+		if (lanes > most)
+			report.append("Terrain Generation road lanes " + lanes + " is more than " + most + ": the 3D view builds " + most + ".\n", where);
+		if (lanes > 1 && lanes % 2 != 0)
+			report.append("Terrain Generation road lanes " + lanes + " is odd: the middle of the road isn't on a line between two lanes, "
+				+ "so a line painted down the middle bends where the road's width changes. Make it even.\n", where);
+		if (lanes > 1)
+		{
+			// the narrowest the road is, for the narrowest lane
+			utils.circuit.GameTrack track;
+			try
+			{
+				track = utils.circuit.GameTrack.build(trackContext);
+			}
+			catch (RuntimeException e)
+			{
+				return;
+			}
+			if (track == null)
+				return;
+			float narrowest = Float.MAX_VALUE;
+			for (utils.circuit.GameTrack.Seg seg : track.segs)
+				narrowest = Math.min(narrowest, Math.min(seg.startWidth, seg.endWidth));
+			float lane = narrowest / Math.min(lanes, most);
+			if (lane < 1.0f)
+				report.append(String.format(java.util.Locale.ROOT, "Terrain Generation road lanes %d makes lanes %.2f m wide where the road is "
+					+ "narrowest (%.1f m): that many lanes add triangles for no gain. A lane of 1 to 3 m is plenty.\n", lanes, lane, narrowest), where);
+		}
+	}
+
 	private void checkTerrainGeneration()
 	{
+		checkRoadSurface();
+
 		// TORCS trackgen stops with an error for these
 		if (trackContext.getGameType().hasTorcsTrackgenKeys())
 		{

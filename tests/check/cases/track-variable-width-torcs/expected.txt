@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front sets the track's half widths (width start left, width start right, width end left, width end right), but the editor draws and checks the track with the Main Track width all round. Only CSR's version 4 track, with the experimental preference on, is built with them.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

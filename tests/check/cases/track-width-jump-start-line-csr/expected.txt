@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front: the track's left half width jumps from 5.00 m to 6.00 m at the start line, from the last segment turn 2's end, so the road's edge has a step. Set it to turn 2's end, or end turn 2 as wide.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

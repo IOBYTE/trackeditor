@@ -318,6 +318,10 @@ public class Track3DWindow extends JFrame
 		objectsButton.setToolTipText("<html>Show the objects trackgen placed last (the track's -obj-N.ac files) (O).<br>" +
 			"They are read from the files, so they don't follow your edits until you export the track again.</html>");
 		objectsButton.addActionListener(e -> setTerrain());
+		JButton refresh = new JButton("Refresh");
+		refresh.setToolTipText("<html>Build the view again from the track as it is now (F5): for changes it doesn't follow by itself,<br>" +
+			"such as the Properties (Terrain Generation's road surface, surfaces and textures).</html>");
+		refresh.addActionListener(e -> refresh());
 		JButton fit = new JButton("Fit");
 		fit.setToolTipText("Show the whole track from the current direction (F, or double-click)");
 		fit.addActionListener(e -> frame());
@@ -360,6 +364,7 @@ public class Track3DWindow extends JFrame
 		toolBar.add(racelineButton);
 		toolBar.add(terrainButton);
 		toolBar.add(objectsButton);
+		toolBar.add(refresh);
 		toolBar.addSeparator();
 		toolBar.add(fit);
 		toolBar.add(top);
@@ -483,6 +488,9 @@ public class Track3DWindow extends JFrame
 					break;
 				case KeyEvent.VK_N:
 					nextCamera();
+					break;
+				case KeyEvent.VK_F5:
+					refresh();
 					break;
 				case KeyEvent.VK_M:
 					showCamerasButton.setSelected(!showCamerasButton.isSelected());
@@ -779,6 +787,16 @@ public class Track3DWindow extends JFrame
 	void cameraEdited()
 	{
 		trackChanged();
+	}
+
+	/**
+	 * Builds the view again from the track as it is now, keeping where it's seen from: the
+	 * view follows the track's edits by itself, but not the Properties dialog's changes.
+	 */
+	private void refresh()
+	{
+		rebuild();
+		canvas.requestFocusInWindow();
 	}
 
 	/** The main window redrew the track: rebuild the road once the current events are done. */

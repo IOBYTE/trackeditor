@@ -668,7 +668,8 @@ class CameraPlayer
 			t = t * t * (3 - 2 * t);
 			lane = gridLane + (lane - gridLane) * t;
 		}
-		float toRight = (float) (seg.width * (1 - lane));
+		// (the road's width here: with variable track width it changes along the step)
+		float toRight = (float) (GameTrack.width(seg, toStart) * (1 - lane));
 		float[] xy = GameTrack.local2Global(seg, toStart, toRight);
 		return new float[] { xy[0], xy[1], track.heightL(seg, toStart, toRight) };
 	}

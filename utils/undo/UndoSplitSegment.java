@@ -6,6 +6,13 @@ import utils.circuit.Segment;
 
 public class UndoSplitSegment implements UndoInterface
 {
+	/** @return what undoing it undoes, for the Undo and Redo buttons' tooltips */
+	@Override
+	public String getDescription()
+	{
+		return "splitting " + original.getName();
+	}
+
 	private EditorFrame	editorFrame		= null;
 
 	private Segment		original;	// cloned

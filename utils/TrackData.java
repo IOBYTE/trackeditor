@@ -624,10 +624,35 @@ public final class TrackData
 		return getGraphic().getTerrainGeneration().getGraphicObjects();
 	}
 
+	/** @return whether a segment sets the main track's half widths (variable track width) */
+	public boolean hasVariableWidth()
+	{
+		if (segments == null)
+			return false;
+		for (int i = 0; i < segments.size(); i++)
+			if (segments.get(i).hasMainWidths())
+				return true;
+		return false;
+	}
+
+	/** The segments' heights as the game builds them, with the Main Track width all round. */
     public void calculateSegmentValues()
+	{
+		calculateSegmentValues(null);
+	}
+
+	/**
+	 * The segments' heights as the game builds them.
+	 *
+	 * @param trackContext with variable track width on (TrackContext.getVariableTrackWidth),
+	 *        the segments' half widths are used; null for the Main Track width all round
+	 */
+	public void calculateSegmentValues(utils.check.TrackContext trackContext)
     {
     	double width = mainTrack.getWidth();
     	boolean hasGrade = false;
+		// variable track width: banking then tilts each half of the road by its own width
+		boolean variableWidth = trackContext != null && trackContext.getVariableTrackWidth() && hasVariableWidth();
 		// like the game, a segment without an end height uses the last explicit grade
 		double lastGrade = 0;
 
@@ -711,6 +736,11 @@ public final class TrackData
 				segment.setCalculatedGrade(segment.getGrade());
 			}
 
+			// the half widths at the start and end: left, right
+			double[] halves = variableWidth ? segment.getValidMainWidths(this) : null;
+			double startLeft = variableWidth ? halves[0] : width / 2, startRight = variableWidth ? halves[1] : width / 2;
+			double endLeft = variableWidth ? halves[2] : width / 2, endRight = variableWidth ? halves[3] : width / 2;
+
 			if (segment.hasHeightStart())
 			{
 				segment.setCalculatedHeightStart(segment.getHeightStart());
@@ -719,7 +749,11 @@ public final class TrackData
 			}
 			else
 			{
-				segment.setCalculatedHeightStart((segment.getCalculatedHeightStartLeft() + segment.getCalculatedHeightStartRight()) / 2);
+				// the center line's height: halfway with equal half widths; with variable
+				// track width where it crosses between the edges, so the edges' heights
+				// made again from it and the banking below are the ones given
+				segment.setCalculatedHeightStart(centerHeight(segment.getCalculatedHeightStartLeft(), segment.getCalculatedHeightStartRight(),
+					startLeft, startRight));
 			}
 
 			if (segment.hasHeightEnd())
@@ -736,7 +770,7 @@ public final class TrackData
 			}
 			else
 			{
-				segment.setCalculatedHeightEnd((segment.getCalculatedHeightEndLeft() + segment.getCalculatedHeightEndRight()) / 2);
+				segment.setCalculatedHeightEnd(centerHeight(segment.getCalculatedHeightEndLeft(), segment.getCalculatedHeightEndRight(), endLeft, endRight));
 			}
 
 			if (segment.hasBankingStart())
@@ -745,7 +779,8 @@ public final class TrackData
 			}
 			else
 			{
-			    segment.setCalculatedBankingStart(Math.toDegrees(Math.atan2(segment.getCalculatedHeightStartLeft() - segment.getCalculatedHeightStartRight(), width)));
+				segment.setCalculatedBankingStart(Math.toDegrees(Math.atan2(segment.getCalculatedHeightStartLeft() - segment.getCalculatedHeightStartRight(),
+					variableWidth ? startLeft + startRight : width)));
 			}
 
 			if (segment.hasBankingEnd())
@@ -754,15 +789,16 @@ public final class TrackData
 			}
 			else
 			{
-				segment.setCalculatedBankingEnd(Math.toDegrees(Math.atan2(segment.getCalculatedHeightEndLeft() - segment.getCalculatedHeightEndRight(), width)));
+				segment.setCalculatedBankingEnd(Math.toDegrees(Math.atan2(segment.getCalculatedHeightEndLeft() - segment.getCalculatedHeightEndRight(),
+					variableWidth ? endLeft + endRight : width)));
 			}
 
-			double dz = Math.tan(Math.toRadians(segment.getCalculatedBankingStart())) * width / 2;
-			segment.setCalculatedHeightStartLeft(segment.getCalculatedHeightStart() + dz);
-			segment.setCalculatedHeightStartRight(segment.getCalculatedHeightStart() - dz);
-			dz = Math.tan(Math.toRadians(segment.getCalculatedBankingEnd())) * width / 2;
-			segment.setCalculatedHeightEndLeft(segment.getCalculatedHeightEnd() + dz);
-			segment.setCalculatedHeightEndRight(segment.getCalculatedHeightEnd() - dz);
+			double tanStart = Math.tan(Math.toRadians(segment.getCalculatedBankingStart()));
+			segment.setCalculatedHeightStartLeft(segment.getCalculatedHeightStart() + tanStart * startLeft);
+			segment.setCalculatedHeightStartRight(segment.getCalculatedHeightStart() - tanStart * startRight);
+			double tanEnd = Math.tan(Math.toRadians(segment.getCalculatedBankingEnd()));
+			segment.setCalculatedHeightEndLeft(segment.getCalculatedHeightEnd() + tanEnd * endLeft);
+			segment.setCalculatedHeightEndRight(segment.getCalculatedHeightEnd() - tanEnd * endRight);
 
 			if (hasSpline)
 			{
@@ -804,4 +840,17 @@ public final class TrackData
 
 		//segments.dumpCalculated("");
     }
+
+	/**
+	 * @return the center line's height between edges left and right high, the
+	 *         center line left and right from them (m): the edges' average when
+	 *         the halves are equal
+	 */
+	private static double centerHeight(double left, double right, double leftHalf, double rightHalf)
+	{
+		double width = leftHalf + rightHalf;
+		if (!(width > 0) || leftHalf == rightHalf)
+			return (left + right) / 2;
+		return right + (left - right) * rightHalf / width;
+	}
 }

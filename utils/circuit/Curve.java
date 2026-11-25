@@ -93,6 +93,9 @@ public class Curve extends Segment
 
 	public boolean contains(Point2D.Double point)
 	{
+		// a spline side, which can bulge past the bounds below
+		if (splineSidesContain(point))
+			return true;
 		// barriers count too
 		if (!selectionRectangle.contains(point.x, point.y))
 			return false;
@@ -152,10 +155,25 @@ public class Curve extends Segment
 		{
 			if (!drawsQuad(i, roadOnly))
 				continue;
-			Shape shape = affineTransform.createTransformedShape((i % stride) / 4 < ARC_QUADS ? quadPath(i, i / stride) : quadPath(i, -1));
+			int quad = (i % stride) / 4;
+			Shape shape = affineTransform.createTransformedShape(quad < ARC_QUADS && !splineQuad(quad) ? quadPath(i, i / stride) : quadPath(i, -1));
 			if (clipBound == null || shape.getBounds().intersects(clipBound))
 				g2.draw(shape);
 		}
+	}
+
+	/**
+	 * @return whether a step's quad is a spline side's or its barrier's (CSR,
+	 *         experimental): its corners aren't on arcs about the curve's center, so
+	 *         its edges are drawn straight (see SplineSides)
+	 */
+	private boolean splineQuad(int quad)
+	{
+		if (quad == LEFT_SIDE_START_LEFT / 4 || quad == LEFT_BARRIER_START_LEFT / 4)
+			return getLeft().isSplineSide() && getLeft().getSideOutline() != null;
+		if (quad == RIGHT_SIDE_START_RIGHT / 4 || quad == RIGHT_BARRIER_START_RIGHT / 4)
+			return getRight().isSplineSide() && getRight().getSideOutline() != null;
+		return false;
 	}
 
 	/**
@@ -287,6 +305,9 @@ public class Curve extends Segment
 		double	currentX	= Properties.getInstance().getCurrentX();
 		double	currentY	= Properties.getInstance().getCurrentY();
 		double	currentA	= Properties.getInstance().getCurrentA();
+		// where the segment starts and its heading there: the frame of a spline side's points
+		startTrackCenter.setLocation(currentX, currentY);
+		startTrackAlpha = currentA;
 		double 	showArrows = Properties.getInstance().getShowArrows();
 		double	trackStartDist = Properties.getInstance().getTrackStartDist();
 		double	trackWidth = trackContext.getTrackData().getMainTrack().getValidWidth();
@@ -362,6 +383,10 @@ public class Curve extends Segment
 		double rightSideDeltaStep = (rightSideEndWidth - rightSideStartWidth) / nbSteps;
 		double leftBorderDeltaStep = (leftBorderEndWidth - leftBorderWidth) / nbSteps;
 		double rightBorderDeltaStep = (rightBorderEndWidth - rightBorderWidth) / nbSteps;
+		// variable track width: the half widths at the start, changing linearly each step
+		double[] mainWidths = getValidMainWidths(trackContext);
+		double leftWidthDeltaStep = (mainWidths[2] - mainWidths[0]) / nbSteps;
+		double rightWidthDeltaStep = (mainWidths[3] - mainWidths[1]) / nbSteps;
 
 		double leftHeightDeltaStep = (leftEndHeight - leftStartHeight) / nbSteps;
 		double rightHeightDeltaStep = (rightEndHeight - rightStartHeight) / nbSteps;
@@ -426,20 +451,25 @@ public class Curve extends Segment
 			double cosTransLeft = cosTrans;
 			double sinTransLeft = sinTrans;
 
-			// track
-			points[currentSubSeg + TRACK_START_LEFT].x = currentX + cosTransLeft * trackWidth / 2;
-			points[currentSubSeg + TRACK_START_LEFT].y = currentY + sinTransLeft * trackWidth / 2;
+			// the track's half widths at the step's start (its end is reached by
+			// moving the start out by the step's change, then turning it)
+			double leftHalf = mainWidths[0] + leftWidthDeltaStep * nStep;
+			double rightHalf = mainWidths[1] + rightWidthDeltaStep * nStep;
 
-			double x = points[currentSubSeg + TRACK_START_LEFT].x - xCenter;
-			double y = points[currentSubSeg + TRACK_START_LEFT].y - yCenter;
+			// track
+			points[currentSubSeg + TRACK_START_LEFT].x = currentX + cosTransLeft * leftHalf;
+			points[currentSubSeg + TRACK_START_LEFT].y = currentY + sinTransLeft * leftHalf;
+
+			double x = points[currentSubSeg + TRACK_START_LEFT].x + cosTransLeft * leftWidthDeltaStep - xCenter;
+			double y = points[currentSubSeg + TRACK_START_LEFT].y + sinTransLeft * leftWidthDeltaStep - yCenter;
 			points[currentSubSeg + TRACK_END_LEFT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + TRACK_END_LEFT].y = y * cos + x * sin + yCenter;
 
-			points[currentSubSeg + TRACK_START_RIGHT].x = currentX - cosTransLeft * trackWidth / 2;
-			points[currentSubSeg + TRACK_START_RIGHT].y = currentY - sinTransLeft * trackWidth / 2;
+			points[currentSubSeg + TRACK_START_RIGHT].x = currentX - cosTransLeft * rightHalf;
+			points[currentSubSeg + TRACK_START_RIGHT].y = currentY - sinTransLeft * rightHalf;
 
-			x = points[currentSubSeg + TRACK_START_RIGHT].x - xCenter;
-			y = points[currentSubSeg + TRACK_START_RIGHT].y - yCenter;
+			x = points[currentSubSeg + TRACK_START_RIGHT].x - cosTransLeft * rightWidthDeltaStep - xCenter;
+			y = points[currentSubSeg + TRACK_START_RIGHT].y - sinTransLeft * rightWidthDeltaStep - yCenter;
 			points[currentSubSeg + TRACK_END_RIGHT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + TRACK_END_RIGHT].y = y * cos + x * sin + yCenter;
 
@@ -473,11 +503,11 @@ public class Curve extends Segment
 
 			// left border
 
-			points[currentSubSeg + LEFT_BORDER_START_LEFT].x = currentX + cosTransLeft * (trackWidth / 2 + leftBorder);
-			points[currentSubSeg + LEFT_BORDER_START_LEFT].y = currentY + sinTransLeft * (trackWidth / 2 + leftBorder);
+			points[currentSubSeg + LEFT_BORDER_START_LEFT].x = currentX + cosTransLeft * (leftHalf + leftBorder);
+			points[currentSubSeg + LEFT_BORDER_START_LEFT].y = currentY + sinTransLeft * (leftHalf + leftBorder);
 
-			x = points[currentSubSeg + LEFT_BORDER_START_LEFT].x + cosTransLeft * leftBorderDeltaStep - xCenter;
-			y = points[currentSubSeg + LEFT_BORDER_START_LEFT].y + sinTransLeft * leftBorderDeltaStep - yCenter;
+			x = points[currentSubSeg + LEFT_BORDER_START_LEFT].x + cosTransLeft * (leftBorderDeltaStep + leftWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + LEFT_BORDER_START_LEFT].y + sinTransLeft * (leftBorderDeltaStep + leftWidthDeltaStep) - yCenter;
 			points[currentSubSeg + LEFT_BORDER_END_LEFT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + LEFT_BORDER_END_LEFT].y = y * cos + x * sin + yCenter;
 
@@ -491,15 +521,15 @@ public class Curve extends Segment
 
 			points[currentSubSeg + LEFT_SIDE_START_LEFT].x = currentX
 					+ cosTransLeft
-					* (trackWidth / 2 + leftBorder + leftSideStartWidth + leftSideDeltaStep
+					* (leftHalf + leftBorder + leftSideStartWidth + leftSideDeltaStep
 							* nStep);
 			points[currentSubSeg + LEFT_SIDE_START_LEFT].y = currentY
 					+ sinTransLeft
-					* (trackWidth / 2 + leftBorder + leftSideStartWidth + leftSideDeltaStep
+					* (leftHalf + leftBorder + leftSideStartWidth + leftSideDeltaStep
 							* nStep);
 
-			x = points[currentSubSeg + LEFT_SIDE_START_LEFT].x + cosTransLeft * (leftSideDeltaStep + leftBorderDeltaStep) - xCenter;
-			y = points[currentSubSeg + LEFT_SIDE_START_LEFT].y + sinTransLeft * (leftSideDeltaStep + leftBorderDeltaStep) - yCenter;
+			x = points[currentSubSeg + LEFT_SIDE_START_LEFT].x + cosTransLeft * (leftSideDeltaStep + leftBorderDeltaStep + leftWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + LEFT_SIDE_START_LEFT].y + sinTransLeft * (leftSideDeltaStep + leftBorderDeltaStep + leftWidthDeltaStep) - yCenter;
 			points[currentSubSeg + LEFT_SIDE_END_LEFT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + LEFT_SIDE_END_LEFT].y = y * cos + x * sin + yCenter;
 
@@ -512,12 +542,12 @@ public class Curve extends Segment
 			// left barrier
 
 			points[currentSubSeg + LEFT_BARRIER_START_LEFT].x = currentX + cosTransLeft
-					* ((trackWidth / 2) + leftBorder + leftSideStartWidth + leftBarrierWidth + (leftSideDeltaStep * nStep));
+					* (leftHalf + leftBorder + leftSideStartWidth + leftBarrierWidth + (leftSideDeltaStep * nStep));
 			points[currentSubSeg + LEFT_BARRIER_START_LEFT].y = currentY + sinTransLeft
-					* ((trackWidth / 2) + leftBorder + leftSideStartWidth + leftBarrierWidth + (leftSideDeltaStep * nStep));
+					* (leftHalf + leftBorder + leftSideStartWidth + leftBarrierWidth + (leftSideDeltaStep * nStep));
 
-			x = points[currentSubSeg + LEFT_BARRIER_START_LEFT].x + cosTransLeft * (leftSideDeltaStep + leftBorderDeltaStep) - xCenter;
-			y = points[currentSubSeg + LEFT_BARRIER_START_LEFT].y + sinTransLeft * (leftSideDeltaStep + leftBorderDeltaStep) - yCenter;
+			x = points[currentSubSeg + LEFT_BARRIER_START_LEFT].x + cosTransLeft * (leftSideDeltaStep + leftBorderDeltaStep + leftWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + LEFT_BARRIER_START_LEFT].y + sinTransLeft * (leftSideDeltaStep + leftBorderDeltaStep + leftWidthDeltaStep) - yCenter;
 			points[currentSubSeg + LEFT_BARRIER_END_LEFT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + LEFT_BARRIER_END_LEFT].y = y * cos + x * sin + yCenter;
 
@@ -529,11 +559,11 @@ public class Curve extends Segment
 
 			// right border
 
-			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x = currentX - cosTransLeft * (trackWidth / 2 + rightBorder);
-			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y = currentY - sinTransLeft * (trackWidth / 2 + rightBorder);
+			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x = currentX - cosTransLeft * (rightHalf + rightBorder);
+			points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y = currentY - sinTransLeft * (rightHalf + rightBorder);
 
-			x = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x - cosTransLeft * rightBorderDeltaStep - xCenter;
-			y = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y - sinTransLeft * rightBorderDeltaStep - yCenter;
+			x = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].x - cosTransLeft * (rightBorderDeltaStep + rightWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + RIGHT_BORDER_START_RIGHT].y - sinTransLeft * (rightBorderDeltaStep + rightWidthDeltaStep) - yCenter;
 			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + RIGHT_BORDER_END_RIGHT].y = y * cos + x * sin + yCenter;
 
@@ -547,15 +577,15 @@ public class Curve extends Segment
 
 			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x = currentX
 					- cosTransLeft
-					* (trackWidth / 2 + rightBorder + rightSideStartWidth + rightSideDeltaStep
+					* (rightHalf + rightBorder + rightSideStartWidth + rightSideDeltaStep
 							* nStep);
 			points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y = currentY
 					- sinTransLeft
-					* (trackWidth / 2 + rightBorder + rightSideStartWidth + rightSideDeltaStep
+					* (rightHalf + rightBorder + rightSideStartWidth + rightSideDeltaStep
 							* nStep);
 
-			x = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x - cosTransLeft * (rightSideDeltaStep + rightBorderDeltaStep) - xCenter;
-			y = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y - sinTransLeft * (rightSideDeltaStep + rightBorderDeltaStep) - yCenter;
+			x = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].x - cosTransLeft * (rightSideDeltaStep + rightBorderDeltaStep + rightWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + RIGHT_SIDE_START_RIGHT].y - sinTransLeft * (rightSideDeltaStep + rightBorderDeltaStep + rightWidthDeltaStep) - yCenter;
 			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + RIGHT_SIDE_END_RIGHT].y = y * cos + x * sin + yCenter;
 
@@ -568,12 +598,12 @@ public class Curve extends Segment
 			// right barrier
 
 			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].x = currentX - cosTransLeft
-					* ((trackWidth / 2) + rightBorder + rightSideStartWidth + rightBarrierWidth + (rightSideDeltaStep * nStep));
+					* (rightHalf + rightBorder + rightSideStartWidth + rightBarrierWidth + (rightSideDeltaStep * nStep));
 			points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].y = currentY - sinTransLeft
-					* (trackWidth / 2 + rightBorder + rightSideStartWidth + rightBarrierWidth + (rightSideDeltaStep * nStep));
+					* (rightHalf + rightBorder + rightSideStartWidth + rightBarrierWidth + (rightSideDeltaStep * nStep));
 
-			x = points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].x - cosTransLeft * (rightSideDeltaStep + rightBorderDeltaStep) - xCenter;
-			y = points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].y - sinTransLeft * (rightSideDeltaStep + rightBorderDeltaStep) - yCenter;
+			x = points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].x - cosTransLeft * (rightSideDeltaStep + rightBorderDeltaStep + rightWidthDeltaStep) - xCenter;
+			y = points[currentSubSeg + RIGHT_BARRIER_START_RIGHT].y - sinTransLeft * (rightSideDeltaStep + rightBorderDeltaStep + rightWidthDeltaStep) - yCenter;
 			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].x = x * cos - y * sin + xCenter;
 			points[currentSubSeg + RIGHT_BARRIER_END_RIGHT].y = y * cos + x * sin + yCenter;
 
@@ -589,16 +619,16 @@ public class Curve extends Segment
 				points[currentSubSeg + ARROW_START_LEFT].x = points[currentSubSeg + TRACK_START_LEFT].x;
 				points[currentSubSeg + ARROW_START_LEFT].y = points[currentSubSeg + TRACK_START_LEFT].y;
 
-				x = points[currentSubSeg + ARROW_START_LEFT].x - xCenter - (cosTransLeft * trackWidth / 2) * 0.99999;
-				y = points[currentSubSeg + ARROW_START_LEFT].y - yCenter - (sinTransLeft * trackWidth / 2) * 0.99999;
+				x = points[currentSubSeg + ARROW_START_LEFT].x - xCenter - (cosTransLeft * leftHalf) * 0.99999;
+				y = points[currentSubSeg + ARROW_START_LEFT].y - yCenter - (sinTransLeft * leftHalf) * 0.99999;
 				points[currentSubSeg + ARROW_END_LEFT].x = x * cos - y * sin + xCenter;
 				points[currentSubSeg + ARROW_END_LEFT].y = y * cos + x * sin + yCenter;
 
 				points[currentSubSeg + ARROW_START_RIGHT].x = points[currentSubSeg + TRACK_START_RIGHT].x;
 				points[currentSubSeg + ARROW_START_RIGHT].y = points[currentSubSeg + TRACK_START_RIGHT].y;
 
-				x = points[currentSubSeg + ARROW_START_RIGHT].x - xCenter + (cosTransLeft * trackWidth / 2) * 0.99999;
-				y = points[currentSubSeg + ARROW_START_RIGHT].y - yCenter + (sinTransLeft * trackWidth / 2) * 0.99999;
+				x = points[currentSubSeg + ARROW_START_RIGHT].x - xCenter + (cosTransLeft * rightHalf) * 0.99999;
+				y = points[currentSubSeg + ARROW_START_RIGHT].y - yCenter + (sinTransLeft * rightHalf) * 0.99999;
 				points[currentSubSeg + ARROW_END_RIGHT].x = x * cos - y * sin + xCenter;
 				points[currentSubSeg + ARROW_END_RIGHT].y = y * cos + x * sin + yCenter;
 
