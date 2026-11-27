@@ -15,6 +15,8 @@ import utils.MutableString;
 
 public class Graphic3DProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				descriptionLabel				= new JLabel();
 	private JTextField			descriptionTextField			= new JTextField();
 

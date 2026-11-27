@@ -49,6 +49,20 @@ public final class GameSides
 		public double	sideStartWidth;
 		public double	sideEndWidth;
 		public String	sideSurface;
+		/**
+		 * CSR, experimental: whether the side's width follows its tangents (its edge
+		 * mode is spline, SegmentSide.sideEdgeMode), and its width slopes at the
+		 * segment's start and end, %, worked out as the profile's tangents are
+		 * (TrackData.calculateSegmentValues): with edge mode spline, a tangent that isn't set
+		 * is the side before's end tangent, and a linear side's are the slope of its
+		 * straight line. Only with the experimental preference
+		 * (TrackContext.getVariableBorderWidth); without it every side is linear.
+		 */
+		public boolean	sideSpline;
+		public double	sideStartTangent;
+		public double	sideEndTangent;
+		/** the segment's length as the game works it out (Segment.getFormulaLength), m */
+		public double	length;
 
 		public double	borderWidth;
 		// the border's widths at the segment's start and end: both borderWidth unless
@@ -69,6 +83,21 @@ public final class GameSides
 		public double	barrierHeight;
 		public String	barrierSurface;
 		public String	barrierStyle;
+
+		/**
+		 * @return the side's width at a fraction of the way along the segment, 0 at
+		 *         its start to 1 at its end: on the straight line between its start
+		 *         and end widths, or with edge mode spline on the curve its tangents
+		 *         set, as Segment.getHeightAt is for the profile
+		 */
+		public double sideWidthAt(double t)
+		{
+			if (!sideSpline || !(length > 0))
+				return sideStartWidth + (sideEndWidth - sideStartWidth) * t;
+			// the spline's tangents are slopes times the segment's length
+			return Segment.trackSpline(sideStartWidth, sideEndWidth, sideStartTangent / 100.0 * length,
+				sideEndTangent / 100.0 * length, t);
+		}
 
 		State copy()
 		{
@@ -108,6 +137,7 @@ public final class GameSides
 		{
 			Segment s = chain.get(i);
 			apply(state, right ? s.getRight() : s.getLeft(), game, version3, variable);
+			edge(state, s, right ? s.getRight() : s.getLeft(), variable);
 		}
 
 		return state;
@@ -133,6 +163,7 @@ public final class GameSides
 		State state = before.copy();
 		apply(state, right ? segment.getRight() : segment.getLeft(), trackContext.getGameType(),
 			trackContext.getTrackData().getHeader().getVersion() == 3, trackContext.getVariableBorderWidth());
+		edge(state, segment, right ? segment.getRight() : segment.getLeft(), trackContext.getVariableBorderWidth());
 		return state;
 	}
 
@@ -261,6 +292,28 @@ public final class GameSides
 		// any other style is ignored: everything stays as it was
 	}
 
+	/**
+	 * CSR, experimental: the side's edge mode and its width tangents (see
+	 * State.sideSpline), after apply has set its widths
+	 */
+	private static void edge(State s, Segment segment, SegmentSide side, boolean variable)
+	{
+		double before = s.sideEndTangent;
+		s.length = segment.getFormulaLength();
+		s.sideSpline = variable && side.isEdgeSpline();
+		if (s.sideSpline)
+		{
+			s.sideStartTangent = number(side.getSideStartTangent(), before);
+			s.sideEndTangent = number(side.getSideEndTangent(), before);
+		}
+		else
+		{
+			double slope = s.length > 0 ? (s.sideEndWidth - s.sideStartWidth) / s.length * 100.0 : 0.0;
+			s.sideStartTangent = slope;
+			s.sideEndTangent = slope;
+		}
+	}
+
 	private static void setBorderStyle(State s, String style, GameType game)
 	{
 		if (style.equals("plan"))
@@ -335,11 +388,6 @@ public final class GameSides
 	{
 		if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
 			return;
-		// a spline side's steps aren't built from its width, so it doesn't fold over
-		// the center (SplineSides; Check reports where one overlaps)
-		SegmentSide part = right ? segment.getRight() : segment.getLeft();
-		if (trackContext.getVariableBorderWidth() && part.isSplineSide() && part.getSideOutline() != null)
-			return;
 		Curve curve = (Curve) segment;
 		// the track's half width on this side at the start and end (variable track width)
 		double[] mainWidths = segment.getValidMainWidths(trackContext);
@@ -400,8 +448,7 @@ public final class GameSides
 	 * Narrows the sides that reach past a curve's center (insideCurve) so they and
 	 * their wall barriers stop just short of it, at the start or end that does. A
 	 * side beside one, whose width met it there, is made to meet it again: the one
-	 * before's end, or the one after's start (a spline side's run then starts or
-	 * ends there). A side that can't be narrowed enough (its border or the track
+	 * before's end, or the one after's start. A side that can't be narrowed enough (its border or the track
 	 * reaches past the center) is left at no width.
 	 *
 	 * @return { how many sides were narrowed, how many still reach past a center }
@@ -419,8 +466,6 @@ public final class GameSides
 				if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
 					continue;
 				SegmentSide part = right ? segment.getRight() : segment.getLeft();
-				if (trackContext.getVariableBorderWidth() && part.isSplineSide() && part.getSideOutline() != null)
-					continue;
 				Curve curve = (Curve) segment;
 				State state = of(segment, right, trackContext);
 				double[] main = segment.getValidMainWidths(trackContext);

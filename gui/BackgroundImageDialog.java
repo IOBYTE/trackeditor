@@ -203,7 +203,7 @@ public class BackgroundImageDialog extends JDialog
 		Georeference geo = editorFrame.getTrackData().getGeoreference();
 		if (geo == null || Double.isNaN(geo.getLatitude()) || Double.isNaN(geo.getLongitude()))
 			return "The track has no place on the earth: set its latitude, longitude and heading in Properties > Georeference\n"
-				+ "(a TUM import fitted to OpenStreetMap's raceway sets them).";
+				+ "(File > Import > Track from OpenStreetMap sets them).";
 		if (Double.isNaN(geo.getHeading()))
 			return "The track's Georeference has no heading: set it in Properties > Georeference\n"
 				+ "(the direction the track starts in, degrees clockwise from north).";

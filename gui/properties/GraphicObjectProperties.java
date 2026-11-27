@@ -37,6 +37,8 @@ import utils.circuit.GraphicObject;
 
 public class GraphicObjectProperties extends PropertyPanel implements PropertyPanel.NameChecked
 {
+	private static final long serialVersionUID = 1L;
+
 	private final int 					ROW_INDEX				= 0;
 	private final int 					NAME_INDEX				= 1;
 	private final int 					OBJECT_INDEX 			= 2;
@@ -86,6 +88,8 @@ public class GraphicObjectProperties extends PropertyPanel implements PropertyPa
 
 	public class ColorRenderer extends DefaultTableCellRenderer
 	{
+		private static final long serialVersionUID = 1L;
+
 		public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
 				boolean hasFocus, int row, int column)
 		{
@@ -153,16 +157,15 @@ public class GraphicObjectProperties extends PropertyPanel implements PropertyPa
 
 	class GraphicObjectTableModel extends AbstractTableModel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final String[] 		columnNames = { null, "Name", "Object", "Color", "Track X", "Track Y", "Orientation", "Height" };
 		private final Class<?>[] 	columnClass = new Class[]
 				{
 						Integer.class, String.class, String.class, Integer.class, Double.class, Double.class, Double.class, Double.class
 				};
-		private Vector<GraphicObject>	graphicObjects = null;
-
 		GraphicObjectTableModel(Vector<GraphicObject>	graphicObjects)
 		{
-			this.graphicObjects = graphicObjects;
 			getDataFromGraphicObjects(graphicObjects);
 		}
 
@@ -316,6 +319,8 @@ public class GraphicObjectProperties extends PropertyPanel implements PropertyPa
 
 	class GraphicObjectTablePanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		JTable 					table		= null;
 		JScrollPane 			scrollPane	= null;
 		GraphicObjectTableModel	model		= null;

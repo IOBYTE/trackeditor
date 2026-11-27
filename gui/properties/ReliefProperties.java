@@ -27,6 +27,8 @@ import utils.circuit.Reliefs;
 
 public class ReliefProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JTabbedPane		tabbedPane			= null;
 	private JButton			addReliefButton		= null;
 	private JButton			deleteReliefButton	= null;
@@ -165,6 +167,8 @@ public class ReliefProperties extends PropertyPanel
 
 	private class ReliefPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private JLabel				reliefTypeLabel			= new JLabel();
 		private JComboBox<String>	reliefTypeComboBox		= null;
 		private JLabel				lineTypeLabel			= new JLabel();
@@ -244,6 +248,8 @@ public class ReliefProperties extends PropertyPanel
 
 		class ReliefTableModel extends AbstractTableModel
 		{
+			private static final long serialVersionUID = 1L;
+
 			private final String[] 		columnNames = { null, "X", "Y", "Z" };
 			private final Class<?>[] 	columnClass = new Class[]
 					{
@@ -329,6 +335,8 @@ public class ReliefProperties extends PropertyPanel
 
 		class ReliefTablePanel extends JPanel
 		{
+			private static final long serialVersionUID = 1L;
+
 			JTable 				table		= null;
 			JScrollPane 		scrollPane	= null;
 			ReliefTableModel	model		= null;

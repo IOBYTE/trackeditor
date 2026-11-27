@@ -115,16 +115,11 @@ public class GameTrack
 		 */
 		public float		Kyi;
 		/**
-		 * CSR, experimental: a spline side's step (SplineSides), four-sided: its
-		 * corners say where it is, not radii or a drift. A point toStart along and
-		 * toRight across it is that fraction of the way along both its edges and
-		 * across between them.
+		 * The main track: its right half at the step's start, from the center line to the
+		 * right edge (with variable track width it needn't be half the width; see
+		 * centerToRight)
 		 */
-		public boolean		quad;
-		/** a quad step's bank type: 1 when it tilts with the road, 0 when level (see quadHeights) */
-		public int			quadBank;
-		/** a main step's: the track's quad steps, when it has any (see global2Local) */
-		public List<Seg>	quadSides;
+		public float		rightHalf;
 		/**
 		 * CSR, experimental: a side step's segment's side heights at its start and end
 		 * (SegmentSide.sideStartHeight: its outer edge raised above its tilt, NaN for
@@ -263,6 +258,7 @@ public class GameTrack
 				double rightHalfEnd = rightHalf + rightWidthDeltaStep;
 				m.startWidth = (float) (leftHalf + rightHalf);
 				m.endWidth = (float) (leftHalfEnd + rightHalfEnd);
+				m.rightHalf = (float) rightHalf;
 				m.width = Math.min(m.startWidth, m.endWidth);
 				setSurface(m, surfaceName);
 
@@ -323,7 +319,7 @@ public class GameTrack
 
 				for (int side = 0; side < 2; side++)
 				{
-					addSides(m, side, sides[side], bankType[side], points, o, step, steps, splineSide(segment, side));
+					addSides(m, side, sides[side], bankType[side], points, o, step, steps);
 					// CSR, experimental: how high the side's outer edge is raised
 					Seg outer = sideOf(m, side == TR_SIDE_RGT);
 					SegmentSide part = side == TR_SIDE_RGT ? segment.getRight() : segment.getLeft();
@@ -334,8 +330,7 @@ public class GameTrack
 						outer.sideEnd = part.getSideEndHeight();
 						outer.sideFrom = (float) step / steps;
 						outer.sideTo = (float) (step + 1) / steps;
-						if (!outer.quad)
-							sideHeights(outer, side == TR_SIDE_RGT);
+						sideHeights(outer, side == TR_SIDE_RGT);
 					}
 				}
 
@@ -355,22 +350,6 @@ public class GameTrack
 			Seg first = segs.get(0), last = segs.get(segs.size() - 1);
 			last.next = first;
 			first.prev = last;
-		}
-		// the spline sides' quad steps, which global2Local looks through
-		List<Seg> quads = new ArrayList<Seg>();
-		for (Seg m : segs)
-			for (Seg s = m; s != null; s = s.lside == m ? null : s.lside)
-				if (s.quad)
-					quads.add(s);
-		for (Seg m : segs)
-			for (Seg s = m; s != null; s = s.rside == m ? null : s.rside)
-				if (s.quad)
-					quads.add(s);
-		if (!quads.isEmpty())
-		{
-			for (Seg m : segs)
-				m.quadSides = quads;
-			quadHeights();
 		}
 		weldOuterCorners();
 	}
@@ -394,8 +373,7 @@ public class GameTrack
 		float a = Double.isNaN(s.sideStart) ? 0 : (float) s.sideStart, b = Double.isNaN(s.sideEnd) ? 0 : (float) s.sideEnd;
 		s.vertex[right ? TR_SR : TR_SL][2] += a + (b - a) * s.sideFrom;
 		s.vertex[right ? TR_ER : TR_EL][2] += a + (b - a) * s.sideTo;
-		if (!s.quad)
-			tilt(s);
+		tilt(s);
 		slopes(s);
 	}
 
@@ -410,11 +388,8 @@ public class GameTrack
 
 	/**
 	 * Where one side step's outer corner is where the next one's starts but their
-	 * heights differ, makes them one height, so the side has no crack across it there.
-	 * The heights differ where a spline side's step (quadHeights) meets a step built
-	 * from its width or another spline side's, or where only one of them has side
-	 * heights (CSR, experimental): those are kept, then a side built from its width,
-	 * as the game builds it.
+	 * heights differ because only one of them has side heights (CSR, experimental),
+	 * makes the other one that height, so the side has no crack across it there.
 	 */
 	private void weldOuterCorners()
 	{
@@ -431,107 +406,16 @@ public class GameTrack
 				float[] pa = a.vertex[end], pb = b.vertex[start];
 				if (Math.abs(pa[0] - pb[0]) > 0.001f || Math.abs(pa[1] - pb[1]) > 0.001f || pa[2] == pb[2])
 					continue;
-				// the one that keeps its height: side heights, then one built from its
-				// width, then the one before
-				boolean keepA;
-				if (outside(a) != outside(b))
-					keepA = outside(a);
-				else if (a.quad != b.quad)
-					keepA = !a.quad;
-				else if (!a.quad)
+				// the one with side heights keeps its height
+				if (outside(a) == outside(b))
 					continue;
-				else
-					keepA = true;
+				boolean keepA = outside(a);
 				Seg moved = keepA ? b : a;
 				(keepA ? pb : pa)[2] = (keepA ? pa : pb)[2];
-				if (!moved.quad)
-					tilt(moved);
+				tilt(moved);
 				slopes(moved);
 			}
 		}
-	}
-
-	/** how far along the track either way quadHeights looks for a corner's nearest inner edge, m */
-	private static final float	QUAD_REACH	= 100;
-
-	/**
-	 * The heights of the spline sides' outer corners (CSR, experimental). A side is
-	 * level from its inner edge (the border's outer edge, or the road's), or tilts
-	 * with the road (its bank type); a corner made from the side's width is straight
-	 * across from its step's inner corner, so that corner's height and the width give
-	 * its own. A spline side's corners can be ahead or behind (its steps fan out round
-	 * a hairpin, or the spline runs on ahead): there a corner's height is the inner
-	 * edge's where it is nearest, and the tilt over how far it is straight out from
-	 * there. Each corner is the end of one step and the start of the next, both from
-	 * where it is, so the side has no steps.
-	 */
-	private void quadHeights()
-	{
-		int n = segs.size();
-		for (int side = 0; side < 2; side++)
-		{
-			boolean right = side == TR_SIDE_RGT;
-			// each main step's inner edge for its side: where it starts and ends (x, y, z)
-			// and the road's tilt there
-			float[][] from = new float[n][], to = new float[n][];
-			float[][] tilt = new float[n][];
-			float[] length = new float[n];
-			for (int i = 0; i < n; i++)
-			{
-				Seg inner = innerEdge(segs.get(i), right);
-				from[i] = inner.vertex[right ? TR_SR : TR_SL];
-				to[i] = inner.vertex[right ? TR_ER : TR_EL];
-				tilt[i] = new float[] { (float) Math.tan(inner.angleXS), (float) Math.tan(inner.angleXE) };
-				length[i] = (float) Math.hypot(to[i][0] - from[i][0], to[i][1] - from[i][1]);
-			}
-			for (int i = 0; i < n; i++)
-			{
-				Seg q = sideOf(segs.get(i), right);
-				if (q == null || !q.quad)
-					continue;
-				float sign = right ? -1 : 1;
-				for (int corner : right ? new int[] { TR_SR, TR_ER } : new int[] { TR_SL, TR_EL })
-				{
-					float[] p = q.vertex[corner];
-					// the nearest inner edge, from this step outward both ways
-					float best = Float.MAX_VALUE, z = p[2], tan = 0;
-					for (int way = -1; way <= 1; way += 2)
-					{
-						float reach = 0;
-						for (int k = way < 0 ? 0 : 1; k < n && reach <= QUAD_REACH; k++)
-						{
-							int j = ((i + way * k) % n + n) % n;
-							float[] a = from[j], b = to[j];
-							float dx = b[0] - a[0], dy = b[1] - a[1], lg = dx * dx + dy * dy;
-							float t = lg > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lg)) : 0;
-							float ex = a[0] + dx * t - p[0], ey = a[1] + dy * t - p[1];
-							float d = ex * ex + ey * ey;
-							if (d < best)
-							{
-								best = d;
-								z = a[2] + (b[2] - a[2]) * t;
-								tan = tilt[j][0] + (tilt[j][1] - tilt[j][0]) * t;
-							}
-							reach += length[j];
-						}
-					}
-					if (best < Float.MAX_VALUE)
-						p[2] = z + sign * (float) q.quadBank * (float) Math.sqrt(best) * tan;
-				}
-				// its segment's side heights, where it has them (CSR, experimental)
-				if (outside(q))
-					sideHeights(q, right);
-				else
-					slopes(q);
-			}
-		}
-	}
-
-	/** @return the main step's border on that side, or the step itself when it has none: what the side is outside of */
-	private static Seg innerEdge(Seg m, boolean right)
-	{
-		Seg e = right ? m.rside : m.lside;
-		return e != null && (e.type2 == TR_RBORDER || e.type2 == TR_LBORDER) ? e : m;
 	}
 
 	/** @return the main step's side on that side, outside its border if it has one; null when there is none */
@@ -543,19 +427,8 @@ public class GameTrack
 		return e != null && (e.type2 == TR_RSIDE || e.type2 == TR_LSIDE) ? e : null;
 	}
 
-	/** @return whether the segment's side is a spline side SplineSides has moved (CSR, experimental) */
-	private boolean splineSide(Segment segment, int side)
-	{
-		SegmentSide part = side == TR_SIDE_RGT ? segment.getRight() : segment.getLeft();
-		return trackContext.getVariableBorderWidth() && part.isSplineSide() && part.getSideOutline() != null;
-	}
-
-	/**
-	 * Adds a main segment's border, side and barrier on one side, as AddSides does. A
-	 * spline side (quad) has its corners from the points, and its widths are how far
-	 * apart its inner and outer corners are.
-	 */
-	private void addSides(Seg m, int side, GameSides.State state, int type, Point3D[] points, int o, int step, int steps, boolean quad)
+	/** Adds a main segment's border, side and barrier on one side, as AddSides does. */
+	private void addSides(Seg m, int side, GameSides.State state, int type, Point3D[] points, int o, int step, int steps)
 	{
 		boolean right = side == TR_SIDE_RGT;
 		Seg inner = m;
@@ -598,22 +471,18 @@ public class GameTrack
 		float kew = (ew0 - sw0) / (float) steps;
 		float sw = sw0 + (float) step * kew;
 		float ew = sw0 + (float) (step + 1) * kew;
+		// CSR, experimental: with edge mode spline, the side's width follows its tangents at the step's
+		// ends, as the editor draws it (GameSides.State.sideWidthAt)
+		if (state.sideSpline)
+		{
+			sw = (float) state.sideWidthAt((double) step / steps);
+			ew = (float) state.sideWidthAt((double) (step + 1) / steps);
+		}
 		Point3D outerStart = points[o + (right ? RIGHT_SIDE_START_RIGHT : LEFT_SIDE_START_LEFT)];
 		Point3D outerEnd = points[o + (right ? RIGHT_SIDE_END_RIGHT : LEFT_SIDE_END_LEFT)];
-		if (quad)
-		{
-			sw = (float) outerStart.distance(points[o + (right ? Segment.RIGHT_SIDE_START_LEFT : Segment.LEFT_SIDE_START_RIGHT)]);
-			ew = (float) outerEnd.distance(points[o + (right ? Segment.RIGHT_SIDE_END_LEFT : Segment.LEFT_SIDE_END_RIGHT)]);
-		}
 		if (sw != 0 || ew != 0)
 		{
 			Seg s = element(m, inner, right ? TR_RSIDE : TR_LSIDE, type, sw, ew, outerStart, outerEnd);
-			if (quad)
-			{
-				s.quad = true;
-				s.quadBank = type;
-				s.Kyi = 0;
-			}
 			s.style = TR_PLAN;
 			setSurface(s, state.sideSurface);
 			// its inner edge drifts if the border tapers (CSR) or the track's width
@@ -1025,74 +894,7 @@ public class GameTrack
 				p.seg = side.lside;
 			}
 		}
-		// spline sides (CSR, experimental): off the road and its borders, the point
-		// can be in a quad step of another main step than the one it is across from,
-		// as a side's steps fan out past a tight curve's center
-		if (seg.quadSides != null && p.seg.type2 != TR_MAIN && p.seg.type2 != TR_LBORDER && p.seg.type2 != TR_RBORDER)
-		{
-			boolean in = false;
-			for (Seg q : seg.quadSides)
-			{
-				float[] uv = quadInverse(q, x, y);
-				if (uv != null && uv[0] >= -1e-4f && uv[0] <= 1 + 1e-4f && uv[1] >= -1e-4f && uv[1] <= 1 + 1e-4f)
-				{
-					quadPlace(p, q, uv);
-					in = true;
-					break;
-				}
-			}
-			// beyond the spline side, on its hand: past its outline. Its main step's side
-			// isn't where the point is (the side was built from where the spline is, not
-			// from its width), so the side it goes on from is the quad step whose outer
-			// edge is nearest, carried on outward
-			if (!in && p.seg.quad)
-			{
-				boolean right = p.seg.type2 == TR_RSIDE;
-				Seg nearest = null;
-				float[] nearestUV = null;
-				float best = Float.MAX_VALUE;
-				for (Seg q : seg.quadSides)
-				{
-					if ((q.type2 == TR_RSIDE) != right)
-						continue;
-					float d = outerEdgeDistance(q, right, x, y);
-					if (d < best)
-					{
-						float[] uv = quadInverse(q, x, y);
-						if (uv == null)
-							continue;
-						best = d;
-						nearest = q;
-						nearestUV = uv;
-					}
-				}
-				if (nearest != null)
-				{
-					// along its outer edge where it is nearest, and across as far out as it is
-					nearestUV[0] = Math.max(0, Math.min(1, nearestUV[0]));
-					quadPlace(p, nearest, nearestUV);
-				}
-			}
-		}
 		return p;
-	}
-
-	/** Puts p in the quad step q, uv along and across it as fractions (see quadFractions). */
-	private static void quadPlace(LocalPos p, Seg q, float[] uv)
-	{
-		float along = q.type == TR_STR ? q.length : q.arc;
-		p.seg = q;
-		p.toStart = uv[0] * along;
-		p.toRight = uv[1] * width(q, p.toStart);
-	}
-
-	/** @return how far (x, y) is from the quad step's outer edge, m */
-	private static float outerEdgeDistance(Seg q, boolean right, float x, float y)
-	{
-		float[] a = q.vertex[right ? TR_SR : TR_SL], b = q.vertex[right ? TR_ER : TR_EL];
-		float dx = b[0] - a[0], dy = b[1] - a[1], lg = dx * dx + dy * dy;
-		float t = lg > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / lg)) : 0;
-		return (float) Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y);
 	}
 
 	/** RtTrackHeightG: the height of the road or side at (x, y), from the main segment seg. */
@@ -1489,93 +1291,21 @@ public class GameTrack
 		return seg.startHeight + toStart * seg.Kyh;
 	}
 
-	/** @return how far along (u) and across from its right edge (v) a point is in a quad step, as fractions */
-	private static float[] quadFractions(Seg seg, float toStart, float toRight)
-	{
-		float along = seg.type == TR_STR ? seg.length : seg.arc;
-		float w = width(seg, toStart);
-		return new float[] { along != 0 ? toStart / along : 0, w > 0 ? toRight / w : 0 };
-	}
-
-	/**
-	 * @return the height of the point u along and v across a quad step: on it, from
-	 *         its corners; beyond its outer edge, the outer edge's there carried on
-	 *         outward at the side's tilt (level, or the road's: angleXS and angleXE
-	 *         have its bank type), as a side built from its width goes on
-	 */
-	private static float quadHeight(Seg seg, float[] uv)
-	{
-		boolean right = seg.type2 == TR_RSIDE;
-		float u = uv[0], v = uv[1];
-		float beyond = right ? -v : v - 1;
-		if (!(beyond > 0))
-			return quadCoordinate(seg, uv, 2);
-		float[] edge = { u, right ? 0 : 1 };
-		float out = beyond * width(seg, u * (seg.type == TR_STR ? seg.length : seg.arc));
-		float tan = (float) Math.tan(seg.angleXS + (seg.angleXE - seg.angleXS) * u);
-		// a right side goes down where the road tilts up to the left, as element builds it
-		return quadCoordinate(seg, edge, 2) + (right ? -out : out) * tan;
-	}
-
-	/** @return coordinate k (x, y or z) of the point u along and v across a quad step */
-	private static float quadCoordinate(Seg seg, float[] uv, int k)
-	{
-		float u = uv[0], v = uv[1];
-		float right = seg.vertex[TR_SR][k] + (seg.vertex[TR_ER][k] - seg.vertex[TR_SR][k]) * u;
-		float left = seg.vertex[TR_SL][k] + (seg.vertex[TR_EL][k] - seg.vertex[TR_SL][k]) * u;
-		return right + (left - right) * v;
-	}
-
-	/**
-	 * @return the fractions along (u) and across (v) a quad step that (x, y) is at:
-	 *         the four-sided shape's equations solved exactly (a quadratic in v), the
-	 *         root inside it, or else the nearer one; null when there is none
-	 */
-	static float[] quadInverse(Seg seg, float x, float y)
-	{
-		double ax = seg.vertex[TR_SR][0], ay = seg.vertex[TR_SR][1];
-		double ex = seg.vertex[TR_ER][0] - ax, ey = seg.vertex[TR_ER][1] - ay;
-		double fx = seg.vertex[TR_SL][0] - ax, fy = seg.vertex[TR_SL][1] - ay;
-		double gx = ax - seg.vertex[TR_ER][0] + seg.vertex[TR_EL][0] - seg.vertex[TR_SL][0];
-		double gy = ay - seg.vertex[TR_ER][1] + seg.vertex[TR_EL][1] - seg.vertex[TR_SL][1];
-		double hx = x - ax, hy = y - ay;
-		double k2 = gx * fy - gy * fx, k1 = ex * fy - ey * fx + hx * gy - hy * gx, k0 = hx * ey - hy * ex;
-		double[] roots;
-		if (Math.abs(k2) < 1e-9 * (Math.abs(k1) + 1e-12))
-			roots = Math.abs(k1) < 1e-15 ? new double[0] : new double[] { -k0 / k1 };
-		else
-		{
-			double w = k1 * k1 - 4 * k0 * k2;
-			// a double root (the point on a line where the shape's sides would meet)
-			// can come out a little below 0 from the corners' float rounding
-			if (w < -1e-4 * (k1 * k1 + Math.abs(4 * k0 * k2)))
-				return null;
-			w = Math.sqrt(Math.max(0, w));
-			roots = new double[] { (-k1 - w) / (2 * k2), (-k1 + w) / (2 * k2) };
-		}
-		float[] best = null;
-		double bestOut = Double.MAX_VALUE;
-		for (double v : roots)
-		{
-			double dx = ex + gx * v, dy = ey + gy * v;
-			double u = Math.abs(dx) > Math.abs(dy) ? (hx - fx * v) / dx : (hy - fy * v) / dy;
-			if (Double.isNaN(u) || Double.isInfinite(u))
-				continue;
-			// how far outside the shape the root is
-			double out = Math.max(0, Math.max(-u, u - 1)) + Math.max(0, Math.max(-v, v - 1));
-			if (out < bestOut)
-			{
-				bestOut = out;
-				best = new float[] { (float) u, (float) v };
-			}
-		}
-		return best;
-	}
-
 	// RtTrackGetWidth
 	public static float width(Seg seg, float toStart)
 	{
 		return Math.abs(seg.startWidth + toStart * seg.Kyl);
+	}
+
+	/**
+	 * @return how far the main track's center line is from its right edge, toStart along
+	 *         the step (a length on a straight, an angle in a curve): its right half, which
+	 *         changes along the step as the right edge drifts (Kyi). Halfway across only
+	 *         when the halves are the same.
+	 */
+	public static float centerToRight(Seg seg, float toStart)
+	{
+		return seg.rightHalf - seg.Kyi * toStart;
 	}
 
 	/**
@@ -1584,11 +1314,6 @@ public class GameTrack
 	 */
 	public static float[] local2Global(Seg seg, float toStart, float toRight)
 	{
-		if (seg.quad)
-		{
-			float[] uv = quadFractions(seg, toStart, toRight);
-			return new float[] { quadCoordinate(seg, uv, 0), quadCoordinate(seg, uv, 1) };
-		}
 		boolean leftKind = seg.type2 == TR_MAIN || seg.type2 == TR_LSIDE || seg.type2 == TR_LBORDER;
 		boolean rightKind = seg.type2 == TR_RSIDE || seg.type2 == TR_RBORDER;
 		float x, y;
@@ -1653,8 +1378,6 @@ public class GameTrack
 				seg = seg.lside;
 			}
 		}
-		if (seg.quad)
-			return quadHeight(seg, quadFractions(seg, toStart, tr));
 		float lg = seg.type == TR_STR ? toStart : toStart * seg.radius;
 		float base = seg.vertex[TR_SR][2] + toStart * seg.Kzl;
 		float angle = seg.angleXS + toStart * seg.Kzw;

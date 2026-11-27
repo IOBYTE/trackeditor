@@ -42,6 +42,8 @@ import javax.swing.WindowConstants;
  */
 public class NewProjectDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	public static boolean		APPROVE						= false;
 	private JPanel				jPanel						= null;
 	private JTextField			projectNameTextField		= null;

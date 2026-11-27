@@ -36,6 +36,19 @@ public final class Raceways
 	private static volatile String	answered	= null;
 
 	/**
+	 * @return the answer, unless Overpass says it ran into an error (out of time or
+	 *         memory): it still answers then, with what it found so far, which can
+	 *         be nothing, and a remark saying so
+	 */
+	private static String answer(String text) throws IOException
+	{
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"remark\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(text);
+		if (m.find() && m.group(1).matches("(?is).*\\b(error|timed out|timeout|out of memory)\\b.*"))
+			throw new IOException("Overpass couldn't finish: " + m.group(1).replace("\\\"", "\""));
+		return text;
+	}
+
+	/**
 	 * @param query an Overpass query
 	 * @param received told how much has arrived (the attempt counting on from one
 	 *        server to the next), or null
@@ -44,9 +57,19 @@ public final class Raceways
 	 */
 	public static String overpass(String query, Web.Received received) throws IOException
 	{
+		return overpass(query, 120, received);
+	}
+
+	/**
+	 * @param readSeconds how long each try waits for the answer: short where the
+	 *        user is waiting on something small, so a busy server is passed by
+	 *        sooner
+	 */
+	public static String overpass(String query, int readSeconds, Web.Received received) throws IOException
+	{
 		String form = "data=" + URLEncoder.encode(query, "UTF-8");
 		if (!OVERPASS.equals(service))
-			return Web.text(Web.post(service, form, received));
+			return answer(Web.text(Web.post(service, form, received)));
 		List<String> servers = new ArrayList<String>(java.util.Arrays.asList(MIRRORS));
 		if (answered != null && servers.remove(answered))
 			servers.add(0, answered);
@@ -57,8 +80,8 @@ public final class Raceways
 			final int offset = i * TRIES;
 			try
 			{
-				String text = Web.text(Web.post(server, form, TRIES, received == null ? null
-					: (bytes, attempt) -> received.received(bytes, offset + attempt)));
+				String text = answer(Web.text(Web.post(server, form, TRIES, readSeconds, received == null ? null
+					: (bytes, attempt) -> received.received(bytes, offset + attempt))));
 				answered = server;
 				return text;
 			}
@@ -92,6 +115,8 @@ public final class Raceways
 		public final int		oneway;
 		/** its width tag, m, or NaN when it has none */
 		public final double		width;
+		/** OpenStreetMap's way id, 0 when it isn't known */
+		public long				id;
 		/**
 		 * its width:start and width:end tags, m, NaN for none: a width that changes
 		 * linearly from its first point to its last (a taper), where they're the
@@ -202,10 +227,184 @@ public final class Raceways
 	/** @return the Overpass query for the raceways within radius meters */
 	public static String query(double latitude, double longitude, double radius)
 	{
-		// and the outlines of the track's surface where they're mapped (area:highway)
+		// and the layouts they're part of (route=raceway and type=circuit relations,
+		// whose ways can be public roads too), the start lines marked on them, and
+		// the outlines of the track's surface where they're mapped (area:highway).
+		// The ways need only their tags and points (out tags geom); the start lines'
+		// nodes their coordinates, and the relations their members, which out
+		// tags leaves out: those are out body (and geom gives each member its points)
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
-		return "[out:json][timeout:90];(way[\"highway\"=\"raceway\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
-			+ ";relation[\"area:highway\"=\"raceway\"]" + around + ";);out tags geom;";
+		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(.rw;way[\"area:highway\"=\"raceway\"]" + around
+			+ ";);out tags geom;(node[\"raceway\"~\"^(start|finish|start[-_]finish)$\"]" + around + ";rel(bw.rw)[\"route\"=\"raceway\"];"
+			+ "rel(bw.rw)[\"type\"=\"circuit\"];relation[\"area:highway\"=\"raceway\"]" + around + ";);out body geom;";
+	}
+
+	/**
+	 * A circuit's layout as OpenStreetMap maps it: a route=raceway relation with the
+	 * lap's ways in it, public roads too (Le Mans), its pit lane's, and where the
+	 * start-finish line is.
+	 */
+	public static final class Layout
+	{
+		/** OpenStreetMap's relation id */
+		public final long		id;
+		/** its name, and in English when it has one there (null for none) */
+		public final String		name, english;
+		/** the lap's ways: the raceway ones as the download has them (with their tags), the others as the relation has them */
+		public final List<Way>	ways;
+		/** where its lap starts, NaN when it doesn't say: see START_KINDS */
+		public final double		startLat, startLon;
+		/** which line that is: its place in START_KINDS, -1 for none */
+		public int				startKind	= -1;
+		/** how long its ways are in all, m */
+		public final double		length;
+
+		Layout(long id, String name, String english, List<Way> ways, double startLat, double startLon)
+		{
+			this.id = id;
+			this.name = name;
+			this.english = english;
+			this.ways = ways;
+			this.startLat = startLat;
+			this.startLon = startLon;
+			double sum = 0;
+			for (Way w : ways)
+			{
+				double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(w.lat[0]));
+				for (int i = 1; i < w.lat.length; i++)
+					sum += Math.hypot((w.lat[i] - w.lat[i - 1]) * ky, (w.lon[i] - w.lon[i - 1]) * kx);
+			}
+			length = sum;
+		}
+
+		@Override
+		public String toString()
+		{
+			String shown = name == null ? "Layout " + id : english != null && !english.equals(name) ? english + " (" + name + ")" : name;
+			return String.format(Locale.US, "%s, %.2f km", shown, length / 1000);
+		}
+	}
+
+	/**
+	 * the lines a lap can start at, best first: the game has one line, the
+	 * start-finish line, where a lap ends and the next starts; that's the finish line
+	 * where a circuit has the two apart (the Circuit of the Americas), its start line
+	 * only where it has nothing else
+	 */
+	public static final String[]	START_KINDS	= { "start-finish line", "finish line", "start line" };
+
+	/** @return a start or finish line's place in START_KINDS (raceway=start-finish, finish, start; or a layout's role), -1 for another */
+	static int startKind(String value)
+	{
+		String v = value == null ? "" : value.toLowerCase(Locale.ROOT).trim();
+		return v.matches("start[-_ ]?finish") ? 0 : "finish".equals(v) ? 1 : "start".equals(v) ? 2 : -1;
+	}
+
+	/**
+	 * @return the start and finish lines OpenStreetMap marks on the raceways (nodes
+	 *         tagged raceway=start-finish, finish or start), in an Overpass answer:
+	 *         latitude, longitude, and which line it is (its place in START_KINDS)
+	 */
+	public static List<double[]> parseStarts(String json) throws IOException
+	{
+		List<double[]> starts = new ArrayList<double[]>();
+		for (Object element : Json.array(Json.parse(json), "elements"))
+		{
+			if (!"node".equals(Json.string(element, "type")))
+				continue;
+			Map<String, Object> tags = Json.object(element, "tags");
+			String raceway = tags == null ? null : Json.string(tags, "raceway");
+			double lat = Json.number(element, "lat"), lon = Json.number(element, "lon");
+			if (raceway == null || Double.isNaN(lat) || Double.isNaN(lon))
+				continue;
+			int kind = startKind(raceway);
+			if (kind >= 0)
+				starts.add(new double[] { lat, lon, kind });
+		}
+		return starts;
+	}
+
+	/**
+	 * @return whether a relation's tags make it a circuit's layout: a raceway route
+	 *         (route=raceway), or a circuit (type=circuit, the older way, as at the
+	 *         Circuit of the Americas)
+	 */
+	public static boolean isLayout(Map<String, Object> tags)
+	{
+		return "raceway".equals(Json.string(tags, "route")) || "circuit".equals(Json.string(tags, "type"));
+	}
+
+	/**
+	 * @param raceways the download's raceway ways (parse): a layout's way that's one
+	 *        of them is used as it is, with its tags (its width)
+	 * @return the layouts in an Overpass answer (out geom): its route=raceway relations
+	 */
+	public static List<Layout> parseLayouts(String json, List<Way> raceways) throws IOException
+	{
+		Map<Long, Way> byId = new HashMap<Long, Way>();
+		for (Way w : raceways)
+			if (w.id != 0)
+				byId.put(w.id, w);
+		List<Layout> layouts = new ArrayList<Layout>();
+		for (Object element : Json.array(Json.parse(json), "elements"))
+		{
+			if (!"relation".equals(Json.string(element, "type")))
+				continue;
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !isLayout(tags))
+				continue;
+			List<Way> ways = new ArrayList<Way>();
+			// a way listed twice (Silverstone's relation goes round most of its lap twice) is the lap's once
+			java.util.Set<Long> seen = new java.util.HashSet<Long>();
+			double startLat = Double.NaN, startLon = Double.NaN;
+			int startKind = -1;
+			for (Object member : Json.array(element, "members"))
+			{
+				String type = Json.string(member, "type"), role = Json.string(member, "role");
+				role = role == null ? "" : role.toLowerCase(Locale.ROOT);
+				int kind = "node".equals(type) ? startKind(role) : -1;
+				if (kind >= 0 && (startKind < 0 || kind < startKind))
+				{
+					startLat = Json.number(member, "lat");
+					startLon = Json.number(member, "lon");
+					startKind = kind;
+				}
+				// the lap's ways: not the pit lane's
+				if (!"way".equals(type) || role.contains("pit"))
+					continue;
+				long ref = (long) Json.number(member, "ref");
+				if (!seen.add(ref))
+					continue;
+				Way known = byId.get(ref);
+				if (known != null)
+				{
+					ways.add(known);
+					continue;
+				}
+				List<Object> geometry = Json.array(member, "geometry");
+				if (geometry == null || geometry.size() < 2)
+					continue;
+				double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+				boolean whole = true;
+				for (int i = 0; i < lat.length; i++)
+				{
+					lat[i] = Json.number(geometry.get(i), "lat");
+					lon[i] = Json.number(geometry.get(i), "lon");
+					whole &= !Double.isNaN(lat[i]) && !Double.isNaN(lon[i]);
+				}
+				if (!whole)
+					continue;
+				Way way = new Way(null, null, lat, lon);
+				way.id = ref;
+				ways.add(way);
+			}
+			if (ways.isEmpty())
+				continue;
+			Layout layout = new Layout((long) Json.number(element, "id"), Json.string(tags, "name"), Json.string(tags, "name:en"), ways, startLat, startLon);
+			layout.startKind = Double.isNaN(startLat) ? -1 : startKind;
+			layouts.add(layout);
+		}
+		return layouts;
 	}
 
 	/** @return the Overpass answer (JSON) for the raceways within radius meters */
@@ -241,8 +440,10 @@ public final class Raceways
 				lat[i] = Json.number(geometry.get(i), "lat");
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
-			ways.add(new Way(Json.string(tags, "name"), Json.string(tags, "sport"), lat, lon, oneway(Json.string(tags, "oneway")),
-				width(Json.string(tags, "width")), width(Json.string(tags, "width:start")), width(Json.string(tags, "width:end"))));
+			Way way = new Way(Json.string(tags, "name"), Json.string(tags, "sport"), lat, lon, oneway(Json.string(tags, "oneway")),
+				width(Json.string(tags, "width")), width(Json.string(tags, "width:start")), width(Json.string(tags, "width:end")));
+			way.id = (long) Json.number(element, "id");
+			ways.add(way);
 		}
 		return ways;
 	}
@@ -290,11 +491,7 @@ public final class Raceways
 	 */
 	public static List<Way> mainCircuit(List<Way> all, String exclude)
 	{
-		Pattern rx = exclude == null || exclude.trim().isEmpty() ? null : Pattern.compile(exclude, Pattern.CASE_INSENSITIVE);
-		List<Way> ways = new ArrayList<Way>();
-		for (Way w : all)
-			if (motorRacing(w.sport) && !(rx != null && w.name != null && rx.matcher(w.name).find()))
-				ways.add(w);
+		List<Way> ways = racing(all, exclude);
 		// a circuit is closed: leave out ways with an end that joins no other way
 		// (anywhere along it), like a pit lane's spur. Once: again and again, a
 		// piece of the circuit missing from OpenStreetMap would undo the circuit
@@ -322,6 +519,21 @@ public final class Raceways
 	}
 
 	/**
+	 * @return the ways that can be the main circuit's: not karting and the like,
+	 *         not named like exclude (a regular expression, case ignored; null or
+	 *         empty for none)
+	 */
+	public static List<Way> racing(List<Way> all, String exclude)
+	{
+		Pattern rx = exclude == null || exclude.trim().isEmpty() ? null : Pattern.compile(exclude, Pattern.CASE_INSENSITIVE);
+		List<Way> ways = new ArrayList<Way>();
+		for (Way w : all)
+			if (motorRacing(w.sport) && !(rx != null && w.name != null && rx.matcher(w.name).find()))
+				ways.add(w);
+		return ways;
+	}
+
+	/**
 	 * @return whether a raceway's sport tag (none, or several separated by ;) is motor
 	 *         racing on the road: not karting, rallycross, off road, motocross, cycling
 	 *         and the like
@@ -339,7 +551,7 @@ public final class Raceways
 		return false;
 	}
 
-	private static String key(Way w, int i)
+	static String key(Way w, int i)
 	{
 		return String.format(Locale.US, "%.7f,%.7f", w.lat[i], w.lon[i]);
 	}

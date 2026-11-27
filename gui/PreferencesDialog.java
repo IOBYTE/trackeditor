@@ -21,6 +21,8 @@ import utils.check.TrackFolders;
 
 public class PreferencesDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	public static boolean		APPROVE						= false;
 	private EditorFrame			editorFrame;
 	private JPanel				jPanel						= null;

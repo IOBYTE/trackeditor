@@ -50,6 +50,8 @@ import utils.SegmentSliderLayout;
  */
 public class SegmentSlider extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private Vector<SliderListener>	sliderListeners	= new Vector<SliderListener>();
 	private JLabel			sectionLabel	= null;
 	private JTextField		textField		= null;

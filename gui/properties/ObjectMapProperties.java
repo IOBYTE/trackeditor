@@ -54,6 +54,8 @@ import utils.circuit.ObjectMap;
 
 public class ObjectMapProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JTabbedPane		tabbedPane				= null;
 	private JButton			addObjectMapButton		= null;
 	private JButton			deleteObjectMapButton	= null;
@@ -139,6 +141,8 @@ public class ObjectMapProperties extends PropertyPanel
 
 	private class ObjectMapPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final int 			ROW_INDEX				= 0;
 		private final int 			OBJECT_INDEX 			= 1;
 		private final int 			COLOR_INDEX				= 2;
@@ -508,6 +512,8 @@ public class ObjectMapProperties extends PropertyPanel
 
 		public class ColorRenderer extends DefaultTableCellRenderer
 		{
+		    private static final long serialVersionUID = 1L;
+
 		    public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
 		        boolean hasFocus, int row, int column)
 		    {
@@ -540,17 +546,17 @@ public class ObjectMapProperties extends PropertyPanel
 
 		class ObjectTableModel extends AbstractTableModel
 	    {
+	        private static final long serialVersionUID = 1L;
+
 	        private final String[] 		columnNames = { null, "Object", "Color", "Image X", "Image Y", "Track X", "Track Y" };
 	        private final Class<?>[] 	columnClass = new Class[]
 	        {
 	        	Integer.class, String.class, Integer.class, Integer.class, Integer.class, Double.class, Double.class
 	        };
-			private ObjectMap 			objectMap = null;
 			private Point2D.Double 		real = new Point2D.Double();
 
 	        ObjectTableModel(ObjectMap objectMap)
 			{
-	        	this.objectMap = objectMap;
 	        	getDataFromObjectMap(objectMap);
 	        }
 
@@ -689,6 +695,8 @@ public class ObjectMapProperties extends PropertyPanel
 
 		class ObjectTablePanel extends JPanel
 		{
+	        private static final long serialVersionUID = 1L;
+
 	        JTable 				table		= null;
 	        JScrollPane 		scrollPane	= null;
 	        ObjectTableModel	model		= null;

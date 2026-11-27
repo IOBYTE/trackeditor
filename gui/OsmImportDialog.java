@@ -31,33 +31,30 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
-import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
-import utils.TumftmImporter;
+import utils.TrackFitter;
 import utils.geo.EdgeHeights;
 import utils.geo.ElevationSource;
-import utils.geo.KnownCircuits;
 import utils.geo.RacewayFit;
 import utils.geo.RacewayLoop;
 import utils.geo.Raceways;
+import utils.geo.RoadBridges;
 
 /**
- * Imports a TUM racetrack CSV, and places it on the earth: OpenStreetMap's map to
- * find the circuit, its raceway downloaded and the center line fitted to it (the
- * start's latitude, longitude and heading, the Georeference), and for a 2D file
- * (center line and widths) its edges' heights from a terrain service (USGS in the United
- * States). This does what TUMFTM's tools/tum_add_elevation.py did, and saves what
- * it downloads next to the file: name_osm.json and name_bounds_3d.csv, a 3D
- * track bounds file that imports again without downloading.
+ * Imports a track from OpenStreetMap: the map to find the circuit, its raceways
+ * downloaded and the main circuit's ways (or a layout OpenStreetMap maps) chained
+ * into the center line, already in place on the earth (the start's latitude,
+ * longitude and heading, the Georeference), and its edges' heights from a terrain
+ * service (USGS in the United States). Once the track is made, what was downloaded
+ * for it is kept in the new track's source folder (saveDownloads, utils.SourceFolder).
  */
-public class TumImportDialog extends JDialog
+public class OsmImportDialog extends JDialog
 {
 	private static final long		serialVersionUID	= 1L;
 	private static final Color		OK					= new Color(0x3B, 0x6D, 0x11);
@@ -65,28 +62,20 @@ public class TumImportDialog extends JDialog
 	private static final Color		WARN				= new Color(0x85, 0x4F, 0x0B);
 	private static final double		INSET				= 0.5;
 	private static final String		FLAT				= "None (flat)";
-	private static final String		FROM_FILE			= "From the file";
 
-	private final JTextField		fileField			= new JTextField(22);
 	private final JLabel			fileInfo			= new JLabel(" ");
 	private final OsmMapPanel		map					= new OsmMapPanel();
 	private final ProfilePanel		profile				= new ProfilePanel();
 
-	private final JComboBox<String>	circuitCombo		= new JComboBox<String>();
-	/** downloads the chosen circuit's file from the TUM racetrack database, and opens it */
-	private final JButton			downloadButton		= new JButton("Download");
-	/** the TUM racetrack database's files (GitHub): a circuit's center line and widths, its file name then .csv */
-	public static String			tumDatabase			= "https://raw.githubusercontent.com/TUMFTM/racetrack-database/master/tracks/";
 	private final JTextField		findField			= new JTextField(16);
 	private final JButton			findButton			= new JButton("Find");
+	// the place search running, null for none
+	private SwingWorker<?, ?>		finding				= null;
 	private final JTextField		centerField			= new JTextField(16);
 	private final JTextField		radiusField			= new JTextField("3", 3);
 	private final JTextField		excludeField		= new JTextField(Raceways.DEFAULT_EXCLUDE, 16);
 	private final JButton			racewaysButton		= new JButton("Download raceways");
-	private final JButton			fitButton			= new JButton("Fit to raceway");
-	private final JCheckBox			scaleCheck			= new JCheckBox("Allow scale", true);
 	private final JLabel			racewayInfo			= new JLabel(" ");
-	private final JLabel			fitInfo				= new JLabel(" ");
 
 	private final JComboBox<Object>	sourceCombo			= new JComboBox<Object>();
 	private final JLabel			creditLabel			= new JLabel(" ");
@@ -111,7 +100,7 @@ public class TumImportDialog extends JDialog
 	private final JTextField		straightenField		= new JTextField(number(RacewayLoop.STRAIGHTEN), 4);
 	private final JCheckBox			reverseCheck		= new JCheckBox("Reverse");
 	private final JLabel			startInfo			= new JLabel(" ");
-	/** what a click on the map does (OpenStreetMap import): sets the start, or moves the search center */
+	/** what a click on the map does: sets the start, marks a straight or moves the search center */
 	private final javax.swing.JRadioButton	clickStart	= new javax.swing.JRadioButton("Sets the start");
 	private final javax.swing.JRadioButton	clickCenter	= new javax.swing.JRadioButton("Moves the search center", true);
 	private final javax.swing.JRadioButton	clickStraight	= new javax.swing.JRadioButton("Marks a straight");
@@ -131,72 +120,73 @@ public class TumImportDialog extends JDialog
 	}
 	private final JButton			importButton		= new JButton("Import...");
 
-	private File					file;
-	private File					directory;
-	/** the file's center line, widths and heights, as TumftmImporter.read has them */
+	/** the loop's center line and widths from its first point, as RacewayLoop.data has them (no heights) */
 	private double[][]				data;
-	/** where the file says it is (its Start comment), or null */
-	private double[]				fileStart;
 	private List<Raceways.Way>		allWays				= new ArrayList<Raceways.Way>();
 	// CSR, experimental: the outline of the track's surface where OpenStreetMap maps it, for the edges
 	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
 	// whether the edges can come from the outline: CSR, with the experimental preference on
 	private final boolean			outlinesAllowed;
+	// the public roads around the raceways, when they don't join up into a lap
+	// on their own (a circuit like Le Mans), and the stretches of them joining it
+	private RoadBridges.Roads		roads				= null;
+	private boolean					roadsAsked			= false;
+	private RoadBridges.Result		bridged				= null;
 	private List<Raceways.Way>		mainWays			= new ArrayList<Raceways.Way>();
 	private RacewayFit				fit;
 	private EdgeHeights				heights;
 	/** the source the heights were downloaded from (ElevationSource.name) */
 	private String					heightsSource;
+	/** the raceways' download and the roads', kept in the track's source folder (saveDownloads) */
+	private String					racewaysJson, roadsJson;
+	/** writes the edges' heights downloaded (EdgeHeights.writeBounds), or null when none were downloaded */
+	private BoundsWriter			boundsWriter;
+
+	private interface BoundsWriter
+	{
+		void write(File file, String name) throws IOException;
+	}
 	private SwingWorker<?, ?>		worker;
 
-	private TumftmImporter.Result	result;
+	private TrackFitter.Result	result;
 	/** what the track was imported from and how, to import it again (reimport) */
 	private double[][]				importedData;
 	private double[]				importedStart;
-	private TumftmImporter.Options	importedOptions;
+	private TrackFitter.Options	importedOptions;
 
-	/** importing OpenStreetMap's raceway itself: no file, the center line is the raceway's loop */
-	private final boolean			osm;
-	/** the raceway's loop (OpenStreetMap import): data is it from its first point, as drawn */
+	/** the raceway's loop: data is it from its first point, as drawn */
 	private RacewayLoop				loop;
 	/** the loop's point the track starts at */
 	private int						loopStart;
 	/** whether the start was clicked, not guessed */
 	private boolean					startClicked;
+	// the circuit's layouts OpenStreetMap maps (route=raceway relations), the one
+	// the lap is made of (null for the raceways' main circuit), the one Find found,
+	// and whether the start is the layout's start-finish line
+	private List<Raceways.Layout>	layouts				= new ArrayList<Raceways.Layout>();
+	private final JComboBox<Object>	layoutCombo			= new JComboBox<Object>();
+	private boolean					choosingLayout		= false;
+	private long					foundLayout			= 0;
+	private boolean					startFromLayout		= false;
+	// the start and finish lines OpenStreetMap marks on the raceways (Raceways.parseStarts),
+	// and whether the start is one of them
+	private List<double[]>			starts				= new ArrayList<double[]>();
+	private boolean					startFromTag		= false;
+	/** which line the start is at, from the layout or the raceway's tags: its place in Raceways.START_KINDS */
+	private int						startKind			= -1;
+	/** how far from the lap a marked start or finish line can be and be its, m */
+	private static final double		START_NEAR			= 20;
+	private static final String		NO_LAYOUT			= "None: the main circuit of the raceways";
 	/** the width the loop was built with */
 	private double					loopWidth;
-	private static final String		TITLE_OSM			= "Import Track from OpenStreetMap";
+	private static final String		TITLE				= "Import Track from OpenStreetMap";
 	/** how near the loop a click must be to move the start there, m */
 	private static final double		START_REACH			= 150;
 
-	/**
-	 * @return the elevation source the imported track's heights are from: the one
-	 *         they were downloaded from here, or the one the file's header names (as
-	 *         a file saved here after a download does); null when not known
-	 */
+	/** @return the elevation source the imported track's heights were downloaded from; null for none */
 	public String elevationSource()
 	{
-		if (heights != null && heightsSource != null)
-			return heightsSource;
-		if (file == null || result == null || !result.hasHeights)
-			return null;
-		try (java.io.BufferedReader in = java.nio.file.Files.newBufferedReader(file.toPath(), java.nio.charset.StandardCharsets.UTF_8))
-		{
-			for (int i = 0; i < 3; i++)
-			{
-				String line = in.readLine();
-				if (line == null || !line.startsWith("#"))
-					break;
-				for (ElevationSource s : ElevationSource.ALL)
-					if (line.contains(s.credit) || line.contains(s.name.split(",")[0]))
-						return s.name;
-			}
-		}
-		catch (IOException | RuntimeException e)
-		{
-			// not known
-		}
-		return null;
+		return heights != null ? heightsSource : null;
 	}
 
 	/** @return whether to add the barriers from OpenStreetMap after the import (BarrierDialog) */
@@ -212,28 +202,17 @@ public class TumImportDialog extends JDialog
 		utils.Project project = getOwner() instanceof EditorFrame ? ((EditorFrame) getOwner()).getProject() : null;
 		if (project != null && isShowing())
 		{
-			project.setTumImportDialogX(getX());
-			project.setTumImportDialogY(getY());
-			project.setTumImportDialogWidth(getWidth());
-			project.setTumImportDialogHeight(getHeight());
+			project.setOsmImportDialogX(getX());
+			project.setOsmImportDialogY(getY());
+			project.setOsmImportDialogWidth(getWidth());
+			project.setOsmImportDialogHeight(getHeight());
 		}
 		super.dispose();
 	}
 
-	public TumImportDialog(JFrame owner, File directory)
+	public OsmImportDialog(JFrame owner)
 	{
-		this(owner, directory, false);
-	}
-
-	/**
-	 * @param osm import OpenStreetMap's raceway itself, with no file: the main
-	 *            circuit's ways as the center line
-	 */
-	public TumImportDialog(JFrame owner, File directory, boolean osm)
-	{
-		super(owner, osm ? TITLE_OSM : "Import TUM Racetrack", true);
-		this.osm = osm;
-		this.directory = directory;
+		super(owner, TITLE, true);
 		barriersAllowed = !(owner instanceof EditorFrame) || ((EditorFrame) owner).barriersShown();
 		outlinesAllowed = owner instanceof EditorFrame && ((EditorFrame) owner).getCsrExperimental();
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -248,7 +227,7 @@ public class TumImportDialog extends JDialog
 			}
 		});
 
-		TumftmImporter.Options defaults = new TumftmImporter.Options();
+		TrackFitter.Options defaults = new TrackFitter.Options();
 		sampleField.setText(number(defaults.sampleSpacing));
 		trackStepField.setText(number(defaults.trackStep));
 		widthSmoothField.setText(number(defaults.widthSmoothing));
@@ -257,30 +236,14 @@ public class TumImportDialog extends JDialog
 		headingTolField.setText(number(defaults.headingTolerance));
 		widthTolField.setText(number(defaults.widthTolerance));
 
-		circuitCombo.addItem("Choose a TUM circuit...");
-		for (int i = 0; i < KnownCircuits.count(); i++)
-			circuitCombo.addItem(KnownCircuits.name(i));
-
 		JPanel left = new JPanel(new BorderLayout(0, 6));
-		JPanel fileRow = new JPanel(new BorderLayout(6, 0));
-		fileRow.add(fileField, BorderLayout.CENTER);
-		JButton browse = new JButton("Browse...");
-		downloadButton.setToolTipText("Download the circuit chosen under Circuit from the TUM racetrack database (GitHub), save it, and open it");
-		downloadButton.setEnabled(false);
-		JPanel fileButtons = new JPanel(new java.awt.GridLayout(1, 2, 6, 0));
-		fileButtons.add(browse);
-		fileButtons.add(downloadButton);
-		fileRow.add(fileButtons, BorderLayout.EAST);
 		JPanel top = new JPanel(new BorderLayout(0, 2));
-		if (!osm)
-			top.add(fileRow, BorderLayout.NORTH);
 		top.add(fileInfo, BorderLayout.SOUTH);
 		left.add(top, BorderLayout.NORTH);
 		map.setBorder(BorderFactory.createLineBorder(Color.GRAY));
 		left.add(map, BorderLayout.CENTER);
 		JPanel bottom = new JPanel(new BorderLayout(0, 2));
-		JLabel hint = new JLabel(osm ? "Drag to pan, the wheel to zoom. A click sets the start, marks a straight or moves the search center: choose under Map click."
-			: "Drag to pan, the wheel to zoom, click the circuit to search there.");
+		JLabel hint = new JLabel("Drag to pan, the wheel to zoom. A click sets the start, marks a straight or moves the search center: choose under Map click.");
 		hint.setFont(hint.getFont().deriveFont(Font.PLAIN, hint.getFont().getSize2D() - 1));
 		bottom.add(hint, BorderLayout.NORTH);
 		bottom.add(profile, BorderLayout.CENTER);
@@ -308,15 +271,6 @@ public class TumImportDialog extends JDialog
 		setContentPane(content);
 		getRootPane().setDefaultButton(importButton);
 
-		browse.addActionListener(e -> browse());
-		downloadButton.addActionListener(e -> downloadTrack());
-		fileField.addActionListener(e -> open(new File(fileField.getText().trim())));
-		circuitCombo.addActionListener(e -> {
-			int i = circuitCombo.getSelectedIndex() - 1;
-			if (i >= 0)
-				setCenter(KnownCircuits.latitude(i), KnownCircuits.longitude(i), 14);
-			updateState();
-		});
 		centerField.addActionListener(e -> {
 			double[] c = center();
 			if (c != null)
@@ -358,15 +312,10 @@ public class TumImportDialog extends JDialog
 		});
 		clickStart.addActionListener(e -> showLoop());
 		clickCenter.addActionListener(e -> showLoop());
-		if (osm)
-		{
-			scaleCheck.setSelected(false);
-			fileInfo.setText(html("Find the circuit: choose it, give the search center or click it on the map, then Download raceways.", null));
-		}
+		fileInfo.setText(html("Find the circuit: choose it, give the search center or click it on the map, then Download raceways.", null));
 		racewaysButton.addActionListener(e -> downloadRaceways());
 		findField.addActionListener(e -> find());
 		findButton.addActionListener(e -> find());
-		fitButton.addActionListener(e -> fit());
 		excludeField.addActionListener(e -> chooseMainCircuit());
 		sourceCombo.addActionListener(e -> sourceChosen());
 		heightsButton.addActionListener(e -> downloadHeights());
@@ -380,34 +329,28 @@ public class TumImportDialog extends JDialog
 		setMinimumSize(getSize());
 		// where it was last time (the editor keeps it in its preferences, like the other dialogs)
 		utils.Project project = owner instanceof EditorFrame ? ((EditorFrame) owner).getProject() : null;
-		java.awt.Rectangle last = project == null || project.getTumImportDialogWidth() <= 0 || project.getTumImportDialogHeight() <= 0 ? null
-			: new java.awt.Rectangle(project.getTumImportDialogX(), project.getTumImportDialogY(),
-				Math.max(project.getTumImportDialogWidth(), getWidth()), Math.max(project.getTumImportDialogHeight(), getHeight()));
+		java.awt.Rectangle last = project == null || project.getOsmImportDialogWidth() <= 0 || project.getOsmImportDialogHeight() <= 0 ? null
+			: new java.awt.Rectangle(project.getOsmImportDialogX(), project.getOsmImportDialogY(),
+				Math.max(project.getOsmImportDialogWidth(), getWidth()), Math.max(project.getOsmImportDialogHeight(), getHeight()));
 		if (last != null && BarrierDialog.onScreen(last))
 			setBounds(last);
 		else
 			setLocationRelativeTo(owner);
-		// the file first: there's nothing to do without it
-		if (!osm)
-			javax.swing.SwingUtilities.invokeLater(() -> {
-				if (data == null && isVisible())
-					browse();
-			});
 	}
 
 	/**
 	 * @return the track imported again as it was, with segments that end at
 	 *         breaks (m along the data's center line), or null when it can't be
 	 */
-	public TumftmImporter.Result reimport(double[] breaks)
+	public TrackFitter.Result reimport(double[] breaks)
 	{
 		if (importedData == null)
 			return null;
-		TumftmImporter.Options options = importedOptions;
+		TrackFitter.Options options = importedOptions;
 		options.breaks = breaks;
 		try
 		{
-			return TumftmImporter.importData(importedData, importedStart, options);
+			return TrackFitter.importData(importedData, importedStart, options);
 		}
 		catch (RuntimeException e)
 		{
@@ -420,14 +363,52 @@ public class TumImportDialog extends JDialog
 	}
 
 	/** @return the imported track, or null when cancelled */
-	public TumftmImporter.Result getResult()
+	public TrackFitter.Result getResult()
 	{
 		return result;
 	}
 
-	public File getFile()
+	/** the raceways' download in a track's source folder */
+	public static final String	RACEWAYS_SAVED	= "osm_raceways.json";
+	/** the edges' heights downloaded, in a track's source folder (EdgeHeights.writeBounds) */
+	public static final String	HEIGHTS_SAVED	= "edge_heights.csv";
+	/** the public roads' download (for a circuit on public roads) in a track's source folder */
+	public static final String	ROADS_SAVED		= "osm_roads.json";
+
+	/**
+	 * Keeps what was downloaded for the imported track in its source folder
+	 * (utils.SourceFolder): OpenStreetMap's raceways (RACEWAYS_SAVED), the edges'
+	 * heights (HEIGHTS_SAVED) and the public roads (ROADS_SAVED), each when it was
+	 * downloaded.
+	 *
+	 * @param folder the track's source folder
+	 * @param name the track's name, for the heights' file
+	 * @return the files written
+	 */
+	public List<String> saveDownloads(File folder, String name) throws IOException
 	{
-		return file;
+		List<String> written = new ArrayList<String>();
+		boolean any = racewaysJson != null || roadsJson != null || boundsWriter != null;
+		if (!any)
+			return written;
+		if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory())
+			throw new IOException("can't make the folder " + folder);
+		if (racewaysJson != null)
+		{
+			Files.write(new File(folder, RACEWAYS_SAVED).toPath(), racewaysJson.getBytes(StandardCharsets.UTF_8));
+			written.add(RACEWAYS_SAVED);
+		}
+		if (boundsWriter != null)
+		{
+			boundsWriter.write(new File(folder, HEIGHTS_SAVED), name);
+			written.add(HEIGHTS_SAVED);
+		}
+		if (roadsJson != null)
+		{
+			Files.write(new File(folder, ROADS_SAVED).toPath(), roadsJson.getBytes(StandardCharsets.UTF_8));
+			written.add(ROADS_SAVED);
+		}
+		return written;
 	}
 
 	private JPanel locationGroup()
@@ -441,32 +422,32 @@ public class TumImportDialog extends JDialog
 		find.add(findButton, BorderLayout.EAST);
 		find.putClientProperty("fill", Boolean.TRUE);
 		row(p, c, "Find", find);
-		// the TUM racetrack database's circuits: not for OpenStreetMap's import, where
-		// Find finds any circuit
-		if (!osm)
-			row(p, c, "Circuit", circuitCombo);
 		row(p, c, "Search center", centerField);
 		JPanel radius = flow(radiusField, new JLabel("km"), Box.createHorizontalStrut(8), racewaysButton);
 		row(p, c, "Radius", radius);
 		excludeField.setToolTipText("Raceways named like this (a regular expression) aren't the main circuit: pit lanes, short courses, karting");
 		row(p, c, "Leave out", excludeField);
+		layoutCombo.setToolTipText("<html>A layout OpenStreetMap maps (a route=raceway or type=circuit relation) is the lap's ways as they are,<br>"
+				+ "public roads too, and says where the start-finish line is. None makes the lap of the raceways' main circuit.</html>");
+			layoutCombo.addItem(NO_LAYOUT);
+		layoutCombo.addActionListener(e -> {
+			if (!choosingLayout)
+			{
+				startClicked = false;
+				chooseMainCircuit();
+			}
+		});
+		row(p, c, "Layout", layoutCombo);
 		row(p, c, null, racewayInfo);
-		if (osm)
-		{
-			row(p, c, "Map click", flow(clickStart, clickStraight));
-			row(p, c, null, clickCenter);
-			row(p, c, "Width", flow(widthField, new JLabel("m where OpenStreetMap has none   "), reverseCheck));
-			straightenField.setToolTipText(String.format(Locale.US, "Where the raceway keeps this near a line for %s m or more, it's made straight: "
-				+ "OpenStreetMap's points are a little off a straight's line, which makes shallow curves one way then the other. 0 leaves it as it is.",
-				number(RacewayLoop.MIN_STRAIGHT)));
-			row(p, c, "Straighten", flow(straightenField, new JLabel(String.format(Locale.US, "m from a line over %s m (0 for none)", number(RacewayLoop.MIN_STRAIGHT)))));
-			row(p, c, "Straights", flow(marksInfo, clearMarksButton));
-			row(p, c, null, startInfo);
-			return p;
-		}
-		row(p, c, null, flow(fitButton, scaleCheck));
-		scaleCheck.setToolTipText("Let the fit stretch the center line a little, as well as turn and move it");
-		row(p, c, null, fitInfo);
+		row(p, c, "Map click", flow(clickStart, clickStraight));
+		row(p, c, null, clickCenter);
+		row(p, c, "Width", flow(widthField, new JLabel("m where OpenStreetMap has none   "), reverseCheck));
+		straightenField.setToolTipText(String.format(Locale.US, "Where the raceway keeps this near a line for %s m or more, it's made straight: "
+			+ "OpenStreetMap's points are a little off a straight's line, which makes shallow curves one way then the other. 0 leaves it as it is.",
+			number(RacewayLoop.MIN_STRAIGHT)));
+		row(p, c, "Straighten", flow(straightenField, new JLabel(String.format(Locale.US, "m from a line over %s m (0 for none)", number(RacewayLoop.MIN_STRAIGHT)))));
+		row(p, c, "Straights", flow(marksInfo, clearMarksButton));
+		row(p, c, null, startInfo);
 		return p;
 	}
 
@@ -493,7 +474,7 @@ public class TumImportDialog extends JDialog
 		widthSmoothField.setToolTipText("Smoothing of the widths along the track (Gaussian sigma), m; 0 for none");
 		lineSmoothField.setToolTipText("Smoothing of the center line (Gaussian sigma), m; 0 for none");
 		heightSmoothField.setToolTipText("<html>Smoothing of the edges' heights along the track (Gaussian sigma), m: elevation data has bumps a road<br>"
-			+ "doesn't, and its grade changes slowly. 0 for the line smoothing's. Downloaded heights only: a 3D file's are the line smoothing's</html>");
+			+ "doesn't, and its grade changes slowly. 0 for the line smoothing's</html>");
 		headingTolField.setToolTipText("A segment's heading may differ from the data's by this much, rad");
 		widthTolField.setToolTipText("A segment's half widths may differ from the data's by this much, m");
 		row(p, c, "Sample spacing", flow(sampleField, new JLabel("m   Track step"), trackStepField, new JLabel("m")));
@@ -501,7 +482,7 @@ public class TumImportDialog extends JDialog
 		row(p, c, "Height smoothing", flow(heightSmoothField, new JLabel("m")));
 		row(p, c, "Tolerances", flow(headingTolField, new JLabel("rad   "), widthTolField, new JLabel("m width")));
 		barriersCheck.setToolTipText("After the import, the walls, guard rails, tyre walls and fences OpenStreetMap has beside the track: "
-			+ "the sides get their widths and barriers from them (with CSR's spline sides, following them). Needs the track fitted to the raceway.");
+			+ "the sides get their widths and barriers from them.");
 		// only for TORCS and CSR (experimental): Speed Dreams' track file can't keep
 		// where the track is on the earth
 		if (barriersAllowed)
@@ -556,164 +537,6 @@ public class TumImportDialog extends JDialog
 		return s.endsWith(".") ? s.substring(0, s.length() - 1) : s;
 	}
 
-	private void browse()
-	{
-		JFileChooser fc = new JFileChooser();
-		fc.setDialogTitle("Import track from the TUM racetrack database");
-		fc.setFileHidingEnabled(false);
-		if (directory != null)
-			fc.setCurrentDirectory(directory);
-		fc.setFileFilter(new FileNameExtensionFilter("TUM racetrack CSV: center line and widths, with banking_rad, 3D track bounds or a 3D track", "csv"));
-		if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-			open(fc.getSelectedFile());
-	}
-
-	/**
-	 * Downloads the chosen circuit's file from the TUM racetrack database, saves it
-	 * where the user says (the TUM folder, with the database's name, to start), and
-	 * opens it.
-	 */
-	private void downloadTrack()
-	{
-		int i = circuitCombo.getSelectedIndex() - 1;
-		if (i < 0)
-			return;
-		final String name = KnownCircuits.file(i) + ".csv";
-		JFileChooser fc = new JFileChooser();
-		fc.setDialogTitle("Save " + KnownCircuits.name(i) + " from the TUM racetrack database");
-		if (directory != null)
-			fc.setCurrentDirectory(directory);
-		fc.setSelectedFile(new File(directory != null ? directory : new File("."), name));
-		fc.setFileFilter(new FileNameExtensionFilter("TUM racetrack CSV", "csv"));
-		if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION)
-			return;
-		final File target = fc.getSelectedFile();
-		if (target.exists() && JOptionPane.showConfirmDialog(this, target.getName() + " is there already: download it again over it?", getTitle(),
-			JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
-		{
-			open(target);
-			return;
-		}
-		final String url = tumDatabase + name;
-		fileInfo.setText(html("Downloading " + name + " from the TUM racetrack database...", null));
-		downloadButton.setEnabled(false);
-		new SwingWorker<byte[], Void>()
-		{
-			@Override
-			protected byte[] doInBackground() throws Exception
-			{
-				return utils.geo.Web.get(url);
-			}
-
-			@Override
-			protected void done()
-			{
-				updateState();
-				try
-				{
-					byte[] bytes = get();
-					// a center line, not a web page
-					String head = new String(bytes, 0, Math.min(bytes.length, 200), StandardCharsets.UTF_8);
-					if (!head.trim().startsWith("#") && !head.matches("(?s)\\s*-?[0-9].*"))
-						throw new IOException("that isn't a TUM track file");
-					Files.write(target.toPath(), bytes);
-					open(target);
-				}
-				catch (InterruptedException | ExecutionException | IOException e)
-				{
-					fileInfo.setText(html("Can't download " + name + ": " + cause(e) + "<br>From " + url, BAD));
-				}
-			}
-		}.execute();
-	}
-
-	/** reads the file, and anything saved for it before */
-	public void open(File f)
-	{
-		try
-		{
-			double[][] read = TumftmImporter.read(f);
-			file = f;
-			directory = f.getParentFile();
-			data = read;
-			fileStart = TumftmImporter.readStart(f);
-		}
-		catch (IOException e)
-		{
-			JOptionPane.showMessageDialog(this, "Can't read " + f.getName() + ":\n" + e.getMessage(), "Import TUM Track", JOptionPane.ERROR_MESSAGE);
-			return;
-		}
-		fileField.setText(file.getPath());
-		fit = null;
-		heights = null;
-		allWays.clear();
-		outlines.clear();
-		mainWays.clear();
-		map.setRaceways(null);
-		map.setTrack(null);
-		fitInfo.setText(" ");
-		heightsInfo.setText(" ");
-		racewayInfo.setText(" ");
-
-		int n = data[0].length;
-		double length = 0;
-		for (int i = 0; i < n; i++)
-			length += Math.hypot(data[0][(i + 1) % n] - data[0][i], data[1][(i + 1) % n] - data[1][i]);
-		String kind = data[4] != null ? "3D: the edges have heights" : data[2] != null ? "2D: center line and widths" : "2D: center line only";
-		fileInfo.setText(String.format(Locale.US, "%s. %,d points, %.2f km", kind, n, length / 1000));
-
-		if (data[4] != null)
-		{
-			choosingSource = true;
-			sourceCombo.removeAllItems();
-			sourceCombo.addItem(FROM_FILE);
-			choosingSource = false;
-			sourceChosen();
-		}
-		else
-			fillSources();
-
-		int known = KnownCircuits.forFile(file.getName());
-		if (fileStart != null)
-		{
-			setCenter(fileStart[0], fileStart[1], 14);
-			fitInfo.setText(html(String.format(Locale.US, "The file says the start is at %.7f, %.7f.", fileStart[0], fileStart[1]), null));
-		}
-		else if (known >= 0)
-			circuitCombo.setSelectedIndex(known + 1);
-
-		// raceways saved before
-		File saved = osmFile();
-		if (saved.isFile())
-		{
-			try
-			{
-				setRaceways(new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8), "saved in " + saved.getName());
-			}
-			catch (IOException e)
-			{
-				racewayInfo.setText(html("Can't read " + saved.getName() + ": " + e.getMessage(), BAD));
-			}
-		}
-		profile.setHeights(data, null);
-		if (data[4] != null)
-			heightsInfo.setText(html(heightRange(data[4], data[5]), null));
-		updateState();
-	}
-
-	/** @return the raceways' file next to the TUM file, or null when there's no file (OpenStreetMap import) */
-	private File osmFile()
-	{
-		if (file == null)
-			return null;
-		return new File(file.getParentFile(), baseName() + "_osm.json");
-	}
-
-	private String baseName()
-	{
-		return file.getName().replaceFirst("(?i)\\.csv$", "").replaceFirst("(?i)_bounds_3d$", "");
-	}
-
 	private void setCenter(double lat, double lon, int zoom)
 	{
 		// somewhere else: the raceways found, and the fit to them, aren't for it
@@ -730,35 +553,31 @@ public class TumImportDialog extends JDialog
 			map.setView(lat, lon, zoom);
 	}
 
-	/** forgets the raceways, the fit and the heights downloaded for them */
+	/** forgets the raceways, the circuit made of them and the heights downloaded for it */
 	private void clearLocation()
 	{
 		allWays = new ArrayList<Raceways.Way>();
 		outlines = new ArrayList<Raceways.Outline>();
+		starts = new ArrayList<double[]>();
 		mainWays = new ArrayList<Raceways.Way>();
+		roads = null;
+		roadsAsked = false;
+		bridged = null;
 		fit = null;
 		heights = null;
 		map.setRaceways(null);
 		map.setTrack(null);
 		racewayInfo.setText(" ");
-		fitInfo.setText(" ");
-		if (osm)
-		{
-			clickCenter.setSelected(true);
-			marks.clear();
-			markStart = null;
-			map.setMarks(null, null);
-			marksInfo.setText("None: choose Marks a straight, then click both ends of one.");
-			loop = null;
-			data = null;
-			startInfo.setText(" ");
-			profile.setHeights(new double[6][], null);
-		}
-		if (data != null && data[4] == null)
-		{
-			heightsInfo.setText(" ");
-			profile.setHeights(data, null);
-		}
+		clickCenter.setSelected(true);
+		marks.clear();
+		markStart = null;
+		map.setMarks(null, null);
+		marksInfo.setText("None: choose Marks a straight, then click both ends of one.");
+		loop = null;
+		data = null;
+		startInfo.setText(" ");
+		heightsInfo.setText(" ");
+		profile.setHeights(null);
 		updateState();
 	}
 
@@ -780,7 +599,7 @@ public class TumImportDialog extends JDialog
 			// below
 		}
 		JOptionPane.showMessageDialog(this, "Give the search center as latitude, longitude in degrees (like 30.1328, -97.6411),\nor click the circuit on the map.",
-			"Import TUM Track", JOptionPane.WARNING_MESSAGE);
+			TITLE, JOptionPane.WARNING_MESSAGE);
 		return null;
 	}
 
@@ -809,7 +628,14 @@ public class TumImportDialog extends JDialog
 		final long started = System.currentTimeMillis();
 		final long[] arrived = { -1, 0 };
 		final javax.swing.Timer clock = new javax.swing.Timer(250, null);
+		// (its download, so it stops when that's stopped for another)
+		final SwingWorker<?, ?>[] mine = { null };
 		clock.addActionListener(e -> {
+			if (mine[0] != null && worker != mine[0])
+			{
+				clock.stop();
+				return;
+			}
 			long seconds = (System.currentTimeMillis() - started) / 1000;
 			String again = arrived[1] > 0 ? String.format(Locale.US, " (try %d)", arrived[1] + 1) : "";
 			racewayInfo.setText(html(arrived[0] < 0
@@ -842,17 +668,7 @@ public class TumImportDialog extends JDialog
 					return;
 				try
 				{
-					String json = get();
-					try
-					{
-						if (osmFile() != null)
-							Files.write(osmFile().toPath(), json.getBytes(StandardCharsets.UTF_8));
-					}
-					catch (IOException e)
-					{
-						// not saved: it's downloaded again next time
-					}
-					setRaceways(json, "downloaded");
+					setRaceways(get(), "downloaded");
 				}
 				catch (InterruptedException | ExecutionException e)
 				{
@@ -861,13 +677,30 @@ public class TumImportDialog extends JDialog
 				updateState();
 			}
 		});
+		mine[0] = worker;
 	}
 
 	private void setRaceways(String json, String how)
 	{
+		racewaysJson = json;
 		try
 		{
 			allWays = Raceways.parse(json);
+			// new raceways: the roads are looked for again if they're needed
+			roads = null;
+			roadsAsked = false;
+			// and the layouts there, the one Find found first, then the longest
+			layouts = Raceways.parseLayouts(json, allWays);
+			starts = Raceways.parseStarts(json);
+			layouts.sort((a, b) -> a.id == foundLayout ? -1 : b.id == foundLayout ? 1 : Double.compare(b.length, a.length));
+			choosingLayout = true;
+			layoutCombo.removeAllItems();
+			for (Raceways.Layout l : layouts)
+				layoutCombo.addItem(l);
+			layoutCombo.addItem(NO_LAYOUT);
+			layoutCombo.setSelectedIndex(0);
+			choosingLayout = false;
+			startClicked = false;
 			outlines = outlinesAllowed ? Raceways.parseOutlines(json) : new ArrayList<Raceways.Outline>();
 		}
 		catch (IOException e)
@@ -902,7 +735,22 @@ public class TumImportDialog extends JDialog
 	{
 		try
 		{
-			mainWays = Raceways.mainCircuit(allWays, excludeField.getText());
+			// and the public roads joining the raceways' ends, when they're here
+			List<Raceways.Way> ways = allWays;
+			bridged = null;
+			Raceways.Layout layout = chosenLayout();
+			if (layout != null)
+			{
+				// the layout's ways are the lap's
+				ways = layout.ways;
+			}
+			else if (roads != null)
+			{
+				bridged = RoadBridges.bridges(Raceways.racing(allWays, excludeField.getText()), roads);
+				ways = new ArrayList<Raceways.Way>(allWays);
+				ways.addAll(bridged.bridges);
+			}
+			mainWays = layout != null ? layout.ways : Raceways.mainCircuit(ways, excludeField.getText());
 		}
 		catch (java.util.regex.PatternSyntaxException e)
 		{
@@ -923,33 +771,199 @@ public class TumImportDialog extends JDialog
 			racewayInfo.setText("No raceways there: check the search center and radius");
 		else if (mainWays.isEmpty())
 			racewayInfo.setText(allWays.size() + " raceway ways, none joined into a circuit: check Leave out");
+		else if (chosenLayout() != null)
+			racewayInfo.setText(String.format(Locale.US, "Layout: %d ways, %.2f km, as OpenStreetMap maps it", mainWays.size(), length / 1000));
 		else
 			racewayInfo.setText(String.format(Locale.US, "Main circuit: %d of %d ways, %.2f km", mainWays.size(), allWays.size(), length / 1000));
-		if (osm)
-			buildLoop();
+		if (bridged != null && !bridged.bridges.isEmpty())
+			racewayInfo.setText(html(racewayInfo.getText() + String.format(Locale.US, ", %.2f km of it on public roads%s", bridged.length / 1000,
+				bridged.names.isEmpty() ? "" : " (" + String.join(", ", bridged.names.subList(0, Math.min(3, bridged.names.size()))) + ")"), null));
+		buildLoop();
+		// the raceways don't make a lap on their own: the roads that may join them
+		if (loop == null && !roadsAsked && !allWays.isEmpty() && chosenLayout() == null)
+			downloadRoads();
 		updateState();
+	}
+
+	/**
+	 * @return the lap's point at the line OpenStreetMap marks on the raceway
+	 *         (raceway=start-finish, else finish, else start: Raceways.START_KINDS)
+	 *         within START_NEAR of the lap, the nearest of the best kind; -1 for
+	 *         none. Which kind it is goes in startKind.
+	 */
+	private int taggedStart()
+	{
+		startKind = -1;
+		int best = -1;
+		double bestKind = Double.MAX_VALUE, bestDistance = Double.MAX_VALUE;
+		for (double[] s : starts)
+		{
+			double[] p = loop.xy(s[0], s[1]);
+			int i = loop.nearest(p[0], p[1]);
+			double d = Math.hypot(loop.x[i] - p[0], loop.y[i] - p[1]);
+			if (d > START_NEAR)
+				continue;
+			if (s[2] < bestKind || s[2] == bestKind && d < bestDistance)
+			{
+				best = i;
+				bestKind = s[2];
+				bestDistance = d;
+			}
+		}
+		if (best >= 0)
+			startKind = (int) bestKind;
+		return best;
+	}
+
+	/** @return the layout chosen, null for the raceways' main circuit */
+	private Raceways.Layout chosenLayout()
+	{
+		Object o = layoutCombo.getSelectedItem();
+		return o instanceof Raceways.Layout ? (Raceways.Layout) o : null;
+	}
+
+	/**
+	 * Downloads the public roads around the raceways, for a circuit whose lap is
+	 * partly on roads open the rest of the year (Le Mans): OpenStreetMap maps those
+	 * stretches as roads, not raceways, so the raceways stop at them.
+	 */
+	private void downloadRoads()
+	{
+		roadsAsked = true;
+		final List<Raceways.Way> near = Raceways.racing(allWays, excludeField.getText());
+		if (near.isEmpty())
+			return;
+		final long started = System.currentTimeMillis();
+		final javax.swing.Timer clock = new javax.swing.Timer(250, null);
+		final SwingWorker<?, ?>[] mine = { null };
+		clock.addActionListener(e -> {
+			if (mine[0] != null && worker != mine[0])
+			{
+				clock.stop();
+				return;
+			}
+			fileInfo.setText(html(String.format(Locale.US, "The raceways don't join up into one lap: looking for the public roads between them... %d s",
+				(System.currentTimeMillis() - started) / 1000), null));
+		});
+		clock.setInitialDelay(0);
+		clock.start();
+		start(new SwingWorker<String, Void>()
+		{
+			@Override
+			protected String doInBackground() throws Exception
+			{
+				return Raceways.overpass(RoadBridges.query(near), null);
+			}
+
+			@Override
+			protected void done()
+			{
+				clock.stop();
+				if (worker == this)
+					worker = null;
+				if (isCancelled())
+					return;
+				try
+				{
+					String json = get();
+					roads = RoadBridges.parse(json);
+					roadsJson = json;
+					chooseMainCircuit();
+					if (loop == null)
+						fileInfo.setText(html(bridged == null || bridged.ends < 2 ? "The main circuit's ways don't join up into one loop: check Leave out."
+							: String.format(Locale.US, "The raceways don't join up into one loop, even along the public roads (%d of %d loose ends joined): check Leave out.",
+								bridged.joined, bridged.ends), BAD));
+				}
+				catch (InterruptedException | ExecutionException | IOException e)
+				{
+					fileInfo.setText(html("The raceways don't join up into one loop, and the roads between them can't be downloaded: " + cause(e), BAD));
+				}
+				updateState();
+			}
+		});
+		mine[0] = worker;
 	}
 
 	/** looks the track's name up with OpenStreetMap's place search, and goes there */
 	private void find()
 	{
 		final String name = findField.getText().trim();
-		if (name.isEmpty())
+		// one search at a time (Enter in the field as well as Find)
+		if (name.isEmpty() || finding != null)
 			return;
-		findButton.setEnabled(false);
-		racewayInfo.setText(html("Looking for " + name + "...", null));
-		new SwingWorker<List<utils.geo.Places.Place>, Void>()
+		// a download for the place before is for somewhere else now: stopped, so
+		// it doesn't write over the search's messages, or build its circuit after
+		if (worker != null)
+		{
+			worker.cancel(true);
+			worker = null;
+		}
+		// what the search is doing, how long it's taken, and which try it's on
+		final String[] stage = { "Looking for places called " + name + " (OpenStreetMap's place search)" };
+		final long[] since = { System.currentTimeMillis() };
+		final int[] attempt = { 0 };
+		final javax.swing.Timer clock = new javax.swing.Timer(250, null);
+		clock.addActionListener(e -> racewayInfo.setText(html(String.format(Locale.US, "%s... %d s%s", stage[0],
+			(System.currentTimeMillis() - since[0]) / 1000, attempt[0] > 0 ? String.format(Locale.US, " (try %d)", attempt[0] + 1) : ""), null)));
+		clock.setInitialDelay(0);
+		clock.start();
+		SwingWorker<List<utils.geo.Places.Place>, Void> search = new SwingWorker<List<utils.geo.Places.Place>, Void>()
 		{
 			@Override
 			protected List<utils.geo.Places.Place> doInBackground() throws Exception
 			{
-				return utils.geo.Places.search(name);
+				// the places, then the circuit layouts named so (OpenStreetMap's
+				// place search leaves them out), shown first. The layouts come from
+				// Overpass, which can be slow: waited for only when the place search
+				// finds nothing (a circuit known by its layout's name), and otherwise
+				// shown when they're known already (downloaded before, kept a week),
+				// or downloaded meanwhile for the next search. A layout there comes
+				// with the raceways anyway.
+				List<utils.geo.Places.Place> places = new ArrayList<utils.geo.Places.Place>();
+				IOException failed = null;
+				try
+				{
+					places.addAll(utils.geo.Places.search(name));
+				}
+				catch (IOException e)
+				{
+					failed = e;
+				}
+				List<utils.geo.Places.Place> known = utils.geo.Places.knownLayouts(name);
+				if (known != null)
+					places.addAll(0, known);
+				else if (places.isEmpty())
+				{
+					stage[0] = "Looking for circuit layouts called " + name + " (OpenStreetMap's Overpass)";
+					since[0] = System.currentTimeMillis();
+					try
+					{
+						places.addAll(0, utils.geo.Places.searchLayouts(name, (bytes, tries) -> attempt[0] = tries));
+					}
+					catch (IOException e)
+					{
+						if (failed == null)
+							failed = e;
+					}
+				}
+				else
+				{
+					Thread fetch = new Thread(utils.geo.Places::fetchLayouts, "circuit layouts");
+					fetch.setDaemon(true);
+					fetch.start();
+				}
+				if (places.isEmpty() && failed != null)
+					throw failed;
+				return places;
 			}
 
 			@Override
 			protected void done()
 			{
-				findButton.setEnabled(true);
+				clock.stop();
+				if (finding == this)
+					finding = null;
+				updateState();
 				List<utils.geo.Places.Place> places;
 				try
 				{
@@ -979,17 +993,22 @@ public class TumImportDialog extends JDialog
 					menu.show(findField, 0, findField.getHeight());
 				}
 			}
-		}.execute();
+		};
+		finding = search;
+		updateState();
+		search.execute();
 	}
 
-	/** the search there, and in an OpenStreetMap import, its raceways */
+	/** the search there, and its raceways */
 	private void goTo(utils.geo.Places.Place place)
 	{
-		circuitCombo.setSelectedIndex(0);
+		// a layout found: it's chosen when the raceways arrive
+		foundLayout = place.layout;
+		// the place chosen, so Find shows what's there
+		findField.setText(place.name.split(",")[0].trim());
 		racewayInfo.setText(html(place.name, null));
 		setCenter(place.lat, place.lon, 15);
-		if (osm)
-			downloadRaceways();
+		downloadRaceways();
 	}
 
 	/** how near a line the raceway must keep to be made straight, m; 0 for not */
@@ -1026,7 +1045,7 @@ public class TumImportDialog extends JDialog
 	/** A map click: the start, on the loop; elsewhere the search center. */
 	private void clicked(double lat, double lon)
 	{
-		if (osm && loop != null && clickStraight.isSelected())
+		if (loop != null && clickStraight.isSelected())
 		{
 			double[] p = loop.xy(lat, lon);
 			int i = loop.nearest(p[0], p[1]);
@@ -1057,7 +1076,7 @@ public class TumImportDialog extends JDialog
 			buildLoop();
 			return;
 		}
-		if (osm && loop != null && clickStart.isSelected())
+		if (loop != null && clickStart.isSelected())
 		{
 			double[] p = loop.xy(lat, lon);
 			int i = loop.nearest(p[0], p[1]);
@@ -1075,10 +1094,7 @@ public class TumImportDialog extends JDialog
 		setCenter(lat, lon, -1);
 	}
 
-	/**
-	 * The OpenStreetMap import's center line: the main circuit's ways chained
-	 * into a loop, fitted to them (as near as the same) to place it.
-	 */
+	/** The center line: the main circuit's ways (or the layout's) chained into a loop. */
 	private void buildLoop()
 	{
 		double[] keep = loop != null ? new double[] { loop.x[loopStart], loop.y[loopStart] } : null;
@@ -1094,7 +1110,7 @@ public class TumImportDialog extends JDialog
 			clickCenter.setSelected(true);
 			data = null;
 			map.setTrack(null);
-			profile.setHeights(new double[6][], null);
+			profile.setHeights(null);
 			startInfo.setText(" ");
 			fileInfo.setText(html(mainWays.isEmpty() ? "No circuit yet: download the raceways." : "The main circuit's ways don't join up into one loop: check Leave out.",
 				mainWays.isEmpty() ? null : BAD));
@@ -1128,8 +1144,28 @@ public class TumImportDialog extends JDialog
 		marksInfo.setText(marks.isEmpty() ? "None: choose Marks a straight, then click both ends of one."
 			: String.format(Locale.US, "%d marked, %.0f m in all", marks.size(), marked));
 		// the start where it was (a new width), else the guess
+		Raceways.Layout layout = chosenLayout();
+		startFromLayout = false;
+		startFromTag = false;
+		int tagged = keep != null && startClicked ? -1 : taggedStart();
+		int taggedKind = startKind;
 		if (keep != null && startClicked)
 			loopStart = loop.nearest(keep[0], keep[1]);
+		else if (layout != null && !Double.isNaN(layout.startLat))
+		{
+			// the layout's start-finish line
+			double[] s = loop.xy(layout.startLat, layout.startLon);
+			loopStart = loop.nearest(s[0], s[1]);
+			startFromLayout = true;
+			startKind = layout.startKind;
+		}
+		else if (tagged >= 0)
+		{
+			// the start-finish line marked on the raceway
+			loopStart = tagged;
+			startFromTag = true;
+			startKind = taggedKind;
+		}
 		else
 		{
 			loopStart = loop.longestStraightMiddle();
@@ -1149,10 +1185,7 @@ public class TumImportDialog extends JDialog
 		updateState();
 	}
 
-	/**
-	 * @return the OpenStreetMap import's center line from the start, the way
-	 *         round it goes, with the heights when they're downloaded
-	 */
+	/** @return the center line from the start, the way round it goes, with the heights when they're downloaded */
 	private double[][] oriented()
 	{
 		boolean reverse = reverseCheck.isSelected();
@@ -1173,7 +1206,7 @@ public class TumImportDialog extends JDialog
 		return c;
 	}
 
-	/** the OpenStreetMap import's track on the map, from its start, and what it is */
+	/** the track on the map, from its start, and what it is */
 	private void showLoop()
 	{
 		if (loop == null || fit == null)
@@ -1188,7 +1221,7 @@ public class TumImportDialog extends JDialog
 			line[1][i] = ll[1];
 		}
 		map.setTrack(line);
-		profile.setHeights(c, null);
+		profile.setHeights(c);
 		int tagged = 0;
 		for (boolean t : loop.tagged)
 			if (t)
@@ -1201,97 +1234,47 @@ public class TumImportDialog extends JDialog
 		if (outlined > 0)
 			width += String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size());
 		String straight = loop.straights == 0 ? "" : String.format(Locale.US, " %d straight%s made straight.", loop.straights, loop.straights == 1 ? "" : "s");
-		fileInfo.setText(html(String.format(Locale.US, "%s: %.2f km, %s.%s", loop.name != null ? loop.name : "The circuit", loop.length() / 1000, width, straight), OK));
+		String name = circuitName();
+		fileInfo.setText(html(String.format(Locale.US, "%s: %.2f km, %s.%s", name != null ? name : "The circuit", loop.length() / 1000, width, straight), OK));
 		String direction = loop.directed ? "OpenStreetMap's one-way tags say which way round it goes"
 			: "OpenStreetMap doesn't say which way round it goes, so it goes the way it's drawn";
 		startInfo.setText(html((startClicked ? "The start is where you clicked."
+			: startFromLayout ? "The start is the layout's " + kindName() + "." + (clickStart.isSelected() ? " Click the track to move it." : "")
+			: startFromTag ? "The start is the " + kindName() + " OpenStreetMap marks on the raceway." + (clickStart.isSelected() ? " Click the track to move it." : "")
 			: "The start is a guess: the middle of the longest straight." + (clickStart.isSelected() ? " Click the track where the start line is."
 				: " Choose Sets the start, then click the track where the start line is."))
 			+ "<br>The arrow shows the way round. " + direction + (reverseCheck.isSelected() ? ", reversed." : ". Tick Reverse if it's the other way."), null));
 	}
 
-	/** @return a name for the imported track: the circuit's, or the file's */
+	/** @return a name for the imported track: the circuit's */
 	public String getTrackName()
 	{
-		if (file != null)
-			return file.getName().replaceFirst("(?i)\\.csv$", "");
-		return loop != null && loop.name != null ? loop.name : "OpenStreetMap track";
+		String name = loop != null ? circuitName() : null;
+		return name != null ? name : "OpenStreetMap track";
 	}
 
-	private void fit()
+	/** @return which line the start is at (startKind), as it's named to the user */
+	private String kindName()
 	{
-		if (data == null || mainWays.isEmpty())
-			return;
-		fit = RacewayFit.fit(data[0], data[1], mainWays, scaleCheck.isSelected());
-		heights = null;
-		if (fit == null)
-			return;
-		int n = data[0].length;
-		double[][] line = new double[2][n];
-		for (int i = 0; i < n; i++)
-		{
-			double[] ll = fit.toLatLon(data[0][i], data[1][i]);
-			line[0][i] = ll[0];
-			line[1][i] = ll[1];
-		}
-		if (!osm)
-			map.setTrack(line);
-		// poor: far off where the raceway is, or the raceway isn't near much of the track
-		boolean good = fit.median <= 3 && fit.far < 0.3 * n;
-		String text = Double.isInfinite(fit.mean) ? "The raceway is nowhere near the track."
-			: String.format(Locale.US, "Within %.1f m of the raceway (median %.1f, 95%% %.1f, max %.1f m)%s.<br>Turned %.2f\u00b0, scale %.4f.",
-				fit.mean, fit.median, fit.p95, fit.max, fit.far == 0 ? "" : String.format(Locale.US, ", where it's within %.0f m", RacewayFit.FAR),
-				Math.toDegrees(fit.theta), fit.scale);
-		if (Math.abs(fit.racewayLength - fit.lineLength) > 0.05 * fit.lineLength)
-			text += String.format(Locale.US, "<br>The raceway is %.2f km, the track %.2f km: it may include other layouts (see Leave out).", fit.racewayLength / 1000,
-				fit.lineLength / 1000);
-		if (!good)
-			text += "<br>A poor fit: the raceway may not be this circuit.";
-		// where the track isn't the raceway: the file may have an older layout there
-		double[] along = new double[n];
-		for (int i = 1; i < n; i++)
-			along[i] = along[i - 1] + Math.hypot(data[0][i] - data[0][i - 1], data[1][i] - data[1][i - 1]);
-		List<double[]> stretches = fit.offStretches();
-		boolean off = false, far = false;
-		for (double[] s : stretches)
-		{
-			// a point or two a little off is noise
-			if (s[2] < 4 && s[1] - s[0] < 3)
-				continue;
-			if (s[2] > RacewayFit.FAR)
-			{
-				// no raceway near: the raceways found don't have this part of the circuit
-				far = true;
-				text += String.format(Locale.US, "<br>At %.0f to %.0f m there's no raceway within %.0f m: OpenStreetMap may not have that part, "
-					+ "or it was left out (see Leave out).", along[(int) s[0]], along[(int) s[1]], RacewayFit.FAR);
-				continue;
-			}
-			off = true;
-			String name = fit.nameNear((int) s[0], (int) s[1]);
-			text += String.format(Locale.US, "<br>At %.0f to %.0f m%s the track is up to %.1f m from the raceway: the file may have an older layout there.",
-				along[(int) s[0]], along[(int) s[1]], name == null ? "" : " (" + name + ")", s[2]);
-		}
-		if (off && data[4] == null)
-			text += "<br>Heights there are taken across the raceway.";
-		if (far && data[4] == null)
-			text += "<br>Where there's no raceway near, heights are taken where the track is.";
-		off |= far;
-		fitInfo.setText(html(text, good ? (off ? WARN : OK) : BAD));
-		if (data[4] == null)
-		{
-			// the finest terrain there
-			double[] at = fit.toLatLon(data[0][0], data[1][0]);
-			ElevationSource best = ElevationSource.best(at[0], at[1]);
-			if (source() != null)
-				setSource(best);
-			heightsInfo.setText(" ");
-		}
-		if (!osm)
-			profile.setHeights(data, null);
-		updateState();
+		if (startKind < 0 || startKind >= Raceways.START_KINDS.length)
+			return Raceways.START_KINDS[0];
+		// where a circuit's start and finish are apart, the game's one line is its finish
+		return Raceways.START_KINDS[startKind] + (startKind == 1 ? " (the game's start-finish line, where a lap ends and the next starts)" : "");
 	}
 
-	/** @return the chosen terrain source, or null for none (flat, or the file's heights) */
+	/**
+	 * @return the circuit's name: its layout's (in English when it has one), else
+	 *         the one most of its ways have; null for none
+	 */
+	private String circuitName()
+	{
+		Raceways.Layout layout = chosenLayout();
+		if (layout != null && (layout.english != null || layout.name != null))
+			return layout.english != null ? layout.english : layout.name;
+		return loop != null ? loop.name : null;
+	}
+
+	/** @return the chosen terrain source, or null for none (flat) */
 	private ElevationSource source()
 	{
 		Object s = sourceCombo.getSelectedItem();
@@ -1326,14 +1309,14 @@ public class TumImportDialog extends JDialog
 		creditLabel.setText(s == null ? " " : html(s.credit, null));
 		if (s != null)
 			spacingField.setText(number(s.spacing));
-		if (s != null && fit != null && data != null && data[4] == null && !sourceCovers())
+		if (s != null && fit != null && data != null && !sourceCovers())
 			heightsInfo.setText(html(s.name + " doesn't cover this track: choose another source.", BAD));
 		else if (heights == null)
 			heightsInfo.setText(" ");
 		updateState();
 	}
 
-	/** @return whether the chosen source covers the fitted track (false before a fit) */
+	/** @return whether the chosen source covers the track (false before there's one) */
 	private boolean sourceCovers()
 	{
 		ElevationSource s = source();
@@ -1354,7 +1337,7 @@ public class TumImportDialog extends JDialog
 		}
 		catch (NumberFormatException e)
 		{
-			JOptionPane.showMessageDialog(this, "Sample every needs a number of meters.", "Import TUM Track", JOptionPane.WARNING_MESSAGE);
+			JOptionPane.showMessageDialog(this, "Sample every needs a number of meters.", TITLE, JOptionPane.WARNING_MESSAGE);
 			return;
 		}
 		final RacewayFit f = fit;
@@ -1392,30 +1375,14 @@ public class TumImportDialog extends JDialog
 				{
 					heights = get();
 					heightsSource = source.name;
+					final EdgeHeights got = heights;
+					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, f, INSET, source.credit);
 					String text = String.format(Locale.US, "%,d heights downloaded", heights.sampled);
-					if (heights.onRaceway > 0)
-						text += String.format(Locale.US, " (%,d points across the raceway, where the track is off it)", heights.onRaceway);
 					if (heights.missing > 0)
 						text += String.format(Locale.US, ", %,d missing (filled from their neighbors)", heights.missing);
 					text += ".<br>" + heightRange(heights.left, heights.right);
-					if (file != null)
-					{
-						File bounds = new File(file.getParentFile(), baseName() + "_bounds_3d.csv");
-						try
-						{
-							EdgeHeights.writeBounds(bounds, baseName(), d[0], d[1], d[2], d[3], heights.left, heights.right, f, INSET, source.credit);
-							text += "<br>Saved as " + bounds.getName() + ", to import again without downloading.";
-						}
-						catch (IOException e)
-						{
-							text += "<br>Not saved: " + e.getMessage();
-						}
-					}
 					heightsInfo.setText(html(text, OK));
-					if (osm)
-						profile.setHeights(oriented(), null);
-					else
-						profile.setHeights(d, heights);
+					profile.setHeights(oriented());
 				}
 				catch (InterruptedException | ExecutionException e)
 				{
@@ -1449,23 +1416,21 @@ public class TumImportDialog extends JDialog
 
 	private void updateState()
 	{
-		boolean busy = worker != null;
+		boolean busy = worker != null || finding != null;
+		findButton.setEnabled(finding == null);
 		boolean have = data != null;
-		racewaysButton.setEnabled((have || osm) && !busy);
-		downloadButton.setEnabled(!osm && circuitCombo.getSelectedIndex() > 0 && !busy);
-		widthField.setEnabled(osm && !busy);
-		straightenField.setEnabled(osm && !busy);
+		racewaysButton.setEnabled(!busy);
+		widthField.setEnabled(!busy);
+		straightenField.setEnabled(!busy);
 		reverseCheck.setEnabled(have && !busy);
 		clickStart.setEnabled(loop != null);
 		clickStraight.setEnabled(loop != null);
 		clearMarksButton.setEnabled(!marks.isEmpty() || markStart != null);
-		fitButton.setEnabled(have && !mainWays.isEmpty() && !busy);
-		boolean twoD = have && data[4] == null;
-		boolean download = twoD && source() != null;
-		sourceCombo.setEnabled(twoD);
+		boolean download = have && source() != null;
+		sourceCombo.setEnabled(have);
 		spacingField.setEnabled(download);
-		heightsButton.setEnabled(download && fit != null && data[2] != null && sourceCovers() && !busy);
-		heightsButton.setToolTipText(fit == null ? "Fit the track to the raceway first: the heights are looked up where it is"
+		heightsButton.setEnabled(download && fit != null && sourceCovers() && !busy);
+		heightsButton.setToolTipText(fit == null ? "Download the raceways first: the heights are looked up where the track is"
 			: download && !sourceCovers() ? source().name + " doesn't cover this track" : null);
 		importButton.setEnabled(have && !busy);
 	}
@@ -1502,7 +1467,7 @@ public class TumImportDialog extends JDialog
 	{
 		if (data == null)
 			return;
-		TumftmImporter.Options options = new TumftmImporter.Options();
+		TrackFitter.Options options = new TrackFitter.Options();
 		try
 		{
 			options.sampleSpacing = option(sampleField, "Sample spacing", 0.1);
@@ -1510,34 +1475,26 @@ public class TumImportDialog extends JDialog
 			options.widthSmoothing = option(widthSmoothField, "Width smoothing", 0);
 			options.smoothing = option(lineSmoothField, "Line smoothing", 0);
 			options.heightSmoothing = option(heightSmoothField, "Height smoothing", 0);
-			// heights the file has (a 3D track) are a road's already: the line smoothing's
-			if (!osm && data[4] != null)
-				options.heightSmoothing = 0;
 			options.headingTolerance = option(headingTolField, "The heading tolerance", 0.0001);
 			options.widthTolerance = option(widthTolField, "The width tolerance", 0.001);
 		}
 		catch (NumberFormatException e)
 		{
-			JOptionPane.showMessageDialog(this, e.getMessage() + ".", "Import TUM Track", JOptionPane.WARNING_MESSAGE);
+			JOptionPane.showMessageDialog(this, e.getMessage() + ".", TITLE, JOptionPane.WARNING_MESSAGE);
 			return;
 		}
-		double[][] c = osm ? oriented() : data.clone();
-		if (!osm && data[4] == null && heights != null)
-		{
-			c[4] = heights.left;
-			c[5] = heights.right;
-		}
-		else if (data[4] == null && heights == null && source() != null && data[2] != null)
+		double[][] c = oriented();
+		if (heights == null && source() != null)
 		{
 			int answer = JOptionPane.showConfirmDialog(this, "The elevations aren't downloaded: import the track flat?", getTitle(),
 				JOptionPane.OK_CANCEL_OPTION);
 			if (answer != JOptionPane.OK_OPTION)
 				return;
 		}
-		double[] start = fit != null ? fit.start(c[0], c[1]) : fileStart;
+		double[] start = fit != null ? fit.start(c[0], c[1]) : null;
 		try
 		{
-			result = TumftmImporter.importData(c, start, options);
+			result = TrackFitter.importData(c, start, options);
 			importedData = c;
 			importedStart = start;
 			importedOptions = options;
@@ -1563,13 +1520,14 @@ public class TumImportDialog extends JDialog
 			setBorder(BorderFactory.createLineBorder(Color.GRAY));
 		}
 
-		void setHeights(double[][] data, EdgeHeights heights)
+		/** @param data the center line with its edges' heights (data[4], data[5]), or null for none */
+		void setHeights(double[][] data)
 		{
-			double[] zl = heights != null ? heights.left : data[4], zr = heights != null ? heights.right : data[5];
+			double[] zl = data == null ? null : data[4], zr = data == null ? null : data[5];
 			if (zl == null)
 			{
 				along = height = null;
-				note = data[2] == null ? "The file has no widths: no heights to look up." : "The elevation profile shows here once downloaded.";
+				note = data == null ? "The elevation profile shows here." : "The elevation profile shows here once downloaded.";
 			}
 			else
 			{

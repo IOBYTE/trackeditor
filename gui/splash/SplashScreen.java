@@ -33,6 +33,8 @@ import javax.swing.JWindow;
  */
 public class SplashScreen extends JWindow
 {
+	private static final long serialVersionUID = 1L;
+
 	private static SplashScreen	instance;
 
 	private SplashPanel			panel	= null;

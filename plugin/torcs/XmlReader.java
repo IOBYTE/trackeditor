@@ -83,7 +83,6 @@ public class XmlReader
 	private TrackContext	trackContext = null;
 	// where the problems the user has to know at once go
 	private ReadNotices		notices = null;
-	private String			filename	= null;
 	private List<String>	warnings	= new java.util.ArrayList<String>();
 	// the elements the editor read, to find what it didn't (see getUnreadKeys)
 	private final java.util.Set<Element>	read		=
@@ -141,7 +140,6 @@ public class XmlReader
 
     public void readXml(String filename) throws JDOMException, IOException
     {
-    	this.filename = filename;
 		warnings.clear();
 		warningPaths.clear();
 		warningTexts.clear();
@@ -1329,8 +1327,6 @@ public class XmlReader
                 e.printStackTrace();
             }
         }
-		// spline sides' outer edges, which a run of segments shares (CSR, experimental)
-		utils.circuit.SplineSides.apply(trackContext);
     }
 
     private Segment setSegment(Element seg, Segment shape,
@@ -1414,9 +1410,15 @@ public class XmlReader
 		shape.setWidthStartRight(getAttrNumValue(seg, "width start right", "m"));
 		shape.setWidthEndLeft(getAttrNumValue(seg, "width end left", "m"));
 		shape.setWidthEndRight(getAttrNumValue(seg, "width end right", "m"));
-		// CSR, experimental: a road edge that's a spline (see Segment.roadShapeLeft)
-		readRoadEdge(seg, shape, false);
-		readRoadEdge(seg, shape, true);
+		// a road edge spline from an older editor (CSR, experimental, since removed): the
+		// half widths above are what it gave, so the road is the same without it
+		for (String hand : new String[] { "Left", "Right" })
+		{
+			Element edge = getChildWithName(seg, hand + " Road Edge");
+			if (edge != null)
+				skippedSegments.put(edge, "is a road edge spline, which the editor no longer has: the segment's half widths are what it "
+					+ "gave and are kept, so the road doesn't change, and saving removes it");
+		}
 
         shape.setGrade(getAttrNumValue(seg, "grade", "%"));
         shape.setBankingStart(getAttrNumValue(seg, "banking start", "deg"));
@@ -1488,10 +1490,10 @@ public class XmlReader
                 part.setSideEndWidth(width);
             }
             part.setSideSurface(getAttrStrValue(el, "surface"));
-			// CSR, experimental: a spline outer edge (see SegmentSide.sideShape); its
-			// outline is written for the game and worked out again, so only marked read
+			// CSR, experimental: how high its outer edge is raised, whether its barrier is
+			// kept where it is, and how its width goes along the segment
 			if (!mainTrack)
-				readSplineSide(el, part);
+				readSideExtras(el, part);
 			// the games only read the Main Track's banking type, not a segment's
 			if (mainTrack)
 				part.setSideBankingType(getAttrStrValue(el, "banking type"));
@@ -1555,68 +1557,22 @@ public class XmlReader
 		}
 	}
 
-	/** A road edge's spline shape and points (see Segment.roadShapeLeft): "Left Road Edge" and "Right Road Edge". */
-	private void readRoadEdge(Element seg, Segment shape, boolean right)
+	/**
+	 * CSR, experimental: a segment's side's height, barrier lock and edge mode.
+	 * How high its outer edge is raised is read as a border's heights are: "height",
+	 * else "start height" and "end height" (see SegmentSide.sideStartHeight).
+	 */
+	private void readSideExtras(Element side, SegmentSide part)
 	{
-		Element edge = getChildWithName(seg, (right ? "Right" : "Left") + " Road Edge");
-		if (edge == null)
-			return;
-		shape.setRoadShape(right, getAttrStrValue(edge, "shape"));
-		shape.setRoadPoints(right, readSplinePoints(edge));
-	}
-
-	/** @return the points of a section's "spline" section: x, y (m) and 1 for a corner, else 0 */
-	private java.util.List<double[]> readSplinePoints(Element owner)
-	{
-		java.util.List<double[]> points = new java.util.ArrayList<double[]>();
-		Element spline = getChildWithName(owner, "spline");
-		if (spline != null)
-		{
-			for (Object o : spline.getChildren())
-			{
-				Element point = (Element) o;
-				if (!point.getName().equals("section"))
-					continue;
-				read.add(point);
-				double x = getAttrNumValue(point, "x", "m"), y = getAttrNumValue(point, "y", "m");
-				if (!Double.isNaN(x) && !Double.isNaN(y))
-					points.add(new double[] { x, y, "yes".equals(getAttrStrValue(point, "corner")) ? 1 : 0 });
-			}
-		}
-		return points;
-	}
-
-	/** A side's spline shape and points, and its outline marked read (see SegmentSide.sideShape). */
-	private void readSplineSide(Element side, SegmentSide part)
-	{
-		part.setSideShape(getAttrStrValue(side, "shape"));
-		part.setSplineStep("yes".equals(getAttrStrValue(side, "step at start")));
-		java.util.List<double[]> points = new java.util.ArrayList<double[]>();
-		Element spline = getChildWithName(side, "spline");
-		if (spline != null)
-		{
-			for (Object o : spline.getChildren())
-			{
-				Element point = (Element) o;
-				if (!point.getName().equals("section"))
-					continue;
-				read.add(point);
-				double x = getAttrNumValue(point, "x", "m"), y = getAttrNumValue(point, "y", "m");
-				if (!Double.isNaN(x) && !Double.isNaN(y))
-					points.add(new double[] { x, y, "yes".equals(getAttrStrValue(point, "corner")) ? 1 : 0 });
-			}
-		}
-		part.setSidePoints(points);
-		// and how high its outer edge is raised, as a border's heights are
-		// read: "height", else "start height" and "end height" (see SegmentSide.sideStartHeight)
 		double height = getAttrNumValue(side, "height", "m");
 		part.setSideStartHeight(Double.isNaN(height) ? getAttrNumValue(side, "start height", "m") : height);
 		part.setSideEndHeight(Double.isNaN(height) ? getAttrNumValue(side, "end height", "m") : height);
 		// and whether its barrier is kept where it is (see SegmentSide.barrierLocked)
 		part.setBarrierLocked("yes".equals(getAttrStrValue(side, "barrier locked")));
-		Element outline = getChildWithName(side, "outline");
-		if (outline != null)
-			getAttrStrValue(outline, "points");
+		// and how its width goes along the segment (see SegmentSide.sideEdgeMode)
+		part.setSideEdgeMode(getAttrStrValue(side, "edge mode"));
+		part.setSideStartTangent(getAttrNumValue(side, "start tangent", "%"));
+		part.setSideEndTangent(getAttrNumValue(side, "end tangent", "%"));
 	}
 
     private Element getChildWithName(Element element,

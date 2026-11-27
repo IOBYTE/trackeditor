@@ -32,7 +32,6 @@ import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 
 import gui.EditorFrame;
-import utils.GameType;
 import utils.Properties;
 import utils.undo.Undo;
 import utils.undo.UndoProperties;
@@ -44,6 +43,8 @@ import utils.undo.UndoProperties;
  */
 public class PropertiesDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	private EditorFrame				editorFrame;
 	public static boolean			APPROVE					= false;
 	// Ok or Cancel is closing the dialog, or the pit segments are being checked

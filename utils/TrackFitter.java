@@ -1,5 +1,5 @@
 /*
- *   TumftmImporter.java
+ *   TrackFitter.java
  *
  *    This program is free software; you can redistribute it and/or modify
  *    it under the terms of the GNU General Public License as published by
@@ -8,12 +8,6 @@
  */
 package utils;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,24 +20,11 @@ import utils.circuit.Segment;
 import utils.circuit.Straight;
 
 /**
- * Imports a race track from the TUM racetrack database
- * (https://github.com/TUMFTM/racetrack-database): a CSV of the center line's
- * points, closed, with the track's width to the right and left of each one:
- *
- * <pre>
- * # x_m,y_m,w_tr_right_m,w_tr_left_m
- * 0.960975,4.022273,7.565,7.361
- * </pre>
- *
- * A file of only x and y (the database's racelines) gives a track of one width.
- *
- * Heights come from the formats of TUMRT's online_3D_racing_line_planning
- * (https://github.com/TUMRT/online_3D_racing_line_planning): its 2D track with
- * banking (banking_rad, the center line at height 0), its 3D track bounds
- * (right_bound_x/y/z, left_bound_x/y/z) and the 3D track its track_processing
- * writes (x_m, y_m, z_m, theta_rad, mu_rad, phi_rad and the widths). Each segment
- * then ends with the heights the data has at its edges ("z end left", "z end
- * right"), so the road climbs, falls and banks as the data does.
+ * Makes a race track of a closed center line's points (the OpenStreetMap import's,
+ * RacewayLoop), with the track's width to the right and left of each one, and the
+ * heights of its edges when it has them. Each segment then ends with the heights
+ * the data has at its edges ("z end left", "z end right"), so the road climbs,
+ * falls and banks as the data does.
  *
  * The editor's track is straights and arcs, so the center line is fitted with
  * them: it is resampled evenly and smoothed, its heading is split into pieces
@@ -56,7 +37,7 @@ import utils.circuit.Straight;
  * the center line is; Options.foldOffset instead puts that difference into the
  * half widths, so the edges are where the data has them at each segment's ends.
  */
-public final class TumftmImporter
+public final class TrackFitter
 {
 	/** How closely the track follows the data. */
 	public static final class Options
@@ -158,8 +139,8 @@ public final class TumftmImporter
 		 */
 		public double[]				startsAlong;
 		/**
-		 * where the first segment starts on the earth, and its heading, when the file
-		 * says where the track is (a "Start:" comment, see readStart); else null
+		 * where the first segment starts on the earth, and its heading, when it's
+		 * known where the track is (importData's start); else null
 		 */
 		public utils.circuit.Georeference	georeference;
 
@@ -186,20 +167,17 @@ public final class TumftmImporter
 		}
 	}
 
-	private TumftmImporter()
+	private TrackFitter()
 	{
-	}
-
-	public static Result importFile(File file, Options options) throws IOException
-	{
-		double[][] c = read(file);
-		return importData(c, readStart(file), options);
 	}
 
 	/**
-	 * @param c as read has it: x, y, the widths to the right and left and the left
-	 *            and right edges' heights (the last four may be null)
-	 * @param start where the track is on the earth, as readStart has it, or null
+	 * @param c x, y, the widths to the right and left and the left and right edges'
+	 *            heights (the last four may be null)
+	 * @param start where the track is on the earth, or null: latitude, longitude
+	 *            (degrees north and east), x, y (the place in c's coordinates), the
+	 *            heading there and the bearing of c's x axis (degrees clockwise from
+	 *            true north), NaN for each not known (RacewayFit.start)
 	 */
 	public static Result importData(double[][] c, double[] start, Options options)
 	{
@@ -209,76 +187,13 @@ public final class TumftmImporter
 		return result;
 	}
 
-	/** a "Start:" comment: latitude and longitude (N, S, E, W or signed), then optionally where */
-	private static final java.util.regex.Pattern	START	= java.util.regex.Pattern.compile(
-		"Start:\\s*(-?[0-9.]+)\\s*([NSns])?\\s*,\\s*(-?[0-9.]+)\\s*([EWew])?(.*)");
-	private static final java.util.regex.Pattern	AT		= java.util.regex.Pattern.compile("at x (-?[0-9.]+),\\s*y (-?[0-9.]+)");
-	private static final java.util.regex.Pattern	HEADING	= java.util.regex.Pattern.compile("heading (-?[0-9.]+) deg");
-	private static final java.util.regex.Pattern	X_AXIS	= java.util.regex.Pattern.compile("x axis (-?[0-9.]+) deg");
-
-	/**
-	 * @return where the file says the track is, from a comment like the one
-	 *         TUMFTM's tools/tum_add_elevation.py writes:
-	 *         <pre># ... Start: 30.1335687 N, 97.6423095 W at x 0.9610, y 4.0223; heading 128.0 deg from north; x axis 90.620 deg from north.</pre>
-	 *         latitude, longitude (degrees north and east), x, y (the place in the
-	 *         file's coordinates), heading there and the bearing of the file's x
-	 *         axis (degrees clockwise from true north); NaN for each not given. null
-	 *         when the file has no such comment.
-	 */
-	public static double[] readStart(File file) throws IOException
-	{
-		BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
-		try
-		{
-			String line;
-			while ((line = reader.readLine()) != null)
-			{
-				line = line.trim();
-				if (line.isEmpty())
-					continue;
-				if (startsNumber(line))
-					break;
-				if (!line.startsWith("#"))
-					continue;
-				java.util.regex.Matcher m = START.matcher(line);
-				if (!m.find())
-					continue;
-				double[] start = new double[6];
-				Arrays.fill(start, Double.NaN);
-				start[0] = Double.parseDouble(m.group(1)) * ("Ss".contains(m.group(2) == null ? "-" : m.group(2)) ? -1 : 1);
-				start[1] = Double.parseDouble(m.group(3)) * ("Ww".contains(m.group(4) == null ? "-" : m.group(4)) ? -1 : 1);
-				String rest = m.group(5);
-				java.util.regex.Matcher at = AT.matcher(rest);
-				if (at.find())
-				{
-					start[2] = Double.parseDouble(at.group(1));
-					start[3] = Double.parseDouble(at.group(2));
-				}
-				java.util.regex.Matcher heading = HEADING.matcher(rest);
-				if (heading.find())
-					start[4] = Double.parseDouble(heading.group(1));
-				java.util.regex.Matcher axis = X_AXIS.matcher(rest);
-				if (axis.find())
-					start[5] = Double.parseDouble(axis.group(1));
-				if (!(Math.abs(start[0]) <= 90) || !(Math.abs(start[1]) <= 180))
-					return null;
-				return start;
-			}
-		}
-		finally
-		{
-			reader.close();
-		}
-		return null;
-	}
-
 	/**
 	 * @return the Georeference of the fitted track: where its first segment starts
-	 *         (the editor's 0, 0) and its heading. The file's place is moved to the
-	 *         fitted start and turned to its heading with the file's x axis bearing:
-	 *         given, or else from the heading given and the file's first two points.
-	 *         The altitude is the start's center height, when the file has heights.
-	 * @param start see readStart
+	 *         (the editor's 0, 0) and its heading. The data's place is moved to the
+	 *         fitted start and turned to its heading with the data's x axis bearing:
+	 *         given, or else from the heading given and the data's first two points.
+	 *         The altitude is the start's center height, when the data has heights.
+	 * @param start see importData
 	 */
 	static utils.circuit.Georeference georeference(Result result, double[] start, double[] x, double[] y)
 	{
@@ -321,177 +236,6 @@ public final class TumftmImporter
 				georeference.setAltitude(Math.round((right + (left - right) * across) * 1000) / 1000.0);
 		}
 		return georeference;
-	}
-
-	/**
-	 * @return x, y, the width to the right and the width to the left (null when
-	 *         the file has none), and the heights of the left and right edges (null
-	 *         when it has none), read from one of:
-	 *         <ul>
-	 *         <li>the TUM racetrack database: x_m, y_m, w_tr_right_m, w_tr_left_m
-	 *         (or only x and y)</li>
-	 *         <li>TUMRT online_3D_racing_line_planning's 2D track with banking:
-	 *         the same with banking_rad, the center line at height 0</li>
-	 *         <li>its 3D track bounds: right_bound_x/y/z, left_bound_x/y/z</li>
-	 *         <li>its 3D track (track_processing's output): x_m, y_m, z_m, theta_rad,
-	 *         mu_rad, phi_rad, w_tr_right_m, w_tr_left_m</li>
-	 *         </ul>
-	 *         The widths are across, in plan.
-	 */
-	public static double[][] read(File file) throws IOException
-	{
-		List<double[]> rows = new ArrayList<double[]>();
-		java.util.Map<String, Integer> columns = new java.util.HashMap<String, Integer>();
-		int lineNumber = 0;
-		BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
-		try
-		{
-			String line;
-			while ((line = reader.readLine()) != null)
-			{
-				lineNumber++;
-				line = line.trim();
-				if (line.isEmpty())
-					continue;
-				if (line.startsWith("#") || !startsNumber(line))
-				{
-					// a header: the columns by name
-					String[] names = line.replaceFirst("^#\\s*", "").split("\\s*[,;\\t ]\\s*");
-					java.util.Map<String, Integer> found = new java.util.HashMap<String, Integer>();
-					for (int i = 0; i < names.length; i++)
-						found.put(names[i].toLowerCase(Locale.ROOT), i);
-					if ((found.containsKey("x_m") || found.containsKey("x")) && (found.containsKey("y_m") || found.containsKey("y"))
-						|| found.containsKey("right_bound_x"))
-						columns = found;
-					continue;
-				}
-				String[] fields = line.split("\\s*[,;\\t ]\\s*");
-				double[] row = new double[fields.length];
-				try
-				{
-					for (int i = 0; i < fields.length; i++)
-						row[i] = Double.parseDouble(fields[i]);
-				}
-				catch (NumberFormatException e)
-				{
-					throw new IOException("line " + lineNumber + ": not a number: " + line);
-				}
-				rows.add(row);
-			}
-		}
-		finally
-		{
-			reader.close();
-		}
-		if (rows.size() < 10)
-			throw new IOException("the file has " + rows.size() + " points: a track needs more");
-
-		int n = rows.size();
-		double[] x = new double[n], y = new double[n];
-		double[] right = new double[n], left = new double[n];
-		double[] zl = new double[n], zr = new double[n];
-		boolean widths = true, heights = true;
-
-		if (columns.containsKey("right_bound_x"))
-		{
-			// the edges in 3D: the center line between them
-			int[] c = { col(columns, "right_bound_x"), col(columns, "right_bound_y"), col(columns, "right_bound_z"),
-						col(columns, "left_bound_x"), col(columns, "left_bound_y"), col(columns, "left_bound_z") };
-			for (int i = 0; i < n; i++)
-			{
-				double[] r = rows.get(i);
-				need(r, c, i);
-				edges(i, r[c[0]], r[c[1]], r[c[2]], r[c[3]], r[c[4]], r[c[5]], x, y, right, left, zr, zl);
-			}
-		}
-		else
-		{
-			int ix = columns.containsKey("x_m") ? columns.get("x_m") : columns.containsKey("x") ? columns.get("x") : 0;
-			int iy = columns.containsKey("y_m") ? columns.get("y_m") : columns.containsKey("y") ? columns.get("y") : 1;
-			int ir = columns.containsKey("w_tr_right_m") ? columns.get("w_tr_right_m") : columns.isEmpty() ? 2 : -1;
-			int il = columns.containsKey("w_tr_left_m") ? columns.get("w_tr_left_m") : columns.isEmpty() ? 3 : -1;
-			int ibank = columns.containsKey("banking_rad") ? columns.get("banking_rad") : -1;
-			int iz = columns.containsKey("z_m") ? columns.get("z_m") : -1;
-			int itheta = columns.containsKey("theta_rad") ? columns.get("theta_rad") : -1;
-			int imu = columns.containsKey("mu_rad") ? columns.get("mu_rad") : -1;
-			int iphi = columns.containsKey("phi_rad") ? columns.get("phi_rad") : -1;
-			widths = ir >= 0 && il >= 0 && rows.get(0).length > Math.max(ir, il);
-			boolean track3d = widths && iz >= 0 && itheta >= 0 && imu >= 0 && iphi >= 0;
-			heights = track3d || widths && ibank >= 0;
-			for (int i = 0; i < n; i++)
-			{
-				double[] r = rows.get(i);
-				need(r, new int[] { ix, iy }, i);
-				x[i] = r[ix];
-				y[i] = r[iy];
-				if (!widths)
-					continue;
-				need(r, new int[] { ir, il }, i);
-				// a 3D track has the right width negative
-				double wr = Math.abs(r[ir]), wl = Math.abs(r[il]);
-				if (track3d)
-				{
-					need(r, new int[] { iz, itheta, imu, iphi }, i);
-					// the edges are across the road, along the track frame's y axis:
-					// R = Rz(theta) Ry(mu) Rx(phi) applied to (0, 1, 0)
-					double th = r[itheta], mu = r[imu], ph = r[iphi];
-					double nx = Math.cos(th) * Math.sin(mu) * Math.sin(ph) - Math.sin(th) * Math.cos(ph);
-					double ny = Math.sin(th) * Math.sin(mu) * Math.sin(ph) + Math.cos(th) * Math.cos(ph);
-					double nz = Math.cos(mu) * Math.sin(ph);
-					edges(i, r[ix] - wr * nx, r[iy] - wr * ny, r[iz] - wr * nz, r[ix] + wl * nx, r[iy] + wl * ny, r[iz] + wl * nz,
-						x, y, right, left, zr, zl);
-				}
-				else
-				{
-					right[i] = wr;
-					left[i] = wl;
-					if (heights)
-					{
-						// banked about the center line at height 0, the widths in plan:
-						// a positive banking raises the left edge
-						need(r, new int[] { ibank }, i);
-						double tan = Math.tan(r[ibank]);
-						zl[i] = wl * tan;
-						zr[i] = -wr * tan;
-					}
-				}
-			}
-		}
-		return new double[][] { x, y, widths ? right : null, widths ? left : null, heights ? zl : null, heights ? zr : null };
-	}
-
-	/** The center line and its widths in plan between the right and left edges, with the edges' heights. */
-	private static void edges(int i, double rx, double ry, double rz, double lx, double ly, double lz,
-								double[] x, double[] y, double[] right, double[] left, double[] zr, double[] zl)
-	{
-		x[i] = (rx + lx) / 2;
-		y[i] = (ry + ly) / 2;
-		double half = Math.hypot(lx - rx, ly - ry) / 2;
-		right[i] = half;
-		left[i] = half;
-		zr[i] = rz;
-		zl[i] = lz;
-	}
-
-	private static int col(java.util.Map<String, Integer> columns, String name) throws IOException
-	{
-		Integer c = columns.get(name);
-		if (c == null)
-			throw new IOException("the file has no " + name + " column");
-		return c;
-	}
-
-	private static void need(double[] row, int[] columns, int i) throws IOException
-	{
-		for (int c : columns)
-			if (c < 0 || c >= row.length)
-				throw new IOException("point " + (i + 1) + " has " + row.length + " numbers, " + (c + 1) + " needed");
-	}
-
-	private static boolean startsNumber(String line)
-	{
-		char c = line.charAt(0);
-		return Character.isDigit(c) || c == '-' || c == '+' || c == '.';
 	}
 
 	/** Fits straights and arcs to a closed center line with its widths (null for none). */

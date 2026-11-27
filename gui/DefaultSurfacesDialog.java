@@ -9,6 +9,8 @@ import gui.properties.SurfaceProperties;
 
 public class DefaultSurfacesDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	private EditorFrame				editorFrame;
 	private SurfaceProperties		surfaceProperties		= null;
 	

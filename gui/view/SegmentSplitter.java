@@ -58,10 +58,8 @@ public class SegmentSplitter
 	}
 
 	/**
-	 * As split, but exact: true splits a segment with a spline side or road edge
-	 * where asked too, not on the nearest step boundary (its steps are worked out
-	 * again, so its corners move to where the new step lines meet its spline). A
-	 * spiral is always split on a step boundary.
+	 * As split, but exact: true splits where asked even close to the segment's
+	 * ends. A spiral is always split on a step boundary.
 	 */
 	String split(Segment shape, Point2D.Double point, boolean exact)
 	{
@@ -89,21 +87,11 @@ public class SegmentSplitter
 		// fraction (0..1) of the length nearest the click
 		double t;
 		boolean spiral = false;
-		// a segment with a spline side or road edge is split on the step boundary
-		// nearest the click, so its corners and spline stay where they are
-		java.util.List<double[]>[][] splines = utils.circuit.EdgeSplines.globalPoints(shape);
-		boolean onSteps = !exact && (splines[0][0] != null || splines[0][1] != null || splines[1][0] != null || splines[1][1] != null);
-
-		if (onSteps && steps < 2)
-			return "The segment is a single step, and it has a spline side or road edge: it can only be split on a step\n"
-				+ "boundary, so its corners stay where they are. Give it more steps first (profil steps).";
 
 		if (!(shape instanceof Curve))
 		{
 			double dx = Math.cos(a0), dy = Math.sin(a0);
 			t = ((point.x - x0) * dx + (point.y - y0) * dy) / length;
-			if (onSteps)
-				t = (double) Math.max(1, Math.min(steps - 1, (int) Math.round(t * steps))) / steps;
 		}
 		else
 		{
@@ -147,7 +135,7 @@ public class SegmentSplitter
 
 			// the steps are equal in length, so this is also the fraction of the steps
 			t = bestDist / dist;
-			if (spiral || onSteps)
+			if (spiral)
 			{
 				// the step boundary nearest the click, but not either end
 				int steps1 = Math.max(1, Math.min(steps - 1, (int) Math.round(t * steps)));
@@ -158,7 +146,7 @@ public class SegmentSplitter
 		// don't make pieces shorter than a step (or a quarter of the segment);
 		// a spiral is split on the step boundary nearest the click
 		double minimum = Math.min(length / Math.max(steps, 1), length / 4);
-		if (!spiral && !onSteps && !exact && (t * length < minimum || (1 - t) * length < minimum))
+		if (!spiral && !exact && (t * length < minimum || (1 - t) * length < minimum))
 			return "Too close to the end of the segment to split it";
 
 		Segment original = (Segment) shape.clone();
@@ -192,9 +180,6 @@ public class SegmentSplitter
 	public Segment splitAtFraction(Segment shape, double t)
 	{
 		problem = null;
-		// the spline edges' points where they are on the map, for the pieces after
-		java.util.List<double[]>[][] splinePoints = utils.circuit.EdgeSplines.globalPoints(shape);
-
 		SegmentVector data = editorFrame.getTrackData().getSegments();
 		int pos = data.indexOf(shape);
 		if (pos < 0)
@@ -305,28 +290,6 @@ public class SegmentSplitter
 		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
 		fixEndHeights(piece2, original.getCalculatedHeightEnd(), original.getCalculatedHeightEndLeft(), original.getCalculatedHeightEndRight());
 		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
-
-		// spline sides and road edges: splines on both pieces, each point on the piece
-		// it's along, where it was (the pieces' shapes first, to tell)
-		try
-		{
-			// from where the segment started, as a redraw builds them, just these two
-			utils.Properties properties = utils.Properties.getInstance();
-			double x = properties.getCurrentX(), y = properties.getCurrentY(), a = properties.getCurrentA();
-			properties.setCurrentX(original.startTrackCenter.x);
-			properties.setCurrentY(original.startTrackCenter.y);
-			properties.setCurrentA(original.startTrackAlpha);
-			shape.calcShape(editorFrame);
-			piece2.calcShape(editorFrame);
-			properties.setCurrentX(x);
-			properties.setCurrentY(y);
-			properties.setCurrentA(a);
-			utils.circuit.EdgeSplines.sharePoints(editorFrame, original, shape, piece2, splinePoints);
-		}
-		catch (Exception e)
-		{
-			e.printStackTrace();
-		}
 
 		return piece2;
 	}
@@ -470,9 +433,9 @@ public class SegmentSplitter
 		}
 
 		splitSide(original, original.getLeft(), piece1.getLeft(), piece2.getLeft(),
-				original.getValidLeftSideStartWidth(editorFrame), original.getValidLeftSideEndWidth(editorFrame), t);
+				original.getValidLeftSideStartWidth(editorFrame), original.getValidLeftSideEndWidth(editorFrame), t, false, length1, length2);
 		splitSide(original, original.getRight(), piece1.getRight(), piece2.getRight(),
-				original.getValidRightSideStartWidth(editorFrame), original.getValidRightSideEndWidth(editorFrame), t);
+				original.getValidRightSideStartWidth(editorFrame), original.getValidRightSideEndWidth(editorFrame), t, true, length1, length2);
 		splitBorder(original, original.getLeft(), piece1.getLeft(), piece2.getLeft(), false, t);
 		splitBorder(original, original.getRight(), piece1.getRight(), piece2.getRight(), true, t);
 
@@ -618,9 +581,13 @@ public class SegmentSplitter
 	}
 
 	private void splitSide(Segment original, SegmentSide side, SegmentSide side1, SegmentSide side2,
-						   double startWidth, double endWidth, double t)
+						   double startWidth, double endWidth, double t, boolean right, double length1, double length2)
 	{
-		if (!Double.isNaN(startWidth) && !Double.isNaN(endWidth) && differ(startWidth, endWidth))
+		// CSR, experimental: a side whose width follows its tangents (edge mode spline)
+		utils.circuit.GameSides.State state = editorFrame.getVariableBorderWidth() ? utils.circuit.GameSides.of(original, right, editorFrame) : null;
+		if (state != null && state.sideSpline && state.length > 0)
+			splitSpline(side, side1, side2, state, t, length1, length2);
+		else if (!Double.isNaN(startWidth) && !Double.isNaN(endWidth) && differ(startWidth, endWidth))
 		{
 			double width = startWidth + (endWidth - startWidth) * t;
 			side1.setSideEndWidth(width);
@@ -640,6 +607,8 @@ public class SegmentSplitter
 		}
 
 		side2.setSideSurface(side.getSideSurface());
+		// CSR, experimental: its barrier kept where it is on the earth, as the original's
+		side2.setBarrierLocked(side.isBarrierLocked());
 
 		side2.setBorderWidth(side.getBorderWidth());
 		side2.setBorderStyle(side.getBorderStyle());
@@ -650,6 +619,45 @@ public class SegmentSplitter
 		side2.setBarrierSurface(side.getBarrierSurface());
 		side2.setBarrierHeight(side.getBarrierHeight());
 		side2.setBarrierWidth(side.getBarrierWidth());
+	}
+
+	/**
+	 * CSR, experimental: a side whose width follows its curve, set by its slopes at its
+	 * ends (edge mode spline, GameSides.State.sideWidthAt). Each piece's part of the
+	 * curve is the same curve, so each gets its width and slope where it's split, and
+	 * the original's ends: both pieces are spline, the edge where it was. A slope is %
+	 * of the length it's along, so the ends' are made each piece's (a spiral's pieces
+	 * aren't the same fractions of its length as of its steps). A slope the original
+	 * doesn't set at its start is the side before's, still the first piece's; at its
+	 * end it would be the first piece's, so the second piece gets it set.
+	 */
+	private static void splitSpline(SegmentSide side, SegmentSide side1, SegmentSide side2, utils.circuit.GameSides.State state, double t,
+									double length1, double length2)
+	{
+		double length = state.length;
+		double p0 = state.sideStartWidth, p1 = state.sideEndWidth;
+		double m0 = state.sideStartTangent / 100.0 * length, m1 = state.sideEndTangent / 100.0 * length;
+		double width = state.sideWidthAt(t);
+		// the curve's slope where it's split: d width / d t
+		double t2 = t * t;
+		double d1 = 6 * t - 6 * t2, d2 = 3 * t2 - 4 * t + 1, d3 = 3 * t2 - 2 * t;
+		double slope = -d1 * p0 + d1 * p1 + d2 * m0 + d3 * m1;
+		double fraction1 = length1 > 0 ? t * length / length1 : 1, fraction2 = length2 > 0 ? (1 - t) * length / length2 : 1;
+		side1.setSideEndWidth(round(width));
+		side1.setSideEndTangent(round(100.0 * slope / length * fraction1));
+		if (!Double.isNaN(side.getSideStartTangent()))
+			side1.setSideStartTangent(round(side.getSideStartTangent() * fraction1));
+		side2.setSideEdgeMode(side.getSideEdgeMode());
+		side2.setSideStartWidth(round(width));
+		side2.setSideEndWidth(p1);
+		side2.setSideStartTangent(round(100.0 * slope / length * fraction2));
+		side2.setSideEndTangent(round(state.sideEndTangent * fraction2));
+	}
+
+	/** to a hundred-thousandth: what's saved is the value, not its float noise */
+	private static double round(double v)
+	{
+		return Math.round(v * 100000.0) / 100000.0;
 	}
 
 	/**

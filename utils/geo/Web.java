@@ -66,6 +66,21 @@ public final class Web
 		return request(url, form, tries, received);
 	}
 
+	/**
+	 * @return the answer to a form POST, trying that many times, each try waiting
+	 *         no more than readSeconds for the answer
+	 */
+	public static byte[] post(String url, String form, int tries, int readSeconds, Received received) throws IOException
+	{
+		return request(url, form, FORM, tries, readSeconds * 1000, received);
+	}
+
+	/** @return the answer to a POST of JSON (application/json) */
+	public static byte[] postJson(String url, String json) throws IOException
+	{
+		return request(url, json, JSON, 3, READ, null);
+	}
+
 	public static String text(byte[] bytes)
 	{
 		return new String(bytes, StandardCharsets.UTF_8);
@@ -78,6 +93,15 @@ public final class Web
 
 	private static byte[] request(String url, String form, int tries, Received received) throws IOException
 	{
+		return request(url, form, FORM, tries, READ, received);
+	}
+
+	private static final String	FORM	= "application/x-www-form-urlencoded; charset=UTF-8", JSON = "application/json; charset=UTF-8";
+	/** how long a try waits for the answer, ms, unless told */
+	private static final int	READ	= 120000;
+
+	private static byte[] request(String url, String form, String type, int tries, int readMs, Received received) throws IOException
+	{
 		IOException last = null;
 		for (int attempt = 0; attempt < tries; attempt++)
 		{
@@ -85,7 +109,7 @@ public final class Web
 				throw new IOException("cancelled");
 			try
 			{
-				return once(url, form, received, attempt);
+				return once(url, form, type, readMs, received, attempt);
 			}
 			catch (IOException e)
 			{
@@ -109,17 +133,17 @@ public final class Web
 		throw last;
 	}
 
-	private static byte[] once(String url, String form, Received received, int attempt) throws IOException
+	private static byte[] once(String url, String form, String type, int readMs, Received received, int attempt) throws IOException
 	{
 		HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
 		c.setConnectTimeout(20000);
-		c.setReadTimeout(120000);
+		c.setReadTimeout(readMs);
 		c.setRequestProperty("User-Agent", userAgent());
 		if (form != null)
 		{
 			c.setRequestMethod("POST");
 			c.setDoOutput(true);
-			c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+			c.setRequestProperty("Content-Type", type);
 			OutputStream out = c.getOutputStream();
 			try
 			{

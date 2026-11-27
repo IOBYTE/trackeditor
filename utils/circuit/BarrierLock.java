@@ -19,8 +19,7 @@ import utils.undo.UndoInterface;
  * narrower, and its barrier stays where it is all along.
  *
  * An edit is kept to by holding the barriers before it (hold), then putting them
- * back after it (restore). Inside a run of spline sides the spline's points place
- * the barrier, not the width, so those ends are left as they are.
+ * back after it (restore).
  */
 public final class BarrierLock
 {
@@ -42,7 +41,7 @@ public final class BarrierLock
 	{
 		private final Map<SegmentSide, double[]>	offsets	= new IdentityHashMap<SegmentSide, double[]>();
 
-		/** @return the side's barrier's distances from the center line, start and end (NaN where a spline places it); null when it isn't locked */
+		/** @return the side's barrier's distances from the center line, start and end ; null when it isn't locked */
 		public double[] offsets(SegmentSide side)
 		{
 			return offsets.get(side);
@@ -71,23 +70,20 @@ public final class BarrierLock
 		return held;
 	}
 
-	/** @return the barrier's distances from the center line at the side's start and end, NaN at an end inside a run of spline sides */
+	/** @return the barrier's distances from the center line at the side's start and end */
 	private static double[] offsets(TrackContext trackContext, Segment segment, boolean right, GameSides.State state)
 	{
 		double[] halves = segment.getValidMainWidths(trackContext);
 		return new double[] {
-			EdgeSplines.inRun(trackContext, segment, right, true) ? Double.NaN
-				: halves[right ? 1 : 0] + state.borderStartWidth + state.sideStartWidth,
-			EdgeSplines.inRun(trackContext, segment, right, false) ? Double.NaN
-				: halves[right ? 3 : 2] + state.borderEndWidth + state.sideEndWidth };
+			halves[right ? 1 : 0] + state.borderStartWidth + state.sideStartWidth,
+			halves[right ? 3 : 2] + state.borderEndWidth + state.sideEndWidth };
 	}
 
 	/**
 	 * @return how wide the border can be at the side's start and end and keep its
 	 *         barrier where it is (the side is then 0 wide there), and the track's
 	 *         half width the same way: border start, border end, half width start,
-	 *         half width end; null when the side isn't locked, NaN at an end a spline
-	 *         places
+	 *         half width end; null when the side isn't locked
 	 */
 	public static double[] limits(TrackContext trackContext, Segment segment, boolean right)
 	{
@@ -157,8 +153,6 @@ public final class BarrierLock
 					double want;
 					if (offsets != null)
 					{
-						if (Double.isNaN(offsets[end]))
-							continue;
 						double[] halves = segment.getValidMainWidths(trackContext);
 						double half = halves[(right ? 1 : 0) + 2 * end];
 						want = offsets[end] - half - (end == 0 ? state.borderStartWidth : state.borderEndWidth);

@@ -13,6 +13,8 @@ import utils.circuit.Georeference;
  */
 public class GeoreferenceProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel		latitudeLabel		= new JLabel();
 	private JTextField	latitudeTextField	= new JTextField();
 	private JLabel		longitudeLabel		= new JLabel();

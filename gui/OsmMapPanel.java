@@ -38,6 +38,8 @@ import javax.swing.SwingUtilities;
  */
 public class OsmMapPanel extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private static final String				TILES		= "https://tile.openstreetmap.org/%d/%d/%d.png";
 	private static final int				TILE		= 256;
 	private static final long				KEEP		= 7L * 24 * 3600 * 1000;

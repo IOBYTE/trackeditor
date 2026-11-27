@@ -48,6 +48,8 @@ import utils.circuit.TrackLight;
  */
 public class TrackLightProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JButton				addTrackLightButton		= null;
 	private JButton				deleteTrackLightButton	= null;
 	private JTabbedPane			tabbedPane				= null;
@@ -175,6 +177,8 @@ public class TrackLightProperties extends PropertyPanel
 
 	private class TrackLightPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final TrackLight	item;	// what this tab shows and Ok changes
 		private JLabel				nameLabel				= new JLabel();
 		private JTextField 			nameTextField			= new JTextField();

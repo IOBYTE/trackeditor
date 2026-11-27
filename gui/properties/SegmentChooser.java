@@ -24,6 +24,8 @@ import utils.SegmentVector;
  */
 public class SegmentChooser extends javax.swing.JComboBox<String>
 {
+	private static final long serialVersionUID = 1L;
+
 	private static final String	NOT_A_SEGMENT	= " (not a segment)";
 	private static final String	REQUIRED		= "none (required)";
 	private static final String	BLANK			= " ";
@@ -90,6 +92,8 @@ public class SegmentChooser extends javax.swing.JComboBox<String>
 		});
 		setRenderer(new javax.swing.DefaultListCellRenderer()
 		{
+			private static final long serialVersionUID = 1L;
+
 			public java.awt.Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index,
 				boolean selected, boolean focus)
 			{
@@ -251,6 +255,8 @@ public class SegmentChooser extends javax.swing.JComboBox<String>
 	/** "not a segment" at the right end of a field, after the name */
 	private static class NotASegmentBorder extends javax.swing.border.AbstractBorder
 	{
+		private static final long serialVersionUID = 1L;
+
 		private static final String	TEXT	= "not a segment";
 		private static final String	KEY		= "notASegmentBorder";
 

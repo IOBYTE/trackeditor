@@ -16,8 +16,7 @@ public class UndoSplitSegment implements UndoInterface
 	private EditorFrame	editorFrame		= null;
 
 	private Segment		original;	// cloned
-	private Segment		changed;
-	private Segment		changedState;	// cloned: undo copies the original back into changed
+	private Segment		changedState;	// cloned: what redo puts back
 	private int			changedPos;
 
 	private Segment		added;		// undo
@@ -41,7 +40,6 @@ public class UndoSplitSegment implements UndoInterface
 
 		this.editorFrame = editorFrame;
 		this.original = original;
-		this.changed = changed;
 		this.changedState = (Segment) changed.clone();
 		this.added = added;
 		this.changedPos = data.indexOf(changed);

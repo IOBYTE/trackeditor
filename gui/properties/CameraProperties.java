@@ -49,6 +49,8 @@ import utils.circuit.Segment;
  */
 public class CameraProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JButton				addCameraButton		= null;
 	private JButton				deleteCameraButton	= null;
 	private JTabbedPane			tabbedPane			= null;
@@ -173,6 +175,8 @@ public class CameraProperties extends PropertyPanel
 
 	private class CameraPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final Camera	item;	// what this tab shows and Ok changes
 		private JLabel				nameLabel			= new JLabel();
 		private JTextField 			nameTextField		= new JTextField();

@@ -60,6 +60,8 @@ import utils.circuit.TrackObject;
  */
 public class ObjectProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	static private TrackObject	objectCopy				= null;
 	private	Boolean				defaultObjects			= false;
 	private int					offset					= 0;
@@ -289,6 +291,8 @@ public class ObjectProperties extends PropertyPanel
 
 	private class ObjectPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final TrackObject	item;	// what this tab shows and Ok changes
 		private JLabel				nameLabel				= new JLabel();
 		private JTextField 			nameTextField			= new JTextField();

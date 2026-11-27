@@ -65,6 +65,7 @@ import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -122,6 +123,8 @@ import utils.undo.UndoProperties;
  */
 public class EditorFrame extends JFrame implements TrackContext
 {
+	private static final long serialVersionUID = 1L;
+
 	UndoAction					undoAction							= null;
 	RedoAction					redoAction							= null;
 	DeleteAction				deleteAction						= null;
@@ -192,8 +195,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	public JToggleButton		toggleButtonCreateRightSegment		= null;
 	public JToggleButton		toggleButtonDelete					= null;
 	public JToggleButton 		toggleButtonSubdivide				= null;
-	/** CSR, experimental: the 2D view's Edit edges mode (spline sides' points) */
-	public JToggleButton		toggleButtonEditEdges				= null;
 	/** shows OpenStreetMap's barriers as red lines on the 2D view */
 	private JToggleButton		toggleButtonOsmBarriers				= null;
 	/** the barriers file shown and when it was changed, so another track's (or a new download) is read again */
@@ -206,8 +207,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	private JToolBar			jToolBar							= null;
 	private JMenuItem			newMenuItem							= null;
-	/** File > Import's TUM Racetrack CSV and Track from OpenStreetMap: only with the experimental CSR preference */
-	private JMenuItem			tumftmMenuItem						= null, osmTrackMenuItem = null;
+	/** File > Import's Track from OpenStreetMap: only with the experimental CSR preference */
+	private JMenuItem			osmTrackMenuItem					= null;
 	/** File > Import's Barriers from OpenStreetMap: only where the track keeps its Georeference (see barriersShown) */
 	private JMenuItem			barriersMenuItem					= null;
 	/** View > Get background image: only where the track keeps its Georeference */
@@ -301,6 +302,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private final static String	CURSOR_COORDINATES					= "CursorCoordinates";
 	private boolean				cursorNames							= false;
 	private final static String	CURSOR_NAMES						= "CursorNames";
+	private boolean				showCenterLine						= false;
+	private final static String	SHOW_CENTER_LINE					= "ShowCenterLine";
 	private boolean				checkDefaultObjects					= false;
 	private final static String	CHECK_DEFAULT_OBJECTS				= "CheckDefaultObjects";
 	// Speed Dreams: make acc files with accc like TORCS and CSR, not with trackgen -A
@@ -465,6 +468,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		interactiveFixes = preferences.getBoolean(INTERACTIVE_FIXES, false);
 		cursorCoordinates = preferences.getBoolean(CURSOR_COORDINATES, false);
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
+		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -713,11 +717,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		return getInstalledTrackFolder() == null ? "the track's folder" : "the track's folder, the installed track's folder";
 	}
 
-	private static boolean sameFile(File a, File b)
-	{
-		return TrackFolders.sameFile(a, b);
-	}
-
 	private void putOrRemove(String key, String value)
 	{
 		if (value == null)
@@ -928,6 +927,21 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putBoolean(CURSOR_NAMES, cursorNames);
 	}
 
+	/** @return whether the 2D view draws the track's center line */
+	public boolean getShowCenterLine()
+	{
+		return showCenterLine;
+	}
+
+	public void setShowCenterLine(boolean value)
+	{
+		showCenterLine = value;
+
+		preferences.putBoolean(SHOW_CENTER_LINE, showCenterLine);
+		if (view != null)
+			view.repaint();
+	}
+
 	public boolean getCheckDefaultObjects()
 	{
 		return checkDefaultObjects;
@@ -968,19 +982,16 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * Shows File > Import's TUM Racetrack CSV and the Edit edges button (spline
-	 * sides) only for CSR with the experimental preference (Preferences: CSR:
-	 * variable-width track and borders) on: the tracks they make have variable widths
-	 * and spline sides. The preference counts for no other game. (Barriers from
-	 * OpenStreetMap is there either way: it makes spline sides and side heights
-	 * only with the preference on.)
+	 * Shows File > Import's Track from OpenStreetMap only for CSR with the
+	 * experimental preference (Preferences: CSR: variable-width track and borders)
+	 * on: the tracks it makes have variable widths. The preference counts
+	 * for no other game. (Barriers from OpenStreetMap is there either way: it makes
+	 * side heights only with the preference on.)
 	 */
 	private void updateExperimentalTools()
 	{
 		boolean on = getCsrExperimental();
-		// both make tracks of variable width, which need it
-		if (tumftmMenuItem != null)
-			tumftmMenuItem.setVisible(on);
+		// it makes tracks of variable width, which need it
 		if (osmTrackMenuItem != null)
 			osmTrackMenuItem.setVisible(on);
 		// shown where the track's file keeps a Georeference, and usable when the open
@@ -1009,17 +1020,6 @@ public class EditorFrame extends JFrame implements TrackContext
 					view.setOsmBarriers(null);
 			}
 			show(toggleButtonOsmBarriers, barriersShown());
-		}
-		if (toggleButtonEditEdges != null)
-		{
-			if (!on && toggleButtonEditEdges.isSelected())
-			{
-				// out of editing edges, as clicking it off does
-				toggleButtonEditEdges.setSelected(false);
-				if (view != null)
-					view.setState(CircuitView.STATE_NONE);
-			}
-			show(toggleButtonEditEdges, on);
 		}
 	}
 
@@ -1080,10 +1080,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (!now.equals(item.getToolTipText()))
 			item.setToolTipText(now);
 	}
-
-	private static final String	EDIT_EDGES_TIP	= "<html>Edit edges: drag a spline side's points, click its edge to add one,<br>"
-		+ "right-click a point to delete it or make it a corner, or a side's edge to make it a spline<br>"
-		+ "(CSR, experimental: variable-width track and borders)";
 
 	/**
 	 * @return whether acc files are made with accc from trackgen's ac files: always for
@@ -1596,33 +1592,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	 *
 	 */
 	/**
-	 * Imports a track from the TUM racetrack database (a CSV of the center line with
-	 * the widths to its right and left): fits straights and curves to it, with the
-	 * track's width at each segment's ends (variable track width), as a new project.
-	 */
-	protected void importTumftm()
-	{
-		if (!getCsrExperimental())
-			return;
-		if (trackData != null && !canClose())
-			return;
-
-		// the file, where it is on the earth (OpenStreetMap's raceway), the heights
-		// of a 2D file's edges (USGS) and the import's options
-		TumImportDialog dialog = new TumImportDialog(this, tumftmDirectory != null ? tumftmDirectory : tracksChooserDirectory());
-		dialog.setVisible(true);
-		utils.TumftmImporter.Result imported = dialog.getResult();
-		if (imported == null)
-			return;
-		File file = dialog.getFile();
-		tumftmDirectory = file.getParentFile();
-		createImported(dialog, imported, ", from the TUM racetrack database", "Import TUM Track");
-	}
-
-	/**
-	 * Imports a track from OpenStreetMap's raceway, with no file: the main
-	 * circuit's center line (its widths where OpenStreetMap has them), with the
-	 * start where it's clicked, as a new project, like a TUM track.
+	 * Imports a track from OpenStreetMap's raceway: the main circuit's center line
+	 * (its widths where OpenStreetMap has them), with the start where it's clicked,
+	 * fitted with straights and curves with the track's width at each segment's ends
+	 * (variable track width), as a new project.
 	 */
 	protected void importOsmTrack()
 	{
@@ -1630,16 +1603,16 @@ public class EditorFrame extends JFrame implements TrackContext
 			return;
 		if (trackData != null && !canClose())
 			return;
-		TumImportDialog dialog = new TumImportDialog(this, tracksChooserDirectory(), true);
+		OsmImportDialog dialog = new OsmImportDialog(this);
 		dialog.setVisible(true);
-		utils.TumftmImporter.Result imported = dialog.getResult();
+		utils.TrackFitter.Result imported = dialog.getResult();
 		if (imported == null)
 			return;
 		createImported(dialog, imported, ", from OpenStreetMap", "Import Track from OpenStreetMap");
 	}
 
 	/** the imported track as a new project, named after the track (with barriers when asked) */
-	private void createImported(TumImportDialog dialog, utils.TumftmImporter.Result imported, String from, String title)
+	private void createImported(OsmImportDialog dialog, utils.TrackFitter.Result imported, String from, String title)
 	{
 		NewProjectInfo newProjectInfo = new NewProjectInfo();
 		String name = dialog.getTrackName();
@@ -1653,6 +1626,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			return;
 
 		showTitle(null);
+		String kept = "";
 		try
 		{
 			createNewCircuit(newProjectInfo, imported);
@@ -1661,6 +1635,17 @@ public class EditorFrame extends JFrame implements TrackContext
 			String filename = Properties.getInstance().getPath();
 			String trackname = filename.substring(filename.lastIndexOf(sep) + 1);
 			showTitle(filename + sep + trackname + ".prj.xml");
+			// what was downloaded or read for it, kept in its source folder
+			try
+			{
+				List<String> written = dialog.saveDownloads(utils.SourceFolder.of(filename), newProjectInfo.name);
+				if (!written.isEmpty())
+					kept = "\n\nKept in the track's " + utils.SourceFolder.NAME + " folder: " + String.join(", ", written) + ".";
+			}
+			catch (IOException e)
+			{
+				kept = "\n\nWhat was downloaded couldn't be kept in the track's " + utils.SourceFolder.NAME + " folder: " + e.getMessage();
+			}
 		}
 		catch (Exception e1)
 		{
@@ -1668,7 +1653,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 		refresh();
 		fitView();
-		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary(), title, JOptionPane.INFORMATION_MESSAGE);
+		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary() + kept, title, JOptionPane.INFORMATION_MESSAGE);
 		if (dialog.wantsBarriers())
 		{
 			// once the barriers are here, the track is imported again with segments
@@ -1686,11 +1671,11 @@ public class EditorFrame extends JFrame implements TrackContext
 	static final class Imported
 	{
 		utils.TrackData					track;
-		utils.TumftmImporter.Result	result;
+		utils.TrackFitter.Result	result;
 		/** where it was asked to end segments, m along the data's center line */
 		final List<Double>				breaks	= new ArrayList<Double>();
 
-		Imported(utils.TrackData track, utils.TumftmImporter.Result result)
+		Imported(utils.TrackData track, utils.TrackFitter.Result result)
 		{
 			this.track = track;
 			this.result = result;
@@ -1707,10 +1692,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	 * @param starts where its segments start along it, and the lap's length last, m
 	 * @return whether it was imported again
 	 */
-	boolean rebuildImported(java.util.function.Function<double[], utils.TumftmImporter.Result> reimport, NewProjectInfo newProjectInfo,
+	boolean rebuildImported(java.util.function.Function<double[], utils.TrackFitter.Result> reimport, NewProjectInfo newProjectInfo,
 		Imported built, double[] breaks, double[] starts)
 	{
-		utils.TumftmImporter.Result first = built.result;
+		utils.TrackFitter.Result first = built.result;
 		if (trackData != built.track || utils.undo.Undo.canUndo() || first.startsAlong == null
 			|| first.startsAlong.length != trackData.getSegments().size() + 1 || starts.length != first.startsAlong.length)
 			return false;
@@ -1744,57 +1729,19 @@ public class EditorFrame extends JFrame implements TrackContext
 		double[] onData = new double[asked.size()];
 		for (int i = 0; i < onData.length; i++)
 			onData[i] = asked.get(i);
-		utils.TumftmImporter.Result again = reimport.apply(onData);
+		utils.TrackFitter.Result again = reimport.apply(onData);
 		if (again == null || again.segments.isEmpty())
 			return false;
+		// a new track's project settings, but its heights are still the import's
+		String elevationSource = Properties.getInstance().getElevationSource();
 		createNewCircuit(newProjectInfo, again);
+		Properties.getInstance().setElevationSource(elevationSource);
 		refresh();
 		built.track = trackData;
 		built.result = again;
 		built.breaks.clear();
 		built.breaks.addAll(asked);
 		return true;
-	}
-
-	/**
-	 * Makes the spline sides that can be ordinary sides, as they are now
-	 * (SplineSides.toOrdinary), as one edit Undo puts back.
-	 */
-	private void ordinarySides()
-	{
-		String title = "Ordinary Sides Where Spline Sides Fit";
-		int splines = 0;
-		if (trackData != null)
-			for (utils.circuit.Segment s : trackData.getSegments())
-				splines += (s.getLeft().isSplineSide() ? 1 : 0) + (s.getRight().isSplineSide() ? 1 : 0);
-		if (splines == 0 || !getVariableBorderWidth())
-		{
-			JOptionPane.showMessageDialog(this, splines == 0 ? "The track has no spline sides." : "Spline sides are only used with variable widths (CSR).",
-				title, JOptionPane.INFORMATION_MESSAGE);
-			return;
-		}
-		utils.undo.UndoSidePoints undo = new utils.undo.UndoSidePoints(this);
-		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
-		int[] result;
-		try
-		{
-			result = utils.circuit.SplineSides.toOrdinary(this, () -> getCircuitView().redrawCircuit(), utils.circuit.SplineSides.ORDINARY_TOLERANCE);
-		}
-		finally
-		{
-			setCursor(null);
-		}
-		if (result[0] > 0)
-		{
-			utils.undo.Undo.add(undo, "making spline sides ordinary sides");
-			documentIsModified = true;
-			refresh();
-		}
-		JOptionPane.showMessageDialog(this, (result[0] == 0 ? "No spline side can be an ordinary side as it is."
-			: result[0] + " spline side" + (result[0] == 1 ? " is an ordinary side" : "s are ordinary sides") + " now, where they were (Undo puts them back).")
-			+ (result[1] > 0 ? " " + result[1] + " spline side" + (result[1] == 1 ? " is" : "s are") + " left: their steps can't be in line with the track's "
-				+ "(the inside of tight bends), their edge doesn't go evenly from the start's width to the end's or bends between steps, or they overlap."
-				: ""), title, JOptionPane.INFORMATION_MESSAGE);
 	}
 
 	/**
@@ -1835,9 +1782,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		return r == Math.rint(r) ? Long.toString((long) r) : Double.toString(r);
 	}
 
-	/** the folder the last TUM track was imported from */
-	private File	tumftmDirectory;
-
 	protected void newProjectDialog()
 	{
 		if (!canClose())
@@ -1868,7 +1812,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	/**
 	 *
 	 */
-	private void createNewCircuit(NewProjectInfo newProjectInfo, utils.TumftmImporter.Result imported)
+	private void createNewCircuit(NewProjectInfo newProjectInfo, utils.TrackFitter.Result imported)
 	{
 		Segment shape;
 		// a new track has none of the open track's project settings: no background
@@ -2006,7 +1950,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			// down its middle doesn't zigzag (Terrain Generation's road lanes)
 			if (imported.hasWidths && getCarsSportsRacing() && varies && getVariableTrackWidth())
 				trackData.getGraphic().getTerrainGeneration().setRoadLanes(utils.circuit.TerrainGeneration.suggestedRoadLanes(imported.maxWidth));
-			int narrowed = utils.TumftmImporter.fitSidesToCurves(track, this);
+			int narrowed = utils.TrackFitter.fitSidesToCurves(track, this);
 			if (narrowed > 0)
 				imported.warnings.add(narrowed + " curves have their inside side narrowed so it doesn't reach past the curve's center.");
 		}
@@ -2164,6 +2108,11 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(getShowBackgroundMenuItem());
 		viewMenu.add(getShowObjectsMenuItem());
 		viewMenu.add(getShowReliefsMenuItem());
+		JCheckBoxMenuItem showCenterLineItem = new JCheckBoxMenuItem("Show center line", showCenterLine);
+		showCenterLineItem.setToolTipText("The track's center line, dashed: the line segment lengths and curve radii are measured along, "
+			+ "and the half widths are from (with variable track width it needn't be halfway between the edges)");
+		showCenterLineItem.addActionListener(e -> setShowCenterLine(showCenterLineItem.isSelected()));
+		viewMenu.add(showCenterLineItem);
 		viewMenu.add(menuItemShoStartPoint);
 		viewMenu.add(menuItemAddBackground);
 		JMenuItem getBackground = new JMenuItem("Get background image...");
@@ -2228,10 +2177,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		getProject().setBarrierDialogY(preferences.getInt("BarrierDialogY", 0));
 		getProject().setBarrierDialogWidth(preferences.getInt("BarrierDialogWidth", 0));
 		getProject().setBarrierDialogHeight(preferences.getInt("BarrierDialogHeight", 0));
-		getProject().setTumImportDialogX(preferences.getInt("TumImportDialogX", 0));
-		getProject().setTumImportDialogY(preferences.getInt("TumImportDialogY", 0));
-		getProject().setTumImportDialogWidth(preferences.getInt("TumImportDialogWidth", 0));
-		getProject().setTumImportDialogHeight(preferences.getInt("TumImportDialogHeight", 0));
+		getProject().setOsmImportDialogX(preferences.getInt("OsmImportDialogX", 0));
+		getProject().setOsmImportDialogY(preferences.getInt("OsmImportDialogY", 0));
+		getProject().setOsmImportDialogWidth(preferences.getInt("OsmImportDialogWidth", 0));
+		getProject().setOsmImportDialogHeight(preferences.getInt("OsmImportDialogHeight", 0));
 		getProject().setBackgroundImageDialogX(preferences.getInt("BackgroundImageDialogX", 0));
 		getProject().setBackgroundImageDialogY(preferences.getInt("BackgroundImageDialogY", 0));
 		getProject().setBackgroundImageDialogWidth(preferences.getInt("BackgroundImageDialogWidth", 0));
@@ -2419,11 +2368,6 @@ public class EditorFrame extends JFrame implements TrackContext
 			segmentMenu.add(getMoveMenuItem());
 			segmentMenu.add(getDeleteMenuItem());
 			segmentMenu.add(getSubdivideMenuItem());
-			JMenuItem ordinary = new JMenuItem("Ordinary Sides Where Spline Sides Fit");
-			ordinary.setToolTipText("<html>Each spline side whose steps are in line with the track's and whose edge goes evenly from its start's<br>"
-				+ "width to its end's becomes an ordinary side with those widths, as it is now (CSR, experimental)</html>");
-			ordinary.addActionListener(e -> ordinarySides());
-			segmentMenu.add(ordinary);
 			segmentMenu.addSeparator();
 			segmentMenu.add(getDumpTextMenuItem());
 			segmentMenu.add(getDumpAC3DMenuItem());
@@ -2675,6 +2619,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class View3DAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public View3DAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -2968,12 +2914,6 @@ public class EditorFrame extends JFrame implements TrackContext
 			importMenu = new JMenu();
 			importMenu.setText("Import");
 			importMenu.add(getImportMenuItem());
-			JMenuItem tumftm = new JMenuItem("TUM Racetrack CSV...");
-			tumftm.setToolTipText("<html>A track from the TUM racetrack database, or a 2D or 3D track from TUMRT's online_3D_racing_line_planning:<br>"
-				+ "its center line, widths and heights, as segments of variable width (CSR, experimental)</html>");
-			tumftm.addActionListener(e -> importTumftm());
-			importMenu.add(tumftm);
-			tumftmMenuItem = tumftm;
 			JMenuItem osmTrack = new JMenuItem("Track from OpenStreetMap...");
 			osmTrack.setToolTipText("A circuit's center line from OpenStreetMap's raceway, with no file: its widths where OpenStreetMap has them, "
 				+ "the start where you click it, and the heights and barriers too if you like");
@@ -2982,8 +2922,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			osmTrackMenuItem = osmTrack;
 			JMenuItem barriers = new JMenuItem("Barriers from OpenStreetMap...");
 			barriers.setToolTipText("<html>The walls, guard rails, tyre walls and fences OpenStreetMap has beside the track (where its Georeference "
-				+ "puts it):<br>the sides they're beside get their widths and barrier from them, and with CSR's spline sides (experimental) "
-				+ "follow them</html>");
+				+ "puts it):<br>the sides they're beside get their widths and barrier from them</html>");
 			barriers.addActionListener(e -> importBarriers(false));
 			importMenu.add(barriers);
 			barriersMenuItem = barriers;
@@ -3780,8 +3719,6 @@ public class EditorFrame extends JFrame implements TrackContext
 				toggleButtonDelete.setSelected(false);
 			if (toggleButtonSubdivide != button)
 				toggleButtonSubdivide.setSelected(false);
-			if (toggleButtonEditEdges != null && toggleButtonEditEdges != button)
-				toggleButtonEditEdges.setSelected(false);
 		} else
 		{
 			view.setState(CircuitView.STATE_NONE);
@@ -3868,36 +3805,9 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * The Edit edges button: the 2D view shows the spline sides' points, to drag,
-	 * add (click a spline edge) and delete or make corners (right-click). A side
-	 * becomes a spline from the right-click menu on its edge, or its Shape in the
-	 * segment dialog. CSR, experimental: only with variable widths on.
-	 */
-	private JToggleButton getToggleButtonEditEdges()
-	{
-		if (toggleButtonEditEdges == null)
-		{
-			toggleButtonEditEdges = new JToggleButton(editEdgesIcon());
-			toggleButtonEditEdges.setToolTipText(EDIT_EDGES_TIP + "</html>");
-			toggleButtonEditEdges.addActionListener(e -> {
-				if (toggleButtonEditEdges.isSelected() && (trackData == null || !getVariableBorderWidth()))
-				{
-					toggleButtonEditEdges.setSelected(false);
-					message("Edit edges", trackData == null ? "There's no track." : "Spline edges are CSR's, experimental: turn on \"CSR: variable-width track and borders "
-						+ "(experimental)\" in Preferences, for a version 4 track.");
-					return;
-				}
-				checkButtons(toggleButtonEditEdges, CircuitView.STATE_EDIT_EDGES);
-			});
-			updateExperimentalTools();
-		}
-		return toggleButtonEditEdges;
-	}
-
-	/**
 	 * The Show OpenStreetMap barriers button: the 2D view draws the barriers
 	 * downloaded for the track (File &gt; Import &gt; Barriers from OpenStreetMap,
-	 * kept beside it as osm_barriers.json) as red lines, where they are on the
+	 * kept in its source folder as osm_barriers.json) as red lines, where they are on the
 	 * earth by the track's georeference.
 	 */
 	private JToggleButton getToggleButtonOsmBarriers()
@@ -3935,7 +3845,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		String title = "Show OpenStreetMap barriers";
 		String path = Properties.getInstance().getPath();
-		File file = path == null ? null : new File(path, BarrierDialog.SAVED);
+		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
 		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
 		if (trackData == null || geo == null || file == null || !file.isFile())
 		{
@@ -3995,30 +3905,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		barrier.moveTo(2, 13);
 		barrier.curveTo(7, 3, 13, 9, 19, 1);
 		g.draw(barrier);
-		g.dispose();
-		return new ImageIcon(image);
-	}
-
-	/** @return the Edit edges button's picture: a curve through points */
-	private static javax.swing.Icon editEdgesIcon()
-	{
-		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-		java.awt.Graphics2D g = image.createGraphics();
-		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-		g.setColor(new java.awt.Color(0x44, 0x44, 0x44));
-		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-		java.awt.geom.Path2D.Double curve = new java.awt.geom.Path2D.Double();
-		curve.moveTo(2, 20);
-		curve.curveTo(7, 4, 14, 22, 22, 5);
-		g.draw(curve);
-		g.setStroke(new java.awt.BasicStroke(1.2f));
-		for (int[] p : new int[][] { { 7, 12 }, { 17, 13 } })
-		{
-			g.setColor(java.awt.Color.WHITE);
-			g.fillRect(p[0] - 3, p[1] - 3, 6, 6);
-			g.setColor(new java.awt.Color(0x18, 0x5F, 0xA5));
-			g.drawRect(p[0] - 3, p[1] - 3, 6, 6);
-		}
 		g.dispose();
 		return new ImageIcon(image);
 	}
@@ -4160,7 +4046,6 @@ public class EditorFrame extends JFrame implements TrackContext
 			jToolBar.add(getRedoButton());
 			jToolBar.add(getToggleButtonDelete());
 			jToolBar.add(getToggleButtonSubdivide());
-			jToolBar.add(getToggleButtonEditEdges());
 			jToolBar.add(getToggleButtonOsmBarriers());
 			jToolBar.add(getButtonZoomPlus());
 			jToolBar.add(getButtonZoomOne());
@@ -4564,6 +4449,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class UndoAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public UndoAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4577,6 +4464,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class RedoAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public RedoAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4590,6 +4479,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class DeleteAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public DeleteAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4603,6 +4494,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class SubdivideAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public SubdivideAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4617,6 +4510,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class DumpTextAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public DumpTextAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4630,6 +4525,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class DumpAC3DAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public DumpAC3DAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4644,6 +4541,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class ZoomPlusAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ZoomPlusAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4657,6 +4556,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ZoomOneAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ZoomOneAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4670,6 +4571,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ZoomMinusAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ZoomMinusAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4683,6 +4586,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class StraightAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public StraightAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4696,6 +4601,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class RightAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public RightAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4709,6 +4616,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class LeftAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public LeftAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4722,6 +4631,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class NewAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public NewAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4735,6 +4646,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class OpenAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public OpenAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4748,6 +4661,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class RecentAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public RecentAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4761,6 +4676,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class SaveAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public SaveAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4774,6 +4691,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class MoveAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public MoveAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4787,6 +4706,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ShowArrowsAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ShowArrowsAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4800,6 +4721,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ShowBackgroundAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ShowBackgroundAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4823,6 +4746,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ShowObjectsAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ShowObjectsAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4844,6 +4769,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ShowCamerasAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ShowCamerasAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4867,6 +4794,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ShowReliefsAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ShowReliefsAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4888,6 +4817,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class HelpAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public HelpAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4905,6 +4836,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class CheckAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public CheckAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4948,6 +4881,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class FinishLineAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public FinishLineAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -4971,6 +4906,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	private class ExportAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5107,6 +5044,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAllAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAllAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5126,6 +5065,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAllACCAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAllACCAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5145,6 +5086,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAllACCWithRacelineAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAllACCWithRacelineAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5164,6 +5107,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5182,6 +5127,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportACCAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportACCAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5200,6 +5147,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportACCWithRacelineAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportACCWithRacelineAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5219,6 +5168,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class ExportAC3E0Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3E0Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5237,6 +5188,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3E1Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3E1Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5255,6 +5208,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3E2Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3E2Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5273,6 +5228,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3E3Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3E3Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5291,6 +5248,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3E4Action extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3E4Action(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5309,6 +5268,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class ExportAC3RacelineAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ExportAC3RacelineAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5410,6 +5371,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class PropertiesAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public PropertiesAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5423,6 +5386,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 	public class CalcDeltaAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public CalcDeltaAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5437,6 +5402,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	public class ImportAction extends AbstractAction
 	{
+		private static final long serialVersionUID = 1L;
+
 		public ImportAction(String text, ImageIcon icon, String desc, Integer mnemonic)
 		{
 			super(text, icon);
@@ -5886,10 +5853,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putInt("BarrierDialogY", getProject().getBarrierDialogY());
 		preferences.putInt("BarrierDialogWidth", getProject().getBarrierDialogWidth());
 		preferences.putInt("BarrierDialogHeight", getProject().getBarrierDialogHeight());
-		preferences.putInt("TumImportDialogX", getProject().getTumImportDialogX());
-		preferences.putInt("TumImportDialogY", getProject().getTumImportDialogY());
-		preferences.putInt("TumImportDialogWidth", getProject().getTumImportDialogWidth());
-		preferences.putInt("TumImportDialogHeight", getProject().getTumImportDialogHeight());
+		preferences.putInt("OsmImportDialogX", getProject().getOsmImportDialogX());
+		preferences.putInt("OsmImportDialogY", getProject().getOsmImportDialogY());
+		preferences.putInt("OsmImportDialogWidth", getProject().getOsmImportDialogWidth());
+		preferences.putInt("OsmImportDialogHeight", getProject().getOsmImportDialogHeight());
 		preferences.putInt("BackgroundImageDialogX", getProject().getBackgroundImageDialogX());
 		preferences.putInt("BackgroundImageDialogY", getProject().getBackgroundImageDialogY());
 		preferences.putInt("BackgroundImageDialogWidth", getProject().getBackgroundImageDialogWidth());

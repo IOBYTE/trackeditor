@@ -19,6 +19,9 @@ public abstract class ElevationSource
 	public static String	openTopoData	= "https://api.opentopodata.org";
 	public static String	openMeteo		= "https://api.open-meteo.com";
 	public static String	pdokAhn			= "https://service.pdok.nl/rws/ahn/wcs/v1_0";
+	public static String	ignAltimetry	= "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json";
+	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
+	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
 
 	/** shown in the source list */
 	public final String		name;
@@ -149,6 +152,242 @@ public abstract class ElevationSource
 		}
 	};
 
+	/**
+	 * France's IGN (Geoplateforme altimetry service): LiDAR HD's ground model, 0.5
+	 * m, where it's been flown, and RGE ALTI, 1 m (lidar and aerial survey), where
+	 * not yet
+	 */
+	public static final ElevationSource			IGN			= new ElevationSource("IGN LiDAR HD and RGE ALTI, 0.5 to 1 m (France)",
+		"IGN LiDAR HD and RGE ALTI (Licence Ouverte 2.0) via the Geoplateforme", 1, 2)
+	{
+		/** the service's most points a request; its resources, finest first */
+		private static final int		MOST		= 5000;
+		private final String[]			resources	= { "ign_lidar_hd_mnt_mono_wld", "ign_rge_alti_wld" };
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, FRANCE) && !(lat >= 43.72 && lat <= 43.76 && lon >= 7.40 && lon <= 7.44)
+				|| lat >= 41.3 && lat <= 43.1 && lon >= 8.5 && lon <= 9.6;
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			int done = 0, total = 0;
+			for (String resource : resources)
+			{
+				// the points the finer resources had nothing at
+				List<Integer> left = new ArrayList<Integer>();
+				for (int i = 0; i < lat.length; i++)
+					if (Double.isNaN(z[i]) && valid(lat[i], lon[i]))
+						left.add(i);
+				total += left.size();
+				for (int s = 0; s < left.size(); s += MOST)
+				{
+					int e = Math.min(left.size(), s + MOST);
+					StringBuilder la = new StringBuilder(), lo = new StringBuilder();
+					for (int k = s; k < e; k++)
+					{
+						la.append(k > s ? "|" : "").append(String.format(Locale.US, "%.7f", lat[left.get(k)]));
+						lo.append(k > s ? "|" : "").append(String.format(Locale.US, "%.7f", lon[left.get(k)]));
+					}
+					// five requests a second at most
+					pause(250);
+					String json = "{\"lon\":\"" + lo + "\",\"lat\":\"" + la + "\",\"resource\":\"" + resource
+						+ "\",\"delimiter\":\"|\",\"zonly\":\"true\",\"measures\":\"false\"}";
+					byte[] bytes;
+					try
+					{
+						bytes = Web.postJson(ignAltimetry, json);
+					}
+					catch (IOException ex)
+					{
+						throw new IOException("IGN: " + ex.getMessage());
+					}
+					Object answer = Json.parse(Web.text(bytes));
+					List<Object> values = Json.array(answer, "elevations");
+					if (values == null)
+						throw new IOException("IGN: " + Web.text(bytes).replaceAll("\\s+", " ").trim());
+					for (int k = s; k < e && k - s < values.size(); k++)
+					{
+						Object v = values.get(k - s);
+						// -99999: nothing there
+						if (v instanceof Double && (Double) v > -1000)
+							z[left.get(k)] = (Double) v;
+					}
+					done += e - s;
+					if (progress != null && !progress.done(done, total))
+						throw new IOException("cancelled");
+				}
+			}
+			return z;
+		}
+	};
+
+	/**
+	 * England's Environment Agency: its LIDAR composite ground model (DTM), 1 m,
+	 * from its coverage service, in squares around the track in the National Grid
+	 */
+	public static final ElevationSource			EA			= new ElevationSource("Environment Agency LIDAR, 1 m (England)",
+		"Environment Agency LIDAR Composite DTM 1 m (\u00a9 Environment Agency, Open Government Licence)", 1, 2)
+	{
+		/** each square fetched, m (a pixel a meter) */
+		private static final int	TILE	= 400;
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, ENGLAND);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[][] grid = new double[lat.length][];
+			java.util.Map<Long, List<Integer>> tiles = new java.util.TreeMap<Long, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]))
+					continue;
+				grid[i] = BritishGrid.fromLatLon(lat[i], lon[i]);
+				long key = ((long) Math.floor(grid[i][0] / TILE) << 32) ^ ((long) Math.floor(grid[i][1] / TILE) & 0xffffffffL);
+				List<Integer> list = tiles.get(key);
+				if (list == null)
+					tiles.put(key, list = new ArrayList<Integer>());
+				list.add(i);
+			}
+			int done = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				double[] p = grid[points.get(0)];
+				double x0 = Math.floor(p[0] / TILE) * TILE, y0 = Math.floor(p[1] / TILE) * TILE;
+				pause(300);
+				String url = String.format(Locale.US,
+					"%s?service=WCS&version=2.0.1&request=GetCoverage&coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
+						+ "&format=image/tiff&geotiff:compression=Deflate&subset=E(%.0f,%.0f)&subset=N(%.0f,%.0f)",
+					eaLidar, x0, x0 + TILE, y0, y0 + TILE);
+				byte[] bytes = Web.get(url);
+				if (bytes.length > 0 && bytes[0] == '<')
+				{
+					// a service exception (outside the survey, say): its text
+					String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+					throw new IOException("Environment Agency: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+				}
+				GeoTiff tiff = GeoTiff.read(bytes, new double[] { x0, y0, x0 + TILE, y0 + TILE });
+				for (int i : points)
+					z[i] = tiff.at(grid[i][0], grid[i][1]);
+				done += points.size();
+				if (progress != null && !progress.done(done, lat.length))
+					throw new IOException("cancelled");
+			}
+			return z;
+		}
+	};
+
+	/**
+	 * Spain's IGN: its digital terrain model MDT05 (5 m, from the PNOA lidar flights)
+	 * from IDEE's INSPIRE coverage service, in squares around the track in latitude
+	 * and longitude (ETRS89, which GPS's WGS84 matches to well under a meter there)
+	 */
+	public static final ElevationSource			SPAIN		= new ElevationSource("IGN MDT05, 5 m (Spain)",
+		"IGN MDT05 (CC BY 4.0 scne.es) via IDEE", 5, 4)
+	{
+		/**
+		 * each square fetched, m, and its pixels across: the model's own 5 m cells. It's
+		 * asked for in UTM metres, where the service has it at full precision: in
+		 * latitude and longitude it has much of it in whole metres.
+		 */
+		private static final double					TILE		= 500;
+		private static final int					PIXELS		= 100;
+		/** the mainland, the Balearic Islands, Ceuta and Melilla: ETRS89 / UTM zone 30N, EPSG:25830 */
+		private final Imagery.Projection			mainland	= Imagery.utm(30, false);
+		/** the Canary Islands: REGCAN95 / UTM zone 28N, EPSG:4083 */
+		private final Imagery.Projection			islands		= Imagery.utm(28, false);
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, SPAIN_MAINLAND) && !(lat >= 42.42 && lat <= 42.66 && lon >= 1.40 && lon <= 1.79)
+				// the Balearic and Canary Islands, Ceuta and Melilla
+				|| lat >= 38.6 && lat <= 40.15 && lon >= 1.15 && lon <= 4.4
+				|| canaries(lat, lon)
+				|| lat >= 35.85 && lat <= 35.93 && lon >= -5.40 && lon <= -5.26
+				|| lat >= 35.25 && lat <= 35.33 && lon >= -2.98 && lon <= -2.91;
+		}
+
+		private boolean canaries(double lat, double lon)
+		{
+			return lat >= 27.6 && lat <= 29.45 && lon >= -18.2 && lon <= -13.3;
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			// each point in its UTM zone's metres, and the squares they're in
+			double[] x = new double[lat.length], y = new double[lat.length];
+			boolean[] island = new boolean[lat.length];
+			java.util.Map<String, List<Integer>> tiles = new java.util.TreeMap<String, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]))
+					continue;
+				island[i] = canaries(lat[i], lon[i]);
+				double[] p = (island[i] ? islands : mainland).project(lat[i], lon[i]);
+				x[i] = p[0];
+				y[i] = p[1];
+				String key = (island[i] ? "28 " : "30 ") + (long) Math.floor(x[i] / TILE) + " " + (long) Math.floor(y[i] / TILE);
+				List<Integer> list = tiles.get(key);
+				if (list == null)
+					tiles.put(key, list = new ArrayList<Integer>());
+				list.add(i);
+			}
+			int done = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				int first = points.get(0);
+				double x0 = Math.floor(x[first] / TILE) * TILE, y0 = Math.floor(y[first] / TILE) * TILE;
+				pause(300);
+				AsciiGrid grid = AsciiGrid.read(coverage(island[first], x0, y0));
+				for (int i : points)
+					z[i] = grid.at(x[i], y[i]);
+				done += points.size();
+				if (progress != null && !progress.done(done, lat.length))
+					throw new IOException("cancelled");
+			}
+			return z;
+		}
+
+		/**
+		 * @return an ASCII grid (ArcGrid) of the square from x0, y0 (UTM metres, zone 28
+		 *         for the Canary Islands, else 30), a cell bigger all round, so a point
+		 *         anywhere in the square is between four cells' centers
+		 */
+		private byte[] coverage(boolean canaries, double x0, double y0) throws IOException
+		{
+			double cell = TILE / PIXELS;
+			String url = String.format(Locale.US,
+				"%s?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=%s&CRS=%s"
+					+ "&BBOX=%.1f,%.1f,%.1f,%.1f&WIDTH=%d&HEIGHT=%d&FORMAT=ArcGrid&INTERPOLATIONMETHOD=bilinear",
+				ideeMdt, canaries ? "Elevacion4083_5" : "Elevacion25830_5", canaries ? "EPSG:4083" : "EPSG:25830",
+				x0 - cell, y0 - cell, x0 + TILE + cell, y0 + TILE + cell, PIXELS + 2, PIXELS + 2);
+			byte[] bytes = Web.get(url);
+			if (bytes.length > 0 && bytes[0] == '<')
+			{
+				// a service exception: its text
+				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				throw new IOException("IDEE: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+			}
+			return bytes;
+		}
+	};
+
 	public static final ElevationSource			NZ_DEM		= new OpenTopoData("NZ DEM, 8 m (New Zealand)",
 		"LINZ NZ 8m DEM (CC BY 4.0) via Open Topo Data", "nzdem8m", 8, 4)
 	{
@@ -223,7 +462,7 @@ public abstract class ElevationSource
 
 	/** the sources, best first where they overlap */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, AHN, IGN, EA, SPAIN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)
@@ -232,6 +471,151 @@ public abstract class ElevationSource
 			if (source.covers(lat, lon))
 				return source;
 		return COPERNICUS;
+	}
+
+	/**
+	 * metropolitan France's mainland, roughly (latitude, longitude, degrees): a little
+	 * generous along the coasts, close along the borders
+	 */
+	private static final double[][]	FRANCE	= { { 51.09, 2.54 }, { 50.80, 3.10 }, { 50.33, 4.10 }, { 50.17, 4.82 }, { 49.80, 4.90 }, { 49.55, 5.80 }, { 49.47, 6.37 },
+		{ 49.20, 6.75 }, { 49.05, 7.60 }, { 48.97, 8.23 }, { 48.60, 7.80 }, { 47.60, 7.59 }, { 47.45, 7.00 }, { 46.95, 6.45 },
+		{ 46.45, 6.10 }, { 46.13, 5.96 }, { 46.17, 6.20 }, { 46.31, 6.24 }, { 46.42, 6.60 }, { 46.38, 6.80 }, { 46.10, 6.90 },
+		{ 45.92, 7.04 }, { 45.60, 7.00 }, { 45.10, 6.80 }, { 44.90, 7.00 }, { 44.40, 6.90 }, { 44.15, 7.60 }, { 43.79, 7.53 },
+		{ 43.20, 6.70 }, { 43.05, 5.90 }, { 43.35, 4.60 }, { 43.25, 3.40 }, { 42.43, 3.17 }, { 42.45, 2.00 }, { 42.70, 1.75 },
+		{ 42.62, 1.40 }, { 42.85, 0.70 }, { 42.70, 0.00 }, { 42.95, -0.60 }, { 43.10, -1.40 }, { 43.35, -1.79 },
+		{ 44.70, -1.30 }, { 46.20, -1.60 }, { 47.30, -2.60 }, { 47.80, -4.40 }, { 48.40, -4.90 }, { 48.80, -3.00 },
+		{ 48.60, -1.60 }, { 49.70, -1.95 }, { 49.50, 0.10 }, { 50.10, 1.50 } };
+
+	/**
+	 * mainland Spain, roughly (latitude, longitude, degrees): a little generous along
+	 * the coasts, close along the borders with Portugal and France (Andorra is left
+	 * out in covers)
+	 */
+	private static final double[][]	SPAIN_MAINLAND	= { { 41.87, -8.90 }, { 42.90, -9.40 }, { 43.85, -7.70 }, { 43.65, -5.80 },
+		{ 43.55, -3.80 }, { 43.42, -1.79 }, { 43.25, -1.40 }, { 42.95, -0.60 }, { 42.70, 0.00 }, { 42.85, 0.70 },
+		{ 42.60, 1.40 }, { 42.45, 1.75 }, { 42.43, 2.00 }, { 42.45, 3.25 }, { 41.90, 3.35 }, { 41.10, 1.30 },
+		{ 40.45, 0.65 }, { 39.50, -0.15 }, { 38.70, 0.35 }, { 37.55, -0.55 }, { 36.65, -2.10 }, { 36.65, -4.30 },
+		{ 35.95, -5.65 }, { 36.45, -6.40 }, { 37.15, -7.42 }, { 37.60, -7.50 }, { 38.20, -7.00 }, { 38.80, -7.00 },
+		{ 39.40, -7.30 }, { 39.70, -7.00 }, { 40.20, -6.90 }, { 41.00, -6.80 }, { 41.60, -6.20 }, { 41.95, -6.50 },
+		{ 41.90, -7.20 }, { 42.15, -8.10 } };
+
+	/**
+	 * An ASCII grid (Esri's ArcGrid, as a coverage service sends it): its header
+	 * (ncols, nrows, the lower left corner or center, cellsize or dx and dy,
+	 * NODATA_value) and its rows of heights from the top
+	 */
+	static final class AsciiGrid
+	{
+		int		cols, rows;
+		/** the lower left corner, and a cell's size across and up */
+		double	x0, y0, dx, dy;
+		double	noData	= Double.NaN;
+		double[]	z;
+
+		static AsciiGrid read(byte[] bytes) throws IOException
+		{
+			AsciiGrid g = new AsciiGrid();
+			String[] tokens = Web.text(bytes).trim().split("\\s+");
+			double xCenter = Double.NaN, yCenter = Double.NaN, x = Double.NaN, y = Double.NaN;
+			int k = 0;
+			try
+			{
+				while (k + 1 < tokens.length && Character.isLetter(tokens[k].charAt(0)))
+				{
+					String key = tokens[k].toLowerCase(Locale.ROOT);
+					double value = Double.parseDouble(tokens[k + 1]);
+					switch (key)
+					{
+					case "ncols":
+						g.cols = (int) value;
+						break;
+					case "nrows":
+						g.rows = (int) value;
+						break;
+					case "xllcorner":
+						x = value;
+						break;
+					case "yllcorner":
+						y = value;
+						break;
+					case "xllcenter":
+						xCenter = value;
+						break;
+					case "yllcenter":
+						yCenter = value;
+						break;
+					case "cellsize":
+						g.dx = g.dy = value;
+						break;
+					case "dx":
+						g.dx = value;
+						break;
+					case "dy":
+						g.dy = value;
+						break;
+					case "nodata_value":
+						g.noData = value;
+						break;
+					default:
+						break;
+					}
+					k += 2;
+				}
+				if (g.cols <= 0 || g.rows <= 0 || !(g.dx > 0) || !(g.dy > 0))
+					throw new IOException("not a grid");
+				g.x0 = Double.isNaN(x) ? xCenter - g.dx / 2 : x;
+				g.y0 = Double.isNaN(y) ? yCenter - g.dy / 2 : y;
+				if (Double.isNaN(g.x0) || Double.isNaN(g.y0))
+					throw new IOException("no corner");
+				g.z = new double[g.cols * g.rows];
+				for (int i = 0; i < g.z.length; i++)
+				{
+					double v = Double.parseDouble(tokens[k + i]);
+					g.z[i] = v == g.noData ? Double.NaN : v;
+				}
+			}
+			catch (NumberFormatException | ArrayIndexOutOfBoundsException ex)
+			{
+				throw new IOException("not an ASCII grid");
+			}
+			return g;
+		}
+
+		/** @return the height at x, y between the cells' centers (NaN off the grid or next to a cell without one) */
+		double at(double x, double y)
+		{
+			// the cells' centers: columns from the left, rows from the top
+			double c = (x - x0) / dx - 0.5, r = rows - 0.5 - (y - y0) / dy;
+			if (c < -0.5 || r < -0.5 || c > cols - 0.5 || r > rows - 0.5)
+				return Double.NaN;
+			c = Math.max(0, Math.min(cols - 1, c));
+			r = Math.max(0, Math.min(rows - 1, r));
+			int c0 = Math.min((int) c, cols - 2 < 0 ? 0 : cols - 2), r0 = Math.min((int) r, rows - 2 < 0 ? 0 : rows - 2);
+			int c1 = Math.min(c0 + 1, cols - 1), r1 = Math.min(r0 + 1, rows - 1);
+			double fc = c - c0, fr = r - r0;
+			double a = z[r0 * cols + c0], b = z[r0 * cols + c1], d = z[r1 * cols + c0], e = z[r1 * cols + c1];
+			return (a * (1 - fc) + b * fc) * (1 - fr) + (d * (1 - fc) + e * fc) * fr;
+		}
+	}
+
+	/** England, roughly (latitude, longitude, degrees): Wales and Scotland have their own surveys */
+	private static final double[][]	ENGLAND	= { { 55.81, -2.03 }, { 55.60, -2.25 }, { 55.30, -2.70 }, { 55.05, -3.05 }, { 54.90, -3.60 },
+		{ 54.50, -3.70 }, { 53.40, -3.20 }, { 53.25, -3.05 }, { 53.00, -2.75 }, { 52.75, -3.05 }, { 52.40, -3.00 }, { 52.10, -3.10 },
+		{ 51.85, -2.70 }, { 51.60, -2.65 }, { 51.40, -3.30 }, { 51.20, -4.50 }, { 50.60, -5.80 }, { 49.85, -6.50 }, { 50.00, -5.00 },
+		{ 50.50, -3.50 }, { 50.55, -1.00 }, { 50.70, 0.50 }, { 51.00, 1.50 }, { 51.40, 1.50 }, { 52.50, 1.90 }, { 53.00, 0.60 },
+		{ 53.60, 0.20 }, { 54.50, -0.40 }, { 55.00, -1.30 }, { 55.81, -1.90 } };
+
+	/** @return whether a place is inside a polygon of latitudes and longitudes */
+	static boolean inside(double lat, double lon, double[][] polygon)
+	{
+		boolean in = false;
+		for (int i = 0, j = polygon.length - 1; i < polygon.length; j = i++)
+		{
+			double[] a = polygon[i], b = polygon[j];
+			if (a[0] > lat != b[0] > lat && lon < (b[1] - a[1]) * (lat - a[0]) / (b[0] - a[0]) + a[1])
+				in = !in;
+		}
+		return in;
 	}
 
 	static boolean valid(double lat, double lon)

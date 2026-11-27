@@ -657,21 +657,37 @@ class CameraPlayer
 		Seg seg = track.segAt(where);
 		float along = (float) Math.max(0, Math.min(where - seg.lgfromstart, seg.length));
 		float toStart = seg.type == GameTrack.TR_STR ? along : along / seg.radius;
-		// the racing line's lane: 0 on the left edge, 1 on the right
-		double lane = pathBox.getSelectedIndex() == 0 ? raceLine().textureOffset(where) + 0.5 : 0.5;
+		// the path: the racing line's own points, smoothed (not its lane times the road's
+		// width, which bends where the edges do when the width changes), or the center
+		// line (with variable track width it needn't be halfway between the edges)
+		double[] racing = pathBox.getSelectedIndex() == 0 ? raceLine().point(where) : null;
+		double x, y;
+		if (racing != null)
+		{
+			x = racing[0];
+			y = racing[1];
+		}
+		else
+		{
+			float[] xy = GameTrack.local2Global(seg, toStart, GameTrack.centerToRight(seg, toStart));
+			x = xy[0];
+			y = xy[1];
+		}
 		if (!Double.isNaN(gridLane))
 		{
-			// from the grid place to the path, smoothly over the first meters
+			// from the grid place (its lane: 0 on the left edge, 1 on the right) to the
+			// path, smoothly over the first meters
 			double total = track.length();
 			double ahead = ((where - distance) % total + total * 1.5) % total - total / 2;
 			double t = Math.max(0, Math.min(1, (driven + ahead) / MERGE));
 			t = t * t * (3 - 2 * t);
-			lane = gridLane + (lane - gridLane) * t;
+			float[] grid = GameTrack.local2Global(seg, toStart, (float) (GameTrack.width(seg, toStart) * (1 - gridLane)));
+			x = grid[0] + (x - grid[0]) * t;
+			y = grid[1] + (y - grid[1]) * t;
 		}
-		// (the road's width here: with variable track width it changes along the step)
-		float toRight = (float) (GameTrack.width(seg, toStart) * (1 - lane));
-		float[] xy = GameTrack.local2Global(seg, toStart, toRight);
-		return new float[] { xy[0], xy[1], track.heightL(seg, toStart, toRight) };
+		// the ground there
+		GameTrack.LocalPos p = GameTrack.global2Local(seg, (float) x, (float) y);
+		return new float[] { (float) x, (float) y, track.heightL(p.seg, p.toStart, p.toRight) };
 	}
 
 	/** Puts the car where it is, and looks at it from the camera the game uses there. */

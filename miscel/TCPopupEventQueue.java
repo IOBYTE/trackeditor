@@ -76,6 +76,8 @@ public class TCPopupEventQueue extends EventQueue {
 		return KeyStroke.getKeyStroke(key, Toolkit.getDefaultToolkit().getMenuShortcutKeyMask());
 	}
 	public abstract class BasicAction extends AbstractAction{
+		private static final long serialVersionUID = 1L;
+
 		JTextComponent comp;
 		
 		public BasicAction(String text, Icon icon) {
@@ -88,6 +90,8 @@ public class TCPopupEventQueue extends EventQueue {
 		public abstract void actionPerformed(ActionEvent e);
 	}
 	public class CutAction extends BasicAction {
+		private static final long serialVersionUID = 1L;
+
 		public CutAction(String text, Icon icon) {
 			super(text, icon);
 			putValue(Action.ACCELERATOR_KEY, shortcut(KeyEvent.VK_X));
@@ -100,6 +104,8 @@ public class TCPopupEventQueue extends EventQueue {
 		}
 	}
 	public class CopyAction extends BasicAction{
+		private static final long serialVersionUID = 1L;
+
 		public CopyAction(String text, Icon icon){
 			super(text,icon);
 			putValue(Action.ACCELERATOR_KEY, shortcut(KeyEvent.VK_C));
@@ -112,6 +118,8 @@ public class TCPopupEventQueue extends EventQueue {
 		}
 	}
 	public class PasteAction extends BasicAction{
+		private static final long serialVersionUID = 1L;
+
 		public PasteAction(String text, Icon icon){
 			super(text,icon);
 			putValue(Action.ACCELERATOR_KEY, shortcut(KeyEvent.VK_V));
@@ -136,6 +144,8 @@ public class TCPopupEventQueue extends EventQueue {
 		}
 	}
 	public class SelectAllAction extends BasicAction{
+		private static final long serialVersionUID = 1L;
+
 		public SelectAllAction(String text, Icon icon){
 			super(text,icon);
 			putValue(Action.ACCELERATOR_KEY, shortcut(KeyEvent.VK_A));

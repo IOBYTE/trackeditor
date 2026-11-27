@@ -36,6 +36,8 @@ import utils.circuit.TurnMarks;
  */
 public class TurnMarksProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel		widthLabel					= new JLabel();
 	private JTextField	widthTextField				= new JTextField();
 	private JLabel		heightLabel					= new JLabel();

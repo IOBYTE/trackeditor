@@ -60,6 +60,8 @@ import javax.swing.JTextField;
  */
 public class DeltaPanel extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	private final static String sep	= System.getProperty("file.separator");
 
 	// how close trackgen's deltas have to be for the track to close (see Closure)

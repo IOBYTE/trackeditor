@@ -39,6 +39,8 @@ import utils.MutableString;
  */
 public class GeneralProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				nameLabel				= new JLabel();
 	private JTextField			nameTextField			= new JTextField();
 	private JLabel				shortNameLabel			= new JLabel();
@@ -67,7 +69,6 @@ public class GeneralProperties extends PropertyPanel
 	private static final String	WALL_HIT				= "wallhittimeinvalidate";
 
 	private String				lastSubcategory			= null;
-	private final String 		sep						= System.getProperty("file.separator");
 
 	/**
 	 *

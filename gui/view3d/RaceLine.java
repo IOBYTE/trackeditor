@@ -63,6 +63,64 @@ public class RaceLine
 		return (lane[length1] * (1.0 - rem) + lane[length2] * rem) - 0.5;
 	}
 
+	/** how many pieces either side the points are smoothed over, and their spread (pieces) */
+	private static final int	SMOOTH_REACH	= 4;
+	private static final double	SMOOTH_SIGMA	= 1.5;
+	// the pieces' points smoothed (see point), worked out when first asked for
+	private double[]			sx, sy;
+
+	/**
+	 * @return the racing line's point this far from the start, x and y: its pieces'
+	 *         points, smoothed over a few meters and joined by a curve through them, so
+	 *         a car on it turns smoothly. Not its lane times the road's width, which
+	 *         bends wherever the road's edges do (where the width changes) and turns
+	 *         sharply at each piece; null when there's no racing line.
+	 */
+	public synchronized double[] point(double length)
+	{
+		if (nSegments < 4)
+			return null;
+		if (sx == null)
+			smoothPoints();
+		double s = length / SEG_LENGTH;
+		double floor = Math.floor(s);
+		double t = s - floor;
+		int i1 = (int) (((long) floor % nSegments + nSegments) % nSegments);
+		int i0 = (i1 - 1 + nSegments) % nSegments, i2 = (i1 + 1) % nSegments, i3 = (i1 + 2) % nSegments;
+		return new double[] { catmullRom(sx[i0], sx[i1], sx[i2], sx[i3], t), catmullRom(sy[i0], sy[i1], sy[i2], sy[i3], t) };
+	}
+
+	/** the points smoothed with a bell curve over the pieces either side, round the lap */
+	private void smoothPoints()
+	{
+		double[] w = new double[2 * SMOOTH_REACH + 1];
+		double sum = 0;
+		for (int k = -SMOOTH_REACH; k <= SMOOTH_REACH; k++)
+			sum += w[k + SMOOTH_REACH] = Math.exp(-k * k / (2 * SMOOTH_SIGMA * SMOOTH_SIGMA));
+		double[] x = new double[nSegments], y = new double[nSegments];
+		for (int i = 0; i < nSegments; i++)
+		{
+			double ax = 0, ay = 0;
+			for (int k = -SMOOTH_REACH; k <= SMOOTH_REACH; k++)
+			{
+				int j = ((i + k) % nSegments + nSegments) % nSegments;
+				ax += w[k + SMOOTH_REACH] * tx[j];
+				ay += w[k + SMOOTH_REACH] * ty[j];
+			}
+			x[i] = ax / sum;
+			y[i] = ay / sum;
+		}
+		sx = x;
+		sy = y;
+	}
+
+	/** @return the point t of the way from b to c on the curve through a, b, c, d */
+	private static double catmullRom(double a, double b, double c, double d, double t)
+	{
+		double t2 = t * t, t3 = t2 * t;
+		return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+	}
+
 	/** the most pieces a racing line is worked out for: far more than any real track has */
 	private static final int	MAX_SEGMENTS	= 200000;
 
@@ -75,13 +133,8 @@ public class RaceLine
 		trackWidth = first.width;
 		variableWidth = false;
 		for (Seg s : track.segs)
-		{
 			if (s.startWidth != first.width || s.endWidth != first.width)
-			{
 				variableWidth = true;
-				break;
-			}
-		}
 		// a track too long to be one (a broken length or radius in its file) gets
 		// no racing line: smoothing that many pieces would never end
 		double pieces = Math.floor(length / SEG_LENGTH);

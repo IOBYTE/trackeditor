@@ -22,7 +22,6 @@ import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -139,7 +138,6 @@ public class TrackChecker
 		check(null, this::checkVariableBorders);
 		check(null, this::checkVariableTrackWidth);
 		check(null, this::checkWidthJumps);
-		check(null, this::checkSplineSides);
 		check(null, this::checkTaperedCurbs);
 		check(null, this::checkCrossings);
 		check(null, this::checkProfile);
@@ -1076,28 +1074,6 @@ public class TrackChecker
 				+ (i == 0 ? " at the start line, from the last segment " + previous.getName() + "'s end"
 					: " where it starts, from " + previous.getName() + "'s end")
 				+ ", so the road's edge has a step. " + advice + "\n", segment(segment));
-		}
-	}
-
-	/**
-	 * CSR, experimental: a spline side's steps pair the border's edge with the spline
-	 * by how far along each they are (SplineSides). Where the spline runs ahead of the
-	 * border's edge or falls back, a step's lines across cross and the side overlaps
-	 * itself: the game would put a point there on two steps.
-	 */
-	private void checkSplineSides()
-	{
-		for (Object[] overlap : utils.circuit.SplineSides.overlaps(trackContext))
-		{
-			int count = (Integer) overlap[3];
-			String steps = count == 1 ? "step " + ((Integer) overlap[4] + 1) : count + " steps, from step " + ((Integer) overlap[4] + 1);
-			boolean road = utils.circuit.SplineSides.OVERLAPS_ROAD.equals(overlap[2]);
-			report.append("Segment " + overlap[0] + " " + overlap[1] + (road
-				? CheckMessage.SPLINE_ON_ROAD + " in " + steps + ": its spline is on the road's other side there, or runs across it."
-					+ " Move its points off the road (Edit edges), or Fix Spline Sides pulls it in."
-				: CheckMessage.SPLINE_OVERLAP + " in " + steps + ": the spline gets ahead of the border's edge or falls"
-					+ " behind it, or doubles back. Move its points so the spline goes along with the edge (Edit edges), or Fix Spline Sides"
-					+ " pulls it in.") + "\n", segment((String) overlap[0]));
 		}
 	}
 

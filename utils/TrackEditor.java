@@ -46,7 +46,6 @@ import utils.check.TrackCheck;
  */
 public class TrackEditor
 {
-	private static EditorFrame gui;
 
 	// the first argument that checks tracks instead of opening the editor
 	private static final String	CHECK	= "check";
@@ -183,7 +182,7 @@ public class TrackEditor
 			{
 				public void run()
 				{
-					gui = new EditorFrame();
+					new EditorFrame();
 				}
 			});
 		}

@@ -169,6 +169,8 @@ public class MenuScroller
 	/** An item that scrolls while the mouse rests on it, and one row when clicked, without closing the menu */
 	private class ArrowItem extends JMenuItem
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final boolean	upwards;
 		private final Timer		timer;
 

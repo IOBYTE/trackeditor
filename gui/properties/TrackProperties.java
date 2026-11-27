@@ -40,7 +40,6 @@ import utils.SurfaceComboBox;
 import utils.circuit.MainTrack;
 import utils.circuit.Segment;
 import utils.circuit.SegmentSide;
-import utils.circuit.Surface;
 
 /**
  * @author babis
@@ -50,6 +49,8 @@ import utils.circuit.Surface;
  */
 public class TrackProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				widthLabel					= new JLabel();
 	private JTextField			widthTextField				= hintTextField("15.0 (default)");
 	private JLabel				surfaceLabel				= new JLabel();
@@ -386,6 +387,8 @@ public class TrackProperties extends PropertyPanel
 
 	private class SidePanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private SegmentSide 		side;
 
 		/**

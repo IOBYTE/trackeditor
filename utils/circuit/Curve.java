@@ -51,6 +51,8 @@ public class Curve extends Segment
 	public Point2D.Double	center = new Point2D.Double();
 	// rotation center of each step, for the bounds and drawing
 	private double[]		stepCenters = new double[0];
+	/** where the center line starts each step, and (last) where it ends: x, y */
+	private double[]		centerStarts = new double[0];
 	// each step's turn in radians, to the left positive: it can be more than half a turn
 	private double[]		stepArcs = new double[0];
 	// the most degrees of a step drawn as one straight line
@@ -93,9 +95,6 @@ public class Curve extends Segment
 
 	public boolean contains(Point2D.Double point)
 	{
-		// a spline side, which can bulge past the bounds below
-		if (splineSidesContain(point))
-			return true;
 		// barriers count too
 		if (!selectionRectangle.contains(point.x, point.y))
 			return false;
@@ -156,24 +155,10 @@ public class Curve extends Segment
 			if (!drawsQuad(i, roadOnly))
 				continue;
 			int quad = (i % stride) / 4;
-			Shape shape = affineTransform.createTransformedShape(quad < ARC_QUADS && !splineQuad(quad) ? quadPath(i, i / stride) : quadPath(i, -1));
+			Shape shape = affineTransform.createTransformedShape(quad < ARC_QUADS ? quadPath(i, i / stride) : quadPath(i, -1));
 			if (clipBound == null || shape.getBounds().intersects(clipBound))
 				g2.draw(shape);
 		}
-	}
-
-	/**
-	 * @return whether a step's quad is a spline side's or its barrier's (CSR,
-	 *         experimental): its corners aren't on arcs about the curve's center, so
-	 *         its edges are drawn straight (see SplineSides)
-	 */
-	private boolean splineQuad(int quad)
-	{
-		if (quad == LEFT_SIDE_START_LEFT / 4 || quad == LEFT_BARRIER_START_LEFT / 4)
-			return getLeft().isSplineSide() && getLeft().getSideOutline() != null;
-		if (quad == RIGHT_SIDE_START_RIGHT / 4 || quad == RIGHT_BARRIER_START_RIGHT / 4)
-			return getRight().isSplineSide() && getRight().getSideOutline() != null;
-		return false;
 	}
 
 	/**
@@ -196,6 +181,40 @@ public class Curve extends Segment
 			arcTo(path, step, points[first + 3], points[first + 2], true);
 		}
 		path.closePath();
+		return path;
+	}
+
+	/**
+	 * @return the center line along each step's arc around the step's center (in
+	 *         pieces, as the edges are drawn), or straight from step to step where the
+	 *         steps aren't drawn with arcs
+	 */
+	@Override
+	public Path2D.Double centerLine()
+	{
+		if (points == null || points.length == 0 || centerStarts.length < 2 * (nbSteps + 1))
+			return super.centerLine();
+		Path2D.Double path = new Path2D.Double();
+		path.moveTo(centerStarts[0], centerStarts[1]);
+		boolean arcs = hasStepArcs() && drawsStepArcs();
+		for (int step = 0; step < nbSteps; step++)
+		{
+			double x1 = centerStarts[2 * step + 2], y1 = centerStarts[2 * step + 3];
+			if (arcs)
+			{
+				double cx = stepCenters[2 * step], cy = stepCenters[2 * step + 1], arc = stepArcs[step];
+				double x0 = centerStarts[2 * step], y0 = centerStarts[2 * step + 1];
+				double r = Math.hypot(x0 - cx, y0 - cy), a0 = Math.atan2(y0 - cy, x0 - cx);
+				int pieces = (int) Math.min(MAX_ARC / DEGREES_PER_PIECE, Math.max(1, Math.ceil(Math.abs(Math.toDegrees(arc)) / DEGREES_PER_PIECE)));
+				for (int k = 1; k < pieces && r > 1e-9; k++)
+				{
+					double a = a0 + arc * k / pieces;
+					path.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
+				}
+			}
+			// exactly the next step's start
+			path.lineTo(x1, y1);
+		}
 		return path;
 	}
 
@@ -305,12 +324,10 @@ public class Curve extends Segment
 		double	currentX	= Properties.getInstance().getCurrentX();
 		double	currentY	= Properties.getInstance().getCurrentY();
 		double	currentA	= Properties.getInstance().getCurrentA();
-		// where the segment starts and its heading there: the frame of a spline side's points
+		// where the segment starts and its heading there
 		startTrackCenter.setLocation(currentX, currentY);
 		startTrackAlpha = currentA;
 		double 	showArrows = Properties.getInstance().getShowArrows();
-		double	trackStartDist = Properties.getInstance().getTrackStartDist();
-		double	trackWidth = trackContext.getTrackData().getMainTrack().getValidWidth();
 		double	leftBorderWidth = getValidLeftBorderWidth(trackContext);
 		double	rightBorderWidth = getValidRightBorderWidth(trackContext);
 		// a border's width can change along the segment (CSR, experimental)
@@ -320,6 +337,9 @@ public class Curve extends Segment
 		double	leftSideEndWidth = getValidLeftSideEndWidth(trackContext);
 		double	rightSideStartWidth = getValidRightSideStartWidth(trackContext);
 		double	rightSideEndWidth = getValidRightSideEndWidth(trackContext);
+		// CSR, experimental: with edge mode spline, a side's width follows its tangents (GameSides.State.sideWidthAt)
+		GameSides.State leftEdge = GameSides.of(this, false, trackContext);
+		GameSides.State rightEdge = GameSides.of(this, true, trackContext);
 		double	leftBarrierWidth = getValidLeftBarrierWidth(trackContext);
 		double	rightBarrierWidth = getValidRightBarrierWidth(trackContext);
 		double	leftStartHeight = this.getCalculatedHeightStartLeft();
@@ -334,7 +354,6 @@ public class Curve extends Segment
 		// same step count as the game's track loader
 		nbSteps = getBuiltSteps(trackContext, length);
 
-		trackStartDist += length;
 		stepLength = length / nbSteps;
 
 		double deltaRadiusStep;
@@ -408,8 +427,26 @@ public class Curve extends Segment
 
 		int currentSubSeg = 0;
 
+		// a new array each time: a copy of the segment keeps its own
+		double[] starts = new double[2 * (nbSteps + 1)];
 		for (int nStep = 0; nStep < nbSteps; nStep++)
 		{
+			starts[2 * nStep] = currentX;
+			starts[2 * nStep + 1] = currentY;
+			// edge mode spline: this step's start width and its change over the step, as
+			// the straight line's would be (the widths below are start width plus change times the step)
+			if (leftEdge.sideSpline)
+			{
+				double from = leftEdge.sideWidthAt((double) nStep / nbSteps);
+				leftSideDeltaStep = leftEdge.sideWidthAt((double) (nStep + 1) / nbSteps) - from;
+				leftSideStartWidth = from - leftSideDeltaStep * nStep;
+			}
+			if (rightEdge.sideSpline)
+			{
+				double from = rightEdge.sideWidthAt((double) nStep / nbSteps);
+				rightSideDeltaStep = rightEdge.sideWidthAt((double) (nStep + 1) / nbSteps) - from;
+				rightSideStartWidth = from - rightSideDeltaStep * nStep;
+			}
 			double cosTrans = Math.cos(currentA + Math.PI / 2);
 			double sinTrans = Math.sin(currentA + Math.PI / 2);
 
@@ -655,6 +692,9 @@ public class Curve extends Segment
 		 */
 		//        endTrackCenter.setLocation( datas[ 0 ], -datas[ 1 ] );
 		endTrackCenter.setLocation(currentX, currentY);
+		starts[2 * nbSteps] = currentX;
+		starts[2 * nbSteps + 1] = currentY;
+		centerStarts = starts;
 		endTrackAlpha = currentA % EPMath.PI_MUL_2;
 		while (endTrackAlpha < -Math.PI)
 			endTrackAlpha += EPMath.PI_MUL_2;

@@ -122,16 +122,6 @@ public class UndoPitGeneration implements UndoInterface
 		return clones;
 	}
 
-	private static Vector<Segment> cloneSegments(Vector<Segment> data)
-	{
-		Vector<Segment> clones = new Vector<Segment>(data.size());
-		for (int i = 0; i < data.size(); i++)
-		{
-			clones.add((Segment) data.get(i).clone());
-		}
-		return clones;
-	}
-
 	private static Vector<Camera> cloneCameras(Vector<Camera> cameras)
 	{
 		Vector<Camera> clones = new Vector<Camera>(cameras.size());

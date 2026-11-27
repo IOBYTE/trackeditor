@@ -4,6 +4,8 @@ import java.awt.geom.Point2D;
 
 public class Point3D extends Point2D.Double
 {
+	private static final long serialVersionUID = 1L;
+
 	public double z;
 
 	public Point3D()

@@ -7,6 +7,8 @@ import utils.circuit.Segment;
 
 public class SegmentVector extends Vector<Segment>
 {
+	private static final long serialVersionUID = 1L;
+
 	public Segment getSegmentFromName(String name)
 	{
 		for (int i = 0; i < size(); i++)

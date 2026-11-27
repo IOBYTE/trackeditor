@@ -2,6 +2,8 @@ package utils.ac3d;
 
 public class Ac3dException extends RuntimeException
 {
+	private static final long serialVersionUID = 1L;
+
 	private int lineNumber = 0;
 
     public Ac3dException()

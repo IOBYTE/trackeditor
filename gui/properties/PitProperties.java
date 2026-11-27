@@ -58,6 +58,8 @@ import utils.circuit.Surface;
  */
 public class PitProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private class PitInfo
 	{
 		public String	name			= null;
@@ -2204,19 +2206,16 @@ public class PitProperties extends PropertyPanel
 			if (pitEntry != null)
 			{
 				// pits already exists so use it
-				SegmentSide side = null;
 				SegmentSide nextSide = null;
 				Segment next = pitEntry.getNextShape();
 				if (onLeft(pits))
 				{
-					side = pitEntry.getLeft();
 					if (next == null)
 						next = data.elementAt(0);
 					nextSide = next.getLeft();
 				}
 				else
 				{
-					side = pitEntry.getRight();
 					if (next == null)
 						next = data.elementAt(0);
 					nextSide = next.getRight();
@@ -2288,19 +2287,16 @@ public class PitProperties extends PropertyPanel
 			if (pitExit != null)
 			{
 				// exit already exists so use it
-				SegmentSide side = null;
 				SegmentSide previousSide = null;
 				Segment previous = pitExit.getPreviousShape();
 				if (onLeft(pits))
 				{
-					side = pitExit.getLeft();
 					if (previous == null)
 						previous = data.elementAt(data.size() - 1);
 					previousSide = previous.getLeft();
 				}
 				else
 				{
-					side = pitExit.getRight();
 					if (previous == null)
 						previous = data.elementAt(data.size() - 1);
 					previousSide = previous.getRight();
@@ -2523,7 +2519,6 @@ public class PitProperties extends PropertyPanel
 	private String[] neighborSideSurfaces()
 	{
 		String[] surfaces = new String[2];
-		Pits pits = getEditorFrame().getPits();
 		SegmentVector data = getEditorFrame().getTrackData().getSegments();
 		if (data.isEmpty())
 			return surfaces;
@@ -2804,6 +2799,8 @@ public class PitProperties extends PropertyPanel
 
 	private class PitPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private PitInfo				pitInfo					= null;
 		private JLabel				surfaceLabel			= new JLabel();
 		private SurfaceComboBox		surfaceComboBox			= null;

@@ -303,8 +303,8 @@ public abstract class TrackScene
 				newDispList(false, "tkMn", i);
 				running = 0;
 				texMaxT = texMaxT(GameTrack.width(seg, 0));
-				roadPoint(texLen, texMaxT, seg.vertex[GameTrack.TR_SL], raceLine, rlTexLen, seg.lgfromstart, true, scale, rlOffset);
-				roadPoint(texLen, 0, seg.vertex[GameTrack.TR_SR], raceLine, rlTexLen, seg.lgfromstart, false, scale, rlOffset);
+				roadPoint(texLen, texV(seg, 0, GameTrack.width(seg, 0), 1, texMaxT), seg.vertex[GameTrack.TR_SL], raceLine, rlTexLen, seg.lgfromstart, true, scale, rlOffset);
+				roadPoint(texLen, texV(seg, 0, 0, 0, texMaxT), seg.vertex[GameTrack.TR_SR], raceLine, rlTexLen, seg.lgfromstart, false, scale, rlOffset);
 			}
 			float texStep = texStep(seg, seg);
 			float rlTexStep = texStep * curTexSize / seg.width;
@@ -317,15 +317,16 @@ public abstract class TrackScene
 				float w = GameTrack.width(seg, ts);
 				if (seg.startWidth != seg.endWidth)
 					texMaxT = texMaxT(w);
-				roadPoint(texLen, texMaxT, point(seg, ts, w), raceLine, rlTexLen, lg, true, scale, rlOffset);
-				roadPoint(texLen, 0, point(seg, ts, 0), raceLine, rlTexLen, lg, false, scale, rlOffset);
+				roadPoint(texLen, texV(seg, ts, w, 1, texMaxT), point(seg, ts, w), raceLine, rlTexLen, lg, true, scale, rlOffset);
+				roadPoint(texLen, texV(seg, ts, 0, 0, texMaxT), point(seg, ts, 0), raceLine, rlTexLen, lg, false, scale, rlOffset);
 			}
 			texLen = (curTexSeg + seg.length) / curTexSize;
 			rlTexLen = (curTexSeg + seg.length) / seg.width;
 			if (seg.startWidth != seg.endWidth)
 				texMaxT = texMaxT(GameTrack.width(seg, endToStart(seg)));
-			roadPoint(texLen, texMaxT, seg.vertex[GameTrack.TR_EL], raceLine, rlTexLen, seg.lgfromstart + seg.length, true, scale, rlOffset);
-			roadPoint(texLen, 0, seg.vertex[GameTrack.TR_ER], raceLine, rlTexLen, seg.lgfromstart + seg.length, false, scale, rlOffset);
+			float end = endToStart(seg);
+			roadPoint(texLen, texV(seg, end, GameTrack.width(seg, end), 1, texMaxT), seg.vertex[GameTrack.TR_EL], raceLine, rlTexLen, seg.lgfromstart + seg.length, true, scale, rlOffset);
+			roadPoint(texLen, texV(seg, end, 0, 0, texMaxT), seg.vertex[GameTrack.TR_ER], raceLine, rlTexLen, seg.lgfromstart + seg.length, false, scale, rlOffset);
 			startNeeded = false;
 			running += seg.length;
 		}
@@ -398,7 +399,6 @@ public abstract class TrackScene
 		double[][] fromStart = new double[lanes + 1][stations];
 		for (int k = 0; k <= lanes; k++)
 		{
-			float fraction = (float) k / lanes;
 			for (int j = 0; j < stations; j++)
 			{
 				int i = stationSeg.get(j)[0];
@@ -407,10 +407,10 @@ public abstract class TrackScene
 				// the track's end is its start, to the bit
 				if (j == stations - 1)
 					points[k][j] = points[k][0];
-				else if (ts == 0)
-					points[k][j] = lanePoint(seg, 0, GameTrack.width(seg, 0), fraction, false);
+				else if (ts == 0 && (k == 0 || k == lanes))
+					points[k][j] = seg.vertex[k == 0 ? GameTrack.TR_SR : GameTrack.TR_SL];
 				else
-					points[k][j] = point(seg, ts, fraction * GameTrack.width(seg, ts));
+					points[k][j] = point(seg, ts, laneToRight(seg, ts, k, lanes));
 				if (j > 0)
 					fromStart[k][j] = fromStart[k][j - 1] + Math.hypot(points[k][j][0] - points[k][j - 1][0], points[k][j][1] - points[k][j - 1][1]);
 			}
@@ -485,7 +485,7 @@ public abstract class TrackScene
 						int i = j == firstStation[runEnd] ? runEnd - 1 : stationSeg.get(j)[0];
 						GameTrack.Seg seg = track.segs.get(i);
 						float ts = j == firstStation[runEnd] ? endToStart(seg) : stationTs.get(j);
-						stationPoint(seg, ts, (float) k / lanes, points[k][j], fromStart[k][j],
+						stationPoint(seg, ts, (float) k / lanes, laneToRight(seg, ts, k, lanes), points[k][j], fromStart[k][j],
 							fromStart[k][j] - fromStart[k][firstStation[runStart]], alongEachLine, raceLine, scale, rlOffset);
 						sideIndices.add(j);
 						counts[side]++;
@@ -553,35 +553,65 @@ public abstract class TrackScene
 	 * when the texture goes on from segment to segment, else runLength from where the run of
 	 * triangles starts (which is then the segment's start).
 	 */
-	private void stationPoint(GameTrack.Seg seg, float ts, float fraction, float[] p, double lineFromStart, double runLength,
+	private void stationPoint(GameTrack.Seg seg, float ts, float fraction, float toRight, float[] p, double lineFromStart, double runLength,
 		boolean alongEachLine, RaceLine raceLine, double scale, float rlOffset)
 	{
 		float curTexSeg = (curTexLink ? seg.lgfromstart : 0) + curTexOffset;
 		float along = ts == endToStart(seg) ? seg.length : seg.type == GameTrack.TR_STR ? ts : ts * seg.radius;
 		double u = alongEachLine ? (curTexLink ? lineFromStart : runLength) + curTexOffset : curTexSeg + along;
 		float texMaxT = texMaxT(seg.startWidth != seg.endWidth ? GameTrack.width(seg, ts) : GameTrack.width(seg, 0));
-		lanePoint((float) (u / curTexSize), texMaxT, fraction, p, raceLine, (curTexSeg + along) / seg.width,
+		lanePoint((float) (u / curTexSize), texV(seg, ts, toRight, fraction, texMaxT), fraction, p, raceLine, (curTexSeg + along) / seg.width,
 			seg.lgfromstart + along, scale, rlOffset);
 	}
 
-	/** A lane's point at a segment's start or end: its vertex at an edge, else across the road. */
-	private float[] lanePoint(GameTrack.Seg seg, float toStart, float width, float fraction, boolean atEnd)
+	/**
+	 * @return how far line k of a road in lanes is from the road's right edge, ts along
+	 *         seg: with an even number of lanes, half of them share out the right half
+	 *         and half the left, so the middle line is the center line (with variable
+	 *         track width it needn't be halfway between the edges, and a line painted
+	 *         down the middle of the texture stays on it); with an odd number, at even
+	 *         fractions of the width
+	 */
+	private static float laneToRight(GameTrack.Seg seg, float ts, int k, int lanes)
 	{
-		if (fraction == 0)
-			return seg.vertex[atEnd ? GameTrack.TR_ER : GameTrack.TR_SR];
-		if (fraction == 1)
-			return seg.vertex[atEnd ? GameTrack.TR_EL : GameTrack.TR_SL];
-		return point(seg, toStart, fraction * width);
+		float width = GameTrack.width(seg, ts);
+		if (k == 0)
+			return 0;
+		if (k == lanes)
+			return width;
+		if (lanes % 2 != 0)
+			return width * k / lanes;
+		int half = lanes / 2;
+		float right = Math.max(0, Math.min(width, GameTrack.centerToRight(seg, ts)));
+		return k <= half ? right * k / half : right + (width - right) * (k - half) / half;
+	}
+
+	/**
+	 * @return the texture's v toRight from the road's right edge (fraction of the way
+	 *         across for a lane's line). A continuous texture's is measured from the
+	 *         center line, as if the road were the Main Track's width either side of it,
+	 *         so where the halves change the tiles stay put along the center line
+	 *         instead of moving with the right edge (on a road of the Main Track's width
+	 *         either side of its center line it's 0 at the right edge, as it's always
+	 *         been). A discrete one's tiles run edge to edge: fraction of its tiles across
+	 *         (the middle on the center line with lanes; see laneToRight).
+	 */
+	protected float texV(GameTrack.Seg seg, float ts, float toRight, float fraction, float texMaxT)
+	{
+		if (curTexType != 1)
+			return fraction * texMaxT;
+		float half = (float) (editorFrame.getTrackData().getMainTrack().getValidWidth() / 2);
+		return (toRight - GameTrack.centerToRight(seg, ts) + half) / curTexSize;
 	}
 
 	/**
 	 * A lane's point, fraction of the road's width from its right edge: the texture's
-	 * v and the raceline layer's that fraction across, as roadPoint has them at the edges.
+	 * v, and the raceline layer's that fraction across, as roadPoint has them at the edges.
 	 */
-	private void lanePoint(float u, float texMaxT, float fraction, float[] p, RaceLine raceLine, float rlU, float lg, double scale, float rlOffset)
+	private void lanePoint(float u, float v, float fraction, float[] p, RaceLine raceLine, float rlU, float lg, double scale, float rlOffset)
 	{
 		int before = current.size();
-		setPoint(u, fraction * texMaxT, p, 0);
+		setPoint(u, v, p, 0);
 		if (raceLine != null && current.size() > before)
 		{
 			float rlto = (float) (raceLine.textureOffset(lg) / scale);

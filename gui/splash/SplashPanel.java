@@ -41,6 +41,8 @@ import utils.TrackEditor;
  */
 public class SplashPanel extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	//private Properties				properties	= Properties.getInstance();
 	ImageIcon image = null;
 	JLabel splash = new JLabel();

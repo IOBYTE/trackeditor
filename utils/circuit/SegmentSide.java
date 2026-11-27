@@ -72,6 +72,10 @@ public class SegmentSide implements Cloneable
 	public static final double	DEFAULT_PIT_EXIT_BORDER_HEIGHT		= 0.0;
 	public static final double	DEFAULT_PIT_EXIT_BORDER_WIDTH		= 1.0;
 
+	/** the side's edge modes (see sideEdgeMode) */
+	public static final String	EDGE_LINEAR						= "linear";
+	public static final String	EDGE_SPLINE						= "spline";
+
 	//	Side
 	private boolean				hasSide						= false;
 	protected double			sideStartWidth				= Double.NaN;
@@ -82,27 +86,21 @@ public class SegmentSide implements Cloneable
 	protected String			sideSurface					= null;
 	protected String			sideBankingType				= null;
 	/**
-	 * CSR, experimental: the side's outer edge, "offset" (null: the default, the
-	 * width from the border's edge) or "spline": a spline through sidePoints, in the
-	 * segment's start frame (x along its start direction, y out from the track on
-	 * this side), from the side's outer corner at the segment's start to its corner
-	 * at the end ("start width", "end width"). See SplineSides.
+	 * CSR, experimental: how the side's width goes from its start width to its end
+	 * width along the segment: "linear" (null: the default, as the game builds it) or
+	 * "spline", a curve set by the width's slopes at the start and end, as the
+	 * profile's heights are set by its tangents: the Side's "edge mode". Not
+	 * inherited: each segment's side is linear unless it says spline.
 	 */
-	protected String			sideShape					= null;
+	protected String			sideEdgeMode				= null;
 	/**
-	 * CSR, experimental: whether a spline side's width steps at the segment's start,
-	 * across the track, from the side before's end width to this one's start width:
-	 * its spline starts again there, so the two don't join (where one barrier ends
-	 * and another starts further out or nearer, an opening). See SplineSides.runs.
+	 * CSR, experimental: with edge mode spline, the side's width slopes at the segment's start and end,
+	 * in % (m of width per 100 m along the segment), as the profile's tangents: the
+	 * Side's "start tangent" and "end tangent". NaN for not set: the previous
+	 * side's end tangent (see GameSides.State.sideStartTangent).
 	 */
-	protected boolean			splineStep					= false;
-	/** the spline's points between its ends: x, y (m) and 1 for a corner, else 0 */
-	protected java.util.List<double[]>	sidePoints			= new java.util.ArrayList<double[]>();
-	/**
-	 * the outline SplineSides worked out for this segment's part of the spline, in
-	 * the segment's start frame, for saving: not read from the file (null when none)
-	 */
-	protected java.util.List<double[]>	sideOutline			= null;
+	protected double			sideStartTangent			= Double.NaN;
+	protected double			sideEndTangent				= Double.NaN;
 	/**
 	 * CSR, experimental: how high the side's outer edge is raised above its inner edge (the
 	 * border's outer edge, or the road's) at the segment's start and end, m, as a
@@ -173,10 +171,9 @@ public class SegmentSide implements Cloneable
 		sideStartWidth = side.sideStartWidth;
 		endWidthAsWidth = side.endWidthAsWidth;
 		sideSurface = side.sideSurface;
-		sideShape = side.sideShape;
-		splineStep = side.splineStep;
-		sidePoints = copyPoints(side.sidePoints);
-		sideOutline = side.sideOutline == null ? null : copyPoints(side.sideOutline);
+		sideEdgeMode = side.sideEdgeMode;
+		sideStartTangent = side.sideStartTangent;
+		sideEndTangent = side.sideEndTangent;
 		sideStartHeight = side.sideStartHeight;
 		sideEndHeight = side.sideEndHeight;
 		barrierLocked = side.barrierLocked;
@@ -480,7 +477,9 @@ public class SegmentSide implements Cloneable
 				  !Double.isNaN(sideEndWidth) ||
 				  (sideSurface != null && !sideSurface.isEmpty()) ||
 					(sideBankingType != null && !sideBankingType.isEmpty()) ||
-					sideShape != null ||
+					sideEdgeMode != null ||
+					!Double.isNaN(sideStartTangent) ||
+					!Double.isNaN(sideEndTangent) ||
 					!Double.isNaN(sideStartHeight) ||
 					!Double.isNaN(sideEndHeight);
 	}
@@ -611,61 +610,46 @@ public class SegmentSide implements Cloneable
 		checkHasSide();
 	}
 	
-	/** CSR, experimental: "spline", or null for the default ("offset") */
-	public String getSideShape()
+	/** CSR, experimental: "spline", or null for the default ("linear"), see sideEdgeMode */
+	public String getSideEdgeMode()
 	{
-		return sideShape;
+		return sideEdgeMode;
 	}
 
-	public void setSideShape(String sideShape)
+	public void setSideEdgeMode(String sideEdgeMode)
 	{
-		this.sideShape = sideShape;
+		this.sideEdgeMode = sideEdgeMode == null || sideEdgeMode.isEmpty() || sideEdgeMode.equals(EDGE_LINEAR) ? null : sideEdgeMode;
 		checkHasSide();
 	}
 
-	/** @return whether a spline side's width steps at the segment's start (see splineStep) */
-	public boolean isSplineStep()
+	/** @return whether the side's width follows its tangents (see sideEdgeMode) */
+	public boolean isEdgeSpline()
 	{
-		return splineStep;
+		return EDGE_SPLINE.equals(sideEdgeMode);
 	}
 
-	public void setSplineStep(boolean splineStep)
+	/** @return the side's width slope at the segment's start, %, NaN for not set (see sideStartTangent) */
+	public double getSideStartTangent()
 	{
-		this.splineStep = splineStep;
+		return sideStartTangent;
 	}
 
-	/** @return whether the side's outer edge is a spline (see sideShape) */
-	public boolean isSplineSide()
+	public void setSideStartTangent(double sideStartTangent)
 	{
-		return "spline".equals(sideShape);
+		this.sideStartTangent = sideStartTangent;
+		checkHasSide();
 	}
 
-	public java.util.List<double[]> getSidePoints()
+	/** @return the side's width slope at the segment's end, %, NaN for not set (see sideStartTangent) */
+	public double getSideEndTangent()
 	{
-		return sidePoints;
+		return sideEndTangent;
 	}
 
-	public void setSidePoints(java.util.List<double[]> sidePoints)
+	public void setSideEndTangent(double sideEndTangent)
 	{
-		this.sidePoints = sidePoints == null ? new java.util.ArrayList<double[]>() : sidePoints;
-	}
-
-	public java.util.List<double[]> getSideOutline()
-	{
-		return sideOutline;
-	}
-
-	public void setSideOutline(java.util.List<double[]> sideOutline)
-	{
-		this.sideOutline = sideOutline;
-	}
-
-	private static java.util.List<double[]> copyPoints(java.util.List<double[]> points)
-	{
-		java.util.List<double[]> copy = new java.util.ArrayList<double[]>();
-		for (double[] p : points)
-			copy.add(p.clone());
-		return copy;
+		this.sideEndTangent = sideEndTangent;
+		checkHasSide();
 	}
 
 	protected Object clone()
@@ -691,10 +675,9 @@ public class SegmentSide implements Cloneable
 			s.sideStartWidth = this.sideStartWidth;
 			s.endWidthAsWidth = this.endWidthAsWidth;
 			s.sideSurface = this.sideSurface;
-			s.sideShape = this.sideShape;
-			s.splineStep = this.splineStep;
-			s.sidePoints = copyPoints(this.sidePoints);
-			s.sideOutline = this.sideOutline == null ? null : copyPoints(this.sideOutline);
+			s.sideEdgeMode = this.sideEdgeMode;
+			s.sideStartTangent = this.sideStartTangent;
+			s.sideEndTangent = this.sideEndTangent;
 			s.sideStartHeight = this.sideStartHeight;
 			s.sideEndHeight = this.sideEndHeight;
 			s.barrierLocked = this.barrierLocked;

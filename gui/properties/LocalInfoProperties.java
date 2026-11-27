@@ -36,6 +36,8 @@ import utils.MutableString;
  */
 public class LocalInfoProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel		stationLabel					= new JLabel();
 	private JTextField	stationTextField				= new JTextField();
 	private JLabel		timezoneLabel					= new JLabel();

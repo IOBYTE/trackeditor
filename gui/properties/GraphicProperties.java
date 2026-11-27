@@ -44,6 +44,8 @@ import utils.MutableString;
  */
 public class GraphicProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				backgroundImageLabel			= new JLabel();
 	private JTextField			backgroundImageTextField		= new JTextField();
 	private JLabel				backgroundTypeLabel				= new JLabel();

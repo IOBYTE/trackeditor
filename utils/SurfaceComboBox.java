@@ -22,6 +22,8 @@ import utils.circuit.Surface;
 
 public class SurfaceComboBox extends JComboBox<String>
 {
+	private static final long serialVersionUID = 1L;
+
 	static private HashMap<String, String>	tooltipMap = new HashMap<>();
 	
 	private EditorFrame						editorFrame;
@@ -127,6 +129,8 @@ public class SurfaceComboBox extends JComboBox<String>
 
 	private class ComboboxToolTipRenderer extends DefaultListCellRenderer
 	{
+		private static final long serialVersionUID = 1L;
+
 		List<String> tooltips;
 
 		@Override

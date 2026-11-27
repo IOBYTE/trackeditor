@@ -35,6 +35,8 @@ import javax.swing.JRadioButton;
  */
 public class ProfileButton extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JRadioButton		noneButton		= null;
 	private JRadioButton		linearButton	= null;
 	private JRadioButton		splineButton	= null;

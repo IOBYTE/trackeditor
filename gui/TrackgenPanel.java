@@ -50,6 +50,8 @@ import utils.Properties;
  */
 public class TrackgenPanel extends JDialog implements Runnable
 {
+	private static final long serialVersionUID = 1L;
+
 	private final static String newline 			= "\n";
 	private final static String sep					= System.getProperty("file.separator");
 	private EditorFrame			editorFrame;

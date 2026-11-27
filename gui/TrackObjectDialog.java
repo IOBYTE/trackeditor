@@ -23,6 +23,8 @@ import utils.circuit.TrackObject;
 
 public class TrackObjectDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	private EditorFrame					editorFrame				= null;
 	private GraphicObject				graphicObject			= null;
 	private ObjShapeObject				objectShape				= null;

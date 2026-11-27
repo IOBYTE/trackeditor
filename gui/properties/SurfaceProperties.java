@@ -49,6 +49,8 @@ import utils.circuit.Surface;
  */
 public class SurfaceProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	static private Surface	surfaceCopy				= null;
 	private	Boolean			defaultSurfaces			= false;
 	private int				offset					= 0;
@@ -277,6 +279,8 @@ public class SurfaceProperties extends PropertyPanel
 
 	private class SurfacePanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final Surface	item;	// what this tab shows and Ok changes
 		private JLabel				nameLabel						= new JLabel();
 		private JTextField 			nameTextField					= new JTextField();

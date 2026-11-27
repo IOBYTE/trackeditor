@@ -9,6 +9,8 @@ import gui.properties.ObjectProperties;
 
 public class DefaultObjectsDialog extends JDialog
 {
+	private static final long serialVersionUID = 1L;
+
 	private EditorFrame				editorFrame;
 	private ObjectProperties		objectProperties		= null;
 	

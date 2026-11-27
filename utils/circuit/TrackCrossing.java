@@ -183,7 +183,6 @@ public class TrackCrossing
 	{
 		boolean	found;
 		double	firstDistance, secondDistance;
-		double	x, y;
 		double	distanceSquared	= DBL_MAX;
 	}
 
@@ -1060,8 +1059,6 @@ public class TrackCrossing
 					result.found = true;
 					result.firstDistance = firstStart.distance + firstParameter * (firstEnd.distance - firstStart.distance);
 					result.secondDistance = secondStart.distance + secondParameter * (secondEnd.distance - secondStart.distance);
-					result.x = x;
-					result.y = y;
 					result.distanceSquared = d2;
 				}
 			}

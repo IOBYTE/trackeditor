@@ -32,7 +32,6 @@ import java.awt.event.ActionListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Vector;
 
@@ -49,7 +48,6 @@ import utils.SurfaceComboBox;
 import utils.circuit.Curve;
 import utils.circuit.MainTrack;
 import utils.circuit.Segment;
-import utils.circuit.Surface;
 import utils.SegmentVector;
 import utils.undo.Undo;
 import utils.undo.UndoInterface;
@@ -65,6 +63,8 @@ import bsh.Interpreter;
  */
 public class SegmentEditorDlg extends JDialog implements SliderListener
 {
+	private static final long serialVersionUID = 1L;
+
 	private Segment					shape;
 	CircuitView						view;
 	EditorFrame						editorFrame;

@@ -58,10 +58,6 @@ public class Straight extends Segment
 		if (points == null)
 			return false;
 
-		// a spline side, which can bulge past the corners and bounds below
-		if (splineSidesContain(point))
-			return true;
-
 		// barriers count too
 		if (!selectionRectangle.contains(point.x, point.y))
 			return false;
@@ -144,10 +140,9 @@ public class Straight extends Segment
 		double currentX = Properties.getInstance().getCurrentX();
 		double currentY = Properties.getInstance().getCurrentY();
 		double currentA = Properties.getInstance().getCurrentA();
-		// where the segment starts and its heading there: the frame of a spline side's points
+		// where the segment starts and its heading there
 		startTrackCenter.setLocation(currentX, currentY);
 		double showArrows = Properties.getInstance().getShowArrows();
-		double trackWidth = trackContext.getTrackData().getMainTrack().getValidWidth();
 		double leftBorderWidth = getValidLeftBorderWidth(trackContext);
 		double rightBorderWidth = getValidRightBorderWidth(trackContext);
 		// a border's width can change along the segment (CSR, experimental)
@@ -157,6 +152,9 @@ public class Straight extends Segment
 		double leftSideEndWidth = getValidLeftSideEndWidth(trackContext);
 		double rightSideStartWidth = getValidRightSideStartWidth(trackContext);
 		double rightSideEndWidth = getValidRightSideEndWidth(trackContext);
+		// CSR, experimental: with edge mode spline, a side's width follows its tangents (GameSides.State.sideWidthAt)
+		GameSides.State leftEdge = GameSides.of(this, false, trackContext);
+		GameSides.State rightEdge = GameSides.of(this, true, trackContext);
 		double leftBarrierWidth = getValidLeftBarrierWidth(trackContext);
 		double rightBarrierWidth = getValidRightBarrierWidth(trackContext);
 		double leftStartHeight = this.getCalculatedHeightStartLeft();
@@ -219,6 +217,20 @@ public class Straight extends Segment
 
 		for (int nStep = 0; nStep < nbSteps; nStep++)
 		{
+			// edge mode spline: this step's start width and its change over the step, as
+			// the straight line's would be (the widths below are start width plus change times the step)
+			if (leftEdge.sideSpline)
+			{
+				double from = leftEdge.sideWidthAt((double) nStep / nbSteps);
+				leftSideDeltaStep = leftEdge.sideWidthAt((double) (nStep + 1) / nbSteps) - from;
+				leftSideStartWidth = from - leftSideDeltaStep * nStep;
+			}
+			if (rightEdge.sideSpline)
+			{
+				double from = rightEdge.sideWidthAt((double) nStep / nbSteps);
+				rightSideDeltaStep = rightEdge.sideWidthAt((double) (nStep + 1) / nbSteps) - from;
+				rightSideStartWidth = from - rightSideDeltaStep * nStep;
+			}
 			// the track's half widths at the step's start and end
 			double leftHalf = mainWidths[0] + leftWidthDeltaStep * nStep;
 			double rightHalf = mainWidths[1] + rightWidthDeltaStep * nStep;

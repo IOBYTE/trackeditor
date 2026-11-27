@@ -204,7 +204,14 @@ public final class GeoTiff
 			}
 		}
 
-		double[] scale = doubles.get(33550), tie = doubles.get(33922);
+		double[] scale = doubles.get(33550), tie = doubles.get(33922), transform = doubles.get(34264);
+		if ((scale == null || tie == null || tie.length < 6) && transform != null && transform.length >= 8 && transform[1] == 0
+			&& transform[4] == 0)
+		{
+			// a transformation matrix (GeoServer's), not rotated: x = m0 i + m3, y = m5 j + m7
+			scale = new double[] { transform[0], -transform[5] };
+			tie = new double[] { 0, 0, 0, transform[3], transform[7], 0 };
+		}
 		if (scale == null || tie == null || tie.length < 6)
 		{
 			if (box == null)

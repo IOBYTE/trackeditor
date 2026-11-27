@@ -64,6 +64,8 @@ import utils.circuit.GameTrack;
  */
 public class Track3DWindow extends JFrame
 {
+	private static final long serialVersionUID = 1L;
+
 	private static Track3DWindow	instance;
 	// some Windows drivers offer multisampling only in pixel formats AWT can't give a window
 	private static boolean			multisampling	= true;
@@ -192,6 +194,8 @@ public class Track3DWindow extends JFrame
 	 */
 	private static class LoadingSplash extends JWindow
 	{
+		private static final long serialVersionUID = 1L;
+
 		LoadingSplash(EditorFrame editorFrame)
 		{
 			super(editorFrame);

@@ -22,6 +22,8 @@ import utils.MutableString;
 
 public class PropertyPanel extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private EditorFrame			editorFrame;
 	
 	protected EditorFrame getEditorFrame()
@@ -896,6 +898,8 @@ public class PropertyPanel extends JPanel
 	 */
 	public static class NumberCellEditor extends DefaultCellEditor
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final boolean		whole;
 		private final boolean		allowEmpty;
 		private final IntSupplier	size;	// pixels must be from 0 to size - 1

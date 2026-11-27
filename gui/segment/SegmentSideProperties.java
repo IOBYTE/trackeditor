@@ -23,7 +23,6 @@ package gui.segment;
 import java.awt.Font;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Vector;
 
@@ -39,7 +38,6 @@ import utils.GameType;
 import utils.SurfaceComboBox;
 import utils.circuit.Segment;
 import utils.circuit.SegmentSide;
-import utils.circuit.Surface;
 import utils.undo.Snapshot;
 import bsh.EvalError;
 import bsh.Interpreter;
@@ -51,6 +49,8 @@ import bsh.Interpreter;
  */
 public class SegmentSideProperties extends JPanel implements SliderListener
 {
+	private static final long serialVersionUID = 1L;
+
 	private SegmentSide			side;
 	private SegmentEditorDlg	parent;
 
@@ -115,10 +115,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	private SurfaceComboBox		sideSurfaceComboBox		= null;
 	private SurfaceComboBox		barrierSurfaceComboBox	= null;
 	private JComboBox<String>	barrierStyleComboBox	= null;
-	/** CSR, experimental: the side's outer edge, an offset from the border (its widths) or a spline (its points) */
-	private JLabel				sideShapeLabel			= null;
-	private JComboBox<String>	sideShapeComboBox		= null;
-	private static final String	SHAPE_OFFSET			= "offset", SHAPE_SPLINE = "spline";
 	private SegmentSlider		sideStartWidthSlider	= null;
 	private SegmentSlider		borderWidthSlider		= null;
 	private SegmentSlider		sideEndWidthSlider		= null;
@@ -133,10 +129,16 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	// CSR, experimental: how high the side's outer edge is raised
 	private SegmentSlider		sideStartHeightSlider	= null;
 	private SegmentSlider		sideEndHeightSlider		= null;
+	// CSR, experimental: how the side's width goes along the segment, linear or a
+	// spline its width tangents set, and those tangents (SegmentSide.sideEdgeMode)
+	private JLabel				edgeLabel				= null;
+	private JComboBox<String>	edgeComboBox			= null;
+	private SegmentSlider		sideStartTangentSlider	= null;
+	private SegmentSlider		sideEndTangentSlider	= null;
 	// CSR, experimental: the barrier is kept where the georeferenced data put it
 	private javax.swing.JCheckBox	barrierLockCheckBox		= null;
 	// where the border's label and its height and width sliders are with one width
-	private int					borderLabelX, borderHeightX, borderWidthX;
+	private int					borderLabelX, borderHeightX;
 	private java.awt.Component[]	borderBelow;
 	private int[]				borderBelowX;
 
@@ -253,10 +255,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderSurfaceComboBox(), null);
 			panel.add(getBorderStyleComboBox(), null);
 			panel.add(getSideSurfaceComboBox(), null);
-			sideShapeLabel = new JLabel("Shape");
-			sideShapeLabel.setBounds(396, 375, 55, 23);
-			panel.add(sideShapeLabel, null);
-			panel.add(getSideShapeComboBox(), null);
 			panel.add(getBarrierSurfaceComboBox(), null);
 			panel.add(getBarrierStyleComboBox(), null);
 			panel.add(getSideStartWidthSlider(), null);
@@ -270,6 +268,12 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderEndHeightSlider(), null);
 			panel.add(getSideStartHeightSlider(), null);
 			panel.add(getSideEndHeightSlider(), null);
+			edgeLabel = new JLabel("Edge");
+			edgeLabel.setBounds(tangentX() + 38, 375, 55, 23);
+			panel.add(edgeLabel, null);
+			panel.add(getEdgeComboBox(), null);
+			panel.add(getSideStartTangentSlider(), null);
+			panel.add(getSideEndTangentSlider(), null);
 			panel.add(getBarrierLockCheckBox(), null);
 
 			// laid out as the track is seen from above: the left side goes barrier,
@@ -294,7 +298,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			for (int i = 0; i < borderBelow.length; i++)
 				borderBelowX[i] = borderBelow[i].getX();
 			borderHeightX = getBorderHeightSlider().getX();
-			borderWidthX = getBorderWidthSlider().getX();
 			layOutBorder();
 		}
 		return panel;
@@ -461,40 +464,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return sideSurfaceComboBox;
 	}
 	/**
-	 * CSR, experimental: the side's outer edge. Spline makes it a smooth curve through
-	 * points, which the 2D view's Edit edges mode moves; they start where the edge is
-	 * now, so it hardly moves. Offset makes it the side's widths again; its points are
-	 * kept, for if it's made a spline again.
-	 */
-	private JComboBox<String> getSideShapeComboBox()
-	{
-		if (sideShapeComboBox == null)
-		{
-			sideShapeComboBox = new JComboBox<String>(new String[] { SHAPE_OFFSET, SHAPE_SPLINE });
-			sideShapeComboBox.setBounds(351, 400, 120, 23);
-			sideShapeComboBox.setToolTipText("<html>The side's outer edge: offset, its widths from the border; or spline, a smooth curve through points<br>"
-				+ "that the 2D view's Edit edges mode moves (CSR, experimental)</html>");
-			sideShapeComboBox.addActionListener(new ActionListener()
-			{
-				public void actionPerformed(ActionEvent e)
-				{
-					if (filling || segment == null || side == null)
-						return;
-					boolean spline = SHAPE_SPLINE.equals(sideShapeComboBox.getSelectedItem());
-					if (spline == side.isSplineSide())
-						return;
-					if (spline)
-						utils.circuit.EdgeSplines.makeSpline(segment, side.isRight(), false);
-					else
-						utils.circuit.EdgeSplines.makeOffset(segment, side.isRight(), false);
-					parent.sideChanged();
-				}
-			});
-		}
-		return sideShapeComboBox;
-	}
-
-	/**
 	 * This method initializes barrierSurfaceComboBox
 	 *
 	 * @return utils.SurfaceComboBox
@@ -505,6 +474,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			barrierSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, barrierSurfaceVector)
 			{
+				private static final long serialVersionUID = 1L;
+
 				public void setEnabled(boolean value)
 				{
 					super.setEnabled(value && !isVersion3());
@@ -561,6 +532,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			barrierStyleComboBox = new JComboBox<String>()
 			{
+				private static final long serialVersionUID = 1L;
+
 				public void setEnabled(boolean value)
 				{
 					super.setEnabled(value && !isVersion3());
@@ -684,6 +657,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			barrierHeightSlider = new Version3BarrierSlider(side.getBarrierHeight(), "Height", "BarrierHeight")
 			{
+				private static final long serialVersionUID = 1L;
+
 				double getVersion3Value()
 				{
 					return getVersion3BarrierHeight();
@@ -746,6 +721,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	 */
 	private abstract class Version3BarrierSlider extends SegmentSlider
 	{
+		private static final long serialVersionUID = 1L;
+
 		Version3BarrierSlider(double value, String section, String method)
 		{
 			super(0, 50, 0, 0.001, value, section, "", method, true, false);
@@ -866,6 +843,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			barrierWidthSlider = new Version3BarrierSlider(side.getBarrierWidth(), "Width", "BarrierWidth")
 			{
+				private static final long serialVersionUID = 1L;
+
 				double getVersion3Value()
 				{
 					return getVersion3BarrierWidth();
@@ -972,6 +951,105 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			sideEndHeightSlider.setVisible(false);
 		}
 		return sideEndHeightSlider;
+	}
+
+	/**
+	 * @return where the side's tangent sliders go: away from the track, past its
+	 *         height sliders on the left side, past its width sliders on the right
+	 *         (between the side's sliders and the barrier's)
+	 */
+	private int tangentX()
+	{
+		return side.isRight() ? 523 : 193;
+	}
+
+	/**
+	 * CSR, experimental: how the side's width goes from its start width to its end
+	 * width: linear, a straight line, as the game builds it; or spline, a curve its
+	 * start and end tangents set, as the profile's heights are (see SegmentSide.sideEdgeMode)
+	 */
+	private JComboBox<String> getEdgeComboBox()
+	{
+		if (edgeComboBox == null)
+		{
+			edgeComboBox = new JComboBox<String>(new String[] { SegmentSide.EDGE_LINEAR, SegmentSide.EDGE_SPLINE });
+			edgeComboBox.setBounds(tangentX(), 400, 105, 23);
+			edgeComboBox.setToolTipText("<html>How the side's width goes from its start width to its end width: linear, a straight line;<br>"
+				+ "or spline, a curve its start and end tangents set, as the profile's heights are (CSR, experimental)</html>");
+			edgeComboBox.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					if (filling || side == null || edgeComboBox.getSelectedItem() == null)
+						return;
+					boolean spline = SegmentSide.EDGE_SPLINE.equals(edgeComboBox.getSelectedItem());
+					if (spline == side.isEdgeSpline())
+						return;
+					side.setSideEdgeMode(spline ? SegmentSide.EDGE_SPLINE : null);
+					showSideTangents();
+					parent.sideChanged();
+				}
+			});
+		}
+		return edgeComboBox;
+	}
+
+	private SegmentSlider getSideStartTangentSlider()
+	{
+		if (sideStartTangentSlider == null)
+		{
+			sideStartTangentSlider = new SegmentSlider(-200, 200, 0, 0.001, side.getSideStartTangent(), "Tangent", "Start", "SideStartTangent", true, false);
+			sideStartTangentSlider.setBounds(tangentX(), 25, 50, 290);
+			sideStartTangentSlider.addSliderListener(this);
+			sideStartTangentSlider.setVisible(false);
+		}
+		return sideStartTangentSlider;
+	}
+
+	private SegmentSlider getSideEndTangentSlider()
+	{
+		if (sideEndTangentSlider == null)
+		{
+			sideEndTangentSlider = new SegmentSlider(-200, 200, 0, 0.001, side.getSideEndTangent(), "Tangent", "End", "SideEndTangent", true, false);
+			sideEndTangentSlider.setBounds(tangentX() + 55, 25, 50, 290);
+			sideEndTangentSlider.addSliderListener(this);
+			sideEndTangentSlider.setVisible(false);
+		}
+		return sideEndTangentSlider;
+	}
+
+	/**
+	 * Shows the side's edge mode and its tangents: with edge mode spline, a tangent that
+	 * isn't set is the side before's end tangent, shown greyed out; a linear side's
+	 * tangents aren't used
+	 */
+	private void showSideTangents()
+	{
+		if (panel == null)
+			return;
+		boolean wasFilling = filling;
+		filling = true;
+		try
+		{
+			getEdgeComboBox().setSelectedItem(side.isEdgeSpline() ? SegmentSide.EDGE_SPLINE : SegmentSide.EDGE_LINEAR);
+		}
+		finally
+		{
+			filling = wasFilling;
+		}
+		boolean spline = side.isEdgeSpline();
+		getSideStartTangentSlider().setEnabled(spline);
+		getSideEndTangentSlider().setEnabled(spline);
+		getSideStartTangentSlider().setValue(side.getSideStartTangent());
+		getSideEndTangentSlider().setValue(side.getSideEndTangent());
+		if (spline && segment != null && variableBorder())
+		{
+			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
+			getSideStartTangentSlider().setInherited(state.sideStartTangent,
+				"Not set: the side's width starts with the slope the previous segment's side ends with. Check the box to set it.");
+			getSideEndTangentSlider().setInherited(state.sideEndTangent,
+				"Not set: the side's width ends with the slope the previous segment's side ends with. Check the box to set it.");
+		}
 	}
 
 	private static final String	LOCKED_TIP	= "<html>The barrier is locked where the georeferenced data (OpenStreetMap) put it:<br>"
@@ -1082,9 +1160,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderEndWidthSlider().setLocation(borderHeightX + move + 3 * slider, getBorderEndWidthSlider().getY());
 		getBorderHeightSlider().setVisible(!variable);
 		getBorderWidthSlider().setVisible(!variable);
-		// spline sides are built only with the experimental preference
-		sideShapeLabel.setVisible(variable);
-		getSideShapeComboBox().setVisible(variable);
 		getBorderStartHeightSlider().setVisible(variable);
 		getBorderEndHeightSlider().setVisible(variable);
 		getBorderStartWidthSlider().setVisible(variable);
@@ -1093,6 +1168,10 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		// four centred where the two widths are without them
 		getSideStartHeightSlider().setVisible(variable);
 		getSideEndHeightSlider().setVisible(variable);
+		edgeLabel.setVisible(variable);
+		getEdgeComboBox().setVisible(variable);
+		getSideStartTangentSlider().setVisible(variable);
+		getSideEndTangentSlider().setVisible(variable);
 		getSideStartWidthSlider().setLocation(variable ? 413 : 358, getSideStartWidthSlider().getY());
 		getSideEndWidthSlider().setLocation(variable ? 468 : 413, getSideEndWidthSlider().getY());
 		boolean enabled = getBorderWidthSlider().isEnabled();
@@ -1149,6 +1228,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getSideEndHeightSlider().setInherited(0,
 			"Not set: the side's outer edge ends where the side's tilt puts it, 0 higher. Check the box to raise or lower it.");
 		showSideWidths();
+		showSideTangents();
 	}
 
 	// the border's start and end heights as the sliders show them (showBorderWidths)
@@ -1361,7 +1441,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 		this.getSideStartWidthSlider().setValue(side.getSideStartWidth());
 		this.getSideEndWidthSlider().setValue(side.getSideEndWidth());
-		getSideShapeComboBox().setSelectedItem(side.isSplineSide() ? SHAPE_SPLINE : SHAPE_OFFSET);
 
 		// update border
 		surface = this.side.getBorderSurface();
@@ -1947,11 +2026,9 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 			line.eval(command);
 			side = (SegmentSide) line.get("side");
-
-			// inside a run of spline sides a width isn't used: the spline goes through
-			// it instead (CSR, experimental)
-			if (segment != null && (method.equals("SideStartWidth") || method.equals("SideEndWidth")))
-				utils.circuit.EdgeSplines.pinWidth(parent.editorFrame, segment, side.isRight(), method.equals("SideStartWidth"), slider.getValue());
+			// a width or tangent changes the tangents a side's not set ones show
+			if (method.startsWith("Side"))
+				showSideTangents();
 
 			// a start or end width takes the place of the width, which was both; the same
 			// at both ends is the width again (SegmentSide keeps one or the other)

@@ -14,6 +14,8 @@ import java.util.EventObject;
 
 public class CircuitViewSelectionEvent extends EventObject
 {
+    private static final long serialVersionUID = 1L;
+
     public CircuitView          circuitView;
 
     public CircuitViewSelectionEvent( CircuitView source )

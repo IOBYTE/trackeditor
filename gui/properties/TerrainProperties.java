@@ -45,7 +45,6 @@ import utils.MutableInteger;
 import utils.MutableString;
 import utils.SurfaceComboBox;
 import utils.circuit.Reliefs;
-import utils.circuit.Surface;
 import utils.circuit.TerrainGeneration;
 
 /**
@@ -56,6 +55,8 @@ import utils.circuit.TerrainGeneration;
  */
 public class TerrainProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				trackStepLabel				= new JLabel();
 	private JTextField			trackStepTextField			= hintTextField(() -> getEditorFrame().getGameType()
 		== GameType.TORCS ? "5.0 (default)" : "10.0 (default)");
@@ -118,7 +119,6 @@ public class TerrainProperties extends PropertyPanel
 	private JTextField			minStepTextField			= hintTextField("none (no minimum)");
 	private JComboBox<String>	textureAlongComboBox		= null;
 
-	private final String sep = System.getProperty("file.separator");
 
 	private String[]			roadSurfaceItems			=
 		{"asphalt-lines", "asphalt-l-left", "asphalt-l-right",
@@ -519,15 +519,6 @@ public class TerrainProperties extends PropertyPanel
 
 	// the relief file name Delete Relief cleared, for Add Relief to put back
 	private String clearedReliefFile = null;
-
-	/** @return the game's data/folder, null when the game's data folder isn't set */
-	private String dataFolder(String folder)
-	{
-		String dataDirectory = getEditorFrame().getDataDirectory();
-		if (dataDirectory == null || dataDirectory.isEmpty())
-			return null;
-		return dataDirectory + sep + "data" + sep + folder;
-	}
 
 	/**
 	 * With every relief deleted the track no longer needs a relief file: the

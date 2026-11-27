@@ -35,6 +35,8 @@ import javax.swing.JRadioButton;
  */
 public class GroupButton extends JPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JRadioButton		leftButton	= null;
 	private JRadioButton		rightButton	= null;
 	/** a curve made a straight, or picked on a straight */

@@ -15,7 +15,7 @@ import utils.undo.UndoInterface;
  * polygon and kerbs (Track > Barriers from OpenStreetMap). The outline of the
  * track's surface (area:highway=raceway) gives each segment's track widths, the
  * distances to it straight across from the center line where the segments start
- * and end; the kerbs (raceway=kerb, barrier=kerb) beside the road's edge give the
+ * and end; the kerbs (raceway=kerb, motorsport=kerb, barrier=kerb) beside the road's edge give the
  * sides' borders, curbs as wide as the kerbs at the segments' ends. Segments are
  * split where kerbs start and end (Plan.ends), so a curb goes from one segment end
  * to another.
@@ -544,7 +544,21 @@ public final class RoadSurface
 				side.setBorderEndWidth(c.endWidth);
 			}
 		}
-		// the others' borders as they were
+		// OpenStreetMap has the kerbs here: no curb where it has none (the curb the
+		// track has everywhere unless a segment says otherwise is none of them)
+		if (plan.hasKerbs)
+			for (Map.Entry<SegmentSide, GameSides.State> e : before.entrySet())
+			{
+				GameSides.State was = e.getValue();
+				if (curbs.containsKey(e.getKey()) || !"curb".equals(was.borderStyle) || !(was.borderStartWidth > 0 || was.borderEndWidth > 0))
+					continue;
+				GameSides.State none = was.copy();
+				none.borderWidth = 0;
+				none.borderStartWidth = 0;
+				none.borderEndWidth = 0;
+				e.setValue(none);
+			}
+		// the others' borders as they were (none for a curb OpenStreetMap doesn't have)
 		for (boolean right : new boolean[] { false, true })
 		{
 			GameSides.State previous = GameSides.first(right, trackContext);
@@ -582,6 +596,197 @@ public final class RoadSurface
 			}
 		}
 		return step.finish();
+	}
+
+	/** an area of ground with a surface, in the editor's frame: its ways (a closed way, or a multipolygon's in pieces) */
+	public static final class Ground
+	{
+		final String		surface;
+		final List<double[][]>	ways;
+		final double		minX, minY, maxX, maxY;
+
+		public Ground(String surface, List<double[][]> ways)
+		{
+			this.surface = surface;
+			this.ways = ways;
+			double x0 = Double.POSITIVE_INFINITY, y0 = x0, x1 = Double.NEGATIVE_INFINITY, y1 = x1;
+			for (double[][] way : ways)
+				for (double[] p : way)
+				{
+					x0 = Math.min(x0, p[0]);
+					y0 = Math.min(y0, p[1]);
+					x1 = Math.max(x1, p[0]);
+					y1 = Math.max(y1, p[1]);
+				}
+			minX = x0;
+			minY = y0;
+			maxX = x1;
+			maxY = y1;
+		}
+
+		/** @return whether the point is in it: inside an odd number of its ways' edges (its outer rings, not its inner ones) */
+		boolean contains(double x, double y)
+		{
+			if (x < minX || x > maxX || y < minY || y > maxY)
+				return false;
+			boolean in = false;
+			for (double[][] way : ways)
+				for (int i = 0; i + 1 < way.length; i++)
+				{
+					double[] a = way[i], b = way[i + 1];
+					if ((a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+						in = !in;
+				}
+			return in;
+		}
+
+		double size()
+		{
+			return (maxX - minX) * (maxY - minY);
+		}
+	}
+
+	/** a side's surface from the ground beside the track */
+	public static final class SideSurface
+	{
+		public final Segment	segment;
+		public final boolean	right;
+		public final String		surface;
+		/** how much of the side is on that ground, 0 to 1 */
+		public final double		found;
+
+		SideSurface(Segment segment, boolean right, String surface, double found)
+		{
+			this.segment = segment;
+			this.right = right;
+			this.surface = surface;
+			this.found = found;
+		}
+	}
+
+	/** how much of a side must be on ground with a surface for it to get one */
+	private static final double	SURFACE_FOUND	= 0.5;
+
+	/**
+	 * @return the sides whose surface the ground beside them has, where it isn't
+	 *         theirs already: the surface most of the side is on (the smallest area
+	 *         at each place: a gravel trap in a field of grass), when at least half
+	 *         of it is on ground with one. The track's points must be worked out.
+	 */
+	public static List<SideSurface> sideSurfaces(TrackContext trackContext, List<Ground> grounds)
+	{
+		List<SideSurface> surfaces = new ArrayList<SideSurface>();
+		if (grounds == null || grounds.isEmpty())
+			return surfaces;
+		Map<SegmentSide, String> now = surfaces(trackContext);
+		for (Segment segment : trackContext.getTrackData().getSegments())
+			for (boolean right : new boolean[] { false, true })
+			{
+				Point3D[] points = segment.getPoints();
+				if (points == null || segment.nbSteps <= 0 || points.length % segment.nbSteps != 0)
+					continue;
+				int stride = points.length / segment.nbSteps;
+				if (stride < Segment.RIGHT_SIDE_START_LEFT + 1)
+					continue;
+				// a side's quad at each step: inner start and end, outer start and end
+				int is = right ? Segment.RIGHT_SIDE_START_LEFT : Segment.LEFT_SIDE_START_RIGHT;
+				int ie = right ? Segment.RIGHT_SIDE_END_LEFT : Segment.LEFT_SIDE_END_RIGHT;
+				int os = right ? Segment.RIGHT_SIDE_START_RIGHT : Segment.LEFT_SIDE_START_LEFT;
+				int oe = right ? Segment.RIGHT_SIDE_END_RIGHT : Segment.LEFT_SIDE_END_LEFT;
+				Map<String, Double> on = new java.util.LinkedHashMap<String, Double>();
+				double all = 0, found = 0;
+				for (int step = 0; step < segment.nbSteps; step++)
+				{
+					int o = step * stride;
+					Point3D a = points[o + is], b = points[o + ie], c = points[o + oe], d = points[o + os];
+					double area = Math.abs((c.x - a.x) * (d.y - b.y) - (d.x - b.x) * (c.y - a.y)) / 2;
+					if (area < 1e-6)
+						continue;
+					// across it halfway along, at a quarter, half and three quarters out
+					double ix = (a.x + b.x) / 2, iy = (a.y + b.y) / 2, ox = (c.x + d.x) / 2, oy = (c.y + d.y) / 2;
+					for (double t : new double[] { 0.25, 0.5, 0.75 })
+					{
+						double x = ix + (ox - ix) * t, y = iy + (oy - iy) * t, w = area / 3;
+						all += w;
+						Ground ground = null;
+						for (Ground g : grounds)
+							if ((ground == null || g.size() < ground.size()) && g.contains(x, y))
+								ground = g;
+						if (ground == null)
+							continue;
+						found += w;
+						Double old = on.get(ground.surface);
+						on.put(ground.surface, old == null ? w : old + w);
+					}
+				}
+				if (all <= 0 || found < SURFACE_FOUND * all)
+					continue;
+				String best = null;
+				for (Map.Entry<String, Double> e : on.entrySet())
+					if (best == null || e.getValue() > on.get(best))
+						best = e.getKey();
+				if (!best.equals(now.get(right ? segment.getRight() : segment.getLeft())))
+					surfaces.add(new SideSurface(segment, right, best, found / all));
+			}
+		return surfaces;
+	}
+
+	/**
+	 * Gives the sides their surfaces; the sides after them keep theirs (a side's
+	 * surface goes on to the sides after it that don't set one).
+	 *
+	 * @return the undo step, or null when nothing changed
+	 */
+	public static UndoInterface applySideSurfaces(TrackContext trackContext, List<SideSurface> surfaces)
+	{
+		if (surfaces.isEmpty())
+			return null;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Step step = new Step(segments, "giving the sides the surfaces of the ground beside them");
+		Map<SegmentSide, String> before = surfaces(trackContext);
+		Map<SegmentSide, String> set = new IdentityHashMap<SegmentSide, String>();
+		for (SideSurface s : surfaces)
+		{
+			SegmentSide side = s.right ? s.segment.getRight() : s.segment.getLeft();
+			step.before(s.segment);
+			side.setSideSurface(s.surface);
+			set.put(side, s.surface);
+		}
+		// the others' surfaces as they were
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State previous = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				GameSides.State state = GameSides.next(previous, segment, right, trackContext);
+				String was = before.get(side);
+				if (!set.containsKey(side) && was != null && !was.equals(state.sideSurface))
+				{
+					step.before(segment);
+					side.setSideSurface(was);
+					state = GameSides.next(previous, segment, right, trackContext);
+				}
+				previous = state;
+			}
+		}
+		return step.finish();
+	}
+
+	/** @return each side's surface as the game has it */
+	private static Map<SegmentSide, String> surfaces(TrackContext trackContext)
+	{
+		Map<SegmentSide, String> surfaces = new IdentityHashMap<SegmentSide, String>();
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (Segment segment : trackContext.getTrackData().getSegments())
+			{
+				state = GameSides.next(state, segment, right, trackContext);
+				surfaces.put(right ? segment.getRight() : segment.getLeft(), state.sideSurface);
+			}
+		}
+		return surfaces;
 	}
 
 	private static boolean sameBorder(GameSides.State a, GameSides.State b)

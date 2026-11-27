@@ -85,6 +85,8 @@ public class XmlWriter
 	 */
 	public static class ReferencedFileException extends IOException
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final List<String>	errors;
 
 		public ReferencedFileException(List<String> errors)
@@ -449,10 +451,6 @@ public class XmlWriter
 		addContent(segment, "width start right", "m", shape.getWidthStartRight());
 		addContent(segment, "width end left", "m", shape.getWidthEndLeft());
 		addContent(segment, "width end right", "m", shape.getWidthEndRight());
-		// CSR, experimental: a road edge that's a spline; the half widths above are what
-		// it gives where segments meet (see Segment.roadShapeLeft)
-		addRoadEdge(segment, shape, false);
-		addRoadEdge(segment, shape, true);
 
 		addContent(segment, "grade", "%", shape.getGrade());
 		addContent(segment, "banking start", "deg", shape.getBankingStart());
@@ -694,80 +692,15 @@ public class XmlWriter
 			// and whether its barrier is kept where it is
 			if (part.isBarrierLocked())
 				addContent(side, "barrier locked", "yes");
-			addSplineSide(side, part);
+			// and how its width goes along the segment: linear (the default, not
+			// written), or a spline its tangents set (see SegmentSide.sideEdgeMode)
+			if (part.isEdgeSpline())
+				addContent(side, "edge mode", SegmentSide.EDGE_SPLINE);
+			addContent(side, "start tangent", "%", part.getSideStartTangent());
+			addContent(side, "end tangent", "%", part.getSideEndTangent());
 		}
 
 		return side;
-	}
-
-	/** CSR, experimental: a road edge's spline shape and points, as a side's are written (see Segment.roadShapeLeft). */
-	private void addRoadEdge(Element segment, Segment shape, boolean right)
-	{
-		// only with the experimental preference on, as the Georeference
-		if (!trackContext.getVariableBorderWidth() || shape.getRoadShape(right) == null && shape.getRoadPoints(right).isEmpty())
-			return;
-		Element edge = new Element("section");
-		edge.setAttribute(new Attribute("name", (right ? "Right" : "Left") + " Road Edge"));
-		addContent(edge, "shape", shape.getRoadShape(right));
-		if (!shape.getRoadPoints(right).isEmpty())
-		{
-			Element spline = new Element("section");
-			spline.setAttribute(new Attribute("name", "spline"));
-			int n = 0;
-			for (double[] p : shape.getRoadPoints(right))
-			{
-				Element point = new Element("section");
-				point.setAttribute(new Attribute("name", Integer.toString(++n)));
-				addContent(point, "x", "m", p[0]);
-				addContent(point, "y", "m", p[1]);
-				if (p.length > 2 && p[2] != 0)
-					addContent(point, "corner", "yes");
-				spline.addContent(point);
-			}
-			edge.addContent(spline);
-		}
-		segment.addContent(edge);
-	}
-
-	/**
-	 * CSR, experimental: a spline side's shape, its points and the outline the game
-	 * builds the side to (see SegmentSide.sideShape and SplineSides): x and y pairs in
-	 * the segment's start frame, so the game needs no spline.
-	 */
-	private void addSplineSide(Element side, SegmentSide part)
-	{
-		if (part.getSideShape() == null)
-			return;
-		addContent(side, "shape", part.getSideShape());
-		if (part.isSplineStep())
-			addContent(side, "step at start", "yes");
-		if (!part.getSidePoints().isEmpty())
-		{
-			Element spline = new Element("section");
-			spline.setAttribute(new Attribute("name", "spline"));
-			int n = 0;
-			for (double[] p : part.getSidePoints())
-			{
-				Element point = new Element("section");
-				point.setAttribute(new Attribute("name", Integer.toString(++n)));
-				addContent(point, "x", "m", p[0]);
-				addContent(point, "y", "m", p[1]);
-				if (p[2] != 0)
-					addContent(point, "corner", "yes");
-				spline.addContent(point);
-			}
-			side.addContent(spline);
-		}
-		if (part.getSideOutline() != null && !part.getSideOutline().isEmpty())
-		{
-			StringBuilder points = new StringBuilder();
-			for (double[] p : part.getSideOutline())
-				points.append(points.length() == 0 ? "" : " ").append(String.format(java.util.Locale.US, "%.3f %.3f", p[0], p[1]));
-			Element outline = new Element("section");
-			outline.setAttribute(new Attribute("name", "outline"));
-			addContent(outline, "points", points.toString());
-			side.addContent(outline);
-		}
 	}
 
 	private synchronized Element getSurfaces()

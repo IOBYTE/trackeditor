@@ -40,18 +40,17 @@ import utils.geo.Imagery;
 
 /**
  * Sides from OpenStreetMap's barriers (Track > Barriers from OpenStreetMap, and
- * after a TUM import): downloads the walls, guard rails, tyre walls and fences
+ * after a track import from OpenStreetMap): downloads the walls, guard rails, tyre walls and fences
  * around the track (where its Georeference puts it), finds which segments' sides
  * have one beside them, shows what it found, and on Apply gives those sides their
- * widths, barrier and, with spline sides (CSR, experimental), a spline along the
- * barrier (see BarrierSides). The download is kept in the track's folder, to find
+ * widths and barrier (see BarrierSides). The download is kept in the track's source folder, to find
  * again without it.
  */
 public class BarrierDialog extends JDialog
 {
 	private static final long		serialVersionUID	= 1L;
 	private static final String		TITLE				= "Barriers from OpenStreetMap";
-	/** the download kept in the track's folder */
+	/** the download kept in the track's source folder */
 	static final String				SAVED				= "osm_barriers.json";
 
 	private final EditorFrame		editorFrame;
@@ -67,6 +66,9 @@ public class BarrierDialog extends JDialog
 	// CSR, experimental: the track's widths from the outline of its surface, and curbs from the kerbs
 	private final JCheckBox			widthsCheck			= new JCheckBox("Track widths from the outline of its surface", true);
 	private final JCheckBox			curbsCheck			= new JCheckBox("Curbs where OpenStreetMap has kerbs", true);
+	private final JCheckBox			surfacesCheck		= new JCheckBox("Side surfaces from the ground beside the track", true);
+	/** the areas of ground with a surface in the download (grass, sand, gravel) */
+	private List<Barriers.SurfaceArea>	grounds			= new ArrayList<Barriers.SurfaceArea>();
 	/** the kerbs and the outline of the track's surface in the download (CSR, experimental) */
 	private List<Barriers.Kerb>		kerbs				= new ArrayList<Barriers.Kerb>();
 	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
@@ -82,7 +84,7 @@ public class BarrierDialog extends JDialog
 	private List<BarrierSides.Line>	lines				= null;
 	/** the same barriers, as OpenStreetMap has them */
 	private List<Barriers.Barrier>	chosen				= null;
-	/** the ground's heights along the barriers, kept in the track's folder (null until there are some) */
+	/** the ground's heights along the barriers, kept in the track's source folder (null until there are some) */
 	private BarrierHeights			heights;
 	/** a barrier further from the track than the distance and this is left out of the heights, m */
 	private static final double		HEIGHTS_MARGIN		= 20;
@@ -166,11 +168,14 @@ public class BarrierDialog extends JDialog
 		else
 			heightsCheck.setToolTipText("<html>CSR, experimental: each side that follows a barrier gets the ground's height where its outer edge<br>"
 				+ "is at the segment's start and end, as a height above the side's edge there like a curb's (the Side's \"start height\" and \"end height\"),<br>"
-				+ "from the elevation source that covers the track. The heights along the barriers are kept in the track's folder (" + BarrierHeights.SAVED + ").</html>");
+				+ "from the elevation source that covers the track. The heights along the barriers are kept in the track's " + utils.SourceFolder.NAME + " folder (" + BarrierHeights.SAVED + ").</html>");
 		c.gridy = 6;
-		JPanel fitRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		// no gap before the check box, so it lines up with the ones above it
+		JPanel fitRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		fitRow.add(fitCheck);
+		fitRow.add(javax.swing.Box.createHorizontalStrut(4));
 		fitRow.add(offField);
+		fitRow.add(javax.swing.Box.createHorizontalStrut(4));
 		fitRow.add(new JLabel("m off the ground"));
 		options.add(fitRow, c);
 		fitCheck.setToolTipText("<html>CSR, experimental: a side's height changes linearly between its segment's ends, so where the ground<br>"
@@ -202,20 +207,26 @@ public class BarrierDialog extends JDialog
 			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
 				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
 				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.</html>");
-			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, barrier=kerb),<br>"
+			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
 				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
 				+ "The other sides' borders stay as they are.</html>");
 		}
 		widthsCheck.addActionListener(e -> match());
 		curbsCheck.addActionListener(e -> match());
-		c.gridx = 0;
 		c.gridy = 9;
+		options.add(surfacesCheck, c);
+		surfacesCheck.setToolTipText("<html>Each side gets the surface of the ground most of it is on, where OpenStreetMap maps it (grass, sand, gravel, asphalt, concrete, dirt:<br>"
+			+ "an area's surface tag, else landuse=grass, natural=sand and the like; the smallest area at each place, a gravel trap in a field of grass),<br>"
+			+ "when at least half of the side is on such ground, once the barriers have given the sides their widths. Downloads from before need downloading again.</html>");
+		surfacesCheck.addActionListener(e -> match());
+		c.gridx = 0;
+		c.gridy = 10;
 		c.gridwidth = 2;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 10;
+		c.gridy = 11;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -277,9 +288,9 @@ public class BarrierDialog extends JDialog
 		else
 			setLocationRelativeTo(getOwner());
 
-		// the ground's heights along the barriers, when the track's folder has them
+		// the ground's heights along the barriers, when the track's source folder has them
 		heights = BarrierHeights.read(heightsFile());
-		// the last download, when the track's folder has it
+		// the last download, when the track's source folder has it
 		File saved = savedFile();
 		if (saved != null && saved.isFile())
 		{
@@ -289,7 +300,7 @@ public class BarrierDialog extends JDialog
 				barriers = Barriers.parse(json);
 				readRoad(json);
 				downloadButton.setText("Download again");
-				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's folder.", barriers.size(),
+				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's source folder.", barriers.size(),
 					saved.lastModified()));
 				match();
 			}
@@ -349,16 +360,16 @@ public class BarrierDialog extends JDialog
 			download();
 	}
 
+	/** @return the barriers' download, in the track's source folder (utils.SourceFolder), or null with no track folder */
 	private File savedFile()
 	{
-		String path = Properties.getInstance().getPath();
-		return path == null ? null : new File(path, SAVED);
+		return utils.SourceFolder.file(Properties.getInstance().getPath(), SAVED);
 	}
 
+	/** @return the heights along the barriers, in the track's source folder, or null with no track folder */
 	private File heightsFile()
 	{
-		String path = Properties.getInstance().getPath();
-		return path == null ? null : new File(path, BarrierHeights.SAVED);
+		return utils.SourceFolder.file(Properties.getInstance().getPath(), BarrierHeights.SAVED);
 	}
 
 	/** @return the track's middle (latitude, longitude) and how far out to look, m */
@@ -452,6 +463,7 @@ public class BarrierDialog extends JDialog
 					{
 						try
 						{
+							utils.SourceFolder.makeFolderOf(saved);
 							Files.write(saved.toPath(), json.getBytes(StandardCharsets.UTF_8));
 						}
 						catch (IOException e)
@@ -481,11 +493,13 @@ public class BarrierDialog extends JDialog
 		{
 			kerbs = Barriers.parseKerbs(json);
 			outlines = Raceways.parseOutlines(json);
+			grounds = Barriers.parseSurfaces(json);
 		}
 		catch (IOException e)
 		{
 			kerbs = new ArrayList<Barriers.Kerb>();
 			outlines = new ArrayList<Raceways.Outline>();
+			grounds = new ArrayList<Barriers.SurfaceArea>();
 		}
 	}
 
@@ -506,6 +520,20 @@ public class BarrierDialog extends JDialog
 			for (Barriers.Kerb k : kerbs)
 				near.add(new RoadSurface.Kerb(xy(k.lat, k.lon), k.area, k.width));
 		return RoadSurface.plan(editorFrame, lines, near);
+	}
+
+	/** @return the areas of ground with a surface in the editor's frame */
+	private List<RoadSurface.Ground> grounds()
+	{
+		List<RoadSurface.Ground> list = new ArrayList<RoadSurface.Ground>();
+		for (Barriers.SurfaceArea a : grounds)
+		{
+			List<double[][]> ways = new ArrayList<double[][]>();
+			for (int i = 0; i < a.lat.size(); i++)
+				ways.add(xy(a.lat.get(i), a.lon.get(i)));
+			list.add(new RoadSurface.Ground(a.surface, ways));
+		}
+		return list;
 	}
 
 	/** @return the points in the editor's frame */
@@ -539,7 +567,7 @@ public class BarrierDialog extends JDialog
 			double[][] points = new double[b.lat.length][];
 			for (int i = 0; i < points.length; i++)
 				points[i] = frame.xy(b.lat[i], b.lon[i]);
-			lines.add(new BarrierSides.Line(b.style, b.kind, b.height, points));
+			lines.add(new BarrierSides.Line(b.style, b.kind, b.height, b.width, points));
 			chosen.add(b);
 			counts[fence ? 1 : 0]++;
 		}
@@ -589,6 +617,15 @@ public class BarrierDialog extends JDialog
 				text.append(String.format(Locale.US, "\nCurbs: %d segment side%s, split where kerbs start and end.", road.curbs.size(),
 					road.curbs.size() == 1 ? "" : "s"));
 		}
+		if (surfacesCheck.isSelected())
+		{
+			java.util.Map<String, Integer> bySurface = new java.util.TreeMap<String, Integer>();
+			for (Barriers.SurfaceArea a : grounds)
+				bySurface.merge(a.surface, 1, Integer::sum);
+			text.append(grounds.isEmpty() ? "\n\nOpenStreetMap has no areas of grass, sand or gravel here (or the download is from before they were asked for)."
+				: "\n\nOpenStreetMap has " + grounds.size() + " area" + (grounds.size() == 1 ? "" : "s") + " of ground here " + bySurface
+					+ ": the sides get the surface most of each is on, once the barriers give them their widths.");
+		}
 		if (endsCheck.isSelected() || roadChanges())
 		{
 			int splits = cuts().size();
@@ -608,7 +645,7 @@ public class BarrierDialog extends JDialog
 		}
 		summary.setText(text.toString());
 		summary.setCaretPosition(0);
-		applyButton.setEnabled(!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty());
+		applyButton.setEnabled(!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty() || surfacesCheck.isSelected() && !grounds.isEmpty());
 	}
 
 	/**
@@ -624,6 +661,38 @@ public class BarrierDialog extends JDialog
 			ends.addAll(road.ends);
 		return cuts(ends, plan.alongStart);
 	}
+
+	/** how many times the zippers' segments are split and the sides matched again, at most */
+	private static final int		ZIP_ROUNDS			= 6;
+
+	/**
+	 * @return where along the track segments get split for the zippers, largest
+	 *         first: exactly where they are, none at a segment end already
+	 */
+	private static List<Double> exactCuts(List<Double> ends, double[] starts)
+	{
+		List<Double> sorted = new ArrayList<Double>(ends);
+		java.util.Collections.sort(sorted);
+		List<Double> cuts = new ArrayList<Double>();
+		for (double a : sorted)
+		{
+			if (!cuts.isEmpty() && a - cuts.get(cuts.size() - 1) < SAME_CUT)
+				continue;
+			int s = java.util.Arrays.binarySearch(starts, a);
+			if (s < 0)
+				s = -s - 2;
+			if (s < 0 || s >= starts.length - 1)
+				continue;
+			if (a - starts[s] < SAME_CUT || starts[s + 1] - a < SAME_CUT)
+				continue;
+			cuts.add(a);
+		}
+		java.util.Collections.reverse(cuts);
+		return cuts;
+	}
+
+	/** how near a zipper's cut may be to a segment end and be it, m */
+	private static final double		SAME_CUT			= 0.01;
 
 	/** @return where along the track barriers end, as cuts(List, double[]) */
 	private static List<Double> cuts(BarrierSides.Plan plan)
@@ -779,6 +848,7 @@ public class BarrierDialog extends JDialog
 					{
 						try
 						{
+							utils.SourceFolder.makeFolderOf(file);
 							heights.write(file);
 						}
 						catch (IOException e)
@@ -929,6 +999,7 @@ public class BarrierDialog extends JDialog
 		groundOffset = offset;
 		groundPoints = differences.size();
 		final List<double[][]> ways = new ArrayList<double[][]>();
+		double sigma = heightSmoothing();
 		for (BarrierHeights.Way w : heights.ways.values())
 		{
 			double[][] points = new double[w.lat.length][];
@@ -937,6 +1008,7 @@ public class BarrierDialog extends JDialog
 				double[] xy = frame.xy(w.lat[i], w.lon[i]);
 				points[i] = new double[] { xy[0], xy[1], w.z[i] };
 			}
+			smoothAlong(points, sigma);
 			ways.add(points);
 		}
 		return (x, y) -> {
@@ -956,6 +1028,75 @@ public class BarrierDialog extends JDialog
 				}
 			return z;
 		};
+	}
+
+	/** the least and most smoothing of the ground's heights along a barrier (Gaussian sigma), m */
+	private static final double	LEAST_SMOOTHING	= 3, MOST_SMOOTHING = 15;
+	/** at least a cell of the source, up to this, m */
+	private static final double	CELL_SMOOTHING	= 5;
+
+	/**
+	 * @return how much the ground's heights along the barriers are smoothed (a
+	 *         Gaussian's sigma along each barrier), m: half the resolution of the
+	 *         source they're from, and at least one of its cells up to
+	 *         CELL_SMOOTHING, within LEAST_SMOOTHING and MOST_SMOOTHING. Coarse
+	 *         elevation data (SRTM, 30 m) has bumps from its own noise a barrier's
+	 *         ground doesn't; lidar's (1 m) are mostly real (a berm, a ditch), so
+	 *         it's smoothed least. A 5 m model's steps from cell to cell (MDT05 has
+	 *         stretches in whole metres) are smoothed over a cell.
+	 */
+	private double heightSmoothing()
+	{
+		double resolution = Double.NaN;
+		for (ElevationSource s : ElevationSource.ALL)
+			if (heights != null && s.name.equals(heights.source))
+				resolution = s.resolution;
+		if (Double.isNaN(resolution))
+			return LEAST_SMOOTHING;
+		return Math.max(LEAST_SMOOTHING, Math.min(MOST_SMOOTHING, Math.max(resolution / 2, Math.min(resolution, CELL_SMOOTHING))));
+	}
+
+	/**
+	 * Smooths the heights (z, the third of each point) along one barrier, by how far
+	 * along it each point is: a Gaussian of sigma m, as the track's heights are
+	 * smoothed along the lap. Only along the barrier, to its ends (another barrier's
+	 * heights are another's); a point with no height keeps none, and the others are
+	 * from those that have one.
+	 */
+	static void smoothAlong(double[][] points, double sigma)
+	{
+		int n = points.length;
+		if (n < 3 || !(sigma > 0))
+			return;
+		double[] along = new double[n];
+		for (int i = 1; i < n; i++)
+			along[i] = along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+		double[] z = new double[n];
+		double reach = 3 * sigma;
+		for (int i = 0; i < n; i++)
+		{
+			z[i] = points[i][2];
+			if (Double.isNaN(points[i][2]))
+				continue;
+			double sum = 0, weights = 0;
+			for (int j = i; j >= 0 && along[i] - along[j] <= reach; j--)
+				if (!Double.isNaN(points[j][2]))
+				{
+					double d = (along[i] - along[j]) / sigma, w = Math.exp(-d * d / 2);
+					sum += w * points[j][2];
+					weights += w;
+				}
+			for (int j = i + 1; j < n && along[j] - along[i] <= reach; j++)
+				if (!Double.isNaN(points[j][2]))
+				{
+					double d = (along[j] - along[i]) / sigma, w = Math.exp(-d * d / 2);
+					sum += w * points[j][2];
+					weights += w;
+				}
+			z[i] = sum / weights;
+		}
+		for (int i = 0; i < n; i++)
+			points[i][2] = z[i];
 	}
 
 	/** @return how far off the ground a side's edge may be before its segment is split, m */
@@ -984,7 +1125,7 @@ public class BarrierDialog extends JDialog
 	{
 		List<BarrierSides.SideRef> sides = new ArrayList<BarrierSides.SideRef>();
 		for (BarrierSides.Change c : plan.changes)
-			if (!c.gap && !c.midline)
+			if (!c.gap)
 				sides.add(new BarrierSides.SideRef(c.segment, c.right, true));
 		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(editorFrame);
 		double off = off();
@@ -994,8 +1135,7 @@ public class BarrierDialog extends JDialog
 			editorFrame.refresh();
 			if (round > 0)
 			{
-				// every side's heights again: the pieces' at their ends, and a spline side's
-				// corners move along its barrier where a segment of its run is split
+				// every side's heights again: the pieces' at their ends
 				int[] count = new int[1];
 				undo.add(BarrierSides.sideHeights(editorFrame, sides, ground, count));
 				plan.heights = count[0];
@@ -1132,6 +1272,35 @@ public class BarrierDialog extends JDialog
 			progress("Matching the sides to the barriers again, for the road as it is now...");
 			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
 		}
+		// CSR, experimental: the hairpins' zippers: segments split where they need
+		// segment ends, the sides matched again, until they need none, then their sides
+		// given the zippers' widths
+		int zipped = 0, zips = 0, zipSplits = 0;
+		if (editorFrame.getVariableBorderWidth())
+		{
+			utils.circuit.Zipper.Result zip = null;
+			for (int round = 0; round < ZIP_ROUNDS; round++)
+			{
+				progress("Working out the sides inside the hairpins...");
+				zip = utils.circuit.Zipper.zip(editorFrame, plan, lines, zip, round == ZIP_ROUNDS - 1);
+				// (the last time round: as they are, the zippers that need more cuts left out)
+				if (zip.cuts.isEmpty() || round == ZIP_ROUNDS - 1)
+					break;
+				progress("Splitting segments inside " + zip.regions.size() + " hairpin" + (zip.regions.size() == 1 ? "" : "s") + "...");
+				int split = split(exactCuts(zip.cuts, plan.alongStart), undo);
+				zipSplits += split;
+				if (split == 0)
+					break;
+				editorFrame.refresh();
+				plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+			}
+			if (zip != null)
+			{
+				// the zippers that need no more cuts (the others' sides as matched)
+				zipped = utils.circuit.Zipper.apply(editorFrame, plan, zip);
+				zips = zip.ready;
+			}
+		}
 		if (!plan.changes.isEmpty())
 		{
 			progress("Adding the barriers to " + plan.changes.size() + " segment side" + (plan.changes.size() == 1 ? "" : "s") + "...");
@@ -1147,6 +1316,20 @@ public class BarrierDialog extends JDialog
 			undo.add(BarrierSides.sideHeights(editorFrame, plan, ground));
 			if (fitCheck.isSelected())
 				fitted = fit(ground, undo);
+		}
+		// the sides' surfaces, from the ground they're on with their widths as they are now
+		int surfaced = 0;
+		if (surfacesCheck.isSelected() && !grounds.isEmpty())
+		{
+			editorFrame.refresh();
+			progress("Giving the sides the surfaces of the ground beside the track...");
+			List<RoadSurface.SideSurface> sides = RoadSurface.sideSurfaces(editorFrame, grounds());
+			utils.undo.UndoInterface step = RoadSurface.applySideSurfaces(editorFrame, sides);
+			if (step != null)
+			{
+				undo.add(step);
+				surfaced = sides.size();
+			}
 		}
 		if (undo.isEmpty())
 		{
@@ -1171,6 +1354,11 @@ public class BarrierDialog extends JDialog
 			results.add(splits + " segment" + (splits == 1 ? " was" : "s were") + " split where barriers or kerbs end.");
 		if (widened > 0)
 			results.add(widened + " segment end" + (widened == 1 ? " has" : "s have") + " the track widths of its surface's outline.");
+		if (zips > 0)
+			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped inside " + zips + " hairpin" + (zips == 1 ? "" : "s")
+				+ ": the two legs' sides meet halfway, every corner shared" + (zipSplits > 0 ? " (" + zipSplits + " segments split for them)" : "") + ".");
+		if (surfaced > 0)
+			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
 		if (curbed > 0)
 			results.add(curbed + " segment side" + (curbed == 1 ? " has a curb" : "s have curbs") + " from the kerbs.");
 		if (withHeights && heights != null)
@@ -1186,8 +1374,6 @@ public class BarrierDialog extends JDialog
 		StringBuilder message = new StringBuilder("Done: the barriers are added.\n");
 		for (String r : results)
 			message.append("\n\u2022 ").append(r);
-		if (plan.splines)
-			message.append("\n\nCheck lists any spline side that overlaps itself or the road.");
 		JOptionPane.showMessageDialog(this, message.toString(), TITLE, JOptionPane.INFORMATION_MESSAGE);
 		return true;
 	}

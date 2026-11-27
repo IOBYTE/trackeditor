@@ -6,11 +6,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A track's center line from OpenStreetMap's raceway, for importing a track with
- * no TUM file: the main circuit's ways (Raceways.mainCircuit) chained into one
+ * A track's center line from OpenStreetMap's raceway, for importing a track: the
+ * main circuit's ways (Raceways.mainCircuit) chained into one
  * closed loop, the way cars go round it when the ways' one-way tags say, its width
  * from their width tags, else a width given. Points are in meters east (x) and
- * north (y) of a reference, a few meters apart, as the TUM importer takes them.
+ * north (y) of a reference, a few meters apart, as TrackFitter takes them.
  */
 public final class RacewayLoop
 {
@@ -334,7 +334,7 @@ public final class RacewayLoop
 	/**
 	 * @param start the point the track starts at
 	 * @param reverse the other way round
-	 * @return the TUM importer's data from the start round (TumftmImporter.importData):
+	 * @return the importer's data from the start round (TrackFitter.importData):
 	 *         x, y, the widths to the right and left (half each), and no heights
 	 */
 	public double[][] data(int start, boolean reverse)
@@ -377,6 +377,9 @@ public final class RacewayLoop
 	 */
 	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten)
 	{
+		// pieces from junction to junction, without the spurs: OpenStreetMap's ways
+		// often join another part way along it, where the lap turns off it
+		ways = pieces(ways);
 		if (ways.isEmpty())
 			return null;
 		double lat0 = 0, lon0 = 0;
@@ -408,7 +411,9 @@ public final class RacewayLoop
 		boolean[] used = new boolean[m];
 		int current = longest(p);
 		boolean along = true;
-		double[] first = p[current][0];
+		// where each piece was joined: the lap can close at a junction it went through
+		List<Integer> joins = new ArrayList<Integer>();
+		joins.add(0);
 		for (int guard = 0; guard <= m; guard++)
 		{
 			used[current] = true;
@@ -421,11 +426,20 @@ public final class RacewayLoop
 				forward.add(along);
 			}
 			double[] end = line.get(line.size() - 1);
-			if (line.size() > 2 && distance(end, first) <= JOIN)
+			int back = -1;
+			for (int j : joins)
+				if (line.size() - 1 - j > 2 && distance(end, line.get(j)) <= JOIN)
+				{
+					back = j;
+					break;
+				}
+			joins.add(line.size() - 1);
+			if (back >= 0)
 			{
-				line.remove(line.size() - 1);
-				wayOf.remove(wayOf.size() - 1);
-				forward.remove(forward.size() - 1);
+				// the lap: from the junction it came back to
+				line = new ArrayList<double[]>(line.subList(back, line.size() - 1));
+				wayOf = new ArrayList<Integer>(wayOf.subList(back, wayOf.size() - 1));
+				forward = new ArrayList<Boolean>(forward.subList(back, forward.size() - 1));
 				RacewayLoop loop = loop(ways, p, line, wayOf, forward, lat0, lon0, defaultWidth);
 				if (loop != null && straighten > 0)
 					loop.straights = straighten(loop.x, loop.y, straighten);
@@ -462,6 +476,67 @@ public final class RacewayLoop
 			along = nextAlong;
 		}
 		return null;
+	}
+
+	/**
+	 * @return the ways in pieces from junction to junction (where another way joins
+	 *         it, anywhere along either), without the pieces that lead nowhere (an
+	 *         end that joins no other piece, again and again): what's left can only
+	 *         go round. A taper's (width:start, width:end) widths are the piece's own.
+	 */
+	static List<Raceways.Way> pieces(List<Raceways.Way> ways)
+	{
+		java.util.Map<String, Integer> count = new java.util.HashMap<String, Integer>();
+		for (Raceways.Way w : ways)
+		{
+			java.util.Set<String> own = new java.util.HashSet<String>();
+			for (int i = 0; i < w.lat.length; i++)
+				if (own.add(Raceways.key(w, i)))
+					count.merge(Raceways.key(w, i), 1, Integer::sum);
+		}
+		List<Raceways.Way> pieces = new ArrayList<Raceways.Way>();
+		for (Raceways.Way w : ways)
+		{
+			int n = w.lat.length;
+			// how far along the way each point is, for a taper's widths
+			double[] at = new double[n];
+			for (int i = 1; i < n; i++)
+				at[i] = at[i - 1] + Math.hypot(w.lat[i] - w.lat[i - 1], (w.lon[i] - w.lon[i - 1]) * Math.cos(Math.toRadians(w.lat[i])));
+			double total = at[n - 1] > 0 ? at[n - 1] : 1;
+			boolean taper = !Double.isNaN(w.widthStart) || !Double.isNaN(w.widthEnd);
+			int start = 0;
+			for (int i = 1; i < n; i++)
+				if (i == n - 1 || count.get(Raceways.key(w, i)) >= 2)
+				{
+					double[] lat = java.util.Arrays.copyOfRange(w.lat, start, i + 1), lon = java.util.Arrays.copyOfRange(w.lon, start, i + 1);
+					pieces.add(new Raceways.Way(w.name, w.sport, lat, lon, w.oneway, w.width, taper ? w.widthAt(at[start] / total) : Double.NaN,
+						taper ? w.widthAt(at[i] / total) : Double.NaN));
+					start = i;
+				}
+		}
+		// the pieces that lead nowhere, again and again (a closed piece is a lap of its own)
+		boolean removed = true;
+		while (removed)
+		{
+			removed = false;
+			java.util.Map<String, Integer> ends = new java.util.HashMap<String, Integer>();
+			for (Raceways.Way w : pieces)
+			{
+				ends.merge(Raceways.key(w, 0), 1, Integer::sum);
+				ends.merge(Raceways.key(w, w.lat.length - 1), 1, Integer::sum);
+			}
+			for (java.util.Iterator<Raceways.Way> it = pieces.iterator(); it.hasNext();)
+			{
+				Raceways.Way w = it.next();
+				String a = Raceways.key(w, 0), b = Raceways.key(w, w.lat.length - 1);
+				if (!a.equals(b) && (ends.get(a) < 2 || ends.get(b) < 2))
+				{
+					it.remove();
+					removed = true;
+				}
+			}
+		}
+		return pieces;
 	}
 
 	/** how many straights were made straight, and how long they are in all, m */

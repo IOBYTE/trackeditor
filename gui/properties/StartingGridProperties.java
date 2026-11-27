@@ -37,6 +37,8 @@ import utils.MutableString;
  */
 public class StartingGridProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel				rowsLabel						= new JLabel();
 	private JTextField			rowsTextField					= new JTextField();
 	private JLabel				polePositionSideLabel			= new JLabel();

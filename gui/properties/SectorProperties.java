@@ -21,6 +21,8 @@ import utils.circuit.Sector;
  */
 public class SectorProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JButton				addSectorButton		= null;
 	private JButton				deleteSectorButton	= null;
 	private JTabbedPane			tabbedPane			= null;
@@ -127,6 +129,8 @@ public class SectorProperties extends PropertyPanel
 
 	private class SectorPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final Sector	item;	// what this tab shows and Ok changes
 		private JLabel		nameLabel					= new JLabel();
 		private JTextField 	nameTextField				= new JTextField();

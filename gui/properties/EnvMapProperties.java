@@ -45,6 +45,8 @@ import utils.circuit.EnvironmentMapping;
  */
 public class EnvMapProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JButton				addEnvMapButton		= null;
 	private JButton				deleteEnvMapButton	= null;
 	private JTabbedPane			tabbedPane			= null;
@@ -152,6 +154,8 @@ public class EnvMapProperties extends PropertyPanel
 
 	private class EnvMapPanel extends JPanel
 	{
+		private static final long serialVersionUID = 1L;
+
 		private final EnvironmentMapping	item;	// what this tab shows and Ok changes
 		private JLabel		nameLabel		= new JLabel();
 		private JTextField 	nameTextField	= new JTextField();

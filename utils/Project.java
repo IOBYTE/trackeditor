@@ -55,11 +55,11 @@ public class Project
 	private int barrierDialogY = 0;
 	private int barrierDialogWidth = 0;
 	private int barrierDialogHeight = 0;
-	// the Import TUM Track dialog: 0 wide until it has been opened
-	private int tumImportDialogX = 0;
-	private int tumImportDialogY = 0;
-	private int tumImportDialogWidth = 0;
-	private int tumImportDialogHeight = 0;
+	// the Import Track from OpenStreetMap dialog: 0 wide until it has been opened
+	private int osmImportDialogX = 0;
+	private int osmImportDialogY = 0;
+	private int osmImportDialogWidth = 0;
+	private int osmImportDialogHeight = 0;
 	// the Get Background Image and Align Background Image dialogs: 0 wide until opened
 	private int backgroundImageDialogX = 0;
 	private int backgroundImageDialogY = 0;
@@ -346,44 +346,44 @@ public class Project
 		this.barrierDialogHeight = barrierDialogHeight;
 	}
 
-	public int getTumImportDialogX()
+	public int getOsmImportDialogX()
 	{
-		return tumImportDialogX;
+		return osmImportDialogX;
 	}
 
-	public void setTumImportDialogX(int tumImportDialogX)
+	public void setOsmImportDialogX(int osmImportDialogX)
 	{
-		this.tumImportDialogX = tumImportDialogX;
+		this.osmImportDialogX = osmImportDialogX;
 	}
 
-	public int getTumImportDialogY()
+	public int getOsmImportDialogY()
 	{
-		return tumImportDialogY;
+		return osmImportDialogY;
 	}
 
-	public void setTumImportDialogY(int tumImportDialogY)
+	public void setOsmImportDialogY(int osmImportDialogY)
 	{
-		this.tumImportDialogY = tumImportDialogY;
+		this.osmImportDialogY = osmImportDialogY;
 	}
 
-	public int getTumImportDialogWidth()
+	public int getOsmImportDialogWidth()
 	{
-		return tumImportDialogWidth;
+		return osmImportDialogWidth;
 	}
 
-	public void setTumImportDialogWidth(int tumImportDialogWidth)
+	public void setOsmImportDialogWidth(int osmImportDialogWidth)
 	{
-		this.tumImportDialogWidth = tumImportDialogWidth;
+		this.osmImportDialogWidth = osmImportDialogWidth;
 	}
 
-	public int getTumImportDialogHeight()
+	public int getOsmImportDialogHeight()
 	{
-		return tumImportDialogHeight;
+		return osmImportDialogHeight;
 	}
 
-	public void setTumImportDialogHeight(int tumImportDialogHeight)
+	public void setOsmImportDialogHeight(int osmImportDialogHeight)
 	{
-		this.tumImportDialogHeight = tumImportDialogHeight;
+		this.osmImportDialogHeight = osmImportDialogHeight;
 	}
 
 	public int getBackgroundImageDialogX()

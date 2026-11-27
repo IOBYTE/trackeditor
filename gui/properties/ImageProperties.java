@@ -48,6 +48,8 @@ import utils.MutableString;
  */
 public class ImageProperties extends PropertyPanel
 {
+	private static final long serialVersionUID = 1L;
+
 	private JLabel		pathLabel				= new JLabel();
 	private JTextField	pathTextField			= new JTextField();
 	private JButton		pathButton				= null;

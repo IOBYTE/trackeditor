@@ -20,12 +20,12 @@ set(_JAVA_SRC
       gui/EditorFrame.java
       gui/MenuScroller.java
       gui/NewProjectDialog.java
+      gui/OsmImportDialog.java
       gui/OsmMapPanel.java
       gui/PreferencesDialog.java
       gui/TrackgenPanel.java
       gui/TrackMapImage.java
       gui/TrackObjectDialog.java
-      gui/TumImportDialog.java
       gui/properties/CameraProperties.java
       gui/properties/EnvMapProperties.java
       gui/properties/GeneralProperties.java
@@ -95,6 +95,7 @@ set(_JAVA_SRC
       utils/SegmentSliderLayout.java
       utils/SegmentVector.java
       utils/SgiReader.java
+      utils/SourceFolder.java
       utils/SurfaceComboBox.java
       utils/TrackData.java
       utils/check/CameraProblems.java
@@ -112,7 +113,7 @@ set(_JAVA_SRC
       utils/check/Trackgen.java
       utils/check/TrackgenOutput.java
       utils/TrackEditor.java
-      utils/TumftmImporter.java
+      utils/TrackFitter.java
       utils/geo/BarrierHeights.java
       utils/geo/Barriers.java
       utils/geo/EdgeHeights.java
@@ -120,12 +121,13 @@ set(_JAVA_SRC
       utils/geo/GeoTiff.java
       utils/geo/Imagery.java
       utils/geo/Json.java
-      utils/geo/KnownCircuits.java
       utils/geo/RacewayFit.java
       utils/geo/RacewayLoop.java
       utils/geo/Places.java
+      utils/geo/BritishGrid.java
       utils/geo/RdNew.java
       utils/geo/Raceways.java
+      utils/geo/RoadBridges.java
       utils/geo/Web.java
       utils/ac3d/Ac3d.java
       utils/ac3d/Ac3dException.java
@@ -162,12 +164,8 @@ set(_JAVA_SRC
       utils/circuit/SegmentSide.java
       utils/circuit/SegmentSideListener.java
       utils/circuit/StartingGrid.java
-      utils/circuit/SplineEdge.java
-      utils/circuit/SplineSides.java
       utils/circuit/Straight.java
       utils/circuit/SegmentKind.java
-      utils/circuit/EdgeSplines.java
-      utils/circuit/RoadSplines.java
       utils/circuit/Surface.java
       utils/circuit/TerrainGeneration.java
       utils/circuit/TrackCrossing.java
@@ -176,6 +174,7 @@ set(_JAVA_SRC
       utils/circuit/TurnMarks.java
       utils/circuit/Version3.java
       utils/circuit/XmlObjPits.java
+      utils/circuit/Zipper.java
       utils/undo/ObjectMapObject.java
       utils/undo/DeletedObject.java
       utils/undo/MovedObject.java
@@ -203,9 +202,9 @@ set(_JAVA_SRC
       utils/undo/UndoProperties.java
       utils/undo/UndoSegmentChange.java
       utils/undo/UndoReplaceSegment.java
-      utils/undo/UndoSidePoints.java
       utils/undo/UndoImageOffset.java
       utils/undo/UndoGroup.java
+      utils/undo/UndoSideWidths.java
       utils/undo/UndoSplitSegment.java)
 
 set(_PNGS gui/splash/Splash.png icon.png)
