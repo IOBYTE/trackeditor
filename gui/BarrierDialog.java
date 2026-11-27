@@ -872,18 +872,60 @@ public class BarrierDialog extends JDialog
 
 	/**
 	 * @return where the heights come from: the one the track's heights were imported
-	 *         from (Properties.elevationSource), else the kept ones' source, when it
-	 *         covers the track; else the best that does
+	 *         from (Properties.elevationSource, else as the import's heights file in the
+	 *         source folder says), else the kept ones' source, when it covers the track;
+	 *         else the best that does
 	 */
 	private ElevationSource elevationSource()
 	{
 		Georeference geo = editorFrame.getTrackData().getGeoreference();
-		for (String name : new String[] { Properties.getInstance().getElevationSource(), heights == null ? null : heights.source })
+		for (String name : new String[] { Properties.getInstance().getElevationSource(), importedSource(),
+			heights == null ? null : heights.source })
 			if (name != null)
 				for (ElevationSource s : ElevationSource.ALL)
 					if (s.name.equals(name) && s.covers(geo.getLatitude(), geo.getLongitude()))
 						return s;
 		return ElevationSource.best(geo.getLatitude(), geo.getLongitude());
+	}
+
+	/**
+	 * @return the source the import's heights file in the track's source folder
+	 *         (OsmImportDialog.HEIGHTS_SAVED, or name_bounds_3d.csv as it was called
+	 *         before) says the track's heights are from: the source whose credit, or
+	 *         name, its first comment lines give; null for none
+	 */
+	private static String importedSource()
+	{
+		java.io.File folder = utils.SourceFolder.of(Properties.getInstance().getPath());
+		if (folder == null || !folder.isDirectory())
+			return null;
+		List<java.io.File> files = new ArrayList<java.io.File>();
+		files.add(new java.io.File(folder, OsmImportDialog.HEIGHTS_SAVED));
+		java.io.File[] older = folder.listFiles((dir, name) -> name.endsWith("_bounds_3d.csv"));
+		if (older != null)
+			files.addAll(java.util.Arrays.asList(older));
+		for (java.io.File file : files)
+		{
+			if (!file.isFile())
+				continue;
+			try (java.io.BufferedReader in = java.nio.file.Files.newBufferedReader(file.toPath(), java.nio.charset.StandardCharsets.UTF_8))
+			{
+				for (int i = 0; i < 3; i++)
+				{
+					String line = in.readLine();
+					if (line == null || !line.startsWith("#"))
+						break;
+					for (ElevationSource s : ElevationSource.ALL)
+						if (line.contains(s.credit) || line.contains(s.name.split(",")[0]))
+							return s.name;
+				}
+			}
+			catch (java.io.IOException | RuntimeException e)
+			{
+				// not known from it
+			}
+		}
+		return null;
 	}
 
 	/** how many points around the lap the ground under the road is compared with the track's heights at */

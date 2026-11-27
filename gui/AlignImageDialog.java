@@ -587,7 +587,7 @@ public class AlignImageDialog extends JDialog
 		if (image == null)
 			status.setText("Open a picture of the circuit.");
 		else if (fit == null)
-			status.setText(complete.size() == 0 ? "Click a spot on your image, then the same spot on the track."
+			status.setText(complete.isEmpty() ? "Click a spot on your image, then the same spot on the track."
 				: "One pair: one more fixes the scale and turn.");
 		else
 		{

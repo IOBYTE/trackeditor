@@ -3764,10 +3764,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			{
 				editorFrame.setPasteObject(false);
 				
-				String name = editorFrame.getObjectColorName(shape.getRGB());
-				name = uniqueGraphicObjectName(name, null);
-				GraphicObject graphicObject = new GraphicObject(name, shape.getRGB(), shape.getTrackLocation());
-				editorFrame.getGraphicObjects().add(graphicObject);
 				ObjectMap	shapeObjectMap = null;
 				for (ObjectMap	objectMap : editorFrame.getObjectMaps())
 				{
@@ -3782,6 +3778,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						}
 					}
 				}
+				// an object that isn't in an object map (any more) has nothing to move
+				if (shapeObjectMap == null)
+					return;
+				String name = editorFrame.getObjectColorName(shape.getRGB());
+				name = uniqueGraphicObjectName(name, null);
+				GraphicObject graphicObject = new GraphicObject(name, shape.getRGB(), shape.getTrackLocation());
+				editorFrame.getGraphicObjects().add(graphicObject);
 				Undo.add(new UndoMoveGraphicObject(editorFrame.getGraphicObjects(), graphicObject, shapeObjectMap, shape));
 				shapeObjectMap.removeObject(shape);
 				editorFrame.documentIsModified = true;

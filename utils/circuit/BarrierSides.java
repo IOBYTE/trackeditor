@@ -378,10 +378,70 @@ public class BarrierSides
 					before.endWidth = Math.max(0, w - before.barrierWidth / 2);
 			}
 		}
+		joinRuns(plan, segments);
 		// CSR, experimental: the sides that curve with their barriers
 		if (trackContext.getVariableBorderWidth())
 			tangents(plan, segments);
 		return plan;
+	}
+
+	/**
+	 * Where a side follows a barrier on from the side before it with no step (the
+	 * same barrier, or pieces of it end to end), both are as wide where they meet:
+	 * as far out as the barrier is there, straight out from where they meet between
+	 * the two sides' ways out. Each side's width at its ends was where it found the
+	 * barrier first and last, out its own way, which can be far apart where the
+	 * barrier isn't parallel to the track: their outer corners, and the barrier the
+	 * game builds on them, would not meet. Not where they follow different barriers
+	 * further apart than JOIN_NEAR there: that's a step.
+	 */
+	/** how near two barriers have to be where two sides meet to be joined there, m */
+	private static final double	JOIN_NEAR	= 1;
+
+	private static void joinRuns(Plan plan, SegmentVector segments)
+	{
+		int n = segments.size();
+		for (int hand = 0; hand < 2; hand++)
+		{
+			boolean right = hand == 1;
+			Change[] by = new Change[n];
+			for (Change c : plan.changes)
+				if (c.right == right)
+					by[segments.indexOf(c.segment)] = c;
+			for (int s = 0; s < n; s++)
+			{
+				Change c = by[s], before = by[(s + n - 1) % n];
+				if (c == null || before == null || c == before || c.step || c.gap || before.gap)
+					continue;
+				if (c.startSample == null || before.endSample == null)
+					continue;
+				// straight out from where they meet, between their two ways out
+				Sample there = new Sample();
+				there.at = new double[] { (c.startSample.at[0] + before.endSample.at[0]) / 2, (c.startSample.at[1] + before.endSample.at[1]) / 2 };
+				double nx = c.startSample.normal[0] + before.endSample.normal[0], ny = c.startSample.normal[1] + before.endSample.normal[1];
+				double lg = Math.hypot(nx, ny);
+				if (lg < 1e-9)
+					continue;
+				there.normal = new double[] { nx / lg, ny / lg };
+				double at;
+				if (c.startLine != null && c.startLine == before.endLine)
+					at = across(there, c.startLine);
+				else
+				{
+					// pieces of a barrier end to end, or none found at one of the ends
+					double w = across(there, c.startLine != null ? c.startLine : before.endLine);
+					double v = across(there, before.endLine != null ? before.endLine : c.startLine);
+					if (Double.isNaN(w) || Double.isNaN(v) || Math.abs(w - v) > JOIN_NEAR)
+						continue;
+					at = (w + v) / 2;
+				}
+				if (Double.isNaN(at))
+					continue;
+				double width = Math.max(0, at - (c.barrierWidth + before.barrierWidth) / 4);
+				c.startWidth = width;
+				before.endWidth = width;
+			}
+		}
 	}
 
 	/** how far from a segment's end, either way, the barrier's slope there is measured over, m */
@@ -1715,9 +1775,10 @@ public class BarrierSides
 	 * sides next to them: at each end, the height the side beyond has there when it
 	 * has one and isn't free itself, else none (0 at that end when the other end has
 	 * one). A free side is a gap in the runs being set (managed, not following a
-	 * barrier), or a side they don't set that was loose before (loose). A side that
-	 * follows a barrier with no height at one end (the ground there wasn't found)
-	 * gets the height the side beyond has there, when that has one.
+	 * barrier, or one that does but where the ground was found at neither end), or a
+	 * side they don't set that was loose before (loose). A side that follows a
+	 * barrier with no height at one end (the ground there wasn't found) gets the
+	 * height the side beyond has there, when that has one.
 	 *
 	 * @param managed the sides being set, by side
 	 * @param was gets the sides changed here that aren't managed, as they were
@@ -1739,7 +1800,8 @@ public class BarrierSides
 			{
 				side[s] = right ? segments.get(s).getRight() : segments.get(s).getLeft();
 				SideRef r = managed.get(side[s]);
-				free[s] = !pit[hand][s] && (r != null ? !r.barrier : loose.contains(side[s]));
+				boolean none = Double.isNaN(side[s].getSideStartHeight()) && Double.isNaN(side[s].getSideEndHeight());
+				free[s] = !pit[hand][s] && (r != null ? !r.barrier || none : loose.contains(side[s]));
 			}
 			// what each free side's ends join: the heights of the sides beyond, before
 			// any of them changes

@@ -175,6 +175,16 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		titleLabel.setFont(new Font("Dialog", Font.BOLD, 18));
 		this.add(getPanel(), null);
 		this.add(titleLabel, null);
+		// the panel fills the tab, its controls spread across it (arrange)
+		this.addComponentListener(new java.awt.event.ComponentAdapter()
+		{
+			@Override
+			public void componentResized(java.awt.event.ComponentEvent e)
+			{
+				arrange();
+			}
+		});
+		arrange();
 	}
 
 	public void refresh()
@@ -196,6 +206,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		panel.remove(barrierSurfaceComboBox);
 		barrierSurfaceComboBox = null;
 		panel.add(getBarrierSurfaceComboBox(), null);
+		// the new boxes where the old ones were
+		arrange();
 	}
 
 	/** the surfaces the track can use: the default ones only when it includes them */
@@ -1108,6 +1120,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			filling = wasFilling;
 		}
+		// the lock beside the barrier's title, or not
+		arrange();
 		if (locked)
 		{
 			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
@@ -1182,6 +1196,111 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderStartHeightSlider().setEnabled(heights);
 		getBorderEndHeightSlider().setEnabled(heights);
 		showBorderWidths();
+		arrange();
+	}
+
+	/** a slider's width and the distance from one slider to the next, px */
+	private static final int	SLIDER		= 50, PITCH = 55;
+	/** the least room between two columns, and at the panel's edges, px */
+	private static final int	MIN_GAP		= 10;
+
+	/**
+	 * Lays out the panel across the tab's width: the barrier, the side and the
+	 * border, each a column of its sliders shown with its title over them and its
+	 * surface and style under them, all centred on its sliders, the columns spread
+	 * evenly. As the track is seen from above: the left side goes barrier, side,
+	 * border towards the track, the right side border, side, barrier away from it.
+	 * The side's tangents are away from the track, its edge mode under its surface.
+	 */
+	private void arrange()
+	{
+		if (panel == null || titleLabel == null)
+			return;
+		boolean right = side.isRight();
+		java.util.List<java.awt.Component> barrierSliders = shown(getBarrierHeightSlider(), getBarrierWidthSlider());
+		java.util.List<java.awt.Component> sideSliders = right
+			? shown(getSideStartHeightSlider(), getSideEndHeightSlider(), getSideStartWidthSlider(), getSideEndWidthSlider(),
+				getSideStartTangentSlider(), getSideEndTangentSlider())
+			: shown(getSideStartTangentSlider(), getSideEndTangentSlider(), getSideStartHeightSlider(), getSideEndHeightSlider(),
+				getSideStartWidthSlider(), getSideEndWidthSlider());
+		java.util.List<java.awt.Component> borderSliders = shown(getBorderStartHeightSlider(), getBorderEndHeightSlider(),
+			getBorderStartWidthSlider(), getBorderEndWidthSlider(), getBorderHeightSlider(), getBorderWidthSlider());
+		java.util.List<java.util.List<java.awt.Component>> columns = new java.util.ArrayList<java.util.List<java.awt.Component>>();
+		columns.add(barrierSliders);
+		columns.add(sideSliders);
+		columns.add(borderSliders);
+		java.awt.Component[][] titles = { { barrierLabel, getBarrierLockCheckBox() }, { sideLabel }, { borderLabel } };
+		java.awt.Component[][] below = { { barrierSurfaceLabel, getBarrierSurfaceComboBox(), barrierStyleLabel, getBarrierStyleComboBox() },
+			{ sideSurfaceLabel, getSideSurfaceComboBox() }, { borderSurfaceLabel, getBorderSurfaceComboBox(), borderStyleLabel, getBorderStyleComboBox() } };
+		// each column's width: its sliders, title or widest box
+		int[] width = new int[3];
+		int total = 0;
+		for (int c = 0; c < 3; c++)
+		{
+			width[c] = Math.max(columns.get(c).size() * PITCH - (PITCH - SLIDER), titleWidth(titles[c]));
+			for (java.awt.Component b : below[c])
+				width[c] = Math.max(width[c], b.getWidth());
+			total += width[c];
+		}
+		int room = Math.max(getWidth() - 2 * panel.getX(), total + 4 * MIN_GAP);
+		panel.setSize(room, panel.getHeight());
+		titleLabel.setSize(titleLabel.getPreferredSize());
+		titleLabel.setLocation(panel.getX() + (room - titleLabel.getWidth()) / 2, titleLabel.getY());
+		int gap = (room - total) / 4;
+		int[] order = right ? new int[] { 2, 1, 0 } : new int[] { 0, 1, 2 };
+		int x = gap, sideCentre = 0;
+		for (int c : order)
+		{
+			int centre = x + width[c] / 2;
+			if (c == 1)
+				sideCentre = centre;
+			// the sliders side by side
+			java.util.List<java.awt.Component> sliders = columns.get(c);
+			int left = centre - (sliders.size() * PITCH - (PITCH - SLIDER)) / 2;
+			for (int i = 0; i < sliders.size(); i++)
+				sliders.get(i).setLocation(left + i * PITCH, sliders.get(i).getY());
+			// the title, with the barrier's lock beside it
+			int t = centre - titleWidth(titles[c]) / 2;
+			for (java.awt.Component part : titles[c])
+				if (part.isVisible())
+				{
+					part.setSize(part.getPreferredSize().width, part.getHeight());
+					part.setLocation(t, part.getY());
+					t += part.getWidth() + 5;
+				}
+			for (java.awt.Component b : below[c])
+			{
+				if (b instanceof JLabel)
+					b.setSize(b.getPreferredSize().width, b.getHeight());
+				b.setLocation(centre - b.getWidth() / 2, b.getY());
+			}
+			x += width[c] + gap;
+		}
+		// the edge mode under the side's surface, as the others' styles are
+		edgeLabel.setSize(edgeLabel.getPreferredSize().width, edgeLabel.getHeight());
+		edgeLabel.setLocation(sideCentre - edgeLabel.getWidth() / 2, edgeLabel.getY());
+		getEdgeComboBox().setLocation(sideCentre - getEdgeComboBox().getWidth() / 2, getEdgeComboBox().getY());
+		panel.repaint();
+	}
+
+	/** @return the components that are shown, in order */
+	private static java.util.List<java.awt.Component> shown(java.awt.Component... components)
+	{
+		java.util.List<java.awt.Component> list = new java.util.ArrayList<java.awt.Component>();
+		for (java.awt.Component c : components)
+			if (c.isVisible())
+				list.add(c);
+		return list;
+	}
+
+	/** @return how wide a title is: its parts shown, side by side */
+	private static int titleWidth(java.awt.Component[] parts)
+	{
+		int w = -5;
+		for (java.awt.Component part : parts)
+			if (part.isVisible())
+				w += part.getPreferredSize().width + 5;
+		return Math.max(0, w);
 	}
 
 	/**
