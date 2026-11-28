@@ -350,6 +350,8 @@ public class BackgroundImageDialog extends JDialog
 			name += ".jpg";
 		final File out = new File(Properties.getInstance().getPath(), name);
 		final String fileName = name;
+		// the image as it is, and the file the new one replaces, for Undo
+		final utils.undo.UndoBackgroundImage undo = new utils.undo.UndoBackgroundImage(editorFrame, out, "getting the background image");
 		final Imagery.Projection ownProjection;
 		final File ownFile = s == null ? new File(ownField.getText().trim()) : null;
 		if (s == null)
@@ -476,6 +478,7 @@ public class BackgroundImageDialog extends JDialog
 				{
 					get();
 					apply(fileName, left, top, res);
+					utils.undo.Undo.add(undo.finish());
 					info.setText(String.format(Locale.US, "<html><div width=320 style='color:#3b6d11'>Saved %s, %d by %d pixels of %.2f m: "
 						+ "it's the 2D view's background (Properties > Image).</div></html>", fileName, width, height, res));
 				}

@@ -672,6 +672,8 @@ public class AlignImageDialog extends JDialog
 		if (!name.toLowerCase(Locale.ROOT).matches(".*\\.jpe?g"))
 			name += ".jpg";
 		File file = new File(Properties.getInstance().getPath(), name);
+		// the image as it is, and the file the aligned one replaces, for Undo
+		utils.undo.UndoBackgroundImage undo = new utils.undo.UndoBackgroundImage(editorFrame, file, "aligning the background image");
 		try
 		{
 			Imagery.writeJpeg(out, file);
@@ -682,6 +684,7 @@ public class AlignImageDialog extends JDialog
 			return;
 		}
 		BackgroundImageDialog.apply(editorFrame, name, left, top, res);
+		utils.undo.Undo.add(undo.finish());
 		savePoints();
 		JOptionPane.showMessageDialog(this, String.format(Locale.US, "Saved %s, %d by %d pixels of %.2f m: it's the 2D view's background.", name, w, h, res),
 			"Align Background Image", JOptionPane.INFORMATION_MESSAGE);

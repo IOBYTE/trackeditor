@@ -185,6 +185,7 @@ set(_JAVA_SRC
       utils/undo/UndoAddGraphicObject.java
       utils/undo/UndoAddObject.java
       utils/undo/UndoAddSegment.java
+      utils/undo/UndoBackgroundImage.java
       utils/undo/UndoCameras.java
       utils/undo/UndoDeleteAllGraphicObjects.java
       utils/undo/UndoDeleteGraphicObject.java

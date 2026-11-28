@@ -305,6 +305,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showCenterLine						= false;
 	private final static String	SHOW_CENTER_LINE					= "ShowCenterLine";
 	private boolean				showRoadEdges						= false;
+	/** the View menu's ticks for them, kept in step with them (the menu is made before the preferences are read) */
+	private JCheckBoxMenuItem	showCenterLineItem;
+	private JCheckBoxMenuItem	showRoadEdgesItem;
+	private JCheckBoxMenuItem	editTrackEdgesItem;
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
 	private final static String	SHOW_ROAD_EDGES						= "ShowRoadEdges";
@@ -474,6 +478,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
 		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
 		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
+		// the View menu was made before they were read: its ticks as they are
+		tick(showCenterLineItem, showCenterLine);
+		tick(showRoadEdgesItem, showRoadEdges);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -938,9 +945,17 @@ public class EditorFrame extends JFrame implements TrackContext
 		return showCenterLine;
 	}
 
+	/** Ticks the menu item as the value is (not firing it), when there's one. */
+	private static void tick(JCheckBoxMenuItem item, boolean value)
+	{
+		if (item != null && item.isSelected() != value)
+			item.setSelected(value);
+	}
+
 	public void setShowCenterLine(boolean value)
 	{
 		showCenterLine = value;
+		tick(showCenterLineItem, value);
 
 		preferences.putBoolean(SHOW_CENTER_LINE, showCenterLine);
 		if (view != null)
@@ -956,6 +971,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	public void setEditTrackEdges(boolean value)
 	{
 		editTrackEdges = value;
+		tick(editTrackEdgesItem, value);
 		if (view != null)
 		{
 			if (!value)
@@ -973,6 +989,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	public void setShowRoadEdges(boolean value)
 	{
 		showRoadEdges = value;
+		tick(showRoadEdgesItem, value);
 
 		preferences.putBoolean(SHOW_ROAD_EDGES, showRoadEdges);
 		if (view != null)
@@ -2145,18 +2162,18 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(getShowBackgroundMenuItem());
 		viewMenu.add(getShowObjectsMenuItem());
 		viewMenu.add(getShowReliefsMenuItem());
-		JCheckBoxMenuItem showCenterLineItem = new JCheckBoxMenuItem("Show center line", showCenterLine);
+		showCenterLineItem = new JCheckBoxMenuItem("Show center line", showCenterLine);
 		showCenterLineItem.setToolTipText("The track's center line, dashed: the line segment lengths and curve radii are measured along, "
 			+ "and the half widths are from (with variable track width it needn't be halfway between the edges)");
 		showCenterLineItem.addActionListener(e -> setShowCenterLine(showCenterLineItem.isSelected()));
 		viewMenu.add(showCenterLineItem);
-		JCheckBoxMenuItem showRoadEdgesItem = new JCheckBoxMenuItem("Show OpenStreetMap road edges", showRoadEdges);
+		showRoadEdgesItem = new JCheckBoxMenuItem("Show OpenStreetMap road edges", showRoadEdges);
 		showRoadEdgesItem.setToolTipText("<html>The road's edges as OpenStreetMap gives them (its center line, half its width out each side), dashed:<br>"
 			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.HEIGHTS_SAVED
 			+ " in the track's folder. Where the track's edges leave them, the segments don't follow the road.</html>");
 		showRoadEdgesItem.addActionListener(e -> setShowRoadEdges(showRoadEdgesItem.isSelected()));
 		viewMenu.add(showRoadEdgesItem);
-		JCheckBoxMenuItem editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
+		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
 		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
 			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
 			+ "the OpenStreetMap road edge. Needs variable track widths (CSR's version 4 file).</html>");

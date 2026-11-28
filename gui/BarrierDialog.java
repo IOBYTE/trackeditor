@@ -76,6 +76,9 @@ public class BarrierDialog extends JDialog
 	private RoadSurface.Plan		road;
 	/** how far off the ground a side's edge may be when the field has no number, m */
 	private static final double		OFF					= 0.25;
+	/** where the dialog keeps the widths option between times */
+	private static final java.util.prefs.Preferences	PREFERENCES	= java.util.prefs.Preferences.userNodeForPackage(BarrierDialog.class);
+	private static final String		WIDTHS_PREF			= "BarrierDialogTrackWidths";
 	/** how long each piece of a segment split for the ground has to be, m */
 	private static final double		MIN_PIECE			= 2;
 	/** how many times the sides are compared with the ground and split at most */
@@ -204,15 +207,23 @@ public class BarrierDialog extends JDialog
 		}
 		else
 		{
+			// as it was last time: turned off after editing the track's edges by hand, it
+			// stays off, so applying the barriers again doesn't put the outline's widths back
+			widthsCheck.setSelected(PREFERENCES.getBoolean(WIDTHS_PREF, true));
 			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
 				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
-				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.</html>");
+				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.<br>"
+				+ "It replaces track edges edited by hand (View, Edit track edges): turn it off to keep them. It stays as you leave it.</html>");
 			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
 				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
 				+ "The other sides' borders stay as they are.</html>");
 		}
-		widthsCheck.addActionListener(e -> match());
+		widthsCheck.addActionListener(e -> {
+			if (widthsCheck.isEnabled())
+				PREFERENCES.putBoolean(WIDTHS_PREF, widthsCheck.isSelected());
+			match();
+		});
 		curbsCheck.addActionListener(e -> match());
 		c.gridy = 9;
 		options.add(surfacesCheck, c);

@@ -741,7 +741,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				Point2D.Double point = reliefShape.getPoint2D(real);
 				reliefOffset.setLocation(point.x - real.x, point.y - real.y);
 			}
-			else
+			// (not while editing the track's edges: the photo is what they're fitted to)
+			else if (!editorFrame.getEditTrackEdges())
 			{
 				Point2D.Double tmp = new Point2D.Double(imgOffsetStart.getX(),imgOffsetStart.getY());
 				screenToReal(e, tmp);
@@ -1115,7 +1116,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				invalidate();
 				repaint();
 			}
-			else
+			// the background image, dragged (not while editing the track's edges)
+			else if (!editorFrame.getEditTrackEdges())
 			{
 			    EditorPoint offset = Properties.getInstance().getImgOffset();
 				Point2D.Double tmp = new Point2D.Double(0, 0);
@@ -3093,6 +3095,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		edgeDrag = null;
 		edgeUndo = null;
 		redrawCircuit();
+		segmentDialogAgain();
+	}
+
+	/**
+	 * The open segment dialog shown again after an edge changed its segment's
+	 * widths: else its sliders show the widths before, and its next undo step starts
+	 * from the segment as it was before (undoing it would undo the edge too).
+	 */
+	private void segmentDialogAgain()
+	{
+		undoneOrRedone();
 	}
 
 	/**
@@ -3149,6 +3162,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				editorFrame.documentIsModified = true;
 			}
 			redrawCircuit();
+			segmentDialogAgain();
 		});
 		menu.add(item);
 		menu.show(this, e.getX(), e.getY());
