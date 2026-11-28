@@ -1911,6 +1911,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			// over the background image, only the road when the project says so (Properties > Image)
 			boolean roadOnly = Properties.getInstance().isRoadOnly() && showBackground && backgroundImg != null;
+			if (editorFrame.getColorSegments())
+				fillSegments(g);
 			Iterator<Segment> i = editorFrame.getTrackData().getSegments().iterator();
 			while (i.hasNext())
 			{
@@ -2945,6 +2947,26 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		g.setStroke(stroke);
 		if (antialias != null)
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** the colors segments' roads are filled with, one after the other: see-through, so the background shows */
+	private static final Color[]	SEGMENT_COLORS	= { new Color(0xE6, 0x39, 0x46, 110), new Color(0x2A, 0x9D, 0x8F, 110),
+		new Color(0xF4, 0xA2, 0x61, 110), new Color(0x45, 0x7B, 0xE0, 110), new Color(0x9B, 0x5D, 0xE5, 110), new Color(0x8A, 0xC9, 0x26, 110) };
+
+	/**
+	 * Fills each segment, its road, borders and sides, with the next color:
+	 * neighbors never match
+	 */
+	private void fillSegments(Graphics g)
+	{
+		Color color = g.getColor();
+		int k = 0;
+		for (Segment segment : editorFrame.getTrackData().getSegments())
+		{
+			g.setColor(SEGMENT_COLORS[k++ % SEGMENT_COLORS.length]);
+			segment.fill(g, affineTransform);
+		}
+		g.setColor(color);
 	}
 
 	/** OpenStreetMap's marshal posts (x, y in the editor's frame) and their labels, and the file, its time and the georeference they're for */

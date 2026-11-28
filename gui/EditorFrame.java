@@ -308,6 +308,9 @@ public class EditorFrame extends JFrame implements TrackContext
 	/** the View menu's ticks for them, kept in step with them (the menu is made before the preferences are read) */
 	private JCheckBoxMenuItem	showCenterLineItem;
 	private JCheckBoxMenuItem	showRoadEdgesItem;
+	private boolean				colorSegments						= false;
+	private JCheckBoxMenuItem	colorSegmentsItem;
+	private final static String	COLOR_SEGMENTS						= "ColorSegments";
 	private boolean				showMarshalPosts					= false;
 	private JCheckBoxMenuItem	showMarshalPostsItem;
 	private final static String	SHOW_MARSHAL_POSTS					= "ShowMarshalPosts";
@@ -481,10 +484,12 @@ public class EditorFrame extends JFrame implements TrackContext
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
 		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
 		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
+		colorSegments = preferences.getBoolean(COLOR_SEGMENTS, false);
 		showMarshalPosts = preferences.getBoolean(SHOW_MARSHAL_POSTS, false);
 		// the View menu was made before they were read: its ticks as they are
 		tick(showCenterLineItem, showCenterLine);
 		tick(showRoadEdgesItem, showRoadEdges);
+		tick(colorSegmentsItem, colorSegments);
 		tick(showMarshalPostsItem, showMarshalPosts);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
@@ -997,6 +1002,21 @@ public class EditorFrame extends JFrame implements TrackContext
 		tick(showRoadEdgesItem, value);
 
 		preferences.putBoolean(SHOW_ROAD_EDGES, showRoadEdges);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view fills each segment's road with a color of its own */
+	public boolean getColorSegments()
+	{
+		return colorSegments;
+	}
+
+	public void setColorSegments(boolean value)
+	{
+		colorSegments = value;
+		tick(colorSegmentsItem, value);
+		preferences.putBoolean(COLOR_SEGMENTS, colorSegments);
 		if (view != null)
 			view.repaint();
 	}
@@ -2182,6 +2202,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(getShowBackgroundMenuItem());
 		viewMenu.add(getShowObjectsMenuItem());
 		viewMenu.add(getShowReliefsMenuItem());
+		colorSegmentsItem = new JCheckBoxMenuItem("Color segments", colorSegments);
+		colorSegmentsItem.setToolTipText("Fills each segment (its road, kerbs, sides and barriers) with a color of its own, see-through, so neighbors never match");
+		colorSegmentsItem.addActionListener(e -> setColorSegments(colorSegmentsItem.isSelected()));
+		viewMenu.add(colorSegmentsItem);
 		showCenterLineItem = new JCheckBoxMenuItem("Show center line", showCenterLine);
 		showCenterLineItem.setToolTipText("The track's center line, dashed: the line segment lengths and curve radii are measured along, "
 			+ "and the half widths are from (with variable track width it needn't be halfway between the edges)");

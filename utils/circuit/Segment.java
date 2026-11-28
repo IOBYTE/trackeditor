@@ -654,6 +654,41 @@ public class Segment implements Cloneable
 	}
 
 	/**
+	 * Fills the segment's road, borders (kerbs), sides and barriers, each step's,
+	 * in the color set on g
+	 */
+	public void fill(Graphics g, AffineTransform affineTransform)
+	{
+		fillQuads(g, affineTransform, TRACK_START_LEFT, LEFT_BORDER_START_LEFT, RIGHT_BORDER_START_RIGHT, LEFT_SIDE_START_LEFT,
+			RIGHT_SIDE_START_RIGHT, LEFT_BARRIER_START_LEFT, RIGHT_BARRIER_START_RIGHT);
+	}
+
+	/** Fills those quads of each step (their first points' places in a step's points) */
+	private void fillQuads(Graphics g, AffineTransform affineTransform, int... quads)
+	{
+		if (points == null || points.length < 4 || nbSteps <= 0 || points.length % nbSteps != 0)
+			return;
+		affineTransform.transform(points, 0, trPoints, 0, points.length);
+		Rectangle clipBound = g.getClipBounds();
+		int stride = points.length / nbSteps;
+		for (int step = 0; step < points.length; step += stride)
+			for (int q : quads)
+		{
+			int first = step + q;
+			if (q + 4 > stride)
+				continue;
+			for (int j = 0; j < 4; j++)
+			{
+				xToDraw[j] = (int) Math.round(trPoints[first + j].x);
+				yToDraw[j] = (int) Math.round(trPoints[first + j].y);
+			}
+			java.awt.Polygon quad = new java.awt.Polygon(xToDraw, yToDraw, 4);
+			if (clipBound == null || quad.intersects(clipBound))
+				g.fillPolygon(quad);
+		}
+	}
+
+	/**
 	 * @return whether the quad of points from first is drawn: with roadOnly only
 	 *         a step's road and its arrow are
 	 */
