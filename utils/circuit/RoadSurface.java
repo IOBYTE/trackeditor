@@ -175,7 +175,7 @@ public final class RoadSurface
 			int o = s < count ? 0 : (segment.nbSteps - 1) * (p.length / segment.nbSteps);
 			Point3D l = p[o + (s < count ? Segment.TRACK_START_LEFT : Segment.TRACK_END_LEFT)];
 			Point3D r = p[o + (s < count ? Segment.TRACK_START_RIGHT : Segment.TRACK_END_RIGHT)];
-			double cx = (l.x + r.x) / 2, cy = (l.y + r.y) / 2, nx = r.x - l.x, ny = r.y - l.y, lg = Math.hypot(nx, ny);
+			double nx = r.x - l.x, ny = r.y - l.y, lg = Math.hypot(nx, ny);
 			if (lg < 1e-9)
 			{
 				plan.halves[s] = new double[] { Double.NaN, Double.NaN };
@@ -186,6 +186,10 @@ public final class RoadSurface
 			// the track's half widths there now
 			double[] now = segment.getValidMainWidths(trackContext);
 			double nowLeft = s < count ? now[0] : now[2], nowRight = s < count ? now[1] : now[3];
+			// from the center line (the half widths are from it, not from halfway between
+			// the edges: with the edges unequal that's to one side of it, and the widths
+			// measured from there would shift the road sideways)
+			double cx = l.x + nx * nowLeft, cy = l.y + ny * nowLeft;
 			double[] half = new double[2];
 			for (int side = 0; side < 2; side++)
 			{

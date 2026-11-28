@@ -274,7 +274,10 @@ public class BackgroundImageDialog extends JDialog
 			info.setText("<html><div width=320 style='color:#a32d2d'>" + s.name + " doesn't cover this track.</div></html>");
 		else
 			info.setText(" ");
-		fileField.setText(own ? "background.jpg" : s == Imagery.sources().get(2) ? "background-sentinel2.jpg" : "background.jpg");
+		// (the world's source, the last: sources() makes them anew each time, so by name)
+		java.util.List<Imagery.Source> all = Imagery.sources();
+		boolean world = !own && s != null && s.name.equals(all.get(all.size() - 1).name);
+		fileField.setText(world ? "background-sentinel2.jpg" : "background.jpg");
 		suggestResolution();
 	}
 

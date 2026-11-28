@@ -156,6 +156,19 @@ public final class Imagery
 
 		public abstract boolean covers(double lat, double lon);
 
+		/** the same source when it has the same name: sources() makes them anew each time */
+		@Override
+		public boolean equals(Object o)
+		{
+			return o instanceof Source && ((Source) o).name.equals(name);
+		}
+
+		@Override
+		public int hashCode()
+		{
+			return name.hashCode();
+		}
+
 		/**
 		 * @return a picture covering the area (degrees: south, west, north, east) at
 		 *         about resolution m a pixel
@@ -314,6 +327,8 @@ public final class Imagery
 	public static String	usgsNaip	= "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
 	public static String	pdokTiles	= "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=Actueel_orthoHR"
 		+ "&STYLE=&FORMAT=image/jpeg&tileMatrixSet=EPSG:3857&tileMatrix={z}&tileRow={y}&tileCol={x}";
+	public static String	pnoaTiles	= "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage"
+		+ "&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}";
 	public static String	eoxTiles	= "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg";
 
 	/** the sources, best first where they overlap */
@@ -324,6 +339,8 @@ public final class Imagery
 			(lat, lon) -> EdgeHeights.covers(lat, lon)));
 		list.add(new Tiles("PDOK aerial photo, 8 cm (the Netherlands)", "Luchtfoto Beeldmateriaal / PDOK (CC BY 4.0)", 0.08, pdokTiles, 20,
 			(lat, lon) -> lat >= 50.74 && lat <= 53.56 && lon >= 3.35 && lon <= 7.23));
+		list.add(new Tiles("IGN PNOA aerial photo, 25 cm (Spain)", "PNOA CC BY 4.0 scne.es", 0.25, pnoaTiles, 19,
+			(lat, lon) -> ElevationSource.SPAIN.covers(lat, lon)));
 		list.add(new Tiles("Sentinel-2 cloudless 2016, 10 m (world)",
 			"Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)", 10, eoxTiles, 15,
 			(lat, lon) -> Math.abs(lat) <= 85));
