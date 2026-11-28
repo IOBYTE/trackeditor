@@ -304,6 +304,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private final static String	CURSOR_NAMES						= "CursorNames";
 	private boolean				showCenterLine						= false;
 	private final static String	SHOW_CENTER_LINE					= "ShowCenterLine";
+	private boolean				showRoadEdges						= false;
+	private final static String	SHOW_ROAD_EDGES						= "ShowRoadEdges";
 	private boolean				checkDefaultObjects					= false;
 	private final static String	CHECK_DEFAULT_OBJECTS				= "CheckDefaultObjects";
 	// Speed Dreams: make acc files with accc like TORCS and CSR, not with trackgen -A
@@ -469,6 +471,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		cursorCoordinates = preferences.getBoolean(CURSOR_COORDINATES, false);
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
 		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
+		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -938,6 +941,21 @@ public class EditorFrame extends JFrame implements TrackContext
 		showCenterLine = value;
 
 		preferences.putBoolean(SHOW_CENTER_LINE, showCenterLine);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws the road's edges as OpenStreetMap gives them */
+	public boolean getShowRoadEdges()
+	{
+		return showRoadEdges;
+	}
+
+	public void setShowRoadEdges(boolean value)
+	{
+		showRoadEdges = value;
+
+		preferences.putBoolean(SHOW_ROAD_EDGES, showRoadEdges);
 		if (view != null)
 			view.repaint();
 	}
@@ -2113,6 +2131,12 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "and the half widths are from (with variable track width it needn't be halfway between the edges)");
 		showCenterLineItem.addActionListener(e -> setShowCenterLine(showCenterLineItem.isSelected()));
 		viewMenu.add(showCenterLineItem);
+		JCheckBoxMenuItem showRoadEdgesItem = new JCheckBoxMenuItem("Show OpenStreetMap road edges", showRoadEdges);
+		showRoadEdgesItem.setToolTipText("<html>The road's edges as OpenStreetMap gives them (its center line, half its width out each side), dashed:<br>"
+			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.HEIGHTS_SAVED
+			+ " in the track's folder. Where the track's edges leave them, the segments don't follow the road.</html>");
+		showRoadEdgesItem.addActionListener(e -> setShowRoadEdges(showRoadEdgesItem.isSelected()));
+		viewMenu.add(showRoadEdgesItem);
 		viewMenu.add(menuItemShoStartPoint);
 		viewMenu.add(menuItemAddBackground);
 		JMenuItem getBackground = new JMenuItem("Get background image...");

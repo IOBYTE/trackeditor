@@ -1933,6 +1933,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowCenterLine())
 				drawCenterLine((Graphics2D) g);
 
+			if (editorFrame.getShowRoadEdges())
+				drawRoadEdges((Graphics2D) g);
+
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -2904,6 +2907,56 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				line.append(path, true);
 		}
 		g.draw(affineTransform.createTransformedShape(line));
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** the road's edges as OpenStreetMap gives them, and the file, its time and the georeference they're for */
+	private double[][][]	roadEdges;
+	private String			roadEdgesKey;
+
+	/**
+	 * The road's edges as OpenStreetMap gives them (the OSM import's
+	 * source/edge_heights.csv), dashed, over the segments: where the track's edges
+	 * leave them, the segments don't follow the road.
+	 */
+	private void drawRoadEdges(Graphics2D g)
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData().getGeoreference();
+		java.io.File csv = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmImportDialog.HEIGHTS_SAVED);
+		String key = csv == null || geo == null ? null
+			: csv.getAbsolutePath() + "|" + csv.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return;
+		if (!key.equals(roadEdgesKey))
+		{
+			roadEdgesKey = key;
+			try
+			{
+				roadEdges = utils.geo.RoadEdges.load(csv, geo);
+			}
+			catch (java.io.IOException e)
+			{
+				roadEdges = null;
+			}
+		}
+		if (roadEdges == null)
+			return;
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 9, 4 }, 0));
+		g.setColor(new Color(0x00, 0xA6, 0xD6));
+		for (double[][] edge : roadEdges)
+		{
+			java.awt.geom.Path2D.Double line = new java.awt.geom.Path2D.Double();
+			line.moveTo(edge[0][0], edge[0][1]);
+			for (int i = 1; i < edge.length; i++)
+				line.lineTo(edge[i][0], edge[i][1]);
+			line.closePath();
+			g.draw(affineTransform.createTransformedShape(line));
+		}
 		g.setStroke(stroke);
 		if (antialias != null)
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);

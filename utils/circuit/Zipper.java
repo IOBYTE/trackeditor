@@ -28,6 +28,13 @@ import utils.check.TrackContext;
  * segment end there); a step whose width, in between its segment's ends', would
  * leave a hole or touch another side is made a segment end as well. A segment
  * end at the hairpin's open end that crosses nothing keeps its own width.
+ * <p>
+ * Wherever the sides as planned would overlap (a hairpin, a tight corner whose
+ * lines meet at its centre, anywhere two lines cross before their corners), the
+ * stretch is clipped instead: each line out to its barrier, lines that cross
+ * ending where they meet (those meeting as far out on each first, at the seam),
+ * a line crossing another side's outer edge ending there, then each grown back
+ * until it meets another side (no holes), every line a segment end.
  */
 public final class Zipper
 {
@@ -83,6 +90,11 @@ public final class Zipper
 		boolean		onBarrier;
 		/** whether it is a hairpin's mouth's line: its corner may be as far out as its barrier's middle */
 		boolean		mouth;
+		/** the segment it is in (its index), and how far along it, 0 to 1 */
+		int			seg;
+		double		frac;
+		/** how wide the side is there as the plan has it (NaN: not worked out) */
+		double		planned	= Double.NaN;
 
 		ZLine copy()
 		{
@@ -99,6 +111,9 @@ public final class Zipper
 			l.added = added;
 			l.onBarrier = onBarrier;
 			l.mouth = mouth;
+			l.seg = seg;
+			l.frac = frac;
+			l.planned = planned;
 			return l;
 		}
 	}
@@ -190,6 +205,7 @@ public final class Zipper
 				l.rail = Double.isNaN(rail) || rail > REACH ? Double.NaN : rail;
 				l.onBarrier = l.end && onBarrier.get(hand).contains(Math.round(l.along * 1000));
 			}
+			planned(trackContext, segments, plan, all, hand);
 			Edge edge = new Edge(all);
 			for (ZLine l : all)
 			{
@@ -199,9 +215,19 @@ public final class Zipper
 				l.aF = s[1];
 				l.atSeam = l.seam < lim - 1e-6;
 			}
+			// wherever the sides as the plan has them would overlap: clipped (a hairpin's
+			// zipper below only where they wouldn't)
+			List<int[]> crossed = crossings(all);
+			for (int[] r : crossed)
+				clipRun(all, r[0], r[1], hand, result);
 			for (int[] run : runs(all))
 			{
 				int i = run[0], j = run[1];
+				boolean clipped = false;
+				for (int[] r : crossed)
+					clipped |= i <= r[1] && r[0] <= j;
+				if (clipped)
+					continue;
 				if (j - i < 4)
 					continue;
 				int own = 0;
@@ -334,10 +360,13 @@ public final class Zipper
 			if (stride < Segment.RIGHT_SIDE_START_LEFT + 1)
 				continue;
 			double along = alongStart[s];
+			double length = alongStart[s + 1] - alongStart[s];
 			for (int k = 0; k < n; k++)
 			{
 				ZLine line = line(p, k * stride, hand, false, along);
 				line.end = k == 0;
+				line.seg = s;
+				line.frac = length > 0 ? (along - alongStart[s]) / length : 0;
 				all.add(line);
 				along += stepLength(p, k * stride);
 			}
@@ -345,6 +374,8 @@ public final class Zipper
 			{
 				ZLine line = line(p, (n - 1) * stride, hand, true, alongStart[s + 1]);
 				line.end = true;
+				line.seg = s;
+				line.frac = 1;
 				all.add(line);
 			}
 		}
@@ -525,6 +556,275 @@ public final class Zipper
 			i = j;
 		}
 		return runs;
+	}
+
+	// ------------------------------------------------------------------ clipping
+
+	/** how much nearer than its corner a line must be crossed for its side to overlap another, m */
+	private static final double	CROSS		= 0.05;
+
+	/**
+	 * @return the stretches of lines (first and last index) whose sides, as the
+	 *         plan has them, would overlap: where two lines cross before their
+	 *         corners. Only
+	 *         lines not much further apart along the inner edge than half round a
+	 *         circle out to where they cross: further apart, another part of the track
+	 */
+	private static List<int[]> crossings(List<ZLine> all)
+	{
+		int n = all.size();
+		double[][][] seg = new double[n][][];
+		Map<Long, List<Integer>> cells = new HashMap<Long, List<Integer>>();
+		for (int k = 0; k < n; k++)
+		{
+			ZLine l = all.get(k);
+			if (!(l.planned > CROSS))
+				continue;
+			seg[k] = new double[][] { l.base, corner(l, l.planned) };
+			int i0 = (int) Math.floor(Math.min(seg[k][0][0], seg[k][1][0]) / CELL), i1 = (int) Math.floor(Math.max(seg[k][0][0], seg[k][1][0]) / CELL);
+			int j0 = (int) Math.floor(Math.min(seg[k][0][1], seg[k][1][1]) / CELL), j1 = (int) Math.floor(Math.max(seg[k][0][1], seg[k][1][1]) / CELL);
+			for (int i = i0; i <= i1; i++)
+				for (int j = j0; j <= j1; j++)
+				{
+					long key = Edge.key(i, j);
+					List<Integer> list = cells.get(key);
+					if (list == null)
+						cells.put(key, list = new ArrayList<Integer>());
+					list.add(k);
+				}
+		}
+		List<int[]> found = new ArrayList<int[]>();
+		java.util.Set<Long> seen = new java.util.HashSet<Long>();
+		for (List<Integer> list : cells.values())
+			for (int p = 0; p < list.size(); p++)
+				for (int q = p + 1; q < list.size(); q++)
+				{
+					int k = Math.min(list.get(p), list.get(q)), m = Math.max(list.get(p), list.get(q));
+					if (m == k || !seen.add(((long) k << 32) | m))
+						continue;
+					ZLine a = all.get(k), b = all.get(m);
+					double[] x = meet(a, b);
+					if (x == null || x[2] >= a.planned - CROSS || x[3] >= b.planned - CROSS)
+						continue;
+					if (Math.abs(b.arc - a.arc) > Math.PI * Math.max(x[2], x[3]) + 1)
+						continue;
+					found.add(new int[] { k, m });
+				}
+		Collections.sort(found, new Comparator<int[]>()
+		{
+			@Override
+			public int compare(int[] a, int[] b)
+			{
+				return Integer.compare(a[0], b[0]);
+			}
+		});
+		List<int[]> out = new ArrayList<int[]>();
+		for (int[] f : found)
+		{
+			int[] last = out.isEmpty() ? null : out.get(out.size() - 1);
+			if (last != null && f[0] <= last[1] + 1)
+				last[1] = Math.max(last[1], f[1]);
+			else
+				out.add(f.clone());
+		}
+		return out;
+	}
+
+	/**
+	 * Clips the sides of a stretch whose sides would overlap: each line out to its
+	 * barrier, then, nearest first, where two lines cross both end there (a corner
+	 * they share), and where a line crosses the outer edge of the side between two
+	 * others it ends there, until none cross. Every line of the stretch is a
+	 * segment end then (cuts for the steps), so the sides neither overlap nor leave
+	 * holes.
+	 */
+	private static void clipRun(List<ZLine> all, int i, int j, int hand, Result result)
+	{
+		List<ZLine> run = new ArrayList<ZLine>(all.subList(i, j + 1));
+		int n = run.size();
+		double[] w = new double[n];
+		for (int k = 0; k < n; k++)
+			w[k] = target(run.get(k));
+		for (int grow = 0; grow < GROW_ROUNDS; grow++)
+		{
+			cap(run, w);
+			// each line out again as far as it goes before it meets another side (no hole
+			// left where it stopped short at a crossing), at most its own width
+			boolean grew = false;
+			for (int m = 0; m < n; m++)
+			{
+				double target = target(run.get(m));
+				if (target <= w[m] + GROWN)
+					continue;
+				double t = Math.min(target, hit(run, w, m, target));
+				if (t > w[m] + GROWN)
+				{
+					w[m] = t;
+					grew = true;
+				}
+			}
+			if (!grew)
+				break;
+		}
+		cap(run, w);
+		boolean cut = false;
+		for (ZLine l : run)
+			if (!l.end)
+			{
+				result.cuts.add(l.along);
+				cut = true;
+			}
+		result.regions.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
+		if (cut)
+		{
+			if (result.noCuts)
+				result.failed.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
+			return;
+		}
+		result.ready++;
+		for (int k = 0; k < n; k++)
+			result.widths.get(hand).put(run.get(k).along, w[k]);
+		outside(all, new Object[] { run.get(0), w[0] }, false, result.outer.get(hand));
+		outside(all, new Object[] { run.get(n - 1), w[n - 1] }, true, result.outer.get(hand));
+	}
+
+	/** what a line crossing a side's outer edge costs over two lines crossing: those come first */
+	private static final double	EDGE_LAST	= 1e6;
+	/** @return how far out a clipped line may go: out to its barrier's face, else as the plan has it */
+	private static double target(ZLine l)
+	{
+		if (!Double.isNaN(l.rail))
+			return limit(l);
+		return Double.isNaN(l.planned) ? 0 : Math.max(0, l.planned);
+	}
+
+	/** how many times the lines are grown back and clipped again */
+	private static final int	GROW_ROUNDS	= 12;
+	/** how much a line must grow for it to count, m */
+	private static final double	GROWN		= 0.01;
+
+	/** @return how far out along line m it first meets another line out to its width, or the outer edge of a side not its own; infinity for none */
+	private static double hit(List<ZLine> run, double[] w, int m, double reach)
+	{
+		ZLine l = run.get(m);
+		double[] far = corner(l, reach);
+		double best = Double.POSITIVE_INFINITY;
+		for (int k = 0; k < run.size(); k++)
+		{
+			if (k == m)
+				continue;
+			ZLine o = run.get(k);
+			best = Math.min(best, rayHit(l, far, o.base, corner(o, w[k])));
+			if (k + 1 < run.size() && k != m - 1 && k + 1 != m && k != m)
+				best = Math.min(best, rayHit(l, far, corner(o, w[k]), corner(run.get(k + 1), w[k + 1])));
+		}
+		return best;
+	}
+
+	/** @return how far out along the line, up to far, it meets the line from p to q (ends included); infinity for not */
+	private static double rayHit(ZLine l, double[] far, double[] p, double[] q)
+	{
+		double ex = q[0] - p[0], ey = q[1] - p[1];
+		double den = l.dir[0] * ey - l.dir[1] * ex;
+		if (Math.abs(den) < 1e-12)
+			return Double.POSITIVE_INFINITY;
+		double wx = p[0] - l.base[0], wy = p[1] - l.base[1];
+		double t = (wx * ey - wy * ex) / den, u = (wx * l.dir[1] - wy * l.dir[0]) / den;
+		double reach = Math.hypot(far[0] - l.base[0], far[1] - l.base[1]);
+		return u < -1e-9 || u > 1 + 1e-9 || t <= CROSS || t > reach ? Double.POSITIVE_INFINITY : t;
+	}
+
+	/** Clips the lines: where two cross both end there, those meeting as far out on each first (at the seam), then where one crosses another side's outer edge it ends there. */
+	private static void cap(List<ZLine> run, double[] w)
+	{
+		int n = run.size();
+		for (int round = 0; round < 4 * n * n; round++)
+		{
+			double cost = Double.POSITIVE_INFINITY;
+			int ca = -1, cb = -1;
+			double wa = 0, wb = 0;
+			for (int a = 0; a < n; a++)
+				for (int b = a + 1; b < n; b++)
+				{
+					double[] x = meet(run.get(a), run.get(b));
+					if (x == null || x[2] >= w[a] - CROSS || x[3] >= w[b] - CROSS)
+						continue;
+					// the pairs meeting at the seam (as far out on each) first: nested from there
+					double c = Math.abs(x[2] - x[3]);
+					if (c < cost)
+					{
+						cost = c;
+						ca = a;
+						cb = b;
+						wa = x[2];
+						wb = x[3];
+					}
+				}
+			// a line through the outer edge of the side between two others
+			for (int e = 0; e + 1 < n; e++)
+			{
+				double[] p = corner(run.get(e), w[e]), q = corner(run.get(e + 1), w[e + 1]);
+				for (int m = 0; m < n; m++)
+				{
+					if (m == e || m == e + 1)
+						continue;
+					ZLine l = run.get(m);
+					double[] r = corner(l, w[m]);
+					if (!cross(l.base, r, p, q))
+						continue;
+					double t = along(l, p, q);
+					// (only once no two lines cross)
+					if (t < w[m] - CROSS && EDGE_LAST + t < cost)
+					{
+						cost = EDGE_LAST + t;
+						ca = m;
+						cb = -1;
+						wa = t;
+					}
+				}
+			}
+			if (ca < 0)
+				break;
+			w[ca] = wa;
+			if (cb >= 0)
+				w[cb] = wb;
+		}
+	}
+
+	/** Works out each line's side width as the plan has it: straight between its segment's ends' widths. */
+	private static void planned(TrackContext trackContext, SegmentVector segments, BarrierSides.Plan plan, List<ZLine> all, int hand)
+	{
+		Map<Segment, BarrierSides.Change> changes = changes(plan)[hand];
+		Map<Integer, double[]> ends = new HashMap<Integer, double[]>();
+		for (ZLine l : all)
+		{
+			double[] e = ends.get(l.seg);
+			if (e == null)
+			{
+				Segment segment = segments.get(l.seg);
+				BarrierSides.Change c = changes.get(segment);
+				if (c != null)
+					e = new double[] { c.startWidth, c.endWidth };
+				else
+				{
+					GameSides.State state = GameSides.of(segment, hand == 1, trackContext);
+					e = new double[] { state.sideStartWidth, state.sideEndWidth };
+				}
+				ends.put(l.seg, e);
+			}
+			l.planned = e[0] + (e[1] - e[0]) * l.frac;
+		}
+	}
+
+	/** @return how far out along the line it crosses the line from p to q */
+	private static double along(ZLine l, double[] p, double[] q)
+	{
+		double ex = q[0] - p[0], ey = q[1] - p[1];
+		double den = l.dir[0] * ey - l.dir[1] * ex;
+		if (Math.abs(den) < 1e-12)
+			return Double.POSITIVE_INFINITY;
+		double wx = p[0] - l.base[0], wy = p[1] - l.base[1];
+		return (wx * ey - wy * ex) / den;
 	}
 
 	// ------------------------------------------------------------------ geometry
