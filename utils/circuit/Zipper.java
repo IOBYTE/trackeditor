@@ -135,6 +135,12 @@ public final class Zipper
 		 * where the side beyond doesn't follow a barrier
 		 */
 		final List<Map<Double, Double>>		outer		= new ArrayList<Map<Double, Double>>();
+		/**
+		 * for each hand, at each line of a clipped stretch, whether its corner is on its
+		 * barrier: a side with an end that isn't (it ends where it meets another, out
+		 * from the barrier) has none, so no wall stands out in the infield
+		 */
+		final List<Map<Double, Boolean>>	walled		= new ArrayList<Map<Double, Boolean>>();
 		/** each zipper's mouth: the hand, and how far along its two lines are, m */
 		final List<double[]>				mouths		= new ArrayList<double[]>();
 		/** how many zippers need no cuts: their widths are here */
@@ -148,6 +154,8 @@ public final class Zipper
 			widths.add(new HashMap<Double, Double>());
 			outer.add(new HashMap<Double, Double>());
 			outer.add(new HashMap<Double, Double>());
+			walled.add(new HashMap<Double, Boolean>());
+			walled.add(new HashMap<Double, Boolean>());
 		}
 	}
 
@@ -219,7 +227,7 @@ public final class Zipper
 			// zipper below only where they wouldn't)
 			List<int[]> crossed = crossings(all);
 			for (int[] r : crossed)
-				clipRun(all, r[0], r[1], hand, result);
+				clipRun(all, r[0], r[1], hand, result, barriers);
 			for (int[] run : runs(all))
 			{
 				int i = run[0], j = run[1];
@@ -312,11 +320,42 @@ public final class Zipper
 					// inside the zipper: no step at its ends
 					c.step = false;
 					c.startLine = c.endLine = null;
+					// clipped short of its barrier at an end: no wall out in the infield
+					Map<Double, Boolean> walled = result.walled.get(hand);
+					Boolean a = flag(walled, plan.alongStart[s]), b = flag(walled, plan.alongStart[s + 1]);
+					String none = BarrierSides.noBarrierStyle(trackContext);
+					if (none != null && (Boolean.FALSE.equals(a) || Boolean.FALSE.equals(b)))
+						c.style = none;
 				}
 				count++;
 			}
 		}
 		return count;
+	}
+
+	/** @return how far the point is from the nearest of the barriers' lines, m */
+	private static double nearest(double[] p, List<BarrierSides.Line> barriers)
+	{
+		double best = Double.POSITIVE_INFINITY;
+		if (barriers != null)
+			for (BarrierSides.Line line : barriers)
+				for (int i = 0; i + 1 < line.points.length; i++)
+				{
+					double[] a = line.points[i], b = line.points[i + 1];
+					double ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey;
+					double t = l < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l));
+					best = Math.min(best, Math.hypot(a[0] + ex * t - p[0], a[1] + ey * t - p[1]));
+				}
+		return best;
+	}
+
+	/** @return the flag at the segment end that far along (within a centimetre), null for none */
+	private static Boolean flag(Map<Double, Boolean> flags, double along)
+	{
+		for (Map.Entry<Double, Boolean> e : flags.entrySet())
+			if (Math.abs(e.getKey() - along) < 0.01)
+				return e.getValue();
+		return null;
 	}
 
 	/** @return whether the side follows a barrier */
@@ -638,7 +677,7 @@ public final class Zipper
 	 * segment end then (cuts for the steps), so the sides neither overlap nor leave
 	 * holes.
 	 */
-	private static void clipRun(List<ZLine> all, int i, int j, int hand, Result result)
+	private static void clipRun(List<ZLine> all, int i, int j, int hand, Result result, List<BarrierSides.Line> barriers)
 	{
 		List<ZLine> run = new ArrayList<ZLine>(all.subList(i, j + 1));
 		int n = run.size();
@@ -683,11 +722,19 @@ public final class Zipper
 		}
 		result.ready++;
 		for (int k = 0; k < n; k++)
+		{
 			result.widths.get(hand).put(run.get(k).along, w[k]);
+			ZLine l = run.get(k);
+			// straight across to the nearest barrier: a line running along the barrier is far
+			// from where it meets it, but its corner can be beside it
+			result.walled.get(hand).put(l.along, !Double.isNaN(l.rail) && nearest(corner(l, w[k]), barriers) <= ON_BARRIER);
+		}
 		outside(all, new Object[] { run.get(0), w[0] }, false, result.outer.get(hand));
 		outside(all, new Object[] { run.get(n - 1), w[n - 1] }, true, result.outer.get(hand));
 	}
 
+	/** how far from a barrier a clipped line's corner may be for its side to keep its barrier, m */
+	private static final double	ON_BARRIER	= 1.5;
 	/** what a line crossing a side's outer edge costs over two lines crossing: those come first */
 	private static final double	EDGE_LAST	= 1e6;
 	/** @return how far out a clipped line may go: out to its barrier's face, else as the plan has it */
@@ -798,22 +845,34 @@ public final class Zipper
 		Map<Integer, double[]> ends = new HashMap<Integer, double[]>();
 		for (ZLine l : all)
 		{
-			double[] e = ends.get(l.seg);
-			if (e == null)
-			{
-				Segment segment = segments.get(l.seg);
-				BarrierSides.Change c = changes.get(segment);
-				if (c != null)
-					e = new double[] { c.startWidth, c.endWidth };
-				else
-				{
-					GameSides.State state = GameSides.of(segment, hand == 1, trackContext);
-					e = new double[] { state.sideStartWidth, state.sideEndWidth };
-				}
-				ends.put(l.seg, e);
-			}
+			double[] e = ends(trackContext, segments, changes, ends, l.seg, hand);
 			l.planned = e[0] + (e[1] - e[0]) * l.frac;
+			// between two segments: the side before ends here too, and where it steps
+			// (one barrier ends, the next starts), its corner further out counts
+			if (l.end && l.frac == 0 && segments.size() > 1)
+				l.planned = Math.max(l.planned, ends(trackContext, segments, changes, ends, (l.seg - 1 + segments.size()) % segments.size(), hand)[1]);
 		}
+	}
+
+	/** @return the side's widths the plan gives, at the segment's start and end (or the widths it has) */
+	private static double[] ends(TrackContext trackContext, SegmentVector segments, Map<Segment, BarrierSides.Change> changes,
+		Map<Integer, double[]> ends, int s, int hand)
+	{
+		double[] e = ends.get(s);
+		if (e == null)
+		{
+			Segment segment = segments.get(s);
+			BarrierSides.Change c = changes.get(segment);
+			if (c != null)
+				e = new double[] { c.startWidth, c.endWidth };
+			else
+			{
+				GameSides.State state = GameSides.of(segment, hand == 1, trackContext);
+				e = new double[] { state.sideStartWidth, state.sideEndWidth };
+			}
+			ends.put(s, e);
+		}
+		return e;
 	}
 
 	/** @return how far out along the line it crosses the line from p to q */

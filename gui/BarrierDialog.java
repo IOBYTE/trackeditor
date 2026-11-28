@@ -1370,6 +1370,17 @@ public class BarrierDialog extends JDialog
 			if (fitCheck.isSelected())
 				fitted = fit(ground, undo);
 		}
+		// the sides' corners where they meet at one height (no vertical holes): each side
+		// builds its corners from its own segment's edge, and the track climbs across a
+		// corner (a zipper's shared corners, and corners partway along another's edge)
+		int levelled = 0;
+		if (!plan.changes.isEmpty())
+		{
+			editorFrame.refresh();
+			int[] count = new int[1];
+			undo.add(BarrierSides.levelSharedCorners(editorFrame, count));
+			levelled = count[0];
+		}
 		// the sides' surfaces, from the ground they're on with their widths as they are now
 		int surfaced = 0;
 		if (surfacesCheck.isSelected() && !grounds.isEmpty())
@@ -1408,8 +1419,11 @@ public class BarrierDialog extends JDialog
 		if (widened > 0)
 			results.add(widened + " segment end" + (widened == 1 ? " has" : "s have") + " the track widths of its surface's outline.");
 		if (zips > 0)
-			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped inside " + zips + " hairpin" + (zips == 1 ? "" : "s")
-				+ ": the two legs' sides meet halfway, every corner shared" + (zipSplits > 0 ? " (" + zipSplits + " segments split for them)" : "") + ".");
+			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped in " + zips + " corner" + (zips == 1 ? "" : "s")
+				+ " where the sides would overlap: they end where they meet, every corner shared" + (zipSplits > 0 ? " (" + zipSplits + " segments split for them)" : "")
+				+ ".");
+		if (levelled > 0)
+			results.add(levelled + " corner" + (levelled == 1 ? " where sides meet was" : "s where sides meet were") + " given one height, so there's no vertical hole there.");
 		if (surfaced > 0)
 			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
 		if (curbed > 0)

@@ -41,6 +41,8 @@ public class BarrierSides
 		/** what OpenStreetMap says, m: NaN when it doesn't */
 		public final double		height, width;
 		public final double[][]	points;
+		/** for a bridge across a short gap between two barriers' ends (see bridges): the barriers either side; null for a barrier */
+		final Line				bridgeFrom, bridgeTo;
 
 		public Line(String style, String kind, double height, double[][] points)
 		{
@@ -54,6 +56,20 @@ public class BarrierSides
 			this.height = height;
 			this.width = width;
 			this.points = points;
+			this.bridgeFrom = null;
+			this.bridgeTo = null;
+		}
+
+		/** a bridge from a's end to b's */
+		private Line(Line a, double[] from, Line b, double[] to)
+		{
+			this.style = b.style;
+			this.kind = b.kind;
+			this.height = b.height;
+			this.width = b.width;
+			this.points = new double[][] { from, to };
+			this.bridgeFrom = a;
+			this.bridgeTo = b;
 		}
 	}
 
@@ -209,6 +225,7 @@ public class BarrierSides
 		boolean[][] pitSide = pitSide(trackContext, plan);
 		String none = noBarrierStyle(trackContext);
 		gaps &= none != null;
+		lines = bridges(lines);
 		double[] alongStart = new double[segments.size() + 1];
 		double[][] road = roadEdges(segments, alongStart);
 		double lapLength = alongStart[segments.size()];
@@ -247,11 +264,11 @@ public class BarrierSides
 				plan.segments[hand]++;
 			}
 			List<Double> handEnds = new ArrayList<Double>();
-			barrierEnds(lap, handEnds, plan.accessGaps, hand, alongStart);
+			barrierEnds(lap, handEnds, plan.accessGaps, hand, alongStart, lines);
 			plan.ends.addAll(handEnds);
 			dropJumps(lap);
 			for (List<Sample> samples : all)
-				dropEndJumps(samples);
+				dropEndJumps(samples, lines);
 			for (int s = 0; s < segments.size(); s++)
 			{
 				List<Sample> samples = all.get(s);
@@ -315,8 +332,8 @@ public class BarrierSides
 				}
 				double half = change.barrierWidth / 2;
 				Sample first = firstHit(samples, false), last = firstHit(samples, true);
-				change.startWidth = Math.max(0, first.distance - half);
-				change.endWidth = Math.max(0, last.distance - half);
+				change.startWidth = Math.max(0, endDistance(samples.get(0), first, lines) - half);
+				change.endWidth = Math.max(0, endDistance(samples.get(samples.size() - 1), last, lines) - half);
 				change.startSample = samples.get(0);
 				change.endSample = samples.get(samples.size() - 1);
 				change.startLine = first.line;
@@ -967,7 +984,12 @@ public class BarrierSides
 	/**
 	 * @return the places along the segment's side where the barrier is looked for:
 	 *         on the border's edge (the side's inner edge), at most SAMPLE apart, from
-	 *         its start to its end, each with the way out from the track there
+	 *         its start to its end, each with the way out from the track there: at a
+	 *         step's ends the way its side's end goes across (the line across the
+	 *         track there), between them turning from the one to the other. Out from
+	 *         the middle of a curve's step, the way its ends go would be turned half
+	 *         its arc, and a barrier found far out that way is far from where the
+	 *         side's corner ends up.
 	 */
 	private static List<Sample> samples(Segment segment, int hand, double along)
 	{
@@ -988,6 +1010,7 @@ public class BarrierSides
 			}
 			// out from the track: to the left on the left, to the right on the right
 			double[] normal = hand == 0 ? new double[] { -dy / lg, dx / lg } : new double[] { dy / lg, -dx / lg };
+			double[] from = segment.stepLine(hand == 1, step), to = segment.stepLine(hand == 1, step + 1);
 			int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
 			boolean last = step == segment.nbSteps - 1;
 			for (int k = 0; k < n + (last ? 1 : 0); k++)
@@ -995,6 +1018,13 @@ public class BarrierSides
 				Sample sample = new Sample();
 				sample.at = new double[] { a[0] + dx * k / n, a[1] + dy * k / n };
 				sample.normal = normal;
+				if (from != null && to != null)
+				{
+					double t = (double) k / n, nx = from[2] + (to[2] - from[2]) * t, ny = from[3] + (to[3] - from[3]) * t, nl = Math.hypot(nx, ny);
+					// the same way out as the step's, give or take a quarter turn
+					if (nl > 1e-9 && (nx * normal[0] + ny * normal[1]) / nl > 0.7)
+						sample.normal = new double[] { nx / nl, ny / nl };
+				}
 				sample.weight = last && k == n ? 0 : lg / n;
 				sample.along = along + middle * k / n;
 				samples.add(sample);
@@ -1002,6 +1032,105 @@ public class BarrierSides
 			along += middle;
 		}
 		return samples;
+	}
+
+	/**
+	 * @return how far out the barrier the side follows is at the side's end: where
+	 *         the first (or last) find is, when that's the end; else where the line
+	 *         across the end meets that barrier or crosses the gap between it and the
+	 *         next (a bridge, see bridges), the nearer. Where
+	 *         the barrier goes away from the track fast (looking out from the outside
+	 *         of a tight corner, nearly along it) the next find in is far further
+	 *         out, and its distance at the end would put the corner past the barrier.
+	 */
+	private static double endDistance(Sample end, Sample found, List<Line> lines)
+	{
+		if (end == found || end.hit != null)
+			return found.distance;
+		double across = Double.POSITIVE_INFINITY;
+		for (Line line : lines)
+			if (line == found.line || line.bridgeFrom == found.line || line.bridgeTo == found.line)
+				for (int i = 0; i + 1 < line.points.length; i++)
+			{
+				double[] a = line.points[i], b = line.points[i + 1];
+				double ex = b[0] - a[0], ey = b[1] - a[1], nx = end.normal[0], ny = end.normal[1];
+				double den = nx * ey - ny * ex;
+				if (Math.abs(den) < 1e-12)
+					continue;
+				double wx = a[0] - end.at[0], wy = a[1] - end.at[1];
+				double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
+				if (u >= 0 && u <= 1 && t >= (line.bridgeFrom != null ? BRIDGE_FROM : NEAREST) && t < across)
+					across = t;
+			}
+		return across < Double.POSITIVE_INFINITY ? across : found.distance;
+	}
+
+	/**
+	 * @return whether the two finds are on two barriers with a gap bridged between
+	 *         them (see bridges), both BRIDGE_FROM or further out, and more than the
+	 *         widest bridge apart in how far out they are: one barrier in pieces,
+	 *         looked at nearly along it (a step that far could only be along it, as
+	 *         the gap is narrower; pieces side by side, one further out, step)
+	 */
+	private static boolean bridged(Sample a, Sample b, List<Line> lines)
+	{
+		Line p = followed(a), q = followed(b);
+		if (p == null || q == null || p == q || a.distance < BRIDGE_FROM || b.distance < BRIDGE_FROM
+			|| Math.abs(a.distance - b.distance) <= BRIDGE)
+			return false;
+		for (Line bridge : lines)
+			if (bridge.bridgeFrom == p && bridge.bridgeTo == q || bridge.bridgeFrom == q && bridge.bridgeTo == p)
+				return true;
+		return false;
+	}
+
+	/** the widest gap between two barriers' ends that's bridged (see bridges), m */
+	private static final double	BRIDGE		= 8;
+	/** how near the way a barrier goes on out of its end has to be to across the gap, a cosine */
+	private static final double	END_TO_END	= 0.7;
+	/** the nearest to the track a bridge counts, m: nearer, a gap is an opening onto the track */
+	private static final double	BRIDGE_FROM	= 20;
+
+	/**
+	 * @return the barriers, with a bridge across each gap of up to BRIDGE between
+	 *         two barriers' ends, one end to end with the other: one of them goes on
+	 *         across the gap (not pieces side by side, one further out). OpenStreetMap draws a run-off's barrier in pieces
+	 *         that don't always meet: looking out from the outside of a tight corner,
+	 *         nearly along them, a side would find another barrier far behind,
+	 *         through the gap, and reach past the nearer ones. Looked out at from
+	 *         BRIDGE_FROM or further, a bridge is the barrier at its nearer end.
+	 */
+	private static List<Line> bridges(List<Line> lines)
+	{
+		List<Line> all = new ArrayList<Line>(lines);
+		for (int i = 0; i < lines.size(); i++)
+		{
+			double[][] p = lines.get(i).points;
+			if (p.length < 2)
+				continue;
+			for (int j = i + 1; j < lines.size(); j++)
+			{
+				double[][] q = lines.get(j).points;
+				if (q.length < 2)
+					continue;
+				for (int ea = 0; ea < 2; ea++)
+					for (int eb = 0; eb < 2; eb++)
+					{
+						double[] a = ea == 0 ? p[0] : p[p.length - 1], b = eb == 0 ? q[0] : q[q.length - 1];
+						double gx = b[0] - a[0], gy = b[1] - a[1], gap = Math.hypot(gx, gy);
+						if (gap <= 1e-6 || gap > BRIDGE)
+							continue;
+						// the way each goes on out of its end
+						double[] pa = ea == 0 ? p[1] : p[p.length - 2], qb = eb == 0 ? q[1] : q[q.length - 2];
+						double la = Math.hypot(a[0] - pa[0], a[1] - pa[1]), lb = Math.hypot(b[0] - qb[0], b[1] - qb[1]);
+						boolean onA = la > 1e-9 && ((a[0] - pa[0]) * gx + (a[1] - pa[1]) * gy) / (la * gap) > END_TO_END;
+						boolean onB = lb > 1e-9 && -((b[0] - qb[0]) * gx + (b[1] - qb[1]) * gy) / (lb * gap) > END_TO_END;
+						if (onA || onB)
+							all.add(new Line(lines.get(i), a, lines.get(j), b));
+					}
+			}
+		}
+		return all;
 	}
 
 	/** @return whether a barrier is straight out from the sample, within maxDistance: the nearest is kept */
@@ -1021,15 +1150,34 @@ public class BarrierSides
 					continue;
 				double wx = q[i][0] - ox, wy = q[i][1] - oy;
 				double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-				if (u < 0 || u > 1 || t < NEAREST || t > best)
+				if (u < 0 || u > 1 || t < NEAREST || t > best || line.bridgeFrom != null && t < BRIDGE_FROM)
 					continue;
 				best = t;
 				sample.hit = new double[] { ox + nx * t, oy + ny * t };
 				sample.distance = t;
-				sample.line = line;
+				sample.line = line.bridgeFrom == null ? line : u < 0.5 ? line.bridgeFrom : line.bridgeTo;
 			}
 		}
 		return sample.hit != null;
+	}
+
+	/**
+	 * @return whether the samples i to j, which find one barrier for less than
+	 *         MIN_RUN along the track, find it for MIN_RUN or more along it, and
+	 *         the finds either side aren't both nearer: the outside of a tight
+	 *         corner, looking out nearly along a long barrier, not one further out
+	 *         seen through a gap between two nearer ones
+	 */
+	private static boolean seenAlong(List<Sample> lap, int i, int j)
+	{
+		int n = lap.size();
+		Sample a = lap.get(i), b = lap.get(j);
+		if (a.hit == null || b.hit == null || Math.hypot(b.hit[0] - a.hit[0], b.hit[1] - a.hit[1]) < MIN_RUN)
+			return false;
+		Sample before = lap.get((i + n - 1) % n), after = lap.get((j + 1) % n);
+		boolean nearerBefore = before.hit != null && before.distance < a.distance - JUMP;
+		boolean nearerAfter = after.hit != null && after.distance < b.distance - JUMP;
+		return !(nearerBefore && nearerAfter);
 	}
 
 	/** a barrier's end this near a segment's start, m, is a step in its side there */
@@ -1048,7 +1196,7 @@ public class BarrierSides
 	 *
 	 * @param ends where along the track the segment ends go, m, added to
 	 */
-	private static void barrierEnds(List<Sample> lap, List<Double> ends, List<AccessGap> accessGaps, int hand, double[] starts)
+	private static void barrierEnds(List<Sample> lap, List<Double> ends, List<AccessGap> accessGaps, int hand, double[] starts, List<Line> lines)
 	{
 		int n = lap.size();
 		// a barrier seen for less than MIN_RUN (one further out, through a gap between
@@ -1059,7 +1207,7 @@ public class BarrierSides
 			int j = i;
 			while (j + 1 < n && followed(lap.get(j + 1)) == line)
 				j++;
-			if (line != null && lap.get(j).along - lap.get(i).along < MIN_RUN && (i > 0 || j < n - 1))
+			if (line != null && lap.get(j).along - lap.get(i).along < MIN_RUN && (i > 0 || j < n - 1) && !seenAlong(lap, i, j))
 				for (int k = i; k <= j; k++)
 				{
 					lap.get(k).hit = null;
@@ -1117,6 +1265,9 @@ public class BarrierSides
 				continue;
 			}
 			if (followed(before) != null && followed(after) != null && Math.abs(before.distance - after.distance) < JOINED)
+				continue;
+			// nor one in pieces with a gap bridged between them, far out
+			if (bridged(before, after, lines))
 				continue;
 			// an access gap: the one before ends and the next starts less than GAP_LINE
 			// apart (closeGaps has the side follow the next across it): one line across
@@ -1421,9 +1572,10 @@ public class BarrierSides
 		boolean[] drop = new boolean[n];
 		for (int i = 0; i < n; i++)
 		{
-			double d = hits.get(i).distance;
-			boolean before = Math.abs(d - hits.get((i + n - 1) % n).distance) > JUMP;
-			boolean after = Math.abs(d - hits.get((i + 1) % n).distance) > JUMP;
+			Sample h = hits.get(i), p = hits.get((i + n - 1) % n), q = hits.get((i + 1) % n);
+			// finds along one barrier don't jump, however fast it goes away from the track
+			boolean before = p.line != h.line && Math.abs(h.distance - p.distance) > JUMP;
+			boolean after = q.line != h.line && Math.abs(h.distance - q.distance) > JUMP;
 			drop[i] = before && after;
 		}
 		for (int i = 0; i < n; i++)
@@ -1439,7 +1591,7 @@ public class BarrierSides
 	 * next find in the segment: a segment's end is the next one's start, where one
 	 * barrier can stop and another, further out, go on along the next segment.
 	 */
-	private static void dropEndJumps(List<Sample> samples)
+	private static void dropEndJumps(List<Sample> samples, List<Line> lines)
 	{
 		for (int end = 0; end < 2; end++)
 		{
@@ -1457,7 +1609,7 @@ public class BarrierSides
 					break;
 				}
 			}
-			if (edge != null && inner != null && Math.abs(edge.distance - inner.distance) > JUMP)
+			if (edge != null && inner != null && edge.line != inner.line && Math.abs(edge.distance - inner.distance) > JUMP && !bridged(edge, inner, lines))
 			{
 				edge.hit = null;
 				edge.line = null;
@@ -1874,6 +2026,178 @@ public class BarrierSides
 			}
 		return steps;
 	}
+
+	/**
+	 * Makes the sides meet without vertical holes. Each side builds its corners from
+	 * its own segment's edge, and across a corner the track climbs, so where a
+	 * zipper's lines meet:
+	 * <ul>
+	 * <li>the corners three or more segments share get one height, the mean of theirs</li>
+	 * <li>a corner partway along another side's edge (a line stopped by it) gets the
+	 * edge's height there, as the game draws the edge straight between its own corners</li>
+	 * </ul>
+	 * by the sides' heights, again until nothing changes (a corner levelled moves the
+	 * edges it's on). Only steps of less than TEE_STEP: more is another part of the
+	 * track, over or under.
+	 *
+	 * @param count gets how many corners were levelled
+	 * @return the undo step, null for none
+	 */
+	public static UndoInterface levelSharedCorners(TrackContext trackContext, int[] count)
+	{
+		count[0] = 0;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Values.Step step = new Values.Step(segments, "giving the sides' shared corners one height");
+		java.util.Map<SegmentSide, Values> before = new java.util.LinkedHashMap<SegmentSide, Values>();
+		java.util.Map<SegmentSide, Segment> owner = new java.util.HashMap<SegmentSide, Segment>();
+		java.util.Set<String> levelled = new java.util.HashSet<String>();
+		for (int pass = 0; pass < LEVEL_PASSES; pass++)
+		{
+			boolean changed = false;
+			Map<String, List<GameTrack.Seg>> steps = steps(trackContext);
+			for (int hand = 0; hand < 2; hand++)
+			{
+				boolean right = hand == 1;
+				int outer0 = right ? GameTrack.TR_SR : GameTrack.TR_SL, outer1 = right ? GameTrack.TR_ER : GameTrack.TR_EL;
+				// each segment's side corners at its ends (segment, at its start, x, y, z),
+				// and every side step's edges (to find corners partway along them)
+				Map<Long, List<Object[]>> corners = new java.util.HashMap<Long, List<Object[]>>();
+				Map<Long, List<float[][]>> edges = new java.util.HashMap<Long, List<float[][]>>();
+				for (Segment segment : segments)
+				{
+					List<GameTrack.Seg> e = steps.get(segment.getName());
+					if (e == null || e.isEmpty())
+						continue;
+					for (GameTrack.Seg m : e)
+					{
+						GameTrack.Seg sd = side(m, right);
+						if (sd == null)
+							continue;
+						float[][] v = sd.vertex;
+						for (float[][] edge : new float[][][] { { v[0], v[2] }, { v[1], v[3] }, { v[0], v[1] }, { v[2], v[3] } })
+							for (long cell : cells(edge[0], edge[1]))
+							{
+								List<float[][]> list = edges.get(cell);
+								if (list == null)
+									edges.put(cell, list = new ArrayList<float[][]>());
+								list.add(edge);
+							}
+					}
+					GameTrack.Seg first = side(e.get(0), right), last = side(e.get(e.size() - 1), right);
+					if (first == null || last == null)
+						continue;
+					for (boolean atStart : new boolean[] { true, false })
+					{
+						float[] p = (atStart ? first : last).vertex[atStart ? outer0 : outer1];
+						long key = (Math.round(p[0] / SHARED) << 32) ^ (Math.round(p[1] / SHARED) & 0xffffffffL);
+						List<Object[]> list = corners.get(key);
+						if (list == null)
+							corners.put(key, list = new ArrayList<Object[]>());
+						list.add(new Object[] { segment, atStart, p });
+					}
+				}
+				for (Map.Entry<Long, List<Object[]>> group : corners.entrySet())
+				{
+					List<Object[]> list = group.getValue();
+					java.util.Set<Segment> sharing = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Segment, Boolean>());
+					double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY, sum = 0;
+					for (Object[] c : list)
+					{
+						sharing.add((Segment) c[0]);
+						double z = ((float[]) c[2])[2];
+						low = Math.min(low, z);
+						high = Math.max(high, z);
+						sum += z;
+					}
+					double target = Double.NaN;
+					if (sharing.size() >= 3 && high - low >= LEVEL)
+						target = sum / list.size();
+					else
+					{
+						// partway along another side's edge: the edge's height there
+						float[] p = (float[]) list.get(0)[2];
+						double nearest = Double.POSITIVE_INFINITY;
+						List<float[][]> near = edges.get(cell(p[0], p[1]));
+						if (near != null)
+							for (float[][] edge : near)
+							{
+								float[] a = edge[0], b = edge[1];
+								double ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey;
+								if (l < 1e-6)
+									continue;
+								double u = ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l;
+								if (u < TEE_END || u > 1 - TEE_END)
+									continue;
+								double off = Math.abs((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / Math.sqrt(l);
+								if (off >= SHARED)
+									continue;
+								double z = a[2] + (b[2] - a[2]) * u, dz = Math.abs(z - (low + high) / 2);
+								if (dz >= LEVEL && dz < TEE_STEP && dz < nearest)
+								{
+									nearest = dz;
+									target = z;
+								}
+							}
+					}
+					if (Double.isNaN(target))
+						continue;
+					for (Object[] c : list)
+					{
+						Segment segment = (Segment) c[0];
+						SegmentSide side = side(segment, right);
+						if (!before.containsKey(side))
+						{
+							before.put(side, new Values(side));
+							owner.put(side, segment);
+						}
+						boolean atStart = (Boolean) c[1];
+						double h = atStart ? side.getSideStartHeight() : side.getSideEndHeight();
+						double level = Math.round(((Double.isNaN(h) ? 0 : h) + target - ((float[]) c[2])[2]) * 1000) / 1000.0;
+						if (atStart)
+							side.setSideStartHeight(level);
+						else
+							side.setSideEndHeight(level);
+					}
+					levelled.add(hand + ":" + group.getKey());
+					changed = true;
+				}
+			}
+			if (!changed)
+				break;
+		}
+		count[0] = levelled.size();
+		for (java.util.Map.Entry<SegmentSide, Values> e : before.entrySet())
+			step.add(owner.get(e.getKey()), owner.get(e.getKey()).getRight() == e.getKey(), e.getValue());
+		return before.isEmpty() ? null : step;
+	}
+
+	/** the grid cells, CELL apart, a line from a to b passes over (by its box) */
+	private static List<Long> cells(float[] a, float[] b)
+	{
+		List<Long> list = new ArrayList<Long>();
+		for (long i = (long) Math.floor(Math.min(a[0], b[0]) / CELL) - 1; i <= (long) Math.floor(Math.max(a[0], b[0]) / CELL) + 1; i++)
+			for (long j = (long) Math.floor(Math.min(a[1], b[1]) / CELL) - 1; j <= (long) Math.floor(Math.max(a[1], b[1]) / CELL) + 1; j++)
+				list.add((i << 32) ^ (j & 0xffffffffL));
+		return list;
+	}
+
+	private static long cell(double x, double y)
+	{
+		return ((long) Math.floor(x / CELL) << 32) ^ ((long) Math.floor(y / CELL) & 0xffffffffL);
+	}
+
+	/** how near corners are to be one (they're built from the same widths), and to be on an edge, m */
+	private static final double	SHARED			= 0.02;
+	/** how far apart heights may be and still be level, m */
+	private static final double	LEVEL			= 0.005;
+	/** how far from an edge's ends a corner has to be to be partway along it (a share of the edge) */
+	private static final double	TEE_END			= 0.01;
+	/** a step at least this high is another part of the track, over or under, m */
+	private static final double	TEE_STEP		= 3;
+	/** how many times the corners are levelled at most */
+	private static final int	LEVEL_PASSES	= 6;
+	/** the grid's cells for finding edges, m */
+	private static final double	CELL			= 5;
 
 	/** where a side's outer edge is furthest from the ground between its segment's ends */
 	public static final class Misfit
