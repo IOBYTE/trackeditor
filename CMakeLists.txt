@@ -129,6 +129,7 @@ set(_JAVA_SRC
       utils/geo/Raceways.java
       utils/geo/RoadBridges.java
       utils/geo/RoadEdges.java
+      utils/circuit/MarshalPosts.java
       utils/geo/Web.java
       utils/ac3d/Ac3d.java
       utils/ac3d/Ac3dException.java

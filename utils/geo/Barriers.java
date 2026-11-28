@@ -132,8 +132,9 @@ public final class Barriers
 	/**
 	 * @return the Overpass query for the barriers within radius meters, the areas
 	 *         of ground with a surface (grass, sand, gravel: the sides' surfaces),
-	 *         and (CSR, experimental) the kerbs and the outline of the track's
-	 *         surface (relations with their members: out tags leaves them out)
+	 *         (CSR, experimental) the kerbs and the outline of the track's
+	 *         surface (relations with their members: out tags leaves them out), and
+	 *         the marshal posts (motorsport=marshal_post, a point or an outline)
 	 */
 	public static String query(double latitude, double longitude, double radius)
 	{
@@ -142,7 +143,8 @@ public final class Barriers
 			+ ";way[\"raceway\"=\"kerb\"]" + around + ";way[\"motorsport\"=\"kerb\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
 			+ ";way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";way[\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";way[\"area:highway\"][\"surface\"]" + around
-			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around + ";);out tags geom;(relation[\"area:highway\"=\"raceway\"]" + around
+			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around + ";node[\"motorsport\"=\"marshal_post\"]" + around
+			+ ";way[\"motorsport\"=\"marshal_post\"]" + around + ";);out tags geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";);out body geom;";
@@ -186,6 +188,65 @@ public final class Barriers
 				height(Json.string(tags, "width")), lat, lon));
 		}
 		return barriers;
+	}
+
+	/** a marshal post: where it is (an outline's middle), and its number or name, null for neither */
+	public static final class MarshalPost
+	{
+		public final double	lat, lon;
+		public final String	label;
+
+		public MarshalPost(double lat, double lon, String label)
+		{
+			this.lat = lat;
+			this.lon = lon;
+			this.label = label;
+		}
+	}
+
+	/** @return the marshal posts in an Overpass answer (out geom): motorsport=marshal_post, a point or an outline */
+	public static List<MarshalPost> parseMarshalPosts(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<MarshalPost> posts = new ArrayList<MarshalPost>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !"marshal_post".equals(Json.string(tags, "motorsport")))
+				continue;
+			double lat = Double.NaN, lon = Double.NaN;
+			String type = Json.string(element, "type");
+			if ("node".equals(type))
+			{
+				lat = Json.number(element, "lat");
+				lon = Json.number(element, "lon");
+			}
+			else if ("way".equals(type))
+			{
+				List<Object> geometry = Json.array(element, "geometry");
+				// a closed outline's first point is its last: once
+				int n = geometry.size() > 2 && Json.number(geometry.get(0), "lat") == Json.number(geometry.get(geometry.size() - 1), "lat")
+					&& Json.number(geometry.get(0), "lon") == Json.number(geometry.get(geometry.size() - 1), "lon") ? geometry.size() - 1 : geometry.size();
+				double sumLat = 0, sumLon = 0;
+				for (int i = 0; i < n; i++)
+				{
+					sumLat += Json.number(geometry.get(i), "lat");
+					sumLon += Json.number(geometry.get(i), "lon");
+				}
+				if (n > 0)
+				{
+					lat = sumLat / n;
+					lon = sumLon / n;
+				}
+			}
+			if (Double.isNaN(lat) || Double.isNaN(lon))
+				continue;
+			String label = Json.string(tags, "ref");
+			if (label == null)
+				label = Json.string(tags, "name");
+			posts.add(new MarshalPost(lat, lon, label));
+		}
+		return posts;
 	}
 
 	/** the landuse, natural and landcover values whose areas give the ground's surface (surface) */

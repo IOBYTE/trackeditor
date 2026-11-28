@@ -51,7 +51,7 @@ public class BarrierDialog extends JDialog
 	private static final long		serialVersionUID	= 1L;
 	private static final String		TITLE				= "Barriers from OpenStreetMap";
 	/** the download kept in the track's source folder */
-	static final String				SAVED				= "osm_barriers.json";
+	public static final String		SAVED				= "osm_barriers.json";
 
 	private final EditorFrame		editorFrame;
 	private final Imagery.Frame		frame;
@@ -67,10 +67,14 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			widthsCheck			= new JCheckBox("Track widths from the outline of its surface", true);
 	private final JCheckBox			curbsCheck			= new JCheckBox("Curbs where OpenStreetMap has kerbs", true);
 	private final JCheckBox			surfacesCheck		= new JCheckBox("Side surfaces from the ground beside the track", true);
+	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
+	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
 	private List<Barriers.SurfaceArea>	grounds			= new ArrayList<Barriers.SurfaceArea>();
 	/** the kerbs and the outline of the track's surface in the download (CSR, experimental) */
 	private List<Barriers.Kerb>		kerbs				= new ArrayList<Barriers.Kerb>();
+	/** the marshal posts OpenStreetMap has (motorsport=marshal_post) */
+	private List<Barriers.MarshalPost>	marshalPosts		= new ArrayList<Barriers.MarshalPost>();
 	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
 	/** what the outline and the kerbs give the track, null when they can't (not CSR, experimental) */
 	private RoadSurface.Plan		road;
@@ -207,13 +211,13 @@ public class BarrierDialog extends JDialog
 		}
 		else
 		{
-			// as it was last time: turned off after editing the track's edges by hand, it
-			// stays off, so applying the barriers again doesn't put the outline's widths back
+			// as it was last time, and off once the track's edges are edited by hand (see
+			// trackEdgesEdited), so applying the barriers again doesn't put the outline's widths back
 			widthsCheck.setSelected(PREFERENCES.getBoolean(WIDTHS_PREF, true));
 			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
 				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
 				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.<br>"
-				+ "It replaces track edges edited by hand (View, Edit track edges): turn it off to keep them. It stays as you leave it.</html>");
+				+ "It replaces track edges edited by hand (View, Edit track edges), so editing them turns it off. It stays as you leave it.</html>");
 			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
 				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
@@ -231,13 +235,34 @@ public class BarrierDialog extends JDialog
 			+ "an area's surface tag, else landuse=grass, natural=sand and the like; the smallest area at each place, a gravel trap in a field of grass),<br>"
 			+ "when at least half of the side is on such ground, once the barriers have given the sides their widths. Downloads from before need downloading again.</html>");
 		surfacesCheck.addActionListener(e -> match());
-		c.gridx = 0;
 		c.gridy = 10;
+		options.add(marshalCheck, c);
+		if (!editorFrame.hasGraphicObjects())
+		{
+			marshalCheck.setSelected(false);
+			marshalCheck.setEnabled(false);
+			marshalCheck.setToolTipText("Objects placed one by one: Speed Dreams, and CSR with the experimental preference on");
+		}
+		else
+		{
+			marshalCheck.setSelected(PREFERENCES.getBoolean(MARSHAL_PREF, true));
+			marshalCheck.setToolTipText("<html>An object of the type \"" + utils.circuit.MarshalPosts.TYPE + "\" at each marshal post OpenStreetMap has (motorsport=marshal_post),<br>"
+				+ "facing the track, named with its number or name (the type is added when the track has none: its 3D model "
+				+ utils.circuit.MarshalPosts.MODEL + ").<br>The ones placed from OpenStreetMap before are replaced; ones placed by hand stay. "
+				+ "CSR, experimental: CSR doesn't build them yet. Downloads from before need downloading again.</html>");
+		}
+		marshalCheck.addActionListener(e -> {
+			if (marshalCheck.isEnabled())
+				PREFERENCES.putBoolean(MARSHAL_PREF, marshalCheck.isSelected());
+			match();
+		});
+		c.gridx = 0;
+		c.gridy = 11;
 		c.gridwidth = 2;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 11;
+		c.gridy = 12;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -347,6 +372,15 @@ public class BarrierDialog extends JDialog
 				return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Turns the track widths from the outline off, for next time: the track's edges
+	 * were edited by hand, and the outline's widths would replace them.
+	 */
+	public static void trackEdgesEdited()
+	{
+		PREFERENCES.putBoolean(WIDTHS_PREF, false);
 	}
 
 	/** @return why the track can't have barriers from OpenStreetMap, or null */
@@ -505,9 +539,11 @@ public class BarrierDialog extends JDialog
 			kerbs = Barriers.parseKerbs(json);
 			outlines = Raceways.parseOutlines(json);
 			grounds = Barriers.parseSurfaces(json);
+			marshalPosts = Barriers.parseMarshalPosts(json);
 		}
 		catch (IOException e)
 		{
+			marshalPosts = new ArrayList<Barriers.MarshalPost>();
 			kerbs = new ArrayList<Barriers.Kerb>();
 			outlines = new ArrayList<Raceways.Outline>();
 			grounds = new ArrayList<Barriers.SurfaceArea>();
@@ -633,10 +669,14 @@ public class BarrierDialog extends JDialog
 			java.util.Map<String, Integer> bySurface = new java.util.TreeMap<String, Integer>();
 			for (Barriers.SurfaceArea a : grounds)
 				bySurface.merge(a.surface, 1, Integer::sum);
-			text.append(grounds.isEmpty() ? "\n\nOpenStreetMap has no areas of grass, sand or gravel here (or the download is from before they were asked for)."
+			text.append(grounds.isEmpty() ? "\n\nOpenStreetMap has no areas of grass, sand or gravel here."
 				: "\n\nOpenStreetMap has " + grounds.size() + " area" + (grounds.size() == 1 ? "" : "s") + " of ground here " + bySurface
 					+ ": the sides get the surface most of each is on, once the barriers give them their widths.");
 		}
+		if (marshalCheck.isSelected())
+			text.append(marshalPosts.isEmpty() ? "\n\nOpenStreetMap has no marshal posts here."
+				: "\n\nOpenStreetMap has " + marshalPosts.size() + " marshal post" + (marshalPosts.size() == 1 ? "" : "s")
+					+ " here: each gets an object of the type \"" + utils.circuit.MarshalPosts.TYPE + "\".");
 		if (endsCheck.isSelected() || roadChanges())
 		{
 			int splits = cuts().size();
@@ -1395,6 +1435,24 @@ public class BarrierDialog extends JDialog
 				surfaced = sides.size();
 			}
 		}
+		// the marshal posts, as objects
+		int marshals = 0;
+		if (marshalCheck.isSelected() && editorFrame.hasGraphicObjects() && !marshalPosts.isEmpty())
+		{
+			List<double[]> xy = new ArrayList<double[]>();
+			List<String> labels = new ArrayList<String>();
+			for (Barriers.MarshalPost p : marshalPosts)
+			{
+				xy.add(frame.xy(p.lat, p.lon));
+				labels.add(p.label);
+			}
+			utils.undo.UndoInterface step = utils.circuit.MarshalPosts.place(editorFrame, xy, labels);
+			if (step != null)
+			{
+				undo.add(step);
+				marshals = xy.size();
+			}
+		}
 		if (undo.isEmpty())
 		{
 			progress("Done: nothing to change.");
@@ -1424,6 +1482,8 @@ public class BarrierDialog extends JDialog
 				+ ".");
 		if (levelled > 0)
 			results.add(levelled + " corner" + (levelled == 1 ? " where sides meet was" : "s where sides meet were") + " given one height, so there's no vertical hole there.");
+		if (marshals > 0)
+			results.add(marshals + " marshal post" + (marshals == 1 ? " is an object" : "s are objects") + " of the type \"" + utils.circuit.MarshalPosts.TYPE + "\".");
 		if (surfaced > 0)
 			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
 		if (curbed > 0)

@@ -1267,7 +1267,7 @@ public class XmlWriter
 		if (!torcs || !trackContext.getTerrainGeneration().getObjectMaps().isEmpty())
 			element.addContent(getObjectMaps());
 		// only Speed Dreams trackgen places individual graphic objects
-		if (trackContext.getGameType().hasGraphicObjects())
+		if (trackContext.hasGraphicObjects())
 			element.addContent(getGraphicObjects());
 
 		return element;

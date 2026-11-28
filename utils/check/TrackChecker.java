@@ -2798,7 +2798,7 @@ public class TrackChecker
 		//check for graphic objects outside the terrain (beyond the border or relief border)
 		//or inside a hole: trackgen finds no height there (no terrain or track), so it leaves them out
 		Vector<GraphicObject> graphicObjects = trackData.getGraphic().getTerrainGeneration().getGraphicObjects();
-		if (trackContext.getGameType().hasGraphicObjects())
+		if (trackContext.hasGraphicObjects())
 		{
 			for (GraphicObject graphicObject : graphicObjects)
 			{

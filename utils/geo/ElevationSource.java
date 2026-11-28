@@ -22,6 +22,7 @@ public abstract class ElevationSource
 	public static String	ignAltimetry	= "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json";
 	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
 	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
+	public static String	gsiTiles		= "https://cyberjapandata.gsi.go.jp/xyz";
 
 	/** shown in the source list */
 	public final String		name;
@@ -388,6 +389,143 @@ public abstract class ElevationSource
 		}
 	};
 
+	/**
+	 * Japan: the Geospatial Information Authority of Japan's elevation tiles (GSI
+	 * Tiles, Fundamental Geospatial Data Digital Elevation Model), in Web Mercator
+	 * tiles of 256 by 256 heights (text: rows north to south, commas between, "e"
+	 * for none, metres; each the height at its pixel's middle). The 5 m ones at zoom
+	 * 15 where Japan has them (DEM5A from airborne laser, 0.3 m; DEM5B and DEM5C from
+	 * photos), else the 10 m one at zoom 14 (DEM10B from the maps' contours, 5 m).
+	 */
+	public static final ElevationSource			JAPAN		= new ElevationSource("GSI DEM, 5 to 10 m (Japan)",
+		"GSI Tiles elevation tiles (Fundamental Geospatial Data Digital Elevation Model), Geospatial Information Authority of Japan", 5, 4)
+	{
+		/** the layers, finest first, and the zoom each is at */
+		private final String[]						LAYERS	= { "dem5a", "dem5b", "dem5c", "dem" };
+		private final int[]							ZOOMS	= { 15, 15, 15, 14 };
+		/** the tiles fetched: their heights, row by row from the north, null for none there */
+		private final java.util.Map<String, float[]>	tiles	= new java.util.HashMap<String, float[]>();
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, JAPAN_MAIN)
+				// the Ryukyu Islands, short of Taiwan
+				|| lat >= 24.0 && lat <= 29.0 && lon >= 122.9 && lon <= 131.4;
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			// each tile fetched once a time (a tile's heights are 256 KB: not kept after)
+			synchronized (tiles)
+			{
+				tiles.clear();
+			}
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (valid(lat[i], lon[i]) && Math.abs(lat[i]) < 85)
+					for (int k = 0; k < LAYERS.length && Double.isNaN(z[i]); k++)
+						z[i] = height(LAYERS[k], ZOOMS[k], lat[i], lon[i]);
+				if (progress != null && (i % 50 == 49 || i == lat.length - 1) && !progress.done(i + 1, lat.length))
+					throw new IOException("cancelled");
+			}
+			return z;
+		}
+
+		/** @return the layer's height there, between the four nearest; NaN where any of them has none */
+		private double height(String layer, int zoom, double lat, double lon) throws IOException
+		{
+			double size = 256 * Math.pow(2, zoom);
+			double s = Math.sin(Math.toRadians(lat));
+			// the pixels' middles are half a pixel in
+			double px = (lon + 180) / 360 * size - 0.5;
+			double py = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size - 0.5;
+			long x0 = (long) Math.floor(px), y0 = (long) Math.floor(py);
+			double fx = px - x0, fy = py - y0;
+			double a = at(layer, zoom, x0, y0), b = at(layer, zoom, x0 + 1, y0);
+			double c = at(layer, zoom, x0, y0 + 1), d = at(layer, zoom, x0 + 1, y0 + 1);
+			return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+		}
+
+		/** @return the layer's height at a pixel of the whole map at that zoom, NaN for none */
+		private double at(String layer, int zoom, long x, long y) throws IOException
+		{
+			long n = 1L << zoom;
+			if (y < 0 || y >= n * 256)
+				return Double.NaN;
+			x = ((x % (n * 256)) + n * 256) % (n * 256);
+			float[] tile = tile(layer, zoom, x / 256, y / 256);
+			return tile == null ? Double.NaN : tile[(int) (y % 256) * 256 + (int) (x % 256)];
+		}
+
+		private float[] tile(String layer, int zoom, long tx, long ty) throws IOException
+		{
+			String key = layer + "/" + zoom + "/" + tx + "/" + ty;
+			synchronized (tiles)
+			{
+				if (tiles.containsKey(key))
+					return tiles.get(key);
+			}
+			float[] heights = null;
+			pause(100);
+			try
+			{
+				heights = parseTile(Web.text(Web.get(gsiTiles + "/" + key + ".txt")));
+			}
+			catch (IOException e)
+			{
+				// none there: the 5 m ones cover parts of Japan only
+				if (e.getMessage() == null || !e.getMessage().startsWith("HTTP 404"))
+					throw new IOException("GSI elevation tiles: " + e.getMessage(), e);
+			}
+			synchronized (tiles)
+			{
+				tiles.put(key, heights);
+			}
+			return heights;
+		}
+	};
+
+	/** @return a GSI elevation tile's heights, row by row from the north: NaN for "e" (none) */
+	static float[] parseTile(String text) throws IOException
+	{
+		float[] heights = new float[256 * 256];
+		Arrays.fill(heights, Float.NaN);
+		String[] rows = text.split("\r?\n");
+		for (int r = 0; r < rows.length && r < 256; r++)
+		{
+			String[] values = rows[r].split(",");
+			for (int c = 0; c < values.length && c < 256; c++)
+			{
+				String v = values[c].trim();
+				if (v.isEmpty() || v.equals("e"))
+					continue;
+				try
+				{
+					heights[r * 256 + c] = Float.parseFloat(v);
+				}
+				catch (NumberFormatException e)
+				{
+					throw new IOException("GSI elevation tile: not a height: " + (v.length() > 20 ? v.substring(0, 20) : v));
+				}
+			}
+		}
+		return heights;
+	}
+
+	/**
+	 * Japan's main islands, Tsushima and the islands south to Yakushima, roughly
+	 * (latitude, longitude, degrees): short of Korea and Russia
+	 */
+	private static final double[][]	JAPAN_MAIN	= { { 30.2, 129.4 }, { 33.0, 128.9 }, { 34.1, 129.1 }, { 34.75, 129.2 }, { 34.75, 129.6 },
+		{ 34.3, 130.6 }, { 35.6, 132.3 }, { 36.6, 133.0 }, { 37.6, 136.5 }, { 38.4, 138.0 }, { 41.3, 139.7 }, { 42.3, 139.2 }, { 43.4, 140.2 },
+		{ 45.6, 141.4 }, { 45.6, 142.1 }, { 44.4, 145.4 }, { 43.8, 145.6 }, { 43.4, 146.0 }, { 42.8, 144.0 }, { 41.3, 141.6 }, { 39.9, 142.3 },
+		{ 37.9, 141.3 }, { 35.6, 141.0 }, { 34.5, 140.1 }, { 33.0, 140.0 }, { 33.3, 135.9 }, { 32.6, 134.3 }, { 31.0, 131.6 },
+		{ 30.2, 131.2 }, { 30.0, 130.3 } };
+
 	public static final ElevationSource			NZ_DEM		= new OpenTopoData("NZ DEM, 8 m (New Zealand)",
 		"LINZ NZ 8m DEM (CC BY 4.0) via Open Topo Data", "nzdem8m", 8, 4)
 	{
@@ -462,7 +600,7 @@ public abstract class ElevationSource
 
 	/** the sources, best first where they overlap */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, IGN, EA, SPAIN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, AHN, IGN, EA, SPAIN, JAPAN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)

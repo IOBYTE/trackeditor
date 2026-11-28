@@ -89,6 +89,16 @@ public interface TrackContext
 		return getTrackData().getObjectMaps();
 	}
 
+	/**
+	 * @return whether the track can have objects placed one by one (Terrain
+	 *         Generation's Objects): Speed Dreams'; CSR, experimental (CSR doesn't
+	 *         build them yet)
+	 */
+	default boolean hasGraphicObjects()
+	{
+		return getGameType().hasGraphicObjects() || getCsrExperimental();
+	}
+
 	/** @return the track's graphic objects */
 	default Vector<GraphicObject> getGraphicObjects()
 	{

@@ -1968,6 +1968,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getEditTrackEdges())
 				drawEdgeHandles((Graphics2D) g);
 
+			if (editorFrame.getShowMarshalPosts())
+				drawMarshalPosts((Graphics2D) g);
+
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -2315,7 +2318,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	 */
 	private Vector<GraphicObject> shownGraphicObjects()
 	{
-		if (!editorFrame.getGameType().hasGraphicObjects())
+		if (!editorFrame.hasGraphicObjects())
 			return new Vector<GraphicObject>();
 
 		return editorFrame.getGraphicObjects();
@@ -2944,6 +2947,86 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
+	/** OpenStreetMap's marshal posts (x, y in the editor's frame) and their labels, and the file, its time and the georeference they're for */
+	private double[][]		marshalPosts;
+	private String[]		marshalLabels;
+	private String			marshalKey;
+
+	/** @return how many marshal posts Import barriers' download has (0 for none, or no download) */
+	public int marshalPostCount()
+	{
+		double[][] posts = marshalPosts();
+		return posts == null ? 0 : posts.length;
+	}
+
+	/** @return OpenStreetMap's marshal posts, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	private double[][] marshalPosts()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return null;
+		if (!key.equals(marshalKey))
+		{
+			marshalKey = key;
+			marshalPosts = null;
+			marshalLabels = null;
+			try
+			{
+				if (json.isFile())
+				{
+					List<utils.geo.Barriers.MarshalPost> posts = utils.geo.Barriers
+						.parseMarshalPosts(new String(java.nio.file.Files.readAllBytes(json.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					marshalPosts = new double[posts.size()][];
+					marshalLabels = new String[posts.size()];
+					for (int i = 0; i < posts.size(); i++)
+					{
+						marshalPosts[i] = frame.xy(posts.get(i).lat, posts.get(i).lon);
+						marshalLabels[i] = posts.get(i).label;
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				marshalPosts = null;
+			}
+		}
+		return marshalPosts;
+	}
+
+	/** OpenStreetMap's marshal posts: an orange diamond each, with its number or name */
+	private void drawMarshalPosts(Graphics2D g)
+	{
+		double[][] posts = marshalPosts();
+		if (posts == null)
+			return;
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		g.setStroke(new BasicStroke(1.2f));
+		java.awt.Rectangle clip = g.getClipBounds();
+		for (int i = 0; i < posts.length; i++)
+		{
+			Point2D q = affineTransform.transform(new Point2D.Double(posts[i][0], posts[i][1]), null);
+			if (clip != null && !clip.intersects(q.getX() - 60, q.getY() - 20, 120, 40))
+				continue;
+			int x = (int) Math.round(q.getX()), y = (int) Math.round(q.getY()), r = 6;
+			int[] xs = { x, x + r, x, x - r }, ys = { y - r, y, y + r, y };
+			g.setColor(new Color(0xF2, 0x8C, 0x28));
+			g.fillPolygon(xs, ys, 4);
+			g.setColor(new Color(0x5A, 0x2E, 0x00));
+			g.drawPolygon(xs, ys, 4);
+			if (marshalLabels[i] != null)
+				g.drawString(marshalLabels[i], x + r + 3, y + 4);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
 	/** the road's edges as OpenStreetMap gives them, and the file, its time and the georeference they're for */
 	private double[][][]	roadEdges;
 	private String			roadEdgesKey;
@@ -3128,6 +3211,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			segment.setWidthEndLeft(v[2]);
 			segment.setWidthEndRight(v[3]);
 		}
+		// edited by hand: Import barriers no longer gives the track its outline's widths
+		gui.BarrierDialog.trackEdgesEdited();
 		if (h.left)
 		{
 			after.setWidthStartLeft(w);
@@ -4217,7 +4302,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	    JMenuItem itemDeleteAll = new JMenuItem("Delete All");
 	    JMenuItem itemDeleteAdjacent = isGraphicObject ? null : new JMenuItem("Delete Adjacent");
 	    JMenuItem itemDeleteAllAdjacent = isGraphicObject ? null : new JMenuItem("Delete All Adjacent");
-	    boolean canMoveToObjects = !isGraphicObject && editorFrame.getGameType().hasGraphicObjects();
+	    boolean canMoveToObjects = !isGraphicObject && editorFrame.hasGraphicObjects();
 	    JMenuItem itemMoveToObjects = canMoveToObjects ? new JMenuItem("Move To Objects") : null;
 	    JMenuItem itemMoveAllToObjects = canMoveToObjects ? new JMenuItem("Move To Objects") : null;
 
@@ -4285,7 +4370,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private void addNewObject(MouseEvent me)
 	{
 		// only Speed Dreams has graphic objects: the others only have object maps
-		if (!editorFrame.getGameType().hasGraphicObjects())
+		if (!editorFrame.hasGraphicObjects())
 		{
 			if (editorFrame.getObjectMaps().isEmpty() && !createObjectMap(me))
 				return;

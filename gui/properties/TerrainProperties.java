@@ -734,7 +734,7 @@ public class TerrainProperties extends PropertyPanel
 			tabbedPane.setBounds(10, 420, 510, 395);
 
 			// only Speed Dreams trackgen places individual graphic objects
-			if (getEditorFrame().getGameType().hasGraphicObjects())
+			if (getEditorFrame().hasGraphicObjects())
 				tabbedPane.addTab("Objects", null, new GraphicObjectProperties(getEditorFrame()));
 			tabbedPane.addTab("Object Maps", null, new ObjectMapProperties(getEditorFrame()));
 			tabbedPane.addTab("Reliefs", null, newReliefProperties(null));
