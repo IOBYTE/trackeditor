@@ -305,6 +305,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showCenterLine						= false;
 	private final static String	SHOW_CENTER_LINE					= "ShowCenterLine";
 	private boolean				showRoadEdges						= false;
+	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
+	private boolean				editTrackEdges						= false;
 	private final static String	SHOW_ROAD_EDGES						= "ShowRoadEdges";
 	private boolean				checkDefaultObjects					= false;
 	private final static String	CHECK_DEFAULT_OBJECTS				= "CheckDefaultObjects";
@@ -943,6 +945,23 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putBoolean(SHOW_CENTER_LINE, showCenterLine);
 		if (view != null)
 			view.repaint();
+	}
+
+	/** @return whether the 2D view has handles on the track's edges to drag */
+	public boolean getEditTrackEdges()
+	{
+		return editTrackEdges;
+	}
+
+	public void setEditTrackEdges(boolean value)
+	{
+		editTrackEdges = value;
+		if (view != null)
+		{
+			if (!value)
+				view.setCursor(java.awt.Cursor.getDefaultCursor());
+			view.repaint();
+		}
 	}
 
 	/** @return whether the 2D view draws the road's edges as OpenStreetMap gives them */
@@ -2137,6 +2156,21 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ " in the track's folder. Where the track's edges leave them, the segments don't follow the road.</html>");
 		showRoadEdgesItem.addActionListener(e -> setShowRoadEdges(showRoadEdgesItem.isSelected()));
 		viewMenu.add(showRoadEdgesItem);
+		JCheckBoxMenuItem editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
+		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
+			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
+			+ "the OpenStreetMap road edge. Needs variable track widths (CSR's version 4 file).</html>");
+		editTrackEdgesItem.addActionListener(e -> {
+			if (editTrackEdgesItem.isSelected() && !getVariableTrackWidth())
+			{
+				editTrackEdgesItem.setSelected(false);
+				JOptionPane.showMessageDialog(this, "The track's widths can change along it only with variable track widths (CSR's version 4 file).",
+					"Edit track edges", JOptionPane.INFORMATION_MESSAGE);
+				return;
+			}
+			setEditTrackEdges(editTrackEdgesItem.isSelected());
+		});
+		viewMenu.add(editTrackEdgesItem);
 		viewMenu.add(menuItemShoStartPoint);
 		viewMenu.add(menuItemAddBackground);
 		JMenuItem getBackground = new JMenuItem("Get background image...");

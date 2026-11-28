@@ -689,6 +689,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		
 		origin = e.getPoint();
 
+		// editing the track's edges: a handle pressed is dragged (or, right-clicked, a menu)
+		if (editorFrame.getEditTrackEdges() && edgePressed(e))
+			return;
+
 		// a right-click on the end of one of OpenStreetMap's barriers (shown): the
 		// segment beside it split level with it
 		if (e.getButton() == MouseEvent.BUTTON3 && barrierEndPressed(e))
@@ -912,6 +916,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (editorFrame.getTrackData() == null)
 			return;
 
+		if (edgeDrag != null)
+		{
+			edgeReleased();
+			return;
+		}
+
 		if (e.getButton() == MouseEvent.BUTTON1)
 		{
 			switch (currentState)
@@ -1049,6 +1059,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (editorFrame.getTrackData() == null)
 			return;
 
+		if (edgeDrag != null)
+		{
+			edgeDragged(e);
+			return;
+		}
+
 		if (SwingUtilities.isRightMouseButton(e)) // right button, with or without a modifier key
 		{
 			if (objectShape != null && objectDragging == true)
@@ -1169,6 +1185,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 		screenToReal(e, mousePoint);
 		showCameraTip(e);
+
+		if (editorFrame.getEditTrackEdges())
+		{
+			EdgeHandle over = edgeAt(e.getPoint());
+			if (!sameHandle(over, edgeHover))
+			{
+				edgeHover = over;
+				setCursor(over == null ? java.awt.Cursor.getDefaultCursor() : java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+				repaint();
+			}
+		}
 
 		if (editorFrame.getCursorCoordinates())
 		{
@@ -1935,6 +1962,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			if (editorFrame.getShowRoadEdges())
 				drawRoadEdges((Graphics2D) g);
+
+			if (editorFrame.getEditTrackEdges())
+				drawEdgeHandles((Graphics2D) g);
 
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
@@ -2916,19 +2946,15 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private double[][][]	roadEdges;
 	private String			roadEdgesKey;
 
-	/**
-	 * The road's edges as OpenStreetMap gives them (the OSM import's
-	 * source/edge_heights.csv), dashed, over the segments: where the track's edges
-	 * leave them, the segments don't follow the road.
-	 */
-	private void drawRoadEdges(Graphics2D g)
+	/** @return the road's edges as OpenStreetMap gives them (RoadEdges), loaded again when the file or the georeference changes; null for none */
+	private double[][][] roadEdges()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData().getGeoreference();
 		java.io.File csv = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmImportDialog.HEIGHTS_SAVED);
 		String key = csv == null || geo == null ? null
 			: csv.getAbsolutePath() + "|" + csv.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
-			return;
+			return null;
 		if (!key.equals(roadEdgesKey))
 		{
 			roadEdgesKey = key;
@@ -2941,6 +2967,280 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				roadEdges = null;
 			}
 		}
+		return roadEdges;
+	}
+
+	// ------------------------------------------------------------ the track's edges
+
+	/** a handle on the track's edge where a segment starts (and the one before ends): its segment, and which edge */
+	private static final class EdgeHandle
+	{
+		final int		segment;
+		final boolean	left;
+		/** where it is, and the center line's point and the way out across the track there (to its side) */
+		final double[]	at, center, out;
+
+		EdgeHandle(int segment, boolean left, double[] at, double[] center, double[] out)
+		{
+			this.segment = segment;
+			this.left = left;
+			this.at = at;
+			this.center = center;
+			this.out = out;
+		}
+	}
+
+	/** the track's left and right edge where the first step starts, in a segment's points (Segment.TRACK_START_LEFT and TRACK_START_RIGHT) */
+	private static final int	START_LEFT	= 0, START_RIGHT = 3;
+	/** how near a handle the mouse has to be to take it, pixels */
+	private static final int	EDGE_GRAB	= 7;
+	/** the narrowest a half width can be dragged to, m */
+	private static final double	EDGE_MIN	= 0.5;
+	/** how far out a road edge is looked for to snap to, m */
+	private static final double	EDGE_SNAP	= 40;
+
+	/** the handle being dragged, its undo step, and the one the mouse is over */
+	private EdgeHandle			edgeDrag;
+	private utils.undo.UndoTrackWidths	edgeUndo;
+	private EdgeHandle			edgeHover;
+
+	private static boolean sameHandle(EdgeHandle a, EdgeHandle b)
+	{
+		return a == null ? b == null : b != null && a.segment == b.segment && a.left == b.left;
+	}
+
+	/** @return the handle on the edge where the segment starts, null when it has no shape */
+	private EdgeHandle edgeHandle(int s, boolean left)
+	{
+		SegmentVector segments = editorFrame.getTrackData().getSegments();
+		Segment segment = segments.get(s);
+		utils.circuit.Point3D[] p = segment.getPoints();
+		if (p == null || segment.nbSteps <= 0 || p.length < START_RIGHT + 1)
+			return null;
+		utils.circuit.Point3D l = p[START_LEFT], r = p[START_RIGHT];
+		double dx = l.x - r.x, dy = l.y - r.y, lg = Math.hypot(dx, dy);
+		if (lg < 1e-9)
+			return null;
+		dx /= lg;
+		dy /= lg;
+		// the half widths are from the center line: it's that far in from the left edge
+		double[] widths = segment.getValidMainWidths(editorFrame);
+		double[] center = { l.x - dx * widths[0], l.y - dy * widths[0] };
+		return left ? new EdgeHandle(s, true, new double[] { l.x, l.y }, center, new double[] { dx, dy })
+			: new EdgeHandle(s, false, new double[] { r.x, r.y }, center, new double[] { -dx, -dy });
+	}
+
+	/** @return the handle near the point on the screen, null for none */
+	private EdgeHandle edgeAt(Point point)
+	{
+		SegmentVector segments = editorFrame.getTrackData().getSegments();
+		EdgeHandle best = null;
+		double nearest = EDGE_GRAB;
+		for (int s = 0; s < segments.size(); s++)
+			for (boolean left : new boolean[] { true, false })
+			{
+				EdgeHandle h = edgeHandle(s, left);
+				if (h == null)
+					continue;
+				Point2D q = affineTransform.transform(new Point2D.Double(h.at[0], h.at[1]), null);
+				double d = q.distance(point);
+				if (d <= nearest)
+				{
+					nearest = d;
+					best = h;
+				}
+			}
+		return best;
+	}
+
+	/** @return whether the press was on a handle: a drag starts, or (right button) its menu shows */
+	private boolean edgePressed(MouseEvent e)
+	{
+		EdgeHandle h = edgeAt(e.getPoint());
+		if (h == null)
+			return false;
+		if (e.getButton() == MouseEvent.BUTTON3)
+		{
+			edgeMenu(h, e);
+			return true;
+		}
+		if (e.getButton() != MouseEvent.BUTTON1)
+			return false;
+		edgeDrag = h;
+		edgeHover = h;
+		edgeUndo = new utils.undo.UndoTrackWidths(editorFrame.getTrackData().getSegments(),
+			"changing the track's " + (h.left ? "left" : "right") + " edge where " + editorFrame.getTrackData().getSegments().get(h.segment).getName() + " starts");
+		return true;
+	}
+
+	private void edgeDragged(MouseEvent e)
+	{
+		Point2D.Double real = new Point2D.Double();
+		screenToReal(e, real);
+		double w = (real.x - edgeDrag.center[0]) * edgeDrag.out[0] + (real.y - edgeDrag.center[1]) * edgeDrag.out[1];
+		setEdgeWidth(edgeDrag, Math.max(EDGE_MIN, w), edgeUndo);
+		redrawCircuit();
+	}
+
+	private void edgeReleased()
+	{
+		utils.undo.UndoInterface step = edgeUndo == null ? null : edgeUndo.finish();
+		if (step != null)
+		{
+			utils.undo.Undo.add(step);
+			editorFrame.documentIsModified = true;
+		}
+		edgeDrag = null;
+		edgeUndo = null;
+		redrawCircuit();
+	}
+
+	/**
+	 * Sets the half width at the handle: the start of its segment and the end of the
+	 * one before (the lap round), each segment's other widths kept as they are
+	 * (set, so none follows the one changed)
+	 */
+	private void setEdgeWidth(EdgeHandle h, double width, utils.undo.UndoTrackWidths undo)
+	{
+		SegmentVector segments = editorFrame.getTrackData().getSegments();
+		int n = segments.size();
+		double w = Math.round(width * 1000) / 1000.0;
+		Segment after = segments.get(h.segment), before = segments.get((h.segment - 1 + n) % n);
+		for (Segment segment : before == after ? new Segment[] { after } : new Segment[] { before, after })
+		{
+			undo.before(segment);
+			double[] v = segment.getValidMainWidths(editorFrame);
+			segment.setWidthStartLeft(v[0]);
+			segment.setWidthStartRight(v[1]);
+			segment.setWidthEndLeft(v[2]);
+			segment.setWidthEndRight(v[3]);
+		}
+		if (h.left)
+		{
+			after.setWidthStartLeft(w);
+			before.setWidthEndLeft(w);
+		}
+		else
+		{
+			after.setWidthStartRight(w);
+			before.setWidthEndRight(w);
+		}
+	}
+
+	/** The handle's menu: its edge snapped to OpenStreetMap's road edge there, when there's one. */
+	private void edgeMenu(EdgeHandle h, MouseEvent e)
+	{
+		JPopupMenu menu = new JPopupMenu();
+		String name = editorFrame.getTrackData().getSegments().get(h.segment).getName();
+		double snap = snapWidth(h);
+		JMenuItem item = new JMenuItem(Double.isNaN(snap) ? "No OpenStreetMap road edge to snap to here"
+			: String.format(java.util.Locale.US, "Snap the %s edge to the OpenStreetMap road edge (%.2f m)", h.left ? "left" : "right", snap));
+		item.setEnabled(!Double.isNaN(snap));
+		item.setToolTipText("<html>Where " + name + " starts: the half width out to OpenStreetMap's road edge<br>"
+			+ "(the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + gui.OsmImportDialog.HEIGHTS_SAVED + ")</html>");
+		item.addActionListener(a -> {
+			utils.undo.UndoTrackWidths undo = new utils.undo.UndoTrackWidths(editorFrame.getTrackData().getSegments(),
+				"snapping the track's " + (h.left ? "left" : "right") + " edge where " + name + " starts to the OpenStreetMap road edge");
+			setEdgeWidth(h, snap, undo);
+			utils.undo.UndoInterface step = undo.finish();
+			if (step != null)
+			{
+				utils.undo.Undo.add(step);
+				editorFrame.documentIsModified = true;
+			}
+			redrawCircuit();
+		});
+		menu.add(item);
+		menu.show(this, e.getX(), e.getY());
+	}
+
+	/** @return the half width out to OpenStreetMap's road edge from the handle's center along its line, NaN for none */
+	private double snapWidth(EdgeHandle h)
+	{
+		double[][][] edges = roadEdges();
+		if (edges == null)
+			return Double.NaN;
+		double best = Double.NaN;
+		for (double[][] edge : edges)
+			for (int i = 0; i < edge.length; i++)
+			{
+				double[] a = edge[i], b = edge[(i + 1) % edge.length];
+				double ex = b[0] - a[0], ey = b[1] - a[1];
+				double den = h.out[0] * ey - h.out[1] * ex;
+				if (Math.abs(den) < 1e-12)
+					continue;
+				double wx = a[0] - h.center[0], wy = a[1] - h.center[1];
+				double t = (wx * ey - wy * ex) / den, u = (wx * h.out[1] - wy * h.out[0]) / den;
+				if (u < 0 || u > 1 || t < EDGE_MIN || t > EDGE_SNAP)
+					continue;
+				if (Double.isNaN(best) || t < best)
+					best = t;
+			}
+		return best;
+	}
+
+	/** The handles on the track's edges at the segment ends, and the widths at the one dragged or under the mouse. */
+	private void drawEdgeHandles(Graphics2D g)
+	{
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		SegmentVector segments = editorFrame.getTrackData().getSegments();
+		EdgeHandle active = edgeDrag != null ? edgeDrag : edgeHover;
+		java.awt.Rectangle clip = g.getClipBounds();
+		for (int s = 0; s < segments.size(); s++)
+			for (boolean left : new boolean[] { true, false })
+			{
+				EdgeHandle h = edgeHandle(s, left);
+				if (h == null)
+					continue;
+				Point2D q = affineTransform.transform(new Point2D.Double(h.at[0], h.at[1]), null);
+				if (clip != null && !clip.contains(q))
+					continue;
+				boolean on = active != null && active.segment == s && active.left == left;
+				int r = on ? 6 : 4;
+				if (on)
+				{
+					// its line across the track, which it moves along
+					Point2D c = affineTransform.transform(new Point2D.Double(h.center[0], h.center[1]), null);
+					Point2D far = affineTransform.transform(new Point2D.Double(h.center[0] + h.out[0] * EDGE_SNAP, h.center[1] + h.out[1] * EDGE_SNAP), null);
+					g.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 3, 3 }, 0));
+					g.setColor(new Color(0x37, 0x8A, 0xDD));
+					g.draw(new java.awt.geom.Line2D.Double(c, far));
+					g.setStroke(stroke);
+				}
+				java.awt.geom.Ellipse2D.Double dot = new java.awt.geom.Ellipse2D.Double(q.getX() - r, q.getY() - r, 2 * r, 2 * r);
+				g.setColor(on ? new Color(0x37, 0x8A, 0xDD) : Color.WHITE);
+				g.fill(dot);
+				g.setColor(on ? Color.WHITE : new Color(0x18, 0x5F, 0xA5));
+				g.draw(dot);
+			}
+		if (active != null)
+		{
+			Segment segment = segments.get(active.segment);
+			double[] w = segment.getValidMainWidths(editorFrame);
+			String text = String.format(java.util.Locale.US, "%s start: left %.2f m, right %.2f m, width %.2f m", segment.getName(), w[0], w[1], w[0] + w[1]);
+			Point2D q = affineTransform.transform(new Point2D.Double(active.at[0], active.at[1]), null);
+			java.awt.FontMetrics fm = g.getFontMetrics();
+			int x = (int) q.getX() + 12, y = (int) q.getY() - 12, tw = fm.stringWidth(text);
+			g.setColor(new Color(0, 0, 0, 190));
+			g.fillRoundRect(x - 4, y - fm.getAscent() - 2, tw + 8, fm.getHeight() + 4, 6, 6);
+			g.setColor(Color.WHITE);
+			g.drawString(text, x, y);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/**
+	 * The road's edges as OpenStreetMap gives them (the OSM import's
+	 * source/edge_heights.csv), dashed, over the segments: where the track's edges
+	 * leave them, the segments don't follow the road.
+	 */
+	private void drawRoadEdges(Graphics2D g)
+	{
+		double[][][] roadEdges = roadEdges();
 		if (roadEdges == null)
 			return;
 		java.awt.Stroke stroke = g.getStroke();

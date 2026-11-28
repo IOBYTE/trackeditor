@@ -206,7 +206,8 @@ set(_JAVA_SRC
       utils/undo/UndoImageOffset.java
       utils/undo/UndoGroup.java
       utils/undo/UndoSideWidths.java
-      utils/undo/UndoSplitSegment.java)
+      utils/undo/UndoSplitSegment.java
+      utils/undo/UndoTrackWidths.java)
 
 set(_PNGS gui/splash/Splash.png icon.png)
 
