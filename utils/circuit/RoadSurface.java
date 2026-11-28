@@ -260,6 +260,52 @@ public final class RoadSurface
 		return u < 0 || u > 1 || t < 0 ? Double.NaN : t;
 	}
 
+	/**
+	 * @return which of the kerbs give the road a curb somewhere: the ones nearest its
+	 *         edge, either side, as Import barriers finds them (one beyond another isn't)
+	 */
+	public static boolean[] usedKerbs(TrackContext trackContext, List<Kerb> kerbs)
+	{
+		boolean[] used = new boolean[kerbs.size()];
+		if (kerbs.isEmpty())
+			return used;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		int[] chosen = new int[1];
+		for (int hand = 0; hand < 2; hand++)
+		{
+			boolean right = hand == 1;
+			for (Segment segment : segments)
+			{
+				Point3D[] p = segment.getPoints();
+				if (p == null || segment.nbSteps <= 0)
+					continue;
+				int stride = p.length / segment.nbSteps;
+				for (int k = 0; k < segment.nbSteps; k++)
+				{
+					int o = k * stride;
+					Point3D a = p[o + (right ? Segment.TRACK_START_RIGHT : Segment.TRACK_START_LEFT)];
+					Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
+					Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
+					Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
+					double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
+					int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
+					for (int j = 0; j < n; j++)
+					{
+						double f = (j + 0.5) / n;
+						double ex = a.x + dx * f, ey = a.y + dy * f;
+						double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
+						if (ol < 1e-9)
+							continue;
+						width(ex, ey, ox / ol, oy / ol, kerbs, chosen);
+						if (chosen[0] >= 0)
+							used[chosen[0]] = true;
+					}
+				}
+			}
+		}
+		return used;
+	}
+
 	/** The curbs on one hand's sides, and where the kerbs along them start and end. */
 	private static void curbs(SegmentVector segments, boolean right, List<Kerb> kerbs, Plan plan)
 	{
@@ -313,6 +359,8 @@ public final class RoadSurface
 			if (kerb[i] != kerb[i + 1])
 				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
 		// each segment's side: a curb where most of it has a kerb, as wide as the kerbs nearest its ends
+		double[][] widths = new double[count][];
+		double[] found = new double[count];
 		for (int s = 0; s < count; s++)
 		{
 			int first = -1, last = -1, with = 0, all = 0;
@@ -330,9 +378,24 @@ public final class RoadSurface
 				}
 			if (all == 0 || with * 2 < all)
 				continue;
-			double start = nearWidth(samples, kerb, first, 1), end = nearWidth(samples, kerb, last, -1);
-			plan.curbs.add(new Curb(segments.get(s), right, start, end, with / (double) all));
+			widths[s] = new double[] { nearWidth(samples, kerb, first, 1), nearWidth(samples, kerb, last, -1) };
+			found[s] = with / (double) all;
 		}
+		// where one segment's curb goes on into the next's, one width at the end between
+		// them, the kerb's there (both sides of it), so a kerb that narrows or widens is
+		// one taper, not a step at each segment's end
+		for (int s = 0; s < count; s++)
+		{
+			int t = (s + 1) % count;
+			if (t == s || widths[s] == null || widths[t] == null)
+				continue;
+			double join = Math.round((widths[s][1] + widths[t][0]) / 2 * 1000) / 1000.0;
+			widths[s][1] = join;
+			widths[t][0] = join;
+		}
+		for (int s = 0; s < count; s++)
+			if (widths[s] != null)
+				plan.curbs.add(new Curb(segments.get(s), right, widths[s][0], widths[s][1], found[s]));
 	}
 
 	/** @return the kerb's width at the sample, the middle one of it and the next two the way given that have one */
@@ -384,15 +447,29 @@ public final class RoadSurface
 		}
 	}
 
-	/** @return how wide a kerb is out from the road's edge at (ex, ey), the way out (ux, uy); 0 for none */
+	/**
+	 * @return how wide a kerb is out from the road's edge at (ex, ey), the way out (ux,
+	 *         uy); 0 for none. Only the kerb nearest the road, the one touching it: one
+	 *         beyond it (a second kerb against its outer edge, like a sausage kerb at an
+	 *         apex) isn't the road's.
+	 */
 	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs)
 	{
+		return width(ex, ey, ux, uy, kerbs, null);
+	}
+
+	/** @param chosen gets the index in kerbs of the kerb whose width it is, -1 for none (null: not wanted) */
+	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs, int[] chosen)
+	{
+		if (chosen != null)
+			chosen[0] = -1;
 		double ox = ex - ux * INSIDE, oy = ey - uy * INSIDE, reach = INSIDE + KERB_REACH + MAX_KERB;
 		double qx = ox + ux * reach, qy = oy + uy * reach;
 		double x0 = Math.min(ox, qx), x1 = Math.max(ox, qx), y0 = Math.min(oy, qy), y1 = Math.max(oy, qy);
-		double best = 0;
-		for (Kerb kerb : kerbs)
+		double best = 0, nearest = Double.POSITIVE_INFINITY;
+		for (int index = 0; index < kerbs.size(); index++)
 		{
+			Kerb kerb = kerbs.get(index);
 			if (kerb.maxX < x0 || kerb.minX > x1 || kerb.maxY < y0 || kerb.minY > y1)
 				continue;
 			double[][] q = kerb.points;
@@ -402,7 +479,16 @@ public final class RoadSurface
 				{
 					double t = hit(ox, oy, ux, uy, q[i], q[i + 1]);
 					if (!Double.isNaN(t) && t <= INSIDE + KERB_REACH)
-						best = Math.max(best, Double.isNaN(kerb.width) ? KERB_LINE_WIDTH : kerb.width);
+					{
+						double w = Double.isNaN(kerb.width) ? KERB_LINE_WIDTH : kerb.width;
+						if (t < nearest - NEAR_SAME || t < nearest + NEAR_SAME && w > best)
+						{
+							best = w;
+							nearest = Math.min(nearest, t);
+							if (chosen != null)
+								chosen[0] = index;
+						}
+					}
 				}
 				continue;
 			}
@@ -426,7 +512,14 @@ public final class RoadSurface
 					enter = ts[i];
 				else if (enter <= INSIDE + KERB_REACH && ts[i] > INSIDE + 0.1)
 				{
-					best = Math.max(best, Math.min(MAX_KERB, ts[i] - INSIDE));
+					double w = Math.min(MAX_KERB, ts[i] - INSIDE);
+					if (enter < nearest - NEAR_SAME || enter < nearest + NEAR_SAME && w > best)
+					{
+						best = w;
+						nearest = Math.min(nearest, enter);
+						if (chosen != null)
+							chosen[0] = index;
+					}
 					break;
 				}
 				inside = !inside;
@@ -434,6 +527,9 @@ public final class RoadSurface
 		}
 		return best;
 	}
+
+	/** how near the road two kerbs can start and both be the one touching it (the wider one is), m */
+	private static final double	NEAR_SAME	= 0.1;
 
 	/** @return whether (x, y) is inside the closed outline */
 	private static boolean inside(double x, double y, double[][] q)

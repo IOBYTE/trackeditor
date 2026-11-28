@@ -314,6 +314,9 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showMarshalPosts					= false;
 	private JCheckBoxMenuItem	showMarshalPostsItem;
 	private final static String	SHOW_MARSHAL_POSTS					= "ShowMarshalPosts";
+	private boolean				showOsmKerbs						= false;
+	private JCheckBoxMenuItem	showOsmKerbsItem;
+	private final static String	SHOW_OSM_KERBS						= "ShowOsmKerbs";
 	private JCheckBoxMenuItem	editTrackEdgesItem;
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
@@ -486,11 +489,13 @@ public class EditorFrame extends JFrame implements TrackContext
 		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
 		colorSegments = preferences.getBoolean(COLOR_SEGMENTS, false);
 		showMarshalPosts = preferences.getBoolean(SHOW_MARSHAL_POSTS, false);
+		showOsmKerbs = preferences.getBoolean(SHOW_OSM_KERBS, false);
 		// the View menu was made before they were read: its ticks as they are
 		tick(showCenterLineItem, showCenterLine);
 		tick(showRoadEdgesItem, showRoadEdges);
 		tick(colorSegmentsItem, colorSegments);
 		tick(showMarshalPostsItem, showMarshalPosts);
+		tick(showOsmKerbsItem, showOsmKerbs);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -1017,6 +1022,21 @@ public class EditorFrame extends JFrame implements TrackContext
 		colorSegments = value;
 		tick(colorSegmentsItem, value);
 		preferences.putBoolean(COLOR_SEGMENTS, colorSegments);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's kerbs' outlines */
+	public boolean getShowOsmKerbs()
+	{
+		return showOsmKerbs;
+	}
+
+	public void setShowOsmKerbs(boolean value)
+	{
+		showOsmKerbs = value;
+		tick(showOsmKerbsItem, value);
+		preferences.putBoolean(SHOW_OSM_KERBS, showOsmKerbs);
 		if (view != null)
 			view.repaint();
 	}
@@ -2229,6 +2249,18 @@ public class EditorFrame extends JFrame implements TrackContext
 					+ "Few circuits have them mapped.", "Marshal posts", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showMarshalPostsItem);
+		showOsmKerbsItem = new JCheckBoxMenuItem("Show OpenStreetMap kerbs", showOsmKerbs);
+		showOsmKerbsItem.setToolTipText("<html>The outlines of the kerbs OpenStreetMap has (motorsport=kerb, raceway=kerb or barrier=kerb)<br>"
+			+ "that Import barriers makes curbs of: the ones beside the road's edge, not one beyond another:<br>"
+			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ " in the track's folder.<br>Few circuits have them mapped.</html>");
+		showOsmKerbsItem.addActionListener(e -> {
+			setShowOsmKerbs(showOsmKerbsItem.isSelected());
+			if (showOsmKerbs && view != null && view.osmKerbCount() == 0)
+				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no kerbs (motorsport=kerb, raceway=kerb or barrier=kerb).\n\n"
+					+ "Segment > Import barriers downloads them where they're mapped; few circuits have them.", "Kerbs", JOptionPane.INFORMATION_MESSAGE);
+		});
+		viewMenu.add(showOsmKerbsItem);
 		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
 		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
 			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"

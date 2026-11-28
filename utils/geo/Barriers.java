@@ -102,7 +102,8 @@ public final class Barriers
 	}
 
 	/**
-	 * CSR, experimental: a kerb beside the track (raceway=kerb, motorsport=kerb or barrier=kerb): an
+	 * CSR, experimental: a kerb beside the track (raceway=kerb, motorsport=kerb or barrier=kerb, or curb,
+	 * the American spelling some mappers use): an
 	 * area when its way is closed, else a line along the track's edge
 	 */
 	public static final class Kerb
@@ -139,8 +140,8 @@ public final class Barriers
 	public static String query(double latitude, double longitude, double radius)
 	{
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
-		return "[out:json][timeout:90];(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"=\"kerb\"]" + around
-			+ ";way[\"raceway\"=\"kerb\"]" + around + ";way[\"motorsport\"=\"kerb\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
+		return "[out:json][timeout:90];(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
+			+ ";way[\"raceway\"~\"^(kerb|curb)$\"]" + around + ";way[\"motorsport\"~\"^(kerb|curb)$\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
 			+ ";way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";way[\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";way[\"area:highway\"][\"surface\"]" + around
 			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around + ";node[\"motorsport\"=\"marshal_post\"]" + around
@@ -386,7 +387,7 @@ public final class Barriers
 		area.lon.add(lon);
 	}
 
-	/** @return the kerbs in an Overpass answer (out geom): raceway=kerb, motorsport=kerb and barrier=kerb */
+	/** @return the kerbs in an Overpass answer (out geom): raceway=kerb, motorsport=kerb and barrier=kerb, or curb */
 	public static List<Kerb> parseKerbs(String json) throws IOException
 	{
 		Object root = Json.parse(json);
@@ -396,8 +397,7 @@ public final class Barriers
 			if (!"way".equals(Json.string(element, "type")))
 				continue;
 			Map<String, Object> tags = Json.object(element, "tags");
-			if (tags == null || !"kerb".equals(Json.string(tags, "raceway")) && !"kerb".equals(Json.string(tags, "motorsport"))
-				&& !"kerb".equals(Json.string(tags, "barrier")))
+			if (tags == null || !kerb(Json.string(tags, "raceway")) && !kerb(Json.string(tags, "motorsport")) && !kerb(Json.string(tags, "barrier")))
 				continue;
 			List<Object> geometry = Json.array(element, "geometry");
 			if (geometry == null || geometry.size() < 2)
@@ -413,6 +413,12 @@ public final class Barriers
 				lat, lon));
 		}
 		return kerbs;
+	}
+
+	/** @return whether a tag's value says kerb, in either spelling */
+	private static boolean kerb(String value)
+	{
+		return "kerb".equals(value) || "curb".equals(value);
 	}
 
 	/** materials that make a fence solid, a wall rather than a fence */

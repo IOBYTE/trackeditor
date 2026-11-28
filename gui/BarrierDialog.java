@@ -211,13 +211,15 @@ public class BarrierDialog extends JDialog
 		}
 		else
 		{
-			// as it was last time, and off once the track's edges are edited by hand (see
-			// trackEdgesEdited), so applying the barriers again doesn't put the outline's widths back
-			widthsCheck.setSelected(PREFERENCES.getBoolean(WIDTHS_PREF, true));
+			// on for a new track; for this track as it was last time, and off once its edges
+			// are edited by hand (see trackEdgesEdited), so applying the barriers again doesn't
+			// put the outline's widths back
+			widthsCheck.setSelected(PREFERENCES.getBoolean(widthsPref(), true));
 			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
 				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
 				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.<br>"
-				+ "It replaces track edges edited by hand (View, Edit track edges), so editing them turns it off. It stays as you leave it.</html>");
+				+ "It replaces track edges edited by hand (View, Edit track edges), so editing them turns it off for the track.<br>"
+				+ "It's on for a new track, and stays as you leave it for each track.</html>");
 			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
 				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
@@ -225,7 +227,7 @@ public class BarrierDialog extends JDialog
 		}
 		widthsCheck.addActionListener(e -> {
 			if (widthsCheck.isEnabled())
-				PREFERENCES.putBoolean(WIDTHS_PREF, widthsCheck.isSelected());
+				PREFERENCES.putBoolean(widthsPref(), widthsCheck.isSelected());
 			match();
 		});
 		curbsCheck.addActionListener(e -> match());
@@ -375,12 +377,24 @@ public class BarrierDialog extends JDialog
 	}
 
 	/**
-	 * Turns the track widths from the outline off, for next time: the track's edges
-	 * were edited by hand, and the outline's widths would replace them.
+	 * Turns the track widths from the outline off for this track, for next time: its
+	 * edges were edited by hand, and the outline's widths would replace them.
 	 */
 	public static void trackEdgesEdited()
 	{
-		PREFERENCES.putBoolean(WIDTHS_PREF, false);
+		PREFERENCES.putBoolean(widthsPref(), false);
+	}
+
+	/**
+	 * @return the preference for the track widths from the outline for the track open
+	 *         now, by its folder (the editor's preferences, not the track's files): a
+	 *         track that has none is new, and has them
+	 */
+	private static String widthsPref()
+	{
+		String path = utils.Properties.getInstance().getPath();
+		String folder = path == null || path.isEmpty() ? "" : new java.io.File(path).getAbsoluteFile().toString().toLowerCase(Locale.ROOT);
+		return WIDTHS_PREF + "." + Integer.toHexString(folder.hashCode());
 	}
 
 	/** @return why the track can't have barriers from OpenStreetMap, or null */
@@ -1328,6 +1342,16 @@ public class BarrierDialog extends JDialog
 			editorFrame.refresh();
 			progress("Matching the sides to the barriers again, for the segments as they are now...");
 			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+			// once more where the sides matched again still need segment ends (a long
+			// side's barrier curving in towards the track: BarrierSides.bulges)
+			List<Double> again = endsCheck.isSelected() ? cuts(new ArrayList<Double>(plan.ends), plan.alongStart) : new ArrayList<Double>();
+			int more = again.isEmpty() ? 0 : split(again, undo);
+			if (more > 0)
+			{
+				splits += more;
+				editorFrame.refresh();
+				plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+			}
 		}
 		// CSR, experimental: the track's widths from the outline, then the curbs from
 		// the kerbs on the road as it is then, then the barriers beyond them

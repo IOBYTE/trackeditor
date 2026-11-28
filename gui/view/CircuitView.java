@@ -1973,6 +1973,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowMarshalPosts())
 				drawMarshalPosts((Graphics2D) g);
 
+			if (editorFrame.getShowOsmKerbs())
+				drawOsmKerbs((Graphics2D) g);
+
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -3049,6 +3052,100 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
+	/** OpenStreetMap's kerbs (each its points, x, y in the editor's frame), whether each is an outline, and the file, its time and the georeference they're for */
+	private double[][][]	osmKerbs;
+	private boolean[]		osmKerbAreas;
+	private String			osmKerbsKey;
+
+	/** @return how many kerbs Import barriers' download has (0 for none, or no download) */
+	public int osmKerbCount()
+	{
+		double[][][] kerbs = osmKerbs();
+		return kerbs == null ? 0 : kerbs.length;
+	}
+
+	/** @return OpenStreetMap's kerbs, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	private double[][][] osmKerbs()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return null;
+		if (!key.equals(osmKerbsKey))
+		{
+			osmKerbsKey = key;
+			osmKerbs = null;
+			osmKerbAreas = null;
+			try
+			{
+				if (json.isFile())
+				{
+					List<utils.geo.Barriers.Kerb> kerbs = utils.geo.Barriers
+						.parseKerbs(new String(java.nio.file.Files.readAllBytes(json.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					osmKerbs = new double[kerbs.size()][][];
+					osmKerbAreas = new boolean[kerbs.size()];
+					for (int i = 0; i < kerbs.size(); i++)
+					{
+						utils.geo.Barriers.Kerb k = kerbs.get(i);
+						osmKerbs[i] = new double[k.lat.length][];
+						for (int j = 0; j < k.lat.length; j++)
+							osmKerbs[i][j] = frame.xy(k.lat[j], k.lon[j]);
+						osmKerbAreas[i] = k.area;
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				osmKerbs = null;
+			}
+		}
+		return osmKerbs;
+	}
+
+	/**
+	 * OpenStreetMap's kerbs: each one's outline (or line, when it's mapped as one) in
+	 * blue, those that give the road a curb (Import barriers' curbs): the one nearest
+	 * the road's edge, not one beyond it
+	 */
+	private void drawOsmKerbs(Graphics2D g)
+	{
+		double[][][] kerbs = osmKerbs();
+		if (kerbs == null)
+			return;
+		List<utils.circuit.RoadSurface.Kerb> near = new ArrayList<utils.circuit.RoadSurface.Kerb>();
+		for (int i = 0; i < kerbs.length; i++)
+			near.add(new utils.circuit.RoadSurface.Kerb(kerbs[i], osmKerbAreas[i], Double.NaN));
+		boolean[] used = utils.circuit.RoadSurface.usedKerbs(editorFrame, near);
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		g.setStroke(new BasicStroke(1.5f));
+		g.setColor(new Color(0x00, 0x7A, 0xCC));
+		for (int i = 0; i < kerbs.length; i++)
+		{
+			if (!used[i])
+				continue;
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int j = 0; j < kerbs[i].length; j++)
+			{
+				Point2D q = affineTransform.transform(new Point2D.Double(kerbs[i][j][0], kerbs[i][j][1]), null);
+				if (j == 0)
+					path.moveTo(q.getX(), q.getY());
+				else
+					path.lineTo(q.getX(), q.getY());
+			}
+			if (osmKerbAreas[i])
+				path.closePath();
+			g.draw(path);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
 	/** the road's edges as OpenStreetMap gives them, and the file, its time and the georeference they're for */
 	private double[][][]	roadEdges;
 	private String			roadEdgesKey;
@@ -3109,6 +3206,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** the handle being dragged, its undo step, and the one the mouse is over */
 	private EdgeHandle			edgeDrag;
 	private utils.undo.UndoTrackWidths	edgeUndo;
+	/** the locked barriers as the drag found them (BarrierLock), and the steps putting them back */
+	private utils.circuit.BarrierLock.Held	edgeHeld;
+	private utils.undo.UndoGroup			edgeLockSteps;
 	private EdgeHandle			edgeHover;
 
 	private static boolean sameHandle(EdgeHandle a, EdgeHandle b)
@@ -3177,6 +3277,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		edgeHover = h;
 		edgeUndo = new utils.undo.UndoTrackWidths(editorFrame.getTrackData().getSegments(),
 			"changing the track's " + (h.left ? "left" : "right") + " edge where " + editorFrame.getTrackData().getSegments().get(h.segment).getName() + " starts");
+		edgeHeld = utils.circuit.BarrierLock.hold(editorFrame);
+		edgeLockSteps = new utils.undo.UndoGroup();
 		return true;
 	}
 
@@ -3186,12 +3288,37 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		screenToReal(e, real);
 		double w = (real.x - edgeDrag.center[0]) * edgeDrag.out[0] + (real.y - edgeDrag.center[1]) * edgeDrag.out[1];
 		setEdgeWidth(edgeDrag, Math.max(EDGE_MIN, w), edgeUndo);
+		keepLockedBarriers(edgeHeld, edgeLockSteps);
 		redrawCircuit();
+	}
+
+	/**
+	 * Puts the locked barriers back where they were held (BarrierLock): their sides
+	 * get the widths that keep them there with the track's new edge
+	 */
+	private void keepLockedBarriers(utils.circuit.BarrierLock.Held held, utils.undo.UndoGroup steps)
+	{
+		if (held == null)
+			return;
+		utils.circuit.BarrierLock.Result kept = utils.circuit.BarrierLock.restore(editorFrame, held, null);
+		if (kept.step != null)
+			steps.add(kept.step);
+	}
+
+	/** @return the track widths' step with the locked barriers' steps after it, as one; null when nothing changed */
+	private static utils.undo.UndoInterface withLockSteps(utils.undo.UndoInterface widths, utils.undo.UndoGroup lockSteps)
+	{
+		if (lockSteps == null || lockSteps.isEmpty())
+			return widths;
+		utils.undo.UndoGroup group = new utils.undo.UndoGroup();
+		group.add(widths);
+		group.add(lockSteps);
+		return group;
 	}
 
 	private void edgeReleased()
 	{
-		utils.undo.UndoInterface step = edgeUndo == null ? null : edgeUndo.finish();
+		utils.undo.UndoInterface step = edgeUndo == null ? null : withLockSteps(edgeUndo.finish(), edgeLockSteps);
 		if (step != null)
 		{
 			utils.undo.Undo.add(step);
@@ -3199,6 +3326,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		}
 		edgeDrag = null;
 		edgeUndo = null;
+		edgeHeld = null;
+		edgeLockSteps = null;
 		redrawCircuit();
 		segmentDialogAgain();
 	}
@@ -3261,8 +3390,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		item.addActionListener(a -> {
 			utils.undo.UndoTrackWidths undo = new utils.undo.UndoTrackWidths(editorFrame.getTrackData().getSegments(),
 				"snapping the track's " + (h.left ? "left" : "right") + " edge where " + name + " starts to the OpenStreetMap road edge");
+			utils.circuit.BarrierLock.Held held = utils.circuit.BarrierLock.hold(editorFrame);
+			utils.undo.UndoGroup lockSteps = new utils.undo.UndoGroup();
 			setEdgeWidth(h, snap, undo);
-			utils.undo.UndoInterface step = undo.finish();
+			keepLockedBarriers(held, lockSteps);
+			utils.undo.UndoInterface step = withLockSteps(undo.finish(), lockSteps);
 			if (step != null)
 			{
 				utils.undo.Undo.add(step);
