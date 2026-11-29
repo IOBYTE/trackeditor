@@ -95,30 +95,79 @@ public final class RoadSurface
 		}
 	}
 
+	/** a paved run-off area in the editor's frame */
+	public static final class Runoff
+	{
+		public final String			surface;
+		public final List<double[][]>	ways;
+		final double				minX, minY, maxX, maxY;
+
+		public Runoff(String surface, List<double[][]> ways)
+		{
+			this.surface = surface;
+			this.ways = ways;
+			double x0 = Double.POSITIVE_INFINITY, y0 = x0, x1 = Double.NEGATIVE_INFINITY, y1 = x1;
+			for (double[][] way : ways)
+			{
+				for (double[] p : way)
+				{
+					x0 = Math.min(x0, p[0]);
+					y0 = Math.min(y0, p[1]);
+					x1 = Math.max(x1, p[0]);
+					y1 = Math.max(y1, p[1]);
+				}
+			}
+			minX = x0;
+			minY = y0;
+			maxX = x1;
+			maxY = y1;
+		}
+
+		boolean contains(double x, double y)
+		{
+			if (x < minX || x > maxX || y < minY || y > maxY)
+				return false;
+			boolean in = false;
+			for (double[][] way : ways)
+				for (int i = 0; i + 1 < way.length; i++)
+				{
+					double[] a = way[i], b = way[i + 1];
+					if ((a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+						in = !in;
+				}
+			return in;
+		}
+	}
+
 	/** what the outline and the kerbs give the track */
 	public static final class Plan
 	{
 		/** how far along the track each segment starts, and (last) the lap's length, m */
-		public double[]			alongStart;
+		public double[]					alongStart;
 		/** the half widths at each segment's start from the outline, left and right (NaN where it gives none); the last is the lap's end */
-		public double[][]		halves;
+		public double[][]				halves;
 		/** how many segment ends the outline gives both widths, and how many it gives none for */
-		public int				outlined, missed;
+		public int						outlined, missed;
 		/** how many half widths were too far from the track's to be its road's edge */
-		public int				refused;
+		public int						refused;
 		/** the sides that get curbs */
-		public final List<Curb>	curbs	= new ArrayList<Curb>();
+		public final List<Curb>			curbs	= new ArrayList<Curb>();
 		/** where kerbs start and end along the track, m: segments are split there */
-		public final List<Double>	ends	= new ArrayList<Double>();
+		public final List<Double>		ends	= new ArrayList<Double>();
 		/** whether there's an outline, and kerbs */
-		public boolean			hasOutline, hasKerbs;
+		public boolean					hasKerbOutline, hasKerbs;
+		/** the sides that get paved run-off surfaces */
+		public final List<SideSurface>	runoffs		= new ArrayList<SideSurface>();
+		/** whether there are paved run-off areas */
+		public boolean					hasRunoffOutline, hasRunoffs;
 	}
 
 	/**
-	 * @param outline the outline's lines in the editor's frame (null or empty for none)
+	 * @param kerbOutline the outline's lines in the editor's frame (null or empty for none)
 	 * @param kerbs the kerbs in the editor's frame (null or empty for none)
 	 */
-	public static Plan plan(TrackContext trackContext, List<double[][]> outline, List<Kerb> kerbs)
+	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, 
+			List<Kerb> kerbs, List<double[][]> runoffOutline, List<Runoff> runoffs)
 	{
 		Plan plan = new Plan();
 		SegmentVector segments = trackContext.getTrackData().getSegments();
@@ -137,14 +186,104 @@ public final class RoadSurface
 				along += stepLength(p, k * stride);
 		}
 		plan.alongStart[count] = along;
-		plan.hasOutline = outline != null && !outline.isEmpty();
+		plan.hasKerbOutline = kerbOutline != null && !kerbOutline.isEmpty();
 		plan.hasKerbs = kerbs != null && !kerbs.isEmpty();
-		if (plan.hasOutline)
-			widths(trackContext, segments, outline, plan);
+		if (plan.hasKerbOutline)
+			widths(trackContext, segments, kerbOutline, plan);
 		if (plan.hasKerbs)
 			for (int hand = 0; hand < 2; hand++)
 				curbs(segments, hand == 1, kerbs, plan);
+		plan.hasRunoffs = runoffs != null && !runoffs.isEmpty();
+		if (plan.hasRunoffs)
+		{
+			for (int hand = 0; hand < 2; hand++)
+				runoffs(segments, hand == 1, runoffs, plan);
+		}
 		return plan;
+	}
+
+	private static void runoffs(SegmentVector segments, boolean right, List<Runoff> runoffs, Plan plan)
+	{
+		int count = segments.size();
+		List<double[]> samples = new ArrayList<double[]>();
+		List<String> surfaces = new ArrayList<String>();
+		List<Integer> segmentOf = new ArrayList<Integer>();
+		for (int s = 0; s < count; s++)
+		{
+			Segment segment = segments.get(s);
+			Point3D[] p = segment.getPoints();
+			if (p == null || segment.nbSteps <= 0)
+				continue;
+			int stride = p.length / segment.nbSteps;
+			double along = plan.alongStart[s];
+			for (int k = 0; k < segment.nbSteps; k++)
+			{
+				int o = k * stride;
+				Point3D a = p[o + (right ? Segment.TRACK_START_RIGHT : Segment.TRACK_START_LEFT)];
+				Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
+				Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
+				Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
+				double middle = stepLength(p, o);
+				double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
+				int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
+				for (int j = 0; j < n; j++)
+				{
+					double f = (j + 0.5) / n;
+					double ex = a.x + dx * f, ey = a.y + dy * f;
+					double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
+					if (ol < 1e-9)
+						continue;
+					// sample just outside the road/curb edge
+					double sx = ex + (ox / ol) * (KERB_REACH + 0.5);
+					double sy = ey + (oy / ol) * (KERB_REACH + 0.5);
+					String found = null;
+					for (Runoff r : runoffs)
+						if (r.contains(sx, sy))
+						{
+							found = r.surface;
+							break;
+						}
+					samples.add(new double[] { along + middle * f, found != null ? 1 : 0 });
+					surfaces.add(found);
+					segmentOf.add(s);
+				}
+				along += middle;
+			}
+		}
+		int n = samples.size();
+		if (n == 0)
+			return;
+		boolean[] has = new boolean[n];
+		for (int i = 0; i < n; i++)
+			has[i] = samples.get(i)[1] > 0;
+		settle(has, samples, true);
+		settle(has, samples, false);
+		for (int i = 0; i + 1 < n; i++)
+			if (has[i] != has[i + 1])
+				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+		for (int s = 0; s < count; s++)
+		{
+			int with = 0, all = 0;
+			Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+			for (int i = 0; i < n; i++)
+				if (segmentOf.get(i) == s)
+				{
+					all++;
+					if (has[i] && surfaces.get(i) != null)
+					{
+						with++;
+						counts.merge(surfaces.get(i), 1, Integer::sum);
+					}
+				}
+			if (all == 0 || with * 2 < all)
+				continue;
+			String best = null;
+			for (Map.Entry<String, Integer> e : counts.entrySet())
+				if (best == null || e.getValue() > counts.get(best))
+					best = e.getKey();
+			if (best != null)
+				plan.runoffs.add(new SideSurface(segments.get(s), right, best, with / (double) all));
+		}
 	}
 
 	/** @return how long the step from point o is, along the road's middle, m */

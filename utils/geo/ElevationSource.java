@@ -23,6 +23,9 @@ public abstract class ElevationSource
 	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
 	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
 	public static String	gsiTiles		= "https://cyberjapandata.gsi.go.jp/xyz";
+	public static String	kartverketDtm32	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25832";
+	public static String	kartverketDtm33	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833";
+	public static String	kartverketDtm35	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25835";
 
 	/** shown in the source list */
 	public final String		name;
@@ -287,6 +290,97 @@ public abstract class ElevationSource
 					throw new IOException("cancelled");
 			}
 			return z;
+		}
+	};
+
+
+	/**
+	 * Mainland Norway: Kartverket's National Detailed Elevation Model (NDH),
+	 * Digital Terrain Model (DTM1), at 1 m. The WCS services are split among
+	 * ETRS89 / UTM zones 32N, 33N and 35N (EPSG:25832, 25833 and 25835).
+	 * Heights are metres in the Norwegian NN2000 vertical datum.
+	 */
+	public static final ElevationSource			NORWAY		= new ElevationSource("Kartverket NDH DTM1, 1 m (mainland Norway)",
+		"Kartverket Nasjonal detaljert høydemodell (NDH), DTM1 (CC BY 4.0) via Geonorge WCS", 1, 2)
+	{
+		/** A modest square around each group of points; WCS requests stay well below its pixel limit. */
+		private static final int TILE = 400;
+		private final Imagery.Projection[] projections = {
+			Imagery.utm(32, false), Imagery.utm(33, false), Imagery.utm(35, false)
+		};
+		private final String[] services = { kartverketDtm32, kartverketDtm33, kartverketDtm35 };
+		private final String[] coverages = { "nhm_dtm_topo_25832", "nhm_dtm_topo_25833", "nhm_dtm_topo_25835" };
+
+		/** Select the national UTM service used for this longitude. */
+		private int zone(double lon)
+		{
+			return lon < 12 ? 0 : lon < 24 ? 1 : 2;
+		}
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, NORWAY_MAINLAND);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[] x = new double[lat.length], y = new double[lat.length];
+			int[] zones = new int[lat.length];
+			java.util.Map<String, List<Integer>> tiles = new java.util.TreeMap<String, List<Integer>>();
+
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				int zone = zone(lon[i]);
+				zones[i] = zone;
+				double[] p = projections[zone].project(lat[i], lon[i]);
+				x[i] = p[0];
+				y[i] = p[1];
+				String key = zone + " " + (long) Math.floor(x[i] / TILE) + " " + (long) Math.floor(y[i] / TILE);
+				List<Integer> list = tiles.get(key);
+				if (list == null)
+					tiles.put(key, list = new ArrayList<Integer>());
+				list.add(i);
+			}
+
+			int done = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				int first = points.get(0), zone = zones[first];
+				double x0 = Math.floor(x[first] / TILE) * TILE;
+				double y0 = Math.floor(y[first] / TILE) * TILE;
+				pause(300);
+				GeoTiff tiff = GeoTiff.read(coverage(zone, x0, y0),
+					new double[] { x0, y0, x0 + TILE, y0 + TILE });
+				for (int i : points)
+					z[i] = tiff.at(x[i], y[i]);
+				done += points.size();
+				if (progress != null && !progress.done(done, lat.length))
+					throw new IOException("cancelled");
+			}
+			return z;
+		}
+
+		/** @return a 1 m GeoTIFF for a square in the selected UTM zone */
+		private byte[] coverage(int zone, double x0, double y0) throws IOException
+		{
+			String url = String.format(Locale.US,
+				"%s?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=%s&CRS=EPSG:%d"
+					+ "&BBOX=%.0f,%.0f,%.0f,%.0f&WIDTH=%d&HEIGHT=%d&FORMAT=GeoTIFF",
+				services[zone], coverages[zone], zone == 0 ? 25832 : zone == 1 ? 25833 : 25835,
+				x0, y0, x0 + TILE, y0 + TILE, TILE, TILE);
+			byte[] bytes = Web.get(url);
+			if (bytes.length > 0 && bytes[0] == '<')
+			{
+				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				throw new IOException("Kartverket: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+			}
+			return bytes;
 		}
 	};
 
@@ -600,7 +694,7 @@ public abstract class ElevationSource
 
 	/** the sources, best first where they overlap */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, IGN, EA, SPAIN, JAPAN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)
@@ -742,6 +836,24 @@ public abstract class ElevationSource
 		{ 51.85, -2.70 }, { 51.60, -2.65 }, { 51.40, -3.30 }, { 51.20, -4.50 }, { 50.60, -5.80 }, { 49.85, -6.50 }, { 50.00, -5.00 },
 		{ 50.50, -3.50 }, { 50.55, -1.00 }, { 50.70, 0.50 }, { 51.00, 1.50 }, { 51.40, 1.50 }, { 52.50, 1.90 }, { 53.00, 0.60 },
 		{ 53.60, 0.20 }, { 54.50, -0.40 }, { 55.00, -1.30 }, { 55.81, -1.90 } };
+
+
+	/** Mainland Norway, approximate outline for source selection (latitude, longitude). */
+	private static final double[][]	NORWAY_MAINLAND	= {
+		{ 57.85, 6.00 }, { 58.10, 6.20 }, { 58.35, 6.00 }, { 58.65, 6.30 },
+		{ 59.00, 5.10 }, { 59.55, 5.00 }, { 60.10, 4.50 }, { 60.70, 4.60 },
+		{ 61.20, 5.00 }, { 61.80, 4.70 }, { 62.40, 5.00 }, { 63.00, 5.00 },
+		{ 63.70, 5.20 }, { 64.30, 6.00 }, { 65.00, 7.00 }, { 65.70, 9.00 },
+		{ 66.30, 11.00 }, { 67.00, 13.00 }, { 67.60, 13.50 }, { 68.20, 13.50 },
+		{ 68.80, 14.00 }, { 69.30, 15.00 }, { 69.80, 17.00 }, { 70.20, 19.00 },
+		{ 70.70, 21.00 }, { 71.30, 25.00 }, { 71.15, 28.00 }, { 70.70, 30.00 },
+		{ 70.10, 31.30 }, { 69.50, 30.00 }, { 68.90, 29.00 }, { 68.30, 28.50 },
+		{ 67.80, 27.50 }, { 67.20, 26.00 }, { 66.60, 24.50 }, { 66.00, 23.50 },
+		{ 65.30, 22.00 }, { 64.70, 21.00 }, { 64.00, 20.50 }, { 63.30, 19.00 },
+		{ 62.70, 18.00 }, { 62.00, 17.00 }, { 61.30, 14.50 }, { 60.70, 13.00 },
+		{ 60.00, 12.00 }, { 59.30, 11.00 }, { 58.70, 9.50 }, { 58.20, 8.50 },
+		{ 57.85, 7.50 }
+	};
 
 	/** @return whether a place is inside a polygon of latitudes and longitudes */
 	static boolean inside(double lat, double lon, double[][] polygon)
