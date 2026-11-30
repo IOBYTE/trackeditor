@@ -23,9 +23,6 @@ public abstract class ElevationSource
 	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
 	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
 	public static String	gsiTiles		= "https://cyberjapandata.gsi.go.jp/xyz";
-	public static String	kartverketDtm32	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25832";
-	public static String	kartverketDtm33	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833";
-	public static String	kartverketDtm35	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25835";
 
 	/** shown in the source list */
 	public final String		name;
@@ -308,6 +305,9 @@ public abstract class ElevationSource
 		private final Imagery.Projection[] projections = {
 			Imagery.utm(32, false), Imagery.utm(33, false), Imagery.utm(35, false)
 		};
+		private final String	kartverketDtm32	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25832";
+		private final String	kartverketDtm33	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833";
+		private final String	kartverketDtm35	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25835";
 		private final String[] services = { kartverketDtm32, kartverketDtm33, kartverketDtm35 };
 		private final String[] coverages = { "nhm_dtm_topo_25832", "nhm_dtm_topo_25833", "nhm_dtm_topo_25835" };
 
@@ -630,6 +630,92 @@ public abstract class ElevationSource
 		}
 	};
 
+	/**
+	 * Baden-Wuerttemberg's DGM1 bare-earth terrain model, downloaded as GeoTIFF
+	 * from the LGL INSPIRE WCS. The service uses ETRS89 / UTM zone 32N (EPSG:25832).
+	 */
+	public static final ElevationSource			BW_DGM1		= new ElevationSource("Baden-Wuerttemberg DGM1, 1 m",
+		"Digitales Gelaendemodell DGM1 (LGL Baden-Wuerttemberg, DL-DE BY 2.0) via LGL INSPIRE WCS", 1, 2)
+	{
+		private static final int TILE = 400;
+		private static final String WCS = "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1";
+		private static final String COVERAGE = "EL.ElevationGridCoverage";
+		private static final String CRS = "http://www.opengis.net/def/crs/EPSG/0/25832";
+		private final Imagery.Projection projection = Imagery.utm(32, false);
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, BADEN_WUERTTEMBERG);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[][] xy = new double[lat.length][];
+			java.util.Map<Long, List<Integer>> tiles = new java.util.TreeMap<Long, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				xy[i] = projection.project(lat[i], lon[i]);
+				long key = ((long) Math.floor(xy[i][0] / TILE) << 32)
+					^ ((long) Math.floor(xy[i][1] / TILE) & 0xffffffffL);
+				List<Integer> points = tiles.get(key);
+				if (points == null)
+					tiles.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+
+			int done = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				int first = points.get(0);
+				double x0 = Math.floor(xy[first][0] / TILE) * TILE;
+				double y0 = Math.floor(xy[first][1] / TILE) * TILE;
+				pause(300);
+				GeoTiff tiff = GeoTiff.read(coverage(x0, y0), new double[] { x0, y0, x0 + TILE, y0 + TILE });
+				for (int i : points)
+					z[i] = tiff.at(xy[i][0], xy[i][1]);
+				done += points.size();
+				if (progress != null && !progress.done(done, lat.length))
+					throw new IOException("cancelled");
+			}
+			return z;
+		}
+
+		/** Download one 400 m square in EPSG:25832 as a native-resolution GeoTIFF. */
+		private byte[] coverage(double x0, double y0) throws IOException
+		{
+			String e = "E," + CRS + "(" + String.format(Locale.US, "%.0f,%.0f", x0, x0 + TILE) + ")";
+			String n = "N," + CRS + "(" + String.format(Locale.US, "%.0f,%.0f", y0, y0 + TILE) + ")";
+			String url = WCS + "?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=" + COVERAGE
+				+ "&SUBSETTINGCRS=" + URLEncoder.encode(CRS, "UTF-8")
+				+ "&SUBSET=" + URLEncoder.encode(e, "UTF-8")
+				+ "&SUBSET=" + URLEncoder.encode(n, "UTF-8")
+				+ "&FORMAT=" + URLEncoder.encode("image/tiff", "UTF-8");
+			byte[] bytes = Web.get(url);
+			if (bytes.length > 0 && bytes[0] == '<')
+			{
+				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				throw new IOException("Baden-Wuerttemberg DGM1: "
+					+ (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+			}
+			return bytes;
+		}
+	};
+
+	/** Baden-Wuerttemberg, approximate state boundary (latitude, longitude). */
+	private static final double[][]	BADEN_WUERTTEMBERG	= {
+		{ 49.80, 7.60 }, { 49.80, 8.10 }, { 49.72, 8.45 }, { 49.62, 8.65 }, { 49.55, 8.95 },
+		{ 49.55, 9.35 }, { 49.50, 9.65 }, { 49.40, 10.05 }, { 49.35, 10.45 }, { 48.95, 10.50 },
+		{ 48.65, 10.45 }, { 48.35, 10.45 }, { 48.10, 10.40 }, { 47.80, 10.35 }, { 47.55, 10.25 },
+		{ 47.55, 9.70 }, { 47.60, 9.35 }, { 47.55, 9.00 }, { 47.55, 8.60 }, { 47.55, 8.25 },
+		{ 47.55, 7.80 }, { 47.65, 7.55 }, { 47.85, 7.55 }, { 48.05, 7.60 }, { 48.30, 7.55 },
+		{ 48.55, 7.55 }, { 48.80, 7.60 }, { 49.05, 7.55 }, { 49.30, 7.55 }, { 49.55, 7.55 } };
+
 	public static final ElevationSource			EU_DEM		= new OpenTopoData("EU-DEM, 25 m (Europe)",
 		"Copernicus EU-DEM v1.1 via Open Topo Data", "eudem25m", 25, 8)
 	{
@@ -694,7 +780,7 @@ public abstract class ElevationSource
 
 	/** the sources, best first where they overlap */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, BW_DGM1, EU_DEM, SRTM, COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)
