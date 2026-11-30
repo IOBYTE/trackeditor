@@ -135,14 +135,17 @@ public final class Barriers
 		public final String surface;
 		/** true when the outline comes from a closed way or multipolygon */
 		public final boolean area;
+		public final double width = 0; // ????
 		/** polygon rings; relation member ways are retained separately */
-		public final List<double[]> lat = new ArrayList<double[]>(), lon = new ArrayList<double[]>();
+		public final double[] lat, lon;
 
-		Runoff(long id, String surface, boolean area)
+		Runoff(long id, String surface, boolean area, double[] lat, double[] lon)
 		{
 			this.id = id;
 			this.surface = surface;
 			this.area = area;
+			this.lat = lat;
+			this.lon = lon;
 		}
 	}
 
@@ -165,13 +168,13 @@ public final class Barriers
 			+ ";way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";way[\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";way[\"area:highway\"][\"surface\"]" + around
 			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around
-			+ ";way[\"motorsport\"=\"runoff\"]" + around + ";way[\"raceway\"=\"runoff\"]" + around
+			+ ";way[\"motorsport\"=\"run-off\"]" + around + ";way[\"raceway\"=\"run-off\"]" + around
 			+ ";node[\"motorsport\"=\"marshal_post\"]" + around
 			+ ";way[\"motorsport\"=\"marshal_post\"]" + around + ";);out tags geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around
-			+ ";relation[\"motorsport\"=\"runoff\"]" + around + ";relation[\"raceway\"=\"runoff\"]" + around + ";);out body geom;";
+			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around + ";);out body geom;";
 	}
 
 	/**
@@ -398,6 +401,10 @@ public final class Barriers
 		return areas;
 	}
 
+	
+	
+	
+
 
 	/** @return paved run-off outlines in an Overpass answer; never returns kerbs */
 	public static List<Runoff> parseRunoffs(String json) throws IOException
@@ -407,56 +414,59 @@ public final class Barriers
 		for (Object element : Json.array(root, "elements"))
 		{
 			Map<String, Object> tags = Json.object(element, "tags");
-			if (tags == null || !("runoff".equals(Json.string(tags, "motorsport"))
-				|| "runoff".equals(Json.string(tags, "raceway"))))
+			if (tags == null || !("run-off".equals(Json.string(tags, "motorsport"))
+				|| "run-off".equals(Json.string(tags, "raceway"))))
 				continue;
 			String surface = surface(tags);
+			if (surface == null)
+				surface = "asphalt";
 			if (!"asphalt".equals(surface) && !"concrete".equals(surface))
-				continue;
+				;//continue;
 
 			String type = Json.string(element, "type");
-			Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, true);
 			if ("way".equals(type))
 			{
 				List<Object> geometry = Json.array(element, "geometry");
 				if (geometry == null || geometry.size() < 4 || "no".equals(Json.string(tags, "area")))
 					continue;
-				addWay(runoff, geometry);
-				double[] la = runoff.lat.get(0), lo = runoff.lon.get(0);
-				if (la[0] != la[la.length - 1] || lo[0] != lo[lo.length - 1])
-					continue;
+				double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+				for (int i = 0; i < lat.length; i++)
+				{
+					lat[i] = Json.number(geometry.get(i), "lat");
+					lon[i] = Json.number(geometry.get(i), "lon");
+				}
+				boolean closed = lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
+				if (closed)
+					runoffs.add(new Runoff((long) Json.number(element, "id"), surface, true, lat, lon));
 			}
 			else if ("relation".equals(type))
 			{
 				List<Object> members = Json.array(element, "members");
 				if (members != null)
+				{
 					for (Object member : members)
+					{
 						if ("way".equals(Json.string(member, "type")))
-							addWay(runoff, Json.array(member, "geometry"));
-				if (runoff.lat.isEmpty())
-					continue;
+						{
+							List<Object> geometry = Json.array(member, "geometry");
+							if (geometry == null || geometry.size() < 2)
+								continue;
+							double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+							for (int i = 0; i < lat.length; i++)
+							{
+								lat[i] = Json.number(geometry.get(i), "lat");
+								lon[i] = Json.number(geometry.get(i), "lon");
+							}
+							boolean closed = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
+							runoffs.add(new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon));
+						}
+					}
+				}
 			}
-			else
-				continue;
-			runoffs.add(runoff);
 		}
 		return runoffs;
 	}
-
-	private static void addWay(Runoff runoff, List<Object> geometry)
-	{
-		if (geometry == null || geometry.size() < 2)
-			return;
-		double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
-		for (int i = 0; i < lat.length; i++)
-		{
-			lat[i] = Json.number(geometry.get(i), "lat");
-			lon[i] = Json.number(geometry.get(i), "lon");
-		}
-		runoff.lat.add(lat);
-		runoff.lon.add(lon);
-	}
-
+	
 	private static void addWay(SurfaceArea area, List<Object> geometry)
 	{
 		if (geometry == null || geometry.size() < 2)

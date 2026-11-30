@@ -42,6 +42,63 @@ public final class RoadSurface
 	public static final double	MAX_CHANGE		= 5;
 	/** how far either way along the track the outline is looked for around a segment's end, m (the middle one of the five is used) */
 	public static final double	END_SPREAD		= 2;
+	/** how far out from the road's edge a run-off can start (beyond a kerb), m */
+	public static final double	RUNOFF_REACH		= 6;
+	/** the widest a run-off is made, m */
+	public static final double	MAX_RUNOFF			= 80;
+	/** a run-off line's width when it has no width tag, m */
+	public static final double	RUNOFF_LINE_WIDTH	= 5;
+
+	private static double runoffWidth(double ex, double ey, double ux, double uy, List<Runoff> runoffs, int[] chosen)
+	{
+		if (chosen != null)
+			chosen[0] = -1;
+		double ox = ex - ux * INSIDE, oy = ey - uy * INSIDE, reach = INSIDE + RUNOFF_REACH + MAX_RUNOFF;
+		double qx = ox + ux * reach, qy = oy + uy * reach;
+		double x0 = Math.min(ox, qx), x1 = Math.max(ox, qx), y0 = Math.min(oy, qy), y1 = Math.max(oy, qy);
+		double best = 0, nearest = Double.POSITIVE_INFINITY;
+		for (int index = 0; index < runoffs.size(); index++)
+		{
+			Runoff runoff = runoffs.get(index);
+			if (runoff.maxX < x0 || runoff.minX > x1 || runoff.maxY < y0 || runoff.minY > y1)
+				continue;
+			for (double[][] q : runoff.ways)
+			{
+				double[] ts = new double[q.length];
+				int hits = 0;
+				for (int i = 0; i + 1 < q.length; i++)
+				{
+					double t = hit(ox, oy, ux, uy, q[i], q[i + 1]);
+					if (!Double.isNaN(t) && t <= reach)
+						ts[hits++] = t;
+				}
+				if (hits == 0)
+					continue;
+				Arrays.sort(ts, 0, hits);
+				boolean inside = inside(ox, oy, q);
+				double enter = inside ? 0 : Double.NaN;
+				for (int i = 0; i < hits; i++)
+				{
+					if (!inside)
+						enter = ts[i];
+					else if (enter <= INSIDE + RUNOFF_REACH && ts[i] > INSIDE + 0.1)
+					{
+						double w = Math.min(MAX_RUNOFF, ts[i] - enter);
+						if (enter < nearest - NEAR_SAME || enter < nearest + NEAR_SAME && w > best)
+						{
+							best = w;
+							nearest = Math.min(nearest, enter);
+							if (chosen != null)
+								chosen[0] = index;
+						}
+						break;
+					}
+					inside = !inside;
+				}
+			}
+		}
+		return best;
+	}
 
 	private RoadSurface()
 	{
@@ -98,14 +155,18 @@ public final class RoadSurface
 	/** a paved run-off area in the editor's frame */
 	public static final class Runoff
 	{
-		public final String			surface;
+		public final String				surface;
 		public final List<double[][]>	ways;
-		final double				minX, minY, maxX, maxY;
+		public final boolean			area;
+		public final double				width;
+		final double					minX, minY, maxX, maxY;
 
-		public Runoff(String surface, List<double[][]> ways)
+		public Runoff(String surface, List<double[][]> ways, boolean area, double width)
 		{
 			this.surface = surface;
 			this.ways = ways;
+			this.area = area;
+			this.width = width;
 			double x0 = Double.POSITIVE_INFINITY, y0 = x0, x1 = Double.NEGATIVE_INFINITY, y1 = x1;
 			for (double[][] way : ways)
 			{
@@ -167,7 +228,7 @@ public final class RoadSurface
 	 * @param kerbs the kerbs in the editor's frame (null or empty for none)
 	 */
 	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, 
-			List<Kerb> kerbs, List<double[][]> runoffOutline, List<Runoff> runoffs)
+			List<Kerb> kerbs, List<Runoff> runoffs)
 	{
 		Plan plan = new Plan();
 		SegmentVector segments = trackContext.getTrackData().getSegments();
@@ -835,6 +896,52 @@ public final class RoadSurface
 			}
 		}
 		return step.finish();
+	}
+
+	/**
+	 * @return which of the run-offs give the road a run-off somewhere: the ones nearest its
+	 *         edge, either side, as Import barriers finds them
+	 */
+	public static boolean[] usedRunoffs(TrackContext trackContext, List<Runoff> runoffs)
+	{
+		boolean[] used = new boolean[runoffs.size()];
+		if (runoffs.isEmpty())
+			return used;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		int[] chosen = new int[1];
+		for (int hand = 0; hand < 2; hand++)
+		{
+			boolean right = hand == 1;
+			for (Segment segment : segments)
+			{
+				Point3D[] p = segment.getPoints();
+				if (p == null || segment.nbSteps <= 0)
+					continue;
+				int stride = p.length / segment.nbSteps;
+				for (int k = 0; k < segment.nbSteps; k++)
+				{
+					int o = k * stride;
+					Point3D a = p[o + (right ? Segment.TRACK_START_RIGHT : Segment.TRACK_START_LEFT)];
+					Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
+					Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
+					Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
+					double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
+					int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
+					for (int j = 0; j < n; j++)
+					{
+						double f = (j + 0.5) / n;
+						double ex = a.x + dx * f, ey = a.y + dy * f;
+						double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
+						if (ol < 1e-9)
+							continue;
+						runoffWidth(ex, ey, ox / ol, oy / ol, runoffs, chosen);
+						if (chosen[0] >= 0)
+							used[chosen[0]] = true;
+					}
+				}
+			}
+		}
+		return used;
 	}
 
 	/** an area of ground with a surface, in the editor's frame: its ways (a closed way, or a multipolygon's in pieces) */

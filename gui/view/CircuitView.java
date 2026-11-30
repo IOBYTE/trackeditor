@@ -1976,6 +1976,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowOsmKerbs())
 				drawOsmKerbs((Graphics2D) g);
 
+			if (editorFrame.getShowOsmRunoffs())
+				drawOsmRunoffs((Graphics2D) g);
+			
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -3174,6 +3177,112 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return roadEdges;
 	}
 
+	
+
+	
+	
+	/** OpenStreetMap's runoffs (each its points, x, y in the editor's frame), whether each is an outline, and the file, its time and the georeference they're for */
+	private double[][][]	osmRunoffs;
+	private boolean[]		osmRunoffAreas;
+	private String			osmRunoffsKey;
+
+	/** @return how many runoffs Import barriers' download has (0 for none, or no download) */
+	public int osmRunoffCount()
+	{
+		double[][][] runoffs = osmRunoffs();
+		return runoffs == null ? 0 : runoffs.length;
+	}
+
+	/** @return OpenStreetMap's runoffs, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	private double[][][] osmRunoffs()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return null;
+		if (!key.equals(osmRunoffsKey))
+		{
+			osmRunoffsKey = key;
+			osmRunoffs = null;
+			osmRunoffAreas = null;
+			try
+			{
+				if (json.isFile())
+				{
+					List<utils.geo.Barriers.Runoff> runoffs = utils.geo.Barriers
+						.parseRunoffs(new String(java.nio.file.Files.readAllBytes(json.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					osmRunoffs = new double[runoffs.size()][][];
+					osmRunoffAreas = new boolean[runoffs.size()];
+					for (int i = 0; i < runoffs.size(); i++)
+					{
+						utils.geo.Barriers.Runoff k = runoffs.get(i);
+						osmRunoffs[i] = new double[k.lat.length][];
+						for (int j = 0; j < k.lat.length; j++)
+							osmRunoffs[i][j] = frame.xy(k.lat[j], k.lon[j]);
+						osmRunoffAreas[i] = k.area;
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				osmRunoffs = null;
+			}
+		}
+		return osmRunoffs;
+	}
+
+	/**
+	 * OpenStreetMap's runoffs: each one's outline (or line, when it's mapped as one) in
+	 * blue, those that give the road a runoff (Import barriers' runoffs): the one nearest
+	 * the road's edge, not one beyond it
+	 */
+	private void drawOsmRunoffs(Graphics2D g)
+	{
+		double[][][] runoffs = osmRunoffs();
+		if (runoffs == null)
+			return;
+		List<utils.circuit.RoadSurface.Runoff> near = new ArrayList<utils.circuit.RoadSurface.Runoff>();
+		for (int i = 0; i < runoffs.length; i++)
+		{
+			List<double[][]> ways = new ArrayList<double[][]>();
+			ways.add(runoffs[i]);
+			near.add(new utils.circuit.RoadSurface.Runoff("", ways, true,  0)); // osmRunoffAreas[i]
+		}
+		boolean[] used = utils.circuit.RoadSurface.usedRunoffs(editorFrame, near);
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		g.setStroke(new BasicStroke(1.5f));
+		g.setColor(new Color(0x00, 0xCC, 0x70));
+		for (int i = 0; i < runoffs.length; i++)
+		{
+			if (!used[i])
+				continue;
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int j = 0; j < runoffs[i].length; j++)
+			{
+				Point2D q = affineTransform.transform(new Point2D.Double(runoffs[i][j][0], runoffs[i][j][1]), null);
+				if (j == 0)
+					path.moveTo(q.getX(), q.getY());
+				else
+					path.lineTo(q.getX(), q.getY());
+			}
+			if (osmRunoffAreas[i])
+				path.closePath();
+			g.draw(path);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	
+	
+	
+	
 	// ------------------------------------------------------------ the track's edges
 
 	/** a handle on the track's edge where a segment starts (and the one before ends): its segment, and which edge */

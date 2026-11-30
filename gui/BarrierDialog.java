@@ -160,8 +160,10 @@ public class BarrierDialog extends JDialog
 			gapsCheck.setToolTipText("TORCS builds every barrier style but a fence as a wall, and a fence is a barrier too: its sides keep their barriers");
 		}
 		else
+		{
 			gapsCheck.setToolTipText("The sides with no barrier beside them (the inside of a corner, a gap for a service road) get no barrier, "
 				+ "their edges going on from the sides beside them; else they're left as they are. OpenStreetMap may just not have them.");
+		}
 		c.gridy = 4;
 		options.add(endsCheck, c);
 		endsCheck.setToolTipText("<html>Splits segments where the barrier nearest the track ends or starts, so the side's width steps there,<br>"
@@ -175,9 +177,11 @@ public class BarrierDialog extends JDialog
 			heightsCheck.setToolTipText("CSR, experimental: needs CSR's version 4 file with the experimental preference on");
 		}
 		else
+		{
 			heightsCheck.setToolTipText("<html>CSR, experimental: each side that follows a barrier gets the ground's height where its outer edge<br>"
 				+ "is at the segment's start and end, as a height above the side's edge there like a curb's (the Side's \"start height\" and \"end height\"),<br>"
 				+ "from the elevation source that covers the track. The heights along the barriers are kept in the track's " + utils.SourceFolder.NAME + " folder (" + BarrierHeights.SAVED + ").</html>");
+		}
 		c.gridy = 6;
 		// no gap before the check box, so it lines up with the ones above it
 		JPanel fitRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -226,6 +230,9 @@ public class BarrierDialog extends JDialog
 				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
 				+ "The other sides' borders stay as they are.</html>");
+			runoffsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps a paved run-off area beside the road (motorsport=runoff, raceway=runoff: asphalt or concrete),<br>"
+					+ "the side gets its surface, and segments are split where run-offs start and end. Downloads from before need downloading again.</html>");
+			runoffsCheck.addActionListener(e -> match());
 		}
 		widthsCheck.addActionListener(e -> {
 			if (widthsCheck.isEnabled())
@@ -244,6 +251,7 @@ public class BarrierDialog extends JDialog
 		runoffsCheck.setToolTipText("<html>Each side gets the paved run-off's surface where OpenStreetMap maps it (motorsport=runoff, raceway=runoff: asphalt or concrete),<br>"
 			+ "when at least half of the side is on it, once the barriers have given the sides their widths. Downloads from before need downloading again.</html>");
 		runoffsCheck.addActionListener(e -> match());
+		c.gridy = 11;		
 		options.add(marshalCheck, c);
 		if (!editorFrame.hasGraphicObjects())
 		{
@@ -265,12 +273,12 @@ public class BarrierDialog extends JDialog
 			match();
 		});
 		c.gridx = 0;
-		c.gridy = 11;
+		c.gridy = 12;
 		c.gridwidth = 2;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 12;
+		c.gridy = 13;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -592,23 +600,17 @@ public class BarrierDialog extends JDialog
 			for (Barriers.Kerb k : kerbs)
 				nearKerbs.add(new RoadSurface.Kerb(xy(k.lat, k.lon), k.area, k.width));
 		}
-		List<double[][]> runoffLines = new ArrayList<double[][]>();
 		List<RoadSurface.Runoff> nearRunoffs = new ArrayList<RoadSurface.Runoff>();
 		if (withRunoffs)
 		{
 			for (Barriers.Runoff r : runoffs)
 			{
 				List<double[][]> ways = new ArrayList<double[][]>();
-				for (int i = 0; i < r.lat.size(); i++)
-				{
-					double[][] way = xy(r.lat.get(i), r.lon.get(i));
-					ways.add(way);
-					runoffLines.add(way);
-				}
-				nearRunoffs.add(new RoadSurface.Runoff(r.surface, ways));
+				ways.add(xy(r.lat, r.lon));
+				nearRunoffs.add(new RoadSurface.Runoff(r.surface, ways, r.area, r.width));
 			}
 		}
-		return RoadSurface.plan(editorFrame, lines, nearKerbs, runoffLines, nearRunoffs);
+		return RoadSurface.plan(editorFrame, lines, nearKerbs, nearRunoffs);
 	}
 
 	/** @return the areas of ground with a surface in the editor's frame */
@@ -630,12 +632,10 @@ public class BarrierDialog extends JDialog
 			for (Barriers.Runoff r : runoffs)
 			{
 				List<double[][]> ways = new ArrayList<double[][]>();
-				for (int i = 0; i < r.lat.size(); i++)
-					ways.add(xy(r.lat.get(i), r.lon.get(i)));
-				list.add(new RoadSurface.Ground(r.surface, ways));
+				ways.add(xy(r.lat, r.lon));
+				list.add(new RoadSurface.Ground(r.surface == null ? "asphalt" : r.surface, ways));
 			}
 		}
-
 		return list;
 	}
 
@@ -739,7 +739,7 @@ public class BarrierDialog extends JDialog
 		{
 			java.util.Map<String, Integer> bySurface = new java.util.TreeMap<String, Integer>();
 			for (Barriers.Runoff r : runoffs)
-				bySurface.merge(r.surface, 1, Integer::sum);
+				bySurface.merge(r.surface == null ? "asphalt" : r.surface, 1, Integer::sum);
 			text.append(runoffs.isEmpty() ? "\n\nOpenStreetMap has no paved run-off areas here."
 				: "\n\nOpenStreetMap has " + runoffs.size() + " paved run-off area" + (runoffs.size() == 1 ? "" : "s") + " here " + bySurface
 					+ ": the sides get their surface when at least half of each is on one.");
@@ -783,6 +783,9 @@ public class BarrierDialog extends JDialog
 			ends.addAll(plan.ends);
 		if (road != null && curbsCheck.isSelected())
 			ends.addAll(road.ends);
+		if (road != null && runoffsCheck.isSelected())
+			ends.addAll(road.ends);
+		
 		return cuts(ends, plan.alongStart);
 	}
 
@@ -1506,16 +1509,28 @@ public class BarrierDialog extends JDialog
 		}
 		// the sides' surfaces, from the ground they're on with their widths as they are now
 		int surfaced = 0;
-		if ((surfacesCheck.isSelected() && !grounds.isEmpty()) || (runoffsCheck.isSelected() && !runoffs.isEmpty()))
+		if (surfacesCheck.isSelected() && !grounds.isEmpty())
 		{
 			editorFrame.refresh();
-			progress("Giving the sides the surfaces of the ground and run-offs beside the track...");
+			progress("Giving the sides the surfaces of the ground beside the track...");
 			List<RoadSurface.SideSurface> sides = RoadSurface.sideSurfaces(editorFrame, grounds());
 			utils.undo.UndoInterface step = RoadSurface.applySideSurfaces(editorFrame, sides);
 			if (step != null)
 			{
 				undo.add(step);
 				surfaced = sides.size();
+			}
+		}
+		if (runoffsCheck.isSelected() && !runoffs.isEmpty())
+		{
+			editorFrame.refresh();
+			progress("Giving the sides the surfaces of the paved run-offs...");
+			road = roadPlan(false, false, true);
+			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applySideSurfaces(editorFrame, road.runoffs);
+			if (step != null)
+			{
+				undo.add(step);
+				surfaced += road.runoffs.size();
 			}
 		}
 		// the marshal posts, as objects
