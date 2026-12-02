@@ -588,6 +588,17 @@ public class XmlWriter
 		addBorderValues(side, csr, "height", height, startHeight, endHeight, keepEnds);
 		addContent(side, "surface", part.getBorderSurface());
 		addContent(side, "style", part.getBorderStyle());
+		// CSR's experimental curb inside a plan border (SegmentSide.curbStartWidth), as
+		// the segment sets it (the next segments carry it on): a game that doesn't read
+		// it builds a plain plan border; dropped without the experimental preference
+		if (csr && shape != null)
+		{
+			addContent(side, "curb start width", "m", part.getCurbStartWidth());
+			addContent(side, "curb end width", "m", part.getCurbEndWidth());
+			addContent(side, "curb start height", "m", part.getCurbStartHeight());
+			addContent(side, "curb end height", "m", part.getCurbEndHeight());
+			addContent(side, "curb surface", part.getCurbSurface());
+		}
 
 		return side;
 	}
@@ -982,6 +993,11 @@ public class XmlWriter
 	{
 		if (!trackContext.getGameType().hasFence1Fence2() && style != null && (style.equals("fence1") || style.equals("fence2")))
 			return "fence";
+		// CSR, experimental: an invisible barrier, saved only with the preference on
+		// (without it, not saved: the side keeps the barrier before's, as the game does
+		// with a style it doesn't know)
+		if (utils.circuit.GameSides.INVISIBLE.equals(style) && !trackContext.getVariableBorderWidth())
+			return null;
 
 		return style;
 	}

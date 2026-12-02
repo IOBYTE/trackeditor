@@ -200,6 +200,8 @@ public class Curve extends Segment
 		// CSR, experimental: with edge mode spline, a side's width follows its tangents (GameSides.State.sideWidthAt)
 		GameSides.State leftEdge = GameSides.of(this, false, trackContext);
 		GameSides.State rightEdge = GameSides.of(this, true, trackContext);
+		// CSR, experimental: the curb inside a plan border, drawn inside it (Segment.draw)
+		setRunoffCurbs(leftEdge, rightEdge);
 		double	leftBarrierWidth = getValidLeftBarrierWidth(trackContext);
 		double	rightBarrierWidth = getValidRightBarrierWidth(trackContext);
 		double	leftStartHeight = this.getCalculatedHeightStartLeft();

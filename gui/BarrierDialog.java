@@ -69,7 +69,7 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			curbsCheck			= new JCheckBox("Curbs where OpenStreetMap has kerbs", true);
 	private final JCheckBox			surfacesCheck		= new JCheckBox("Side surfaces from the ground beside the track", true);
 	// run-offs don't give the sides a surface: the segments are split where they start and end
-	private final JCheckBox			runoffsCheck		= new JCheckBox("Split segments where paved run-offs start and end", true);
+	private final JCheckBox			runoffsCheck		= new JCheckBox("Run-offs: split segments, narrow ones become borders", true);
 	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
 	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
@@ -256,7 +256,7 @@ public class BarrierDialog extends JDialog
 				+ " (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
 				+ "The other sides' borders stay as they are.</html>");
-			runoffsCheck.setToolTipText("<html>Where OpenStreetMap maps a paved run-off area beside the road (motorsport=runoff, raceway=runoff),<br>"
+			runoffsCheck.setToolTipText("<html>Where OpenStreetMap maps a run-off area beside the road (motorsport=runoff, raceway=runoff),<br>"
 					+ "segments are split where run-offs start and end. The sides don't get the run-off's surface. Downloads from before need downloading again.</html>");
 			runoffsCheck.addActionListener(e -> match());
 		}
@@ -277,7 +277,12 @@ public class BarrierDialog extends JDialog
 			runoffsCheck.setEnabled(false);
 			runoffsCheck.setVisible(false);
 		}
-		runoffsCheck.setToolTipText("<html>Segments are split where OpenStreetMap's paved run-offs (motorsport=runoff, raceway=runoff) start and end beside the road.<br>"
+		runoffsCheck.setToolTipText("<html>Segments are split where OpenStreetMap's run-offs (motorsport=runoff, raceway=runoff) start and end beside the road.<br>"
+			+ "Where a run-off (any surface: asphalt, concrete, gravel...) is long and narrow along the road (from within " + format(RoadSurface.RUNOFF_TOUCH) + " m of its edge or of a kerb's outer edge, no more than "
+			+ format(RoadSurface.NARROW_RUNOFF) + " m wide, along " + format(RoadSurface.LONG_RUNOFF) + " m or more),<br>"
+			+ "the side's border becomes the run-off: plan, of its surface (an untagged, painted or artificial turf one is taken to be paved: asphalt), as wide as it reaches out at the segment's start and end,<br>"
+			+ "with the kerb between the road and it, where there's one, as the curb inside the border. Only on a road with its own widths<br>"
+			+ "(imported with variable widths, from OpenStreetMap's outline): with one width all round the track's edge isn't the road's.<br>"
 			+ "The sides don't get the run-off's surface (nor do the side surfaces from the ground count run-offs). Downloads from before need downloading again.</html>");
 		runoffsCheck.addActionListener(e -> match());
 		c.gridy = 11;		
@@ -735,10 +740,35 @@ public class BarrierDialog extends JDialog
 			{
 				List<double[][]> ways = new ArrayList<double[][]>();
 				ways.add(xy(r.lat, r.lon));
-				nearRunoffs.add(new RoadSurface.Runoff(r.surface, ways, r.area, r.width));
+				RoadSurface.Runoff near = new RoadSurface.Runoff(r.surface, ways, r.area, r.width);
+				near.paved = r.isPaved();
+				near.likeTrack = r.isLikeTrack();
+				nearRunoffs.add(near);
 			}
 		}
 		return RoadSurface.plan(editorFrame, lines, nearKerbs, nearRunoffs);
+	}
+
+	/**
+	 * @return what the run-off borders found along the road's edges, as a sentence:
+	 *         how much of the edges has a narrow run-off touching it, and how much has
+	 *         one that's too short, too wide or too far out
+	 */
+	private static String runoffBorderStats(RoadSurface.Plan road)
+	{
+		if (road.runoffEdge <= 0)
+			return "";
+		double kept = road.runoffTouching - road.runoffTooShort;
+		StringBuilder s = new StringBuilder(String.format(Locale.US, " Of the road's edges (%.0f m, both sides): %.0f m has a narrow run-off along it",
+			road.runoffEdge, Math.max(0, kept)));
+		if (road.runoffTooShort > 0)
+			s.append(String.format(Locale.US, ", %.0f m in stretches shorter than %s m", road.runoffTooShort, format(RoadSurface.LONG_RUNOFF)));
+		if (road.runoffTooWide > 0)
+			s.append(String.format(Locale.US, ", %.0f m has one wider than %s m", road.runoffTooWide, format(RoadSurface.NARROW_RUNOFF)));
+		if (road.runoffTooFar > 0)
+			s.append(String.format(Locale.US, ", %.0f m has one starting more than %s m out (%.1f m on average)", road.runoffTooFar,
+				format(RoadSurface.RUNOFF_TOUCH), road.runoffFarGap / road.runoffTooFar));
+		return s.append('.').toString();
 	}
 
 	/** @return the areas of ground with a surface in the editor's frame */
@@ -831,7 +861,7 @@ public class BarrierDialog extends JDialog
 		if (rebuilt)
 			text.append("The track was imported again with its segments ending where the barriers"
 				+ (road != null && road.hasKerbs && curbsCheck.isSelected() ? ", kerbs" : "")
-				+ (road != null && road.hasRunoffs && runoffsCheck.isSelected() ? ", paved run-offs" : "") + " end.\n\n");
+				+ (road != null && road.hasRunoffs && runoffsCheck.isSelected() ? ", run-offs" : "") + " end.\n\n");
 		text.append(String.format(Locale.US, "OpenStreetMap has %d walls and the like and %d fences here (%s).\n\n", counts[0], counts[1], kinds()));
 		text.append(BarrierSides.summary(plan, lines.size()));
 		if (!positionsCheck.isSelected())
@@ -866,9 +896,29 @@ public class BarrierDialog extends JDialog
 			java.util.Map<String, Integer> bySurface = new java.util.TreeMap<String, Integer>();
 			for (Barriers.Runoff r : runoffs)
 				bySurface.merge(r.surface == null ? "asphalt" : r.surface, 1, Integer::sum);
-			text.append(runoffs.isEmpty() ? "\n\nOpenStreetMap has no paved run-off areas here."
-				: "\n\nOpenStreetMap has " + runoffs.size() + " paved run-off area" + (runoffs.size() == 1 ? "" : "s") + " here " + bySurface
+			text.append(runoffs.isEmpty() ? "\n\nOpenStreetMap has no run-off areas here."
+				: "\n\nOpenStreetMap has " + runoffs.size() + " run-off area" + (runoffs.size() == 1 ? "" : "s") + " here " + bySurface
 					+ ": segments are split where they start and end (the sides don't get their surface).");
+			if (!editorFrame.getVariableTrackWidth())
+				text.append(" No run-off becomes a border: that needs CSR with the experimental variable widths preference on, and a version 4 track.");
+			else if (!RoadSurface.runoffBordersAllowed(editorFrame))
+				text.append(" No run-off becomes a border: the road is one width all round (no widths of its own from OpenStreetMap's outline).");
+			else if (road != null)
+			{
+				if (!road.runoffBorders.isEmpty())
+				{
+					int withCurb = 0;
+					for (RoadSurface.RunoffBorder r : road.runoffBorders)
+						if (r.hasCurb())
+							withCurb++;
+					text.append(String.format(Locale.US, " %d segment side%s narrow run-off along the road: %s border%s it (%d with the kerb between as its curb).",
+						road.runoffBorders.size(), road.runoffBorders.size() == 1 ? " has a" : "s have a", road.runoffBorders.size() == 1 ? "its" : "their",
+						road.runoffBorders.size() == 1 ? " becomes" : "s become", withCurb));
+				}
+				else
+					text.append(" No run-off becomes a border.");
+				text.append(runoffBorderStats(road));
+			}
 		}
 		if (endsCheck.isSelected() || roadChanges())
 		{
@@ -886,8 +936,15 @@ public class BarrierDialog extends JDialog
 			text.append("\n\nSegments:");
 			for (BarrierSides.Change ch : plan.changes)
 			{
-				text.append(ch.gap ? String.format(Locale.US, "\n  %s %s: no barrier", ch.segment.getName(), ch.right ? "right" : "left")
-					: String.format(Locale.US, "\n  %s %s: %s, %s to %s m out%s", ch.segment.getName(), ch.right ? "right" : "left",
+				if (ch.gap)
+					text.append(String.format(Locale.US, "\n  %s %s: no barrier", ch.segment.getName(), ch.right ? "right" : "left"));
+				else if (ch.foreign)
+					// no barrier of its own: out to another part of the track's
+					text.append(String.format(Locale.US, "\n  %s %s: no barrier, out to another part's %s, %s to %s m out", ch.segment.getName(),
+						ch.right ? "right" : "left", ch.startKind() != null ? ch.startKind() : "barrier",
+						format(ch.startWidth), format(ch.endWidth)));
+				else
+					text.append(String.format(Locale.US, "\n  %s %s: %s, %s to %s m out%s", ch.segment.getName(), ch.right ? "right" : "left",
 						kindsOf(ch), format(ch.startWidth), format(ch.endWidth), ch.found < 0.95 ? String.format(Locale.US, " (%.0f%% of it)", ch.found * 100) : ""));
 			}
 		}
@@ -1576,7 +1633,9 @@ public class BarrierDialog extends JDialog
 		}
 		// CSR, experimental: the track's widths from the outline, then the curbs from
 		// the kerbs on the road as it is then, then the barriers beyond them
-		int widened = 0, curbed = 0;
+		int widened = 0, curbed = 0, runoffBordered = 0;
+		// what the run-off borders found, or why there are none (for the summary)
+		String runoffNote = null;
 		if (widthsCheck.isSelected() && editorFrame.getVariableBorderWidth() && !outlines.isEmpty())
 		{
 			editorFrame.refresh();
@@ -1609,7 +1668,28 @@ public class BarrierDialog extends JDialog
 				}
 			}
 		}
-		if (widened + curbed > 0)
+		// CSR, experimental: the narrow run-offs along the road, where there's no kerb, as the sides' borders
+		if (runoffsCheck.isSelected() && !runoffs.isEmpty() && RoadSurface.runoffBordersAllowed(editorFrame))
+		{
+			editorFrame.refresh();
+			progress("Giving the sides the borders of the narrow run-offs...");
+			road = roadPlan(false, curbsCheck.isSelected(), true);
+			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applyRunoffBorders(editorFrame, road);
+			if (step != null)
+			{
+				undo.add(step);
+				runoffBordered = road.runoffBorders.size();
+			}
+			if (road != null)
+				runoffNote = (runoffBordered == 0 ? "No run-off became a border." : "") + runoffBorderStats(road);
+		}
+		else if (runoffsCheck.isSelected() && !runoffs.isEmpty())
+		{
+			runoffNote = !editorFrame.getVariableTrackWidth()
+				? "No run-off became a border: that needs CSR with the experimental variable widths preference on, and a version 4 track."
+				: "No run-off became a border: the road is one width all round (no widths of its own from OpenStreetMap's outline).";
+		}
+		if (widened + curbed + runoffBordered > 0)
 		{
 			utils.circuit.BarrierLock.Result kept = utils.circuit.BarrierLock.restore(editorFrame, held, null);
 			undo.add(kept.step);
@@ -1744,6 +1824,10 @@ public class BarrierDialog extends JDialog
 			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
 		if (curbed > 0)
 			results.add(curbed + " segment side" + (curbed == 1 ? " has a curb" : "s have curbs") + " from the kerbs.");
+		if (runoffBordered > 0)
+			results.add(runoffBordered + " segment side" + (runoffBordered == 1 ? "'s border is" : "s' borders are") + " a narrow run-off.");
+		if (runoffNote != null && !runoffNote.trim().isEmpty())
+			results.add(runoffNote.trim());
 		if (withHeights && heights != null)
 		{
 			results.add(plan.heights + " side height" + (plan.heights == 1 ? " is" : "s are") + " the ground's at the barriers (" + heights.source + ").");

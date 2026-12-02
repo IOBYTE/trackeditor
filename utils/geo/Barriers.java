@@ -143,6 +143,30 @@ public final class Barriers
 		 * as red, or #rrggbb), as OpenStreetMap has it; null when it has none
 		 */
 		public String colour;
+		/**
+		 * the surface tag as OpenStreetMap has it (asphalt, tarmac, concrete, gravel...),
+		 * null when it has none (surface is then asphalt)
+		 */
+		public String surfaceTag;
+
+		/** @return whether OpenStreetMap tags it asphalt, tarmac or concrete: a run-off that can be a border */
+		public boolean isPaved()
+		{
+			return "asphalt".equals(surfaceTag) || "tarmac".equals(surfaceTag) || "concrete".equals(surfaceTag);
+		}
+
+		/**
+		 * @return whether it's taken to be the same as the track it touches: no surface
+		 *         tag (most aren't tagged), or painted or artificial turf, laid on the
+		 *         track's surface: as a border (where it starts at the road's edge) it's
+		 *         paved, asphalt. Others are their own (asphalt, concrete, gravel...).
+		 */
+		public boolean isLikeTrack()
+		{
+			return surfaceTag == null || surfaceTag.isEmpty() || "paved".equals(surfaceTag) || "artificial_turf".equals(surfaceTag)
+				|| "astroturf".equals(surfaceTag) || "paint".equals(surfaceTag) || "painted".equals(surfaceTag)
+				|| "acrylic".equals(surfaceTag) || "rubber".equals(surfaceTag);
+		}
 
 		Runoff(long id, String surface, boolean area, double[] lat, double[] lon)
 		{
@@ -747,7 +771,7 @@ public final class Barriers
 				boolean closed = lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
 				if (closed)
 				{
-					Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, true, lat, lon);
+					Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, true, lat, lon); runoff.surfaceTag = Json.string(tags, "surface");
 					runoff.colour = colourTag(tags);
 					runoffs.add(runoff);
 				}
@@ -771,7 +795,7 @@ public final class Barriers
 								lon[i] = Json.number(geometry.get(i), "lon");
 							}
 							boolean closed = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
-							Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon);
+							Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon); runoff.surfaceTag = Json.string(tags, "surface");
 							runoff.colour = colourTag(tags);
 							runoffs.add(runoff);
 						}

@@ -70,7 +70,6 @@ public class Track3DRenderer implements GLEventListener
 	// where the track's cameras are
 	private volatile boolean		showCameras		= false;
 	// OpenStreetMap's run-offs laid on the sides (the mesh has them when they're asked for)
-	private volatile boolean		showRunoffs		= false;
 	// the textures loaded so far, by file and time, and the ones that couldn't be read
 	private final Map<String, Texture>	textures	= new HashMap<String, Texture>();
 	// the textures with parts that can be seen through, such as a fence's gaps
@@ -107,11 +106,6 @@ public class Track3DRenderer implements GLEventListener
 		if ("st_green_st".equals(role))
 			return clock >= 0 && clock < 30;
 		return false;
-	}
-
-	void setShowRunoffs(boolean on)
-	{
-		showRunoffs = on;
 	}
 
 	void setShowCameras(boolean on)
@@ -316,19 +310,6 @@ public class Track3DRenderer implements GLEventListener
 						bind(gl, batch.runTextures.get(r), batch.runRacelines.get(r), batch.runs.get(r)[2]);
 						gl.glDrawArrays(GL.GL_TRIANGLES, batch.runs.get(r)[0], batch.runs.get(r)[1]);
 					}
-				}
-				// OpenStreetMap's run-offs on the sides, before what can be seen through
-				if (showRunoffs && mesh != null && mesh.runoffs.triangles.length > 0)
-				{
-					gl.glDisableClientState(GLPointerFunc.GL_COLOR_ARRAY);
-					gl.glDisableClientState(GLPointerFunc.GL_NORMAL_ARRAY);
-					gl.glDisableClientState(GLPointerFunc.GL_VERTEX_ARRAY);
-					gl.glDisableClientState(GLPointerFunc.GL_TEXTURE_COORD_ARRAY);
-					drawRunoffs(gl, mesh.runoffs);
-					gl.glEnableClientState(GLPointerFunc.GL_VERTEX_ARRAY);
-					gl.glEnableClientState(GLPointerFunc.GL_TEXTURE_COORD_ARRAY);
-					gl.glEnableClientState(GLPointerFunc.GL_NORMAL_ARRAY);
-					gl.glEnableClientState(GLPointerFunc.GL_COLOR_ARRAY);
 				}
 				// then the strips with textures that can be seen through, blended as the games do
 				// (a fence's wires fade with the distance instead of breaking up), from the
@@ -698,43 +679,6 @@ public class Track3DRenderer implements GLEventListener
 	 * that, so they can be found on the whole track, but still smaller on the
 	 * screen the further they are. None for the camera looked from.
 	 */
-	/**
-	 * OpenStreetMap's run-offs laid on the sides: flat colors, shaded by the sun as
-	 * the lit track is, drawn a little nearer than the sides so they don't flicker
-	 */
-	private void drawRunoffs(GL2 gl, RunoffLayer layer)
-	{
-		float scale = (float) heightScale;
-		gl.glActiveTexture(GL.GL_TEXTURE1);
-		gl.glDisable(GL.GL_TEXTURE_2D);
-		gl.glActiveTexture(GL.GL_TEXTURE0);
-		gl.glDisable(GL.GL_TEXTURE_2D);
-		gl.glDisable(GL.GL_CULL_FACE);
-		gl.glDisable(GLLightingFunc.GL_LIGHTING);
-		gl.glEnable(GL.GL_POLYGON_OFFSET_FILL);
-		gl.glPolygonOffset(-1f, -4f);
-		// the sun, as the lit track has it
-		double sx = -0.35, sy = -0.55, sz = 0.76, sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
-		float[] t = layer.triangles, c = layer.colors;
-		gl.glBegin(GL.GL_TRIANGLES);
-		for (int i = 0, n = 0; i + 8 < t.length; i += 9, n += 3)
-		{
-			double ux = t[i + 3] - t[i], uy = t[i + 4] - t[i + 1], uz = (t[i + 5] - t[i + 2]) * scale;
-			double vx = t[i + 6] - t[i], vy = t[i + 7] - t[i + 1], vz = (t[i + 8] - t[i + 2]) * scale;
-			double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
-			float light = 1;
-			if (lighting && nl > 0)
-				light = (float) (0.55 + 0.45 * Math.abs(nx * sx + ny * sy + nz * sz) / (nl * sl));
-			gl.glColor3f(c[n] * light, c[n + 1] * light, c[n + 2] * light);
-			gl.glVertex3f(t[i], t[i + 1], t[i + 2] * scale);
-			gl.glVertex3f(t[i + 3], t[i + 4], t[i + 5] * scale);
-			gl.glVertex3f(t[i + 6], t[i + 7], t[i + 8] * scale);
-		}
-		gl.glEnd();
-		gl.glDisable(GL.GL_POLYGON_OFFSET_FILL);
-		if (lighting)
-			gl.glEnable(GLLightingFunc.GL_LIGHTING);
-	}
 
 	private void drawCameraMarkers(GL2 gl, RoadMesh mesh, double[] eye)
 	{

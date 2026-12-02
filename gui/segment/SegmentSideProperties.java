@@ -66,6 +66,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			"b-asphalt-l1p", "asphalt2-lines", "asphalt2-l-left", "asphalt2-l-right", "asphalt2-l-both", "barrier",
 			"barrier2", "barrier-turn", "barrier-grille", "wall", "wall2", "tire-wall"};
 	private Vector<String>		borderSurfaceVector		= new Vector<String>();
+	// CSR, experimental: the surfaces for the curb inside a plan border
+	private Vector<String>		curbSurfaceVector		= new Vector<String>();
 	private String[]			sideSurfaceItems		=
 														{"grass", "grass3", "grass5", "grass6", "grass7", "gravel",
 			"sand3", "sand", "asphalt-lines", "asphalt-l-left", "asphalt-l-right", "asphalt-l-both", "asphalt-pits",
@@ -126,6 +128,14 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	// and its start and end heights, the same way
 	private SegmentSlider		borderStartHeightSlider	= null;
 	private SegmentSlider		borderEndHeightSlider	= null;
+	// CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth), its
+	// heights and widths at the segment's start and end, and its surface
+	private SegmentSlider		curbStartHeightSlider	= null;
+	private SegmentSlider		curbEndHeightSlider		= null;
+	private SegmentSlider		curbStartWidthSlider	= null;
+	private SegmentSlider		curbEndWidthSlider		= null;
+	private JLabel				curbSurfaceLabel		= null;
+	private SurfaceComboBox		curbSurfaceComboBox		= null;
 	// CSR, experimental: how high the side's outer edge is raised
 	private SegmentSlider		sideStartHeightSlider	= null;
 	private SegmentSlider		sideEndHeightSlider		= null;
@@ -152,6 +162,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		// add new surfaces from Surfaces
 		addDefaultSurfaces(sideSurfaceVector, sideSurfaceItems);
 		addDefaultSurfaces(borderSurfaceVector, borderSurfaceItems);
+		addDefaultSurfaces(curbSurfaceVector, borderSurfaceItems);
 		addDefaultSurfaces(barrierSurfaceVector, barrierSurfaceItems);
 		
 		// the dialog shows the segment again once its panels exist, with the fixes
@@ -200,6 +211,16 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		panel.remove(borderSurfaceComboBox);
 		borderSurfaceComboBox = null;
 		panel.add(getBorderSurfaceComboBox(), null);
+
+		curbSurfaceVector.clear();
+		addDefaultSurfaces(curbSurfaceVector, borderSurfaceItems);
+		boolean curbShown = curbSurfaceComboBox != null && curbSurfaceComboBox.isVisible();
+		if (curbSurfaceComboBox != null)
+			panel.remove(curbSurfaceComboBox);
+		curbSurfaceComboBox = null;
+		panel.add(getCurbSurfaceComboBox(), null);
+		getCurbSurfaceComboBox().setVisible(curbShown);
+		showCurb();
 
 		barrierSurfaceVector.clear();
 		addDefaultSurfaces(barrierSurfaceVector, barrierSurfaceItems);
@@ -278,6 +299,15 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderEndWidthSlider(), null);
 			panel.add(getBorderStartHeightSlider(), null);
 			panel.add(getBorderEndHeightSlider(), null);
+			panel.add(getCurbStartHeightSlider(), null);
+			panel.add(getCurbEndHeightSlider(), null);
+			panel.add(getCurbStartWidthSlider(), null);
+			panel.add(getCurbEndWidthSlider(), null);
+			curbSurfaceLabel = new JLabel("Curb surface");
+			curbSurfaceLabel.setBounds(0, 325, 80, 23);
+			curbSurfaceLabel.setVisible(false);
+			panel.add(curbSurfaceLabel, null);
+			panel.add(getCurbSurfaceComboBox(), null);
 			panel.add(getSideStartHeightSlider(), null);
 			panel.add(getSideEndHeightSlider(), null);
 			edgeLabel = new JLabel("Edge");
@@ -525,6 +555,19 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	 */
 	private String[] barrierStyleItems(String currentStyle)
 	{
+		String[] items = barrierStyleItemsOfGame(currentStyle);
+		// CSR, experimental: invisible (nothing drawn, but the cars hit it), and listed
+		// when set so viewing the segment doesn't change it
+		if (variableBorder() || utils.circuit.GameSides.INVISIBLE.equals(currentStyle))
+		{
+			items = java.util.Arrays.copyOf(items, items.length + 1);
+			items[items.length - 1] = utils.circuit.GameSides.INVISIBLE;
+		}
+		return items;
+	}
+
+	private String[] barrierStyleItemsOfGame(String currentStyle)
+	{
 		if (parent.editorFrame.getGameType().hasNoBarrier())
 			return barrierStyleItems;
 
@@ -593,6 +636,19 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 						side.setBarrierWidth(0.0);
 						getBarrierSurfaceComboBox().setSelectedIndex(-1);
 						getBarrierSurfaceComboBox().setEnabled(false);
+						getBarrierHeightSlider().setEnabled(true);
+						getBarrierHeightSlider().setValueFrozen(side.getBarrierHeight());
+						getBarrierWidthSlider().setEnabled(true);
+						getBarrierWidthSlider().setValueFrozen(side.getBarrierWidth());
+						break;
+					case utils.circuit.GameSides.INVISIBLE:
+						// nothing drawn, so no width or height; its surface is what the cars hit
+						if (side.getBarrierSurface() == null || side.getBarrierSurface().isEmpty())
+							side.setBarrierSurface(SegmentSide.DEFAULT_BARRIER_WALL_SURFACE);
+						side.setBarrierHeight(0.0);
+						side.setBarrierWidth(0.0);
+						getBarrierSurfaceComboBox().setEnabled(true);
+						getBarrierSurfaceComboBox().setSelectedItem(side.getBarrierSurface());
 						getBarrierHeightSlider().setEnabled(true);
 						getBarrierHeightSlider().setValueFrozen(side.getBarrierHeight());
 						getBarrierWidthSlider().setEnabled(true);
@@ -941,6 +997,147 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return borderEndHeightSlider;
 	}
 
+	/**
+	 * CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth), at
+	 * its inner edge: its heights (at its outer edge) and widths at the segment's
+	 * start and end. Not set, a start is the previous segment's end and an end the
+	 * start (GameSides).
+	 */
+	private SegmentSlider getCurbStartHeightSlider()
+	{
+		if (curbStartHeightSlider == null)
+		{
+			curbStartHeightSlider = new SegmentSlider(0, 1, 0, 0.001, side.getCurbStartHeight(), "Curb h", "Start", "CurbStartHeight", true, false);
+			curbStartHeightSlider.setBounds(0, 25, 50, 290);
+			curbStartHeightSlider.addSliderListener(this);
+			curbStartHeightSlider.setVisible(false);
+		}
+		return curbStartHeightSlider;
+	}
+
+	private SegmentSlider getCurbEndHeightSlider()
+	{
+		if (curbEndHeightSlider == null)
+		{
+			curbEndHeightSlider = new SegmentSlider(0, 1, 0, 0.001, side.getCurbEndHeight(), "Curb h", "End", "CurbEndHeight", true, false);
+			curbEndHeightSlider.setBounds(0, 25, 50, 290);
+			curbEndHeightSlider.addSliderListener(this);
+			curbEndHeightSlider.setVisible(false);
+		}
+		return curbEndHeightSlider;
+	}
+
+	private SegmentSlider getCurbStartWidthSlider()
+	{
+		if (curbStartWidthSlider == null)
+		{
+			curbStartWidthSlider = new SegmentSlider(0, 10, 0, 0.001, side.getCurbStartWidth(), "Curb w", "Start", "CurbStartWidth", true, false);
+			curbStartWidthSlider.setBounds(0, 25, 50, 290);
+			curbStartWidthSlider.addSliderListener(this);
+			curbStartWidthSlider.setVisible(false);
+		}
+		return curbStartWidthSlider;
+	}
+
+	private SegmentSlider getCurbEndWidthSlider()
+	{
+		if (curbEndWidthSlider == null)
+		{
+			curbEndWidthSlider = new SegmentSlider(0, 10, 0, 0.001, side.getCurbEndWidth(), "Curb w", "End", "CurbEndWidth", true, false);
+			curbEndWidthSlider.setBounds(0, 25, 50, 290);
+			curbEndWidthSlider.addSliderListener(this);
+			curbEndWidthSlider.setVisible(false);
+		}
+		return curbEndWidthSlider;
+	}
+
+	/** CSR, experimental: the surface of the curb inside a plan border */
+	private SurfaceComboBox getCurbSurfaceComboBox()
+	{
+		if (curbSurfaceComboBox == null)
+		{
+			curbSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, curbSurfaceVector);
+			curbSurfaceComboBox.setBounds(0, 350, 200, 23);
+			curbSurfaceComboBox.setVisible(false);
+			curbSurfaceComboBox.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					// a choice is an edit (undo, save, redraw); filling in the shown value isn't
+					if (filling || curbSurfaceComboBox.getSelectedItem() == null)
+						return;
+					String surface = curbSurfaceComboBox.getSelectedItem() + "";
+					if (surface.equals(side.getCurbSurface()))
+						return;
+					side.setCurbSurface(surface);
+					parent.sideChanged();
+				}
+			});
+		}
+		return curbSurfaceComboBox;
+	}
+
+	/**
+	 * @return whether the curb inside a plan border is shown: CSR's experimental
+	 *         variable borders, and the border is plan here (set or carried on)
+	 */
+	private boolean curbShown()
+	{
+		if (!variableBorder())
+			return false;
+		String style = side.getBorderStyle();
+		if ((style == null || style.isEmpty()) && segment != null)
+			style = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame).borderStyle;
+		return "plan".equals(style);
+	}
+
+	/**
+	 * Shows the curb inside a plan border, its values set or carried on (greyed
+	 * out), or hides it where the border can't have one.
+	 */
+	private void showCurb()
+	{
+		if (curbStartHeightSlider == null)
+			return;
+		boolean shown = curbShown();
+		for (java.awt.Component c : new java.awt.Component[] { getCurbStartHeightSlider(), getCurbEndHeightSlider(), getCurbStartWidthSlider(),
+			getCurbEndWidthSlider(), getCurbSurfaceComboBox() })
+			c.setVisible(shown);
+		if (curbSurfaceLabel != null)
+			curbSurfaceLabel.setVisible(shown);
+		if (!shown)
+			return;
+		if (segment != null)
+		{
+			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
+			getCurbStartHeightSlider().setInherited(state.curbStartHeight,
+				"Not set: the curb starts as high as the previous segment's curb ends. Check the box to set it.");
+			getCurbEndHeightSlider().setInherited(state.curbEndHeight, "Not set: the curb ends as high as it starts. Check the box to set it.");
+			getCurbStartWidthSlider().setInherited(state.curbStartWidth,
+				"Not set: the curb starts as wide as the previous segment's curb ends (0: no curb). Check the box to set it.");
+			getCurbEndWidthSlider().setInherited(state.curbEndWidth, "Not set: the curb ends as wide as it starts. Check the box to set it.");
+		}
+		getCurbStartHeightSlider().setValue(side.getCurbStartHeight());
+		getCurbEndHeightSlider().setValue(side.getCurbEndHeight());
+		getCurbStartWidthSlider().setValue(side.getCurbStartWidth());
+		getCurbEndWidthSlider().setValue(side.getCurbEndWidth());
+		String surface = side.getCurbSurface();
+		addSurface(curbSurfaceVector, surface);
+		boolean was = filling;
+		filling = true;
+		try
+		{
+			if (surface != null && !surface.isEmpty())
+				getCurbSurfaceComboBox().setSelectedItem(surface);
+			else
+				getCurbSurfaceComboBox().setSelectedIndex(-1);
+		}
+		finally
+		{
+			filling = was;
+		}
+	}
+
 	private SegmentSlider getSideStartHeightSlider()
 	{
 		if (sideStartHeightSlider == null)
@@ -1196,6 +1393,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderStartHeightSlider().setEnabled(heights);
 		getBorderEndHeightSlider().setEnabled(heights);
 		showBorderWidths();
+		showCurb();
 		arrange();
 	}
 
@@ -1225,6 +1423,15 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 				getSideStartWidthSlider(), getSideEndWidthSlider());
 		java.util.List<java.awt.Component> borderSliders = shown(getBorderStartHeightSlider(), getBorderEndHeightSlider(),
 			getBorderStartWidthSlider(), getBorderEndWidthSlider(), getBorderHeightSlider(), getBorderWidthSlider());
+		// the curb inside a plan border (CSR, experimental), next to the track as it is:
+		// to the border's right on the left side, to its left on the right side
+		java.util.List<java.awt.Component> curbSliders = shown(getCurbStartHeightSlider(), getCurbEndHeightSlider(),
+			getCurbStartWidthSlider(), getCurbEndWidthSlider());
+		int borderOwn = borderSliders.size();
+		if (right)
+			borderSliders.addAll(0, curbSliders);
+		else
+			borderSliders.addAll(curbSliders);
 		java.util.List<java.util.List<java.awt.Component>> columns = new java.util.ArrayList<java.util.List<java.awt.Component>>();
 		columns.add(barrierSliders);
 		columns.add(sideSliders);
@@ -1268,11 +1475,23 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 					part.setLocation(t, part.getY());
 					t += part.getWidth() + 5;
 				}
+			// with a curb in the border, the border's surface and style under its own
+			// sliders, and the curb's surface under the curb's
+			int belowCentre = centre;
+			if (c == 2 && !curbSliders.isEmpty())
+			{
+				int curbFirst = right ? 0 : borderOwn, ownFirst = right ? curbSliders.size() : 0;
+				belowCentre = left + ownFirst * PITCH + (borderOwn * PITCH - (PITCH - SLIDER)) / 2;
+				int curbCentre = left + curbFirst * PITCH + (curbSliders.size() * PITCH - (PITCH - SLIDER)) / 2;
+				curbSurfaceLabel.setSize(curbSurfaceLabel.getPreferredSize().width, curbSurfaceLabel.getHeight());
+				curbSurfaceLabel.setLocation(curbCentre - curbSurfaceLabel.getWidth() / 2, curbSurfaceLabel.getY());
+				getCurbSurfaceComboBox().setLocation(curbCentre - getCurbSurfaceComboBox().getWidth() / 2, getCurbSurfaceComboBox().getY());
+			}
 			for (java.awt.Component b : below[c])
 			{
 				if (b instanceof JLabel)
 					b.setSize(b.getPreferredSize().width, b.getHeight());
-				b.setLocation(centre - b.getWidth() / 2, b.getY());
+				b.setLocation(belowCentre - b.getWidth() / 2, b.getY());
 			}
 			x += width[c] + gap;
 		}
@@ -1649,6 +1868,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			getBarrierWidthSlider().setEnabled(false);
 			break;
 		case "no barrier":
+		case utils.circuit.GameSides.INVISIBLE:
 			getBarrierHeightSlider().setEnabled(true);
 			getBarrierHeightSlider().setValueFrozen(side.getBarrierHeight());
 			getBarrierWidthSlider().setEnabled(true);
@@ -1704,7 +1924,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		GameType game = parent.editorFrame.getGameType();
 		return style.equals("wall") || style.equals("fence") ||
 			(game.hasFence1Fence2() && (style.equals("fence1") || style.equals("fence2"))) ||
-			(game.hasNoBarrier() && style.equals("no barrier"));
+			(game.hasNoBarrier() && style.equals("no barrier")) ||
+			(variableBorder() && style.equals(utils.circuit.GameSides.INVISIBLE));
 	}
 
 	/**
@@ -2148,6 +2369,9 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			// a width or tangent changes the tangents a side's not set ones show
 			if (method.startsWith("Side"))
 				showSideTangents();
+			// a curb value changes what its not set ones show
+			if (method.startsWith("Curb"))
+				showCurb();
 
 			// a start or end width takes the place of the width, which was both; the same
 			// at both ends is the width again (SegmentSide keeps one or the other)

@@ -113,6 +113,12 @@ public class BarrierSides
 		Sample						startSample, endSample;
 		Line						startLine, endLine;
 
+		/** @return the kind of barrier ("guard rail"...) where the side's start is, null when none is known */
+		public String startKind()
+		{
+			return startLine == null ? null : startLine.kind;
+		}
+
 		Change(Segment segment, boolean right)
 		{
 			this.segment = segment;
@@ -419,9 +425,9 @@ public class BarrierSides
 				if (!Double.isNaN(w) && !Double.isNaN(v) && moved(c.startSample, access.after, w) <= GAP_MOVED
 					&& moved(before.endSample, access.before, v) <= GAP_MOVED)
 				{
-					c.startWidth = Math.max(0, w - c.barrierWidth / 2);
+					c.startWidth = Math.max(0, w - toFace(c, access.after));
 					c.startLine = null;
-					before.endWidth = Math.max(0, v - before.barrierWidth / 2);
+					before.endWidth = Math.max(0, v - toFace(before, access.before));
 					before.endLine = null;
 					plan.accessLined++;
 					plan.accessMoved = Math.max(plan.accessMoved,
@@ -434,13 +440,13 @@ public class BarrierSides
 			{
 				double w = across(c.startSample, c.startLine);
 				if (!Double.isNaN(w))
-					c.startWidth = Math.max(0, w - c.barrierWidth / 2);
+					c.startWidth = Math.max(0, w - toFace(c, c.startLine));
 			}
 			if (c.step && !before.gap && before.endLine != null)
 			{
 				double w = across(before.endSample, before.endLine);
 				if (!Double.isNaN(w))
-					before.endWidth = Math.max(0, w - before.barrierWidth / 2);
+					before.endWidth = Math.max(0, w - toFace(before, before.endLine));
 			}
 		}
 		joinRuns(plan, segments);
@@ -593,7 +599,7 @@ public class BarrierSides
 				}
 				if (Double.isNaN(at))
 					continue;
-				double width = Math.max(0, at - (c.barrierWidth + before.barrierWidth) / 4);
+				double width = Math.max(0, at - (toFace(c, c.startLine) + toFace(before, before.endLine)) / 2);
 				c.startWidth = width;
 				before.endWidth = width;
 			}
@@ -1114,6 +1120,17 @@ public class BarrierSides
 	private static double face(Line line)
 	{
 		return line == null || Double.isNaN(line.width) ? FACE_GAP : line.width / 2 + FACE_GAP;
+	}
+
+	/**
+	 * @return how far short of the barrier line the side's edge stops, m: a side with
+	 *         its own barrier, half that barrier's width (its middle on the line); one
+	 *         out to another part's barrier (no barrier of its own, its barrier width
+	 *         not set), that barrier's face (face)
+	 */
+	private static double toFace(Change c, Line line)
+	{
+		return c.foreign || Double.isNaN(c.barrierWidth) ? face(line) : c.barrierWidth / 2;
 	}
 
 	/** how far short of a barrier's face a side with no barrier of its own stops, m */

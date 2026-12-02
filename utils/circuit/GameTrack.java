@@ -44,6 +44,8 @@ public class GameTrack
 	public static final int	TR_NO_BARRIER	= 5;
 	public static final int	TR_FENCE1		= 6;
 	public static final int	TR_FENCE2		= 7;
+	/** CSR, experimental: a barrier nothing is drawn for, but that the cars still hit */
+	public static final int	TR_INVISIBLE	= 8;
 
 	public static final int	TR_SL			= 0;
 	public static final int	TR_SR			= 1;
@@ -97,6 +99,13 @@ public class GameTrack
 		 * toStart (a length on a straight and an angle in a curve)
 		 */
 		public float		startHeight, endHeight, Kyh;
+		/**
+		 * CSR, experimental: a plan border's curb inside it, at its inner edge (the
+		 * road's side): its widths and heights (at its outer edge) at the step's start
+		 * and end, and its surface; 0 wide and null for none
+		 */
+		public float		curbStartWidth, curbEndWidth, curbStartHeight, curbEndHeight;
+		public String		curbSurface;
 		public float		radius, radiusr, radiusl, arc;
 		public float		centerX, centerY;
 		public float		angleZS, angleZE, angleXS, angleXE;
@@ -454,6 +463,18 @@ public class GameTrack
 			b.style = "plan".equals(state.borderStyle) ? TR_PLAN : "curb".equals(state.borderStyle) ? TR_CURB : TR_WALL;
 			if (b.style == TR_PLAN)
 				b.height = b.startHeight = b.endHeight = 0;
+			// CSR, experimental: the curb inside a plan border, its widths and heights
+			// along the segment as the border's are
+			if (b.style == TR_PLAN && state.hasRunoffCurb())
+			{
+				float cw0 = (float) state.runoffCurbStartWidth(), cw1 = (float) state.runoffCurbEndWidth();
+				float ch0 = (float) state.curbStartHeight, ch1 = (float) state.curbEndHeight;
+				b.curbStartWidth = cw0 + (float) step * (cw1 - cw0) / (float) steps;
+				b.curbEndWidth = cw0 + (float) (step + 1) * (cw1 - cw0) / (float) steps;
+				b.curbStartHeight = ch0 + (float) step * (ch1 - ch0) / (float) steps;
+				b.curbEndHeight = ch0 + (float) (step + 1) * (ch1 - ch0) / (float) steps;
+				b.curbSurface = state.curbSurface;
+			}
 			b.Kyh = (b.endHeight - b.startHeight) / (m.type == TR_STR ? b.length : b.arc);
 			setSurface(b, state.borderSurface);
 			// the CSR loader links a border back to its main segment
@@ -597,6 +618,8 @@ public class GameTrack
 			return TR_FENCE2;
 		if ("no barrier".equals(style))
 			return TR_NO_BARRIER;
+		if (GameSides.INVISIBLE.equals(style))
+			return TR_INVISIBLE;
 		return TR_WALL;
 	}
 

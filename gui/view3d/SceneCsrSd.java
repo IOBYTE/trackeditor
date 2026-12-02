@@ -42,8 +42,10 @@ public class SceneCsrSd extends TrackScene
 	{
 		mainTrack();
 		border(TR_SIDE_RGT);
+		runoffCurb(TR_SIDE_RGT);
 		side(TR_SIDE_RGT);
 		border(TR_SIDE_LFT);
+		runoffCurb(TR_SIDE_LFT);
 		side(TR_SIDE_LFT);
 		rightBarrier();
 		leftBarrier();
@@ -172,6 +174,140 @@ public class SceneCsrSd extends TrackScene
 				startNeeded = false;
 				running += seg.length;
 				lastSeg = seg;
+			}
+		}
+	}
+
+	/**
+	 * CSR, experimental: the curbs inside plan borders, at their inner edge (the
+	 * road's side), in the curb's surface: its top, rising from the road to the curb's
+	 * height at its outer edge (j 0), then the face down to the run-off (j 1).
+	 */
+	private void runoffCurb(int side)
+	{
+		if (sd)
+			return;
+		part = Part.BORDER;
+		boolean right = side == TR_SIDE_RGT;
+		int borderType = right ? TR_RBORDER : TR_LBORDER;
+		for (int j = 0; j < 2; j++)
+		{
+			prevTexId = 0;
+			startNeeded = true;
+			String sname = "t" + j + (right ? "RC" : "LC");
+			Seg last = null;
+			for (int i = 0; i < track.segs.size(); i++)
+			{
+				Seg mseg = track.segs.get(i);
+				Seg seg = mseg.side(side);
+				if (seg == null || seg.type2 != borderType || seg.style != TR_PLAN || !(seg.curbStartWidth > 0 || seg.curbEndWidth > 0))
+				{
+					startNeeded = true;
+					last = null;
+					continue;
+				}
+				// a new strip where the curb doesn't carry on from the step before
+				if (last == null || last.curbEndWidth != seg.curbStartWidth || last.curbEndHeight != seg.curbStartHeight)
+					startNeeded = true;
+				checkDispList(seg.curbSurface, sname, i, mseg.lgfromstart);
+				float curTexSeg = (curTexLink ? mseg.lgfromstart : 0) + curTexOffset;
+				float texLen = curTexSeg / curTexSize;
+				if (startNeeded)
+				{
+					newDispList(false, sname, i);
+					// the start cap, where the curb starts with a width (else it starts as a point)
+					if (j == 0 && seg.curbStartWidth > 0)
+						curbCap(seg, right, texLen, 0, true);
+					curbSection(seg, right, j, texLen, 0);
+				}
+				float texStep = texStep(seg, mseg);
+				texLen += texStep;
+				for (float ts : steps(seg, mseg))
+				{
+					curbSection(seg, right, j, texLen, ts);
+					texLen += texStep;
+				}
+				float endLen = (curTexSeg + mseg.length) / curTexSize;
+				curbSection(seg, right, j, endLen, endToStart(seg));
+				// the end cap, where the curb doesn't carry on into the next step as it ends
+				Seg next = mseg.next == null ? null : mseg.next.side(side);
+				boolean carriesOn = next != null && next.type2 == borderType && next.style == TR_PLAN
+					&& (next.curbStartWidth > 0 || next.curbEndWidth > 0) && next.curbStartWidth == seg.curbEndWidth
+					&& next.curbStartHeight == seg.curbEndHeight;
+				if (j == 0 && !carriesOn && seg.curbEndWidth > 0)
+					curbCap(seg, right, endLen, endToStart(seg), false);
+				startNeeded = false;
+				last = seg;
+			}
+		}
+	}
+
+	/**
+	 * The cap closing a curb's wedge where it starts or ends (the triangle from the
+	 * road's edge to its outer edge's top and foot), as trackgen caps a curb border:
+	 * two points before the strip's first section, or after its last, dipped 0.1 m
+	 * at the road's edge so no gap shows.
+	 */
+	private void curbCap(Seg seg, boolean right, float texLen, float toStart, boolean atStart)
+	{
+		float end = endToStart(seg);
+		float t = end > 0 ? toStart / end : 0;
+		float w = GameTrack.width(seg, toStart);
+		float cw = Math.min(w, seg.curbStartWidth + (seg.curbEndWidth - seg.curbStartWidth) * t);
+		float[] inner = point(seg, toStart, right ? w : 0);
+		float[] outer = point(seg, toStart, right ? w - cw : cw);
+		float texMaxT = texMaxT(cw);
+		if (right)
+		{
+			setPoint(texLen, 0, inner, -0.1f);
+			setPoint(texLen, texMaxT, outer, 0);
+		}
+		else
+		{
+			setPoint(texLen, texMaxT, outer, 0);
+			setPoint(texLen, 0, inner, -0.1f);
+		}
+	}
+
+	/** One cross-section of a curb inside a plan border, toStart along it (see runoffCurb) */
+	private void curbSection(Seg seg, boolean right, int j, float texLen, float toStart)
+	{
+		float end = endToStart(seg);
+		float t = end > 0 ? toStart / end : 0;
+		float w = GameTrack.width(seg, toStart);
+		float cw = Math.min(w, seg.curbStartWidth + (seg.curbEndWidth - seg.curbStartWidth) * t);
+		float h = seg.curbStartHeight + (seg.curbEndHeight - seg.curbStartHeight) * t;
+		// toRight is measured from the border's right edge: the road is at its left on
+		// the right side, at its right on the left side
+		float[] inner = point(seg, toStart, right ? w : 0);
+		float[] outer = point(seg, toStart, right ? w - cw : cw);
+		float texMaxT = texMaxT(cw);
+		if (j == 0)
+		{
+			// the top, as the two points left to right
+			if (right)
+			{
+				setPoint(texLen, 0, inner, 0);
+				setPoint(texLen, texMaxT, outer, h);
+			}
+			else
+			{
+				setPoint(texLen, texMaxT, outer, h);
+				setPoint(texLen, 0, inner, 0);
+			}
+		}
+		else
+		{
+			// the face at its outer edge, down to the run-off
+			if (right)
+			{
+				setPoint(texLen, texMaxT, outer, h);
+				setPoint(texLen, texMaxT, outer, 0);
+			}
+			else
+			{
+				setPoint(texLen, texMaxT, outer, 0);
+				setPoint(texLen, texMaxT, outer, h);
 			}
 		}
 	}
@@ -426,7 +562,7 @@ public class SceneCsrSd extends TrackScene
 				Seg mseg = track.segs.get(i);
 				Seg seg = outermost(mseg, TR_SIDE_RGT);
 				Barrier bar = mseg.barrier[TR_SIDE_RGT];
-				if ((seg.raceInfo & TR_PITBUILD) != 0 || bar.style == TR_NO_BARRIER)
+				if ((seg.raceInfo & TR_PITBUILD) != 0 || bar.style == TR_NO_BARRIER || bar.style == GameTrack.TR_INVISIBLE)
 				{
 					startNeeded = true;
 					running = 0;
@@ -604,7 +740,7 @@ public class SceneCsrSd extends TrackScene
 				Seg mseg = track.segs.get(i);
 				Seg seg = outermost(mseg, TR_SIDE_LFT);
 				Barrier bar = mseg.barrier[TR_SIDE_LFT];
-				if ((seg.raceInfo & TR_PITBUILD) != 0 || bar.style == TR_NO_BARRIER)
+				if ((seg.raceInfo & TR_PITBUILD) != 0 || bar.style == TR_NO_BARRIER || bar.style == GameTrack.TR_INVISIBLE)
 				{
 					running = 0;
 					startNeeded = true;

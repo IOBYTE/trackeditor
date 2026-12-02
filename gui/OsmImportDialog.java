@@ -517,9 +517,9 @@ public class OsmImportDialog extends JDialog
 		row(p, c, null, kerbCheck);
 		barriersCheck.setToolTipText("After the import, the walls, guard rails, tyre walls and fences OpenStreetMap has beside the track: "
 			+ "the sides get their widths and barriers from them.");
-		// unchecked outside CSR's experimental mode: there it's asked for
-		if (!variableWidths)
-			barriersCheck.setSelected(false);
+		// checked in CSR's experimental mode (CSR with the experimental preference on),
+		// else unchecked: asked for
+		barriersCheck.setSelected(variableWidths);
 		// where the track keeps where it is on the earth (every game: in its file or its project)
 		if (barriersAllowed)
 			row(p, c, null, barriersCheck);

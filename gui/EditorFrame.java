@@ -5368,7 +5368,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		List<String> dropped = new ArrayList<String>();
 		if (trackData == null || trackData.getSegments() == null)
 			return dropped;
-		int widths = 0, borders = 0, heights = 0, locks = 0, edges = 0;
+		int widths = 0, borders = 0, heights = 0, locks = 0, edges = 0, curbs = 0, invisible = 0;
 		for (Segment segment : trackData.getSegments())
 		{
 			if (!Double.isNaN(segment.getWidthStartLeft()) || !Double.isNaN(segment.getWidthStartRight())
@@ -5385,6 +5385,11 @@ public class EditorFrame extends JFrame implements TrackContext
 					locks++;
 				if (side.isEdgeSpline() || !Double.isNaN(side.getSideStartTangent()) || !Double.isNaN(side.getSideEndTangent()))
 					edges++;
+				// the curb inside a plan border
+				if (side.hasCurb())
+					curbs++;
+				if (utils.circuit.GameSides.INVISIBLE.equals(side.getBarrierStyle()))
+					invisible++;
 			}
 		}
 		if (widths > 0)
@@ -5397,6 +5402,10 @@ public class EditorFrame extends JFrame implements TrackContext
 			dropped.add(locks + " locked barrier" + (locks == 1 ? "" : "s"));
 		if (edges > 0)
 			dropped.add(edges + " side" + (edges == 1 ? "'s" : "s'") + " edge mode or tangents");
+		if (curbs > 0)
+			dropped.add(curbs + " plan border" + (curbs == 1 ? "'s" : "s'") + " curb (runoff with a curb)");
+		if (invisible > 0)
+			dropped.add(invisible + " invisible barrier" + (invisible == 1 ? "" : "s"));
 		return dropped;
 	}
 

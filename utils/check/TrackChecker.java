@@ -139,6 +139,7 @@ public class TrackChecker
 		check(null, this::checkVariableTrackWidth);
 		check(null, this::checkWidthJumps);
 		check(null, this::checkTaperedCurbs);
+		check(null, this::checkRunoffCurbs);
 		check(null, this::checkCrossings);
 		check(null, this::checkProfile);
 		check(properties("General"), this::checkHeader);
@@ -1110,6 +1111,69 @@ public class TrackChecker
 					text = GameSides.curbSlopeMismatch(segment, next, right, trackContext);
 				if (text != null)
 					report.append("Segment " + segment.getName() + " " + name + " " + sentences(text) + "\n", segment(segment, name));
+			}
+		}
+	}
+
+	/**
+	 * CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth).
+	 * With the experimental preference on: a curb set on a border that isn't plan
+	 * (only a plan border has one), one wider than its border (it's built only as
+	 * wide as the border), and a curb height with no curb (it does nothing). Without
+	 * it, a CSR version 4 track's curbs are reported once, as the border's start and
+	 * end values are: saving drops them.
+	 */
+	private void checkRunoffCurbs()
+	{
+		SegmentVector segments = trackData.getSegments();
+		if (!trackContext.getVariableBorderWidth())
+		{
+			if (!trackContext.getCarsSportsRacing() || trackData.getHeader().getVersion() != 4)
+				return;
+			Segment first = null;
+			int count = 0;
+			for (Segment segment : segments)
+				if (segment.getLeft().hasCurb() || segment.getRight().hasCurb())
+				{
+					if (first == null)
+						first = segment;
+					count++;
+				}
+			if (first != null)
+				report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
+					+ " a curb inside a plan border (a run-off with a curb), which the editor doesn't show, and saving drops. "
+					+ "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
+			return;
+		}
+		for (boolean right : new boolean[] { false, true })
+		{
+			String name = right ? "Right" : "Left";
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				state = GameSides.next(state, segment, right, trackContext);
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				if (!side.hasCurb())
+					continue;
+				String prefix = "Segment " + segment.getName() + " " + name + " Border";
+				boolean setsWidth = !Double.isNaN(side.getCurbStartWidth()) || !Double.isNaN(side.getCurbEndWidth());
+				boolean curb = state.curbStartWidth > 0 || state.curbEndWidth > 0;
+				if (!"plan".equals(state.borderStyle))
+				{
+					if (setsWidth && curb)
+						report.append(prefix + " has a curb inside it, but it's a " + state.borderStyle
+							+ " border: only a plan border (a run-off) has one, so the game ignores it.\n", segment(segment, name));
+					continue;
+				}
+				if (!curb && (!Double.isNaN(side.getCurbStartHeight()) || !Double.isNaN(side.getCurbEndHeight())))
+					report.append(prefix + " sets a curb height, but its curb is 0 m wide: the height does nothing.\n", segment(segment, name));
+				if (state.curbStartWidth > state.borderStartWidth + 1e-6 || state.curbEndWidth > state.borderEndWidth + 1e-6)
+				{
+					boolean atStart = state.curbStartWidth > state.borderStartWidth + 1e-6;
+					report.append(prefix + "'s curb is " + format(atStart ? state.curbStartWidth : state.curbEndWidth) + " m wide at the segment's "
+						+ (atStart ? "start" : "end") + ", wider than the border (" + format(atStart ? state.borderStartWidth : state.borderEndWidth)
+						+ " m): it's built only as wide as the border.\n", segment(segment, name));
+				}
 			}
 		}
 	}
@@ -3535,6 +3599,12 @@ public class TrackChecker
 			checkSurface(segment.getRight().getBorderSurface(), "Segment " + segment.getName() + " Right Border", segment(segment, "Right"));
 			checkSurface(segment.getRight().getSideSurface(), "Segment " + segment.getName() + " Right Side", segment(segment, "Right"));
 			checkSurface(segment.getRight().getBarrierSurface(), "Segment " + segment.getName() + " Right Barrier", segment(segment, "Right"));
+			// CSR, experimental: the curb inside a plan border
+			if (trackContext.getVariableBorderWidth())
+			{
+				checkSurface(segment.getLeft().getCurbSurface(), "Segment " + segment.getName() + " Left Border curb", segment(segment, "Left"));
+				checkSurface(segment.getRight().getCurbSurface(), "Segment " + segment.getName() + " Right Border curb", segment(segment, "Right"));
+			}
 		}
 		checkSurface(trackData.getGraphic().getTerrainGeneration().getSurface(), "Terrain", properties("Terrain"));
 		// the surfaces of the bridges where the track crosses itself: unset is the default

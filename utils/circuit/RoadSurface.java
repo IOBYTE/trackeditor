@@ -58,6 +58,15 @@ public final class RoadSurface
 	public static final double	MAX_RUNOFF			= 80;
 	/** a run-off line's width when it has no width tag, m */
 	public static final double	RUNOFF_LINE_WIDTH	= 5;
+	/**
+	 * CSR, experimental: a narrow run-off along the road becomes the side's plan
+	 * border where it starts this near the road's edge, m (it touches the track)
+	 */
+	public static final double	RUNOFF_TOUCH		= 1.5;
+	/** and is no wider than this, m, from the road's edge out */
+	public static final double	NARROW_RUNOFF		= 8;
+	/** and is like that along at least this much of the road, m */
+	public static final double	LONG_RUNOFF			= 30;
 
 	private static double runoffWidth(double ex, double ey, double ux, double uy, List<Runoff> runoffs, int[] chosen)
 	{
@@ -170,6 +179,16 @@ public final class RoadSurface
 		public final boolean			area;
 		public final double				width;
 		final double					minX, minY, maxX, maxY;
+		/**
+		 * whether OpenStreetMap tags it asphalt, tarmac or concrete (any run-off at the
+		 * road's edge can be a side's border, RoadSurface.runoffBorders)
+		 */
+		public boolean					paved;
+		/**
+		 * CSR, experimental: whether it's taken to be paved, an asphalt border:
+		 * untagged, painted or artificial turf (Barriers.Runoff.isLikeTrack)
+		 */
+		public boolean					likeTrack;
 
 		public Runoff(String surface, List<double[][]> ways, boolean area, double width)
 		{
@@ -231,6 +250,55 @@ public final class RoadSurface
 		public final List<SideSurface>	runoffs		= new ArrayList<SideSurface>();
 		/** whether there are paved run-off areas */
 		public boolean					hasRunoffOutline, hasRunoffs;
+		/**
+		 * CSR, experimental: the sides whose border becomes a narrow run-off along the
+		 * road with no kerb there (a plan border of the run-off's surface, as wide as
+		 * it reaches out from the road's edge at the segment's start and end)
+		 */
+		public final List<RunoffBorder>	runoffBorders	= new ArrayList<RunoffBorder>();
+		/**
+		 * CSR, experimental: what the run-off borders found along the road's edges
+		 * (both sides), in meters of edge: all of it looked at; with a narrow run-off
+		 * touching it (before dropping short stretches); in stretches dropped as
+		 * shorter than LONG_RUNOFF; with one touching it but wider than NARROW_RUNOFF;
+		 * with the nearest one starting further out than RUNOFF_TOUCH (within
+		 * RUNOFF_NEAR), and how far out on average
+		 */
+		public double					runoffEdge, runoffTouching, runoffTooShort, runoffTooWide, runoffTooFar, runoffFarGap;
+	}
+
+	/** a side whose border becomes a narrow run-off along the road (CSR, experimental) */
+	public static final class RunoffBorder
+	{
+		public final Segment	segment;
+		public final boolean	right;
+		/** how far out from the road's edge the run-off reaches at the segment's start and end, m */
+		public final double		startWidth, endWidth;
+		/** the border's surface: the game's for the run-off's (asphalt or concrete) */
+		public final String		surface;
+		/**
+		 * the kerb between the road and the run-off, at the segment's start and end, m:
+		 * the curb inside the border (SegmentSide.curbStartWidth); 0 for none
+		 */
+		public final double		curbStartWidth, curbEndWidth;
+
+		RunoffBorder(Segment segment, boolean right, double startWidth, double endWidth, String surface, double curbStartWidth,
+			double curbEndWidth)
+		{
+			this.segment = segment;
+			this.right = right;
+			this.startWidth = startWidth;
+			this.endWidth = endWidth;
+			this.surface = surface;
+			this.curbStartWidth = curbStartWidth;
+			this.curbEndWidth = curbEndWidth;
+		}
+
+		/** @return whether there's a kerb between the road and the run-off: a curb inside the border */
+		public boolean hasCurb()
+		{
+			return curbStartWidth > 0 || curbEndWidth > 0;
+		}
 	}
 
 	/**
@@ -269,8 +337,280 @@ public final class RoadSurface
 		{
 			for (int hand = 0; hand < 2; hand++)
 				runoffs(segments, hand == 1, runoffs, plan);
+			// CSR, experimental: borders of the narrow run-offs along the road
+			if (runoffBordersAllowed(trackContext))
+				for (int hand = 0; hand < 2; hand++)
+					runoffBorders(trackContext, segments, hand == 1, runoffs, kerbs, plan);
 		}
 		return plan;
+	}
+
+	/**
+	 * CSR, experimental: where a run-off of any surface (asphalt, concrete, gravel...;
+	 * one like the track, untagged, painted or artificial turf, is paved: asphalt)
+	 * starts at the road's edge (within
+	 * RUNOFF_TOUCH of it, or of a kerb's outer edge where a kerb is between) and is no
+	 * more than NARROW_RUNOFF wide, along at least LONG_RUNOFF of the road, the side's
+	 * border becomes the run-off: a plan border of its surface, as wide as it reaches
+	 * out at the segment's start and end (where most of the segment is like that), with
+	 * the kerb as the curb inside it where there's one. Segments are split where such
+	 * a stretch starts and ends.
+	 */
+	private static void runoffBorders(TrackContext trackContext, SegmentVector segments, boolean right, List<Runoff> runoffs, List<Kerb> kerbs, Plan plan)
+	{
+		int count = segments.size();
+		List<double[]> samples = new ArrayList<double[]>();
+		List<Integer> segmentOf = new ArrayList<Integer>();
+		List<String> surfaces = new ArrayList<String>();
+		// each segment's reach at its start and end, NaN where there's no narrow run-off
+		// there, and the kerb between there (0 for none)
+		double[][] reach = new double[count][2], kerbAt = new double[count][2];
+		List<Double> kerbOf = new ArrayList<Double>();
+		for (int s = 0; s < count; s++)
+		{
+			Segment segment = segments.get(s);
+			reach[s][0] = reach[s][1] = Double.NaN;
+			Point3D[] p = segment.getPoints();
+			if (p == null || segment.nbSteps <= 0)
+				continue;
+			int stride = p.length / segment.nbSteps;
+			double along = plan.alongStart[s];
+			for (int k = 0; k < segment.nbSteps; k++)
+			{
+				int o = k * stride;
+				Point3D a = p[o + (right ? Segment.TRACK_START_RIGHT : Segment.TRACK_START_LEFT)];
+				Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
+				Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
+				Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
+				double middle = stepLength(p, o);
+				double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
+				int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
+				// the samples along the step, and at the segment's very start and end
+				for (int j = (k == 0 ? -1 : 0); j < n + (k == segment.nbSteps - 1 ? 1 : 0); j++)
+				{
+					double f = j < 0 ? 0 : j >= n ? 1 : (j + 0.5) / n;
+					double ex = a.x + dx * f, ey = a.y + dy * f;
+					double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
+					if (ol < 1e-9)
+						continue;
+					String[] surface = new String[1];
+					// a kerb at the road's edge: the run-off is beyond it
+					double kerb = kerbs != null && !kerbs.isEmpty() ? width(ex, ey, ox / ol, oy / ol, kerbs, null, false) : 0;
+					double[] near = new double[2];
+					double out = narrowRunoff(ex, ey, ox / ol, oy / ol, runoffs, surface, kerb, near);
+					if (j >= 0 && j < n)
+					{
+						// the stats: what's beside this bit of the edge
+						double bit = middle / n;
+						plan.runoffEdge += bit;
+						if (!Double.isNaN(out))
+							plan.runoffTouching += bit;
+						else if (!Double.isNaN(near[0]) && near[0] <= RUNOFF_TOUCH)
+							plan.runoffTooWide += bit;
+						else if (!Double.isNaN(near[0]) && near[0] <= RUNOFF_NEAR)
+						{
+							plan.runoffTooFar += bit;
+							plan.runoffFarGap += near[0] * bit;
+						}
+					}
+					if (Double.isNaN(out))
+						kerb = 0;
+					if (j < 0 || j >= n)
+					{
+						reach[s][j < 0 ? 0 : 1] = out;
+						kerbAt[s][j < 0 ? 0 : 1] = kerb;
+						continue;
+					}
+					samples.add(new double[] { along + middle * f, Double.isNaN(out) ? 0 : 1 });
+					surfaces.add(surface[0]);
+					segmentOf.add(s);
+					kerbOf.add(kerb);
+				}
+				along += middle;
+			}
+		}
+		int n = samples.size();
+		if (n == 0)
+			return;
+		boolean[] has = new boolean[n];
+		for (int i = 0; i < n; i++)
+			has[i] = samples.get(i)[1] > 0;
+		settle(has, samples, true);
+		settle(has, samples, false);
+		// only long stretches
+		double lap = samples.get(n - 1)[0] + SAMPLE;
+		for (int i = 0; i < n; i++)
+		{
+			if (!has[i] || i > 0 && has[i - 1])
+				continue;
+			int j = i;
+			while (j + 1 < n && has[j + 1])
+				j++;
+			boolean wraps = i == 0 && has[n - 1];
+			double length = samples.get(j)[0] - samples.get(i)[0] + SAMPLE;
+			if (!wraps && length < LONG_RUNOFF)
+			{
+				for (int m = i; m <= j; m++)
+					has[m] = false;
+				plan.runoffTooShort += length;
+			}
+		}
+		for (int i = 0; i < n; i++)
+			if (has[i] != has[(i + 1) % n] && (i + 1 < n))
+				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+		for (int s = 0; s < count; s++)
+		{
+			int with = 0, all = 0, kerbed = 0;
+			double widestKerb = 0;
+			Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+			for (int i = 0; i < n; i++)
+				if (segmentOf.get(i) == s)
+				{
+					all++;
+					if (has[i])
+					{
+						with++;
+						counts.merge(surfaces.get(i), 1, Integer::sum);
+						if (kerbOf.get(i) > 0)
+						{
+							kerbed++;
+							widestKerb = Math.max(widestKerb, kerbOf.get(i));
+						}
+					}
+				}
+			if (all == 0 || with * 2 < all)
+				continue;
+			String best = null;
+			for (Map.Entry<String, Integer> e : counts.entrySet())
+				if (best == null || e.getValue() > counts.get(best))
+					best = e.getKey();
+			// the reach at its ends; where one end has none (the stretch starts or ends
+			// just inside the segment), the other end's; neither, the border stays
+			double start = reach[s][0], end = reach[s][1];
+			if (Double.isNaN(start))
+				start = end;
+			if (Double.isNaN(end))
+				end = start;
+			if (Double.isNaN(start))
+				continue;
+			// the kerb between, where most of it has one: as wide as at its ends, else its widest
+			double curbStart = 0, curbEnd = 0;
+			if (kerbed * 2 >= with)
+			{
+				curbStart = kerbAt[s][0] > 0 ? kerbAt[s][0] : widestKerb;
+				curbEnd = kerbAt[s][1] > 0 ? kerbAt[s][1] : widestKerb;
+			}
+			String surface = gameSurface(best);
+			plan.runoffBorders.add(new RunoffBorder(segments.get(s), right, round(Math.max(start, curbStart)), round(Math.max(end, curbEnd)),
+				surface, round(curbStart), round(curbEnd)));
+		}
+	}
+
+	/**
+	 * @return whether narrow run-offs can become the sides' borders: CSR's variable
+	 *         widths (experimental), and a road whose segments have their own widths,
+	 *         from the outline: with one width all round, the track's edge isn't the
+	 *         real road's, so where a run-off starts from it means nothing
+	 */
+	public static boolean runoffBordersAllowed(TrackContext trackContext)
+	{
+		return trackContext.getVariableTrackWidth() && trackContext.getTrackData() != null && trackContext.getTrackData().hasVariableWidth();
+	}
+
+	/** to a centimetre */
+	private static double round(double v)
+	{
+		return Math.round(v * 100.0) / 100.0;
+	}
+
+	/**
+	 * @return the game's surface for a run-off's (Barriers.surface already gave the
+	 *         game's: asphalt, concrete, gravel, sand, grass, dirt), asphalt for none
+	 */
+	private static String gameSurface(String surface)
+	{
+		return surface == null || surface.isEmpty() ? "asphalt" : surface;
+	}
+
+	/**
+	 * @return how far out from the road's edge (ex, ey) the narrow run-off there
+	 *         reaches, m, looking out along (ux, uy): the nearest run-off that starts
+	 *         within RUNOFF_TOUCH of the edge, or of the kerb's outer edge, and is no
+	 *         more than NARROW_RUNOFF wide beyond the kerb; NaN for none
+	 * @param surface gets its surface
+	 * @param kerb how wide the kerb at the edge is, m (0 for none)
+	 */
+	private static double narrowRunoff(double ex, double ey, double ux, double uy, List<Runoff> runoffs, String[] surface, double kerb)
+	{
+		return narrowRunoff(ex, ey, ux, uy, runoffs, surface, kerb, null);
+	}
+
+	/** how far out from the road's edge a run-off counts as near it, for the run-off borders' stats */
+	private static final double	RUNOFF_NEAR	= 15;
+
+	/**
+	 * @param nearest gets the nearest run-off's gap beyond the edge (or the kerb's
+	 *        outer edge) and its width beyond the kerb, m (NaN for none); null for none
+	 */
+	private static double narrowRunoff(double ex, double ey, double ux, double uy, List<Runoff> runoffs, String[] surface, double kerb,
+		double[] nearest2)
+	{
+		double nearestAny = Double.POSITIVE_INFINITY;
+		if (nearest2 != null)
+			nearest2[0] = nearest2[1] = Double.NaN;
+		double ox = ex - ux * INSIDE, oy = ey - uy * INSIDE, reach = INSIDE + MAX_RUNOFF;
+		double qx = ox + ux * reach, qy = oy + uy * reach;
+		double x0 = Math.min(ox, qx), x1 = Math.max(ox, qx), y0 = Math.min(oy, qy), y1 = Math.max(oy, qy);
+		double nearest = Double.POSITIVE_INFINITY, out = Double.NaN;
+		for (Runoff runoff : runoffs)
+		{
+			// any surface: a narrow one at the road's edge is part of the track's side
+			// (paved, gravel...), and one like the track (untagged, painted, artificial
+			// turf) is paved: asphalt
+			if (runoff.maxX < x0 || runoff.minX > x1 || runoff.maxY < y0 || runoff.minY > y1)
+				continue;
+			for (double[][] q : runoff.ways)
+			{
+				double[] ts = new double[q.length];
+				int hits = 0;
+				for (int i = 0; i + 1 < q.length; i++)
+				{
+					double t = hit(ox, oy, ux, uy, q[i], q[i + 1]);
+					if (!Double.isNaN(t) && t <= reach)
+						ts[hits++] = t;
+				}
+				if (hits == 0)
+					continue;
+				Arrays.sort(ts, 0, hits);
+				boolean inside = inside(ox, oy, q);
+				double enter = inside ? 0 : Double.NaN;
+				for (int i = 0; i < hits; i++)
+				{
+					if (!inside)
+						enter = ts[i];
+					else
+					{
+						// the nearest run-off of all, for the stats
+						if (nearest2 != null && ts[i] > INSIDE + kerb + 0.1 && enter < nearestAny)
+						{
+							nearestAny = enter;
+							nearest2[0] = Math.max(0, enter - INSIDE - kerb);
+							nearest2[1] = ts[i] - Math.max(enter, INSIDE + kerb);
+						}
+						// from the road's edge: where it starts, and how far out it reaches
+						if (enter <= INSIDE + kerb + RUNOFF_TOUCH && ts[i] > INSIDE + kerb + 0.1 && enter < nearest)
+						{
+							nearest = enter;
+							out = ts[i] - INSIDE;
+							surface[0] = runoff.likeTrack ? "asphalt" : runoff.surface;
+						}
+						break;
+					}
+					inside = !inside;
+				}
+			}
+		}
+		return out - kerb <= NARROW_RUNOFF ? out : Double.NaN;
 	}
 
 	private static void runoffs(SegmentVector segments, boolean right, List<Runoff> runoffs, Plan plan)
@@ -908,6 +1248,115 @@ public final class RoadSurface
 						side.setBorderEndHeight(Double.NaN);
 						side.setBorderHeight(was.borderStartHeight);
 					}
+					state = GameSides.next(previous, segment, right, trackContext);
+				}
+				previous = state;
+			}
+		}
+		return step.finish();
+	}
+
+	/**
+	 * CSR, experimental: gives the sides of the plan's narrow run-offs along the road
+	 * their run-off borders (plan, of the run-off's surface, as wide as it reaches out
+	 * at the segment's start and end), leaving every other side's border as it was.
+	 *
+	 * @return the undo step, or null when there are none
+	 */
+	public static UndoInterface applyRunoffBorders(TrackContext trackContext, Plan plan)
+	{
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		if (plan.runoffBorders.isEmpty() || !runoffBordersAllowed(trackContext))
+			return null;
+		Step step = new Step(segments, "giving the track borders of OpenStreetMap's narrow run-offs");
+		Map<SegmentSide, GameSides.State> before = new IdentityHashMap<SegmentSide, GameSides.State>();
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				state = GameSides.next(state, segment, right, trackContext);
+				before.put(right ? segment.getRight() : segment.getLeft(), state);
+			}
+		}
+		Map<SegmentSide, RunoffBorder> changed = new IdentityHashMap<SegmentSide, RunoffBorder>();
+		for (RunoffBorder r : plan.runoffBorders)
+		{
+			SegmentSide side = r.right ? r.segment.getRight() : r.segment.getLeft();
+			changed.put(side, r);
+			step.before(r.segment);
+			side.setBorderStyle("plan");
+			side.setBorderSurface(r.surface);
+			side.setBorderHeight(Double.NaN);
+			side.setBorderStartHeight(Double.NaN);
+			side.setBorderEndHeight(Double.NaN);
+			// the kerb between the road and the run-off as the curb inside it (its height
+			// and surface the curb's the side had, else the editor's defaults); none
+			// where there's no kerb
+			GameSides.State was = before.get(side);
+			boolean curb = "curb".equals(was.borderStyle) && (was.borderStartWidth > 0 || was.borderEndWidth > 0);
+			side.setCurbStartWidth(r.curbStartWidth);
+			side.setCurbEndWidth(r.curbEndWidth == r.curbStartWidth ? Double.NaN : r.curbEndWidth);
+			if (r.hasCurb())
+			{
+				double height = curb ? Math.max(was.borderStartHeight, was.borderEndHeight) : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
+				side.setCurbStartHeight(height > 0 ? height : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
+				side.setCurbEndHeight(Double.NaN);
+				side.setCurbSurface(curb ? was.borderSurface
+					: r.right ? SegmentSide.DEFAULT_BORDER_CURB_RIGHT_SURFACE : SegmentSide.DEFAULT_BORDER_CURB_LEFT_SURFACE);
+			}
+			if (r.startWidth == r.endWidth)
+			{
+				side.setBorderStartWidth(Double.NaN);
+				side.setBorderEndWidth(Double.NaN);
+				side.setBorderWidth(r.startWidth);
+			}
+			else
+			{
+				side.setBorderWidth(Double.NaN);
+				side.setBorderStartWidth(r.startWidth);
+				side.setBorderEndWidth(r.endWidth);
+			}
+		}
+		// the others' borders as they were (the next ones would carry these on)
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State previous = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				GameSides.State state = GameSides.next(previous, segment, right, trackContext);
+				GameSides.State was = before.get(side);
+				if (!changed.containsKey(side) && (!sameBorder(state, was) || state.runoffCurbStartWidth() != was.runoffCurbStartWidth()
+					|| state.runoffCurbEndWidth() != was.runoffCurbEndWidth()))
+				{
+					step.before(segment);
+					side.setBorderStyle(was.borderStyle);
+					side.setBorderSurface(was.borderSurface);
+					side.setBorderHeight(Double.NaN);
+					side.setBorderStartHeight(was.borderStartHeight);
+					side.setBorderEndHeight(was.borderEndHeight);
+					side.setBorderWidth(Double.NaN);
+					side.setBorderStartWidth(was.borderStartWidth);
+					side.setBorderEndWidth(was.borderEndWidth);
+					if (was.borderStartWidth == was.borderEndWidth)
+					{
+						side.setBorderStartWidth(Double.NaN);
+						side.setBorderEndWidth(Double.NaN);
+						side.setBorderWidth(was.borderStartWidth);
+					}
+					if (was.borderStartHeight == was.borderEndHeight)
+					{
+						side.setBorderStartHeight(Double.NaN);
+						side.setBorderEndHeight(Double.NaN);
+						side.setBorderHeight(was.borderStartHeight);
+					}
+					// and the curb it carried on
+					side.setCurbStartWidth(was.curbStartWidth);
+					side.setCurbEndWidth(was.curbEndWidth);
+					side.setCurbStartHeight(was.curbStartHeight);
+					side.setCurbEndHeight(was.curbEndHeight);
+					side.setCurbSurface(was.curbSurface);
 					state = GameSides.next(previous, segment, right, trackContext);
 				}
 				previous = state;

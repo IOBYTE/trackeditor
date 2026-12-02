@@ -1530,6 +1530,13 @@ public class XmlReader
 				{
 					ignoreKeys(el, "start height", "end height", "CSR doesn't use it, because the border has a height, so saving removes it");
 				}
+				// and a curb inside a plan border (SegmentSide.curbStartWidth): kept like the
+				// start and end values, saved only with the experimental preference on
+				part.setCurbStartWidth(getAttrNumValue(el, "curb start width", "m"));
+				part.setCurbEndWidth(getAttrNumValue(el, "curb end width", "m"));
+				part.setCurbStartHeight(getAttrNumValue(el, "curb start height", "m"));
+				part.setCurbEndHeight(getAttrNumValue(el, "curb end height", "m"));
+				part.setCurbSurface(getAttrStrValue(el, "curb surface"));
 			}
             part.setBorderSurface(getAttrStrValue(el, "surface"));
             part.setBorderStyle(getAttrStrValue(el, "style"));

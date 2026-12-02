@@ -142,6 +142,18 @@ public class SegmentSide implements Cloneable
 	protected double			borderEndHeight				= Double.NaN;
 	protected String			borderSurface				= null;
 	protected String			borderStyle					= null;
+	// CSR, experimental: a curb inside a plan border, at its inner edge (next to the
+	// road), so the border is road | curb | flat runoff: its widths and heights at the
+	// segment's start and end, and its surface ("curb start width", "curb end width",
+	// "curb start height", "curb end height" and "curb surface" in the Border). Like
+	// the border's start and end values, a start not set is the previous segment's
+	// end, and an end not set is the start (GameSides). A game that doesn't read them
+	// builds a plain plan border.
+	protected double			curbStartWidth				= Double.NaN;
+	protected double			curbEndWidth				= Double.NaN;
+	protected double			curbStartHeight				= Double.NaN;
+	protected double			curbEndHeight				= Double.NaN;
+	protected String			curbSurface					= null;
 
 	private boolean				isRight;
 	/**
@@ -166,6 +178,11 @@ public class SegmentSide implements Cloneable
 		borderEndWidth = side.borderEndWidth;
 		borderStartHeight = side.borderStartHeight;
 		borderEndHeight = side.borderEndHeight;
+		curbStartWidth = side.curbStartWidth;
+		curbEndWidth = side.curbEndWidth;
+		curbStartHeight = side.curbStartHeight;
+		curbEndHeight = side.curbEndHeight;
+		curbSurface = side.curbSurface;
 		sideBankingType = side.sideBankingType;
 		sideEndWidth = side.sideEndWidth;
 		sideStartWidth = side.sideStartWidth;
@@ -324,7 +341,81 @@ public class SegmentSide implements Cloneable
 				    !Double.isNaN(borderStartWidth) ||
 				    !Double.isNaN(borderEndWidth) ||
 				    (borderSurface != null && !borderSurface.isEmpty()) ||
-				    (borderStyle != null && !borderStyle.isEmpty());
+				    (borderStyle != null && !borderStyle.isEmpty()) ||
+				    hasCurb();
+	}
+
+	/** @return whether any of the curb inside a plan border's values is set (CSR, experimental) */
+	public boolean hasCurb()
+	{
+		return !Double.isNaN(curbStartWidth) || !Double.isNaN(curbEndWidth) || !Double.isNaN(curbStartHeight)
+			|| !Double.isNaN(curbEndHeight) || (curbSurface != null && !curbSurface.isEmpty());
+	}
+
+	/** @return the width of the curb inside a plan border at the segment's start (CSR, experimental), or NaN when not set */
+	public double getCurbStartWidth()
+	{
+		return curbStartWidth;
+	}
+
+	public void setCurbStartWidth(double curbStartWidth)
+	{
+		this.curbStartWidth = curbStartWidth;
+		checkHasBorder();
+	}
+
+	/** @return the width of the curb inside a plan border at the segment's end (CSR, experimental), or NaN when not set */
+	public double getCurbEndWidth()
+	{
+		return curbEndWidth;
+	}
+
+	public void setCurbEndWidth(double curbEndWidth)
+	{
+		this.curbEndWidth = curbEndWidth;
+		checkHasBorder();
+	}
+
+	/**
+	 * @return the height of the curb inside a plan border at the segment's start, at its
+	 *         outer edge (CSR, experimental), or NaN when not set
+	 */
+	public double getCurbStartHeight()
+	{
+		return curbStartHeight;
+	}
+
+	public void setCurbStartHeight(double curbStartHeight)
+	{
+		this.curbStartHeight = curbStartHeight;
+		checkHasBorder();
+	}
+
+	/**
+	 * @return the height of the curb inside a plan border at the segment's end, at its
+	 *         outer edge (CSR, experimental), or NaN when not set
+	 */
+	public double getCurbEndHeight()
+	{
+		return curbEndHeight;
+	}
+
+	public void setCurbEndHeight(double curbEndHeight)
+	{
+		this.curbEndHeight = curbEndHeight;
+		checkHasBorder();
+	}
+
+	/** @return the surface of the curb inside a plan border (CSR, experimental), or null when not set */
+	public String getCurbSurface()
+	{
+		return curbSurface;
+	}
+
+	public void setCurbSurface(String curbSurface)
+	{
+		this.curbSurface = curbSurface;
+		checkHasBorder();
 	}
 
 	/**

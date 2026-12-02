@@ -78,6 +78,19 @@ public final class GameSides
 		public boolean	borderHeightsFromWidths;
 		public String	borderSurface;
 		public String	borderStyle;
+		/**
+		 * CSR, experimental: the curb inside a plan border, at its inner edge (the
+		 * road's side): its widths and heights (at its outer edge) at the segment's
+		 * start and end, and its surface, as the segment sets them or carries them on
+		 * (a start not set is the side before's end, an end not set is the start). Used
+		 * only on a plan border (see runoffCurbStartWidth); 0 wide without the
+		 * experimental preference (TrackContext.getVariableBorderWidth).
+		 */
+		public double	curbStartWidth;
+		public double	curbEndWidth;
+		public double	curbStartHeight;
+		public double	curbEndHeight;
+		public String	curbSurface;
 
 		public double	barrierWidth;
 		public double	barrierHeight;
@@ -97,6 +110,27 @@ public final class GameSides
 			// the spline's tangents are slopes times the segment's length
 			return Segment.trackSpline(sideStartWidth, sideEndWidth, sideStartTangent / 100.0 * length,
 				sideEndTangent / 100.0 * length, t);
+		}
+
+		/**
+		 * @return whether the border is a plan one with a curb inside it (CSR,
+		 *         experimental): a runoff with a curb
+		 */
+		public boolean hasRunoffCurb()
+		{
+			return runoffCurbStartWidth() > 0 || runoffCurbEndWidth() > 0;
+		}
+
+		/** @return the width of the curb inside a plan border at the segment's start, no wider than the border; 0 for none */
+		public double runoffCurbStartWidth()
+		{
+			return "plan".equals(borderStyle) ? Math.max(0, Math.min(curbStartWidth, borderStartWidth)) : 0;
+		}
+
+		/** @return the width of the curb inside a plan border at the segment's end, no wider than the border; 0 for none */
+		public double runoffCurbEndWidth()
+		{
+			return "plan".equals(borderStyle) ? Math.max(0, Math.min(curbEndWidth, borderEndWidth)) : 0;
 		}
 
 		State copy()
@@ -184,6 +218,12 @@ public final class GameSides
 		s.borderEndHeight = s.borderHeight;
 		s.borderSurface = text(main.getBorderSurface(), "grass");
 		setBorderStyle(s, text(main.getBorderStyle(), "plan"), game);
+		// no curb inside a plan border until a segment sets one (the Main Track has none)
+		s.curbStartWidth = 0.0;
+		s.curbEndWidth = 0.0;
+		s.curbStartHeight = SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
+		s.curbEndHeight = SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
+		s.curbSurface = main.isRight() ? SegmentSide.DEFAULT_BORDER_CURB_RIGHT_SURFACE : SegmentSide.DEFAULT_BORDER_CURB_LEFT_SURFACE;
 
 		s.barrierSurface = text(main.getBarrierSurface(), "barrier");
 		// the version 3 loaders make it 1 m high
@@ -265,6 +305,24 @@ public final class GameSides
 			s.borderHeightsFromWidths = true;
 		}
 
+		// CSR, experimental: the curb inside a plan border, the way the border's start
+		// and end values go: a start not set is the side before's end, an end not set
+		// is the start. Carried on whatever the border's style (it's used only on a plan
+		// one); without the preference there's none
+		if (variable)
+		{
+			s.curbStartWidth = number(side.getCurbStartWidth(), s.curbEndWidth);
+			s.curbEndWidth = number(side.getCurbEndWidth(), s.curbStartWidth);
+			s.curbStartHeight = number(side.getCurbStartHeight(), s.curbEndHeight);
+			s.curbEndHeight = number(side.getCurbEndHeight(), s.curbStartHeight);
+			s.curbSurface = text(side.getCurbSurface(), s.curbSurface);
+		}
+		else
+		{
+			s.curbStartWidth = 0.0;
+			s.curbEndWidth = 0.0;
+		}
+
 		// the version 3 loaders read the barrier only from the Main Track
 		if (version3)
 			return;
@@ -286,6 +344,15 @@ public final class GameSides
 		else if (style.equals("no barrier"))
 		{
 			s.barrierStyle = "no barrier";
+			s.barrierWidth = 0.0;
+			s.barrierHeight = 0.0;
+		}
+		// CSR, experimental: a barrier nothing is drawn for, but that the cars still hit
+		// (unlike no barrier, which they drive through): no width or height, its
+		// surface the hit's friction and rebound
+		else if (variable && style.equals(INVISIBLE))
+		{
+			s.barrierStyle = INVISIBLE;
 			s.barrierWidth = 0.0;
 			s.barrierHeight = 0.0;
 		}
@@ -563,7 +630,7 @@ public final class GameSides
 		boolean fence = state.barrierStyle.startsWith("fence");
 		boolean walls = game.otherBarrierStylesAreWalls();
 		if (barrierStyle != null && !barrierStyle.isEmpty() && !barrierStyle.equals("wall") &&
-			!(barrierStyle.equals("no barrier") && !walls) &&
+			!(barrierStyle.equals("no barrier") && !walls) && !(barrierStyle.equals(INVISIBLE) && trackContext.getVariableBorderWidth()) &&
 			!barrierStyle.equals("fence") && !(game.hasFence1Fence2() && (barrierStyle.equals("fence1") || barrierStyle.equals("fence2"))))
 		{
 			if (walls)
@@ -571,13 +638,15 @@ public final class GameSides
 			else
 				problems.add(new Problem("barrier style", "barrier style \"" + barrierStyle + "\" isn't recognized by the game, so it keeps the previous style (" + state.barrierStyle + ")"));
 		}
-		if ((fence || state.barrierStyle.equals("no barrier")) && !Double.isNaN(side.getBarrierWidth()) && side.getBarrierWidth() != 0)
+		if ((fence || state.barrierStyle.equals("no barrier") || state.barrierStyle.equals(INVISIBLE)) && !Double.isNaN(side.getBarrierWidth())
+			&& side.getBarrierWidth() != 0)
 		{
 			problems.add(new Problem("barrier width", "barrier style is " + state.barrierStyle + ", but a width of " + side.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width"));
 		}
-		if (state.barrierStyle.equals("no barrier") && !Double.isNaN(side.getBarrierHeight()) && side.getBarrierHeight() != 0)
+		if ((state.barrierStyle.equals("no barrier") || state.barrierStyle.equals(INVISIBLE)) && !Double.isNaN(side.getBarrierHeight())
+			&& side.getBarrierHeight() != 0)
 		{
-			problems.add(new Problem("barrier height", "barrier style is no barrier, but a height of " + side.getBarrierHeight() + " is set. The game ignores it and uses 0"));
+			problems.add(new Problem("barrier height", "barrier style is " + state.barrierStyle + ", but a height of " + side.getBarrierHeight() + " is set. The game ignores it and uses 0"));
 		}
 
 		insideCurve(problems, segment, right, state, trackContext);
@@ -610,6 +679,12 @@ public final class GameSides
 		}
 		return problems;
 	}
+
+	/**
+	 * CSR, experimental: the barrier style for a barrier nothing is drawn for, but
+	 * the cars still hit
+	 */
+	public static final String	INVISIBLE		= "invisible";
 
 	/** the tolerance for a curb's widths and heights, in meters, and for two curbs' slopes */
 	private static final double	TAPER_TOLERANCE	= 0.001;

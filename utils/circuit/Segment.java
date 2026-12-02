@@ -609,6 +609,80 @@ public class Segment implements Cloneable
 				g.drawPolygon(xToDraw, yToDraw, 4);
 			}
 		}
+		// CSR, experimental: the curbs inside the plan borders
+		if ((parts & DRAW_CURBS) != 0)
+			drawRunoffCurbs(g);
+	}
+
+	/**
+	 * CSR, experimental: the curb inside each plan border, as the segment's shape was
+	 * last worked out: left then right, the curb's width at the segment's start and
+	 * end, then the border's; null where neither side has one
+	 */
+	private double[]			runoffCurbs;
+
+	/** Keeps the curbs inside the sides' plan borders (GameSides.State.runoffCurbStartWidth), for drawing them */
+	protected void setRunoffCurbs(GameSides.State left, GameSides.State right)
+	{
+		if (!left.hasRunoffCurb() && !right.hasRunoffCurb())
+		{
+			runoffCurbs = null;
+			return;
+		}
+		runoffCurbs = new double[] { left.runoffCurbStartWidth(), left.runoffCurbEndWidth(), left.borderStartWidth, left.borderEndWidth,
+			right.runoffCurbStartWidth(), right.runoffCurbEndWidth(), right.borderStartWidth, right.borderEndWidth };
+	}
+
+	/**
+	 * Draws the curbs inside the plan borders (CSR, experimental): each step's curb is
+	 * the part of its border quad from the road's edge out to the curb's width there.
+	 */
+	private void drawRunoffCurbs(Graphics g)
+	{
+		if (runoffCurbs == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return;
+		int stride = points.length / nbSteps;
+		Rectangle clipBound = g.getClipBounds();
+		for (int hand = 0; hand < 2; hand++)
+		{
+			double cs = runoffCurbs[hand * 4], ce = runoffCurbs[hand * 4 + 1], bs = runoffCurbs[hand * 4 + 2], be = runoffCurbs[hand * 4 + 3];
+			if (!(cs > 0 || ce > 0))
+				continue;
+			// the border quad's corners: inner (the road's edge) and outer, at the step's start and end
+			int innerStart = hand == 0 ? LEFT_BORDER_START_RIGHT : RIGHT_BORDER_START_LEFT;
+			int innerEnd = hand == 0 ? LEFT_BORDER_END_RIGHT : RIGHT_BORDER_END_LEFT;
+			int outerStart = hand == 0 ? LEFT_BORDER_START_LEFT : RIGHT_BORDER_START_RIGHT;
+			int outerEnd = hand == 0 ? LEFT_BORDER_END_LEFT : RIGHT_BORDER_END_RIGHT;
+			for (int k = 0; k < nbSteps; k++)
+			{
+				int o = k * stride;
+				double t0 = k / (double) nbSteps, t1 = (k + 1) / (double) nbSteps;
+				double f0 = fraction(cs + (ce - cs) * t0, bs + (be - bs) * t0), f1 = fraction(cs + (ce - cs) * t1, bs + (be - bs) * t1);
+				if (f0 <= 0 && f1 <= 0)
+					continue;
+				Point2D.Double is = trPoints[o + innerStart], ie = trPoints[o + innerEnd], os = trPoints[o + outerStart], oe = trPoints[o + outerEnd];
+				xToDraw[0] = (int) is.x;
+				yToDraw[0] = (int) is.y;
+				xToDraw[1] = (int) (is.x + (os.x - is.x) * f0);
+				yToDraw[1] = (int) (is.y + (os.y - is.y) * f0);
+				xToDraw[2] = (int) (ie.x + (oe.x - ie.x) * f1);
+				yToDraw[2] = (int) (ie.y + (oe.y - ie.y) * f1);
+				xToDraw[3] = (int) ie.x;
+				yToDraw[3] = (int) ie.y;
+				int minX = Math.min(Math.min(xToDraw[0], xToDraw[1]), Math.min(xToDraw[2], xToDraw[3]));
+				int maxX = Math.max(Math.max(xToDraw[0], xToDraw[1]), Math.max(xToDraw[2], xToDraw[3]));
+				int minY = Math.min(Math.min(yToDraw[0], yToDraw[1]), Math.min(yToDraw[2], yToDraw[3]));
+				int maxY = Math.max(Math.max(yToDraw[0], yToDraw[1]), Math.max(yToDraw[2], yToDraw[3]));
+				if (clipBound == null || clipBound.intersects(minX, minY, maxX - minX + 1, maxY - minY + 1))
+					g.drawPolygon(xToDraw, yToDraw, 4);
+			}
+		}
+	}
+
+	/** @return how far across the border the curb reaches, 0 to 1 */
+	private static double fraction(double curb, double border)
+	{
+		return border > 0 ? Math.max(0, Math.min(1, curb / border)) : 0;
 	}
 
 	/**

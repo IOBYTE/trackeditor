@@ -36,8 +36,6 @@ public class RoadMesh
 	public final List<GameTrack.CameraView>	cameras;
 	/** where the track's cameras are, for their markers */
 	public final List<CameraMarker>			cameraMarkers;
-	/** OpenStreetMap's run-offs laid on the sides, when they were asked for (RunoffLayer.EMPTY when not) */
-	public final RunoffLayer				runoffs;
 
 	/** A track camera's marker: where it stands, which way it looks, its color and its name. */
 	public static final class CameraMarker
@@ -71,11 +69,10 @@ public class RoadMesh
 	// each name's image, made once
 	private static final java.util.Map<String, File>	nameImages	= new java.util.HashMap<String, File>();
 
-	private RoadMesh(TrackScene scene, int segmentCount, EditorFrame editorFrame, boolean runoffs)
+	private RoadMesh(TrackScene scene, int segmentCount, EditorFrame editorFrame)
 	{
 		this.scene = scene;
 		this.segmentCount = segmentCount;
-		this.runoffs = runoffs ? RunoffLayer.build(editorFrame, scene) : RunoffLayer.EMPTY;
 		cameras = scene == null ? new ArrayList<GameTrack.CameraView>() : scene.track.cameras(editorFrame.getTrackData().getCameras());
 		cameraMarkers = scene == null ? new ArrayList<CameraMarker>() : cameraMarkers(scene.track, editorFrame.getTrackData().getCameras());
 		List<String> names = new ArrayList<String>();
@@ -144,18 +141,9 @@ public class RoadMesh
 	 */
 	public static RoadMesh build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects)
 	{
-		return build(editorFrame, raceline, terrain, objects, false);
-	}
-
-	/**
-	 * @param runoffs with OpenStreetMap's run-offs laid on the sides (see RunoffLayer)
-	 * @return what the open track looks like, empty when there is none
-	 */
-	public static RoadMesh build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean runoffs)
-	{
 		TrackScene scene = TrackScene.build(editorFrame, raceline, terrain, objects);
 		int segments = editorFrame.getTrackData() == null || editorFrame.getTrackData().getSegments() == null ? 0 : editorFrame.getTrackData().getSegments().size();
-		return new RoadMesh(scene, segments, editorFrame, runoffs);
+		return new RoadMesh(scene, segments, editorFrame);
 	}
 
 	/** @return the markers of the cameras the game can place: their segment is one */

@@ -67,7 +67,6 @@ set(_JAVA_SRC
       gui/view3d/OrbitCamera.java
       gui/view3d/RaceLine.java
       gui/view3d/RoadMesh.java
-      gui/view3d/RunoffLayer.java
       gui/view3d/SceneCsrSd.java
       gui/view3d/SceneTorcs.java
       gui/view3d/Track3DRenderer.java
