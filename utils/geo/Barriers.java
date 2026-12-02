@@ -252,7 +252,11 @@ public final class Barriers
 	 *         of ground with a surface (grass, sand, gravel: the sides' surfaces),
 	 *         (CSR, experimental) the kerbs and the outline of the track's
 	 *         surface (relations with their members: out tags leaves them out), and
-	 *         the marshal posts (motorsport=marshal_post, a point or an outline)
+	 *         the marshal posts (motorsport=marshal_post, a point or an outline). Also,
+	 *         kept in the download (nothing reads them yet): the motorsport features
+	 *         with a colour (a painted raceway area: motorsport=*, colour=*), and the
+	 *         raceways mapped as areas (highway=raceway, area=yes) with a motorsport tag,
+	 *         and the chequered lines and areas painted on the track (stroke=chequered)
 	 */
 	public static String query(double latitude, double longitude, double radius)
 	{
@@ -268,12 +272,17 @@ public final class Barriers
 			// service roads and paths near the raceways (shown, not part of the track)
 			+ ";way[\"highway\"~\"^(" + SERVICE_WAYS + ")$\"](around.rw:" + SERVICE_REACH + ")"
 			+ ";node[\"motorsport\"=\"marshal_post\"]" + around
-			+ ";way[\"motorsport\"=\"marshal_post\"]" + around + ";);out meta geom;(relation[\"area:highway\"=\"raceway\"]" + around
+			+ ";way[\"motorsport\"=\"marshal_post\"]" + around
+			// painted motorsport areas and raceway areas, with their colour (kept, not used yet)
+			+ ";way[\"motorsport\"][\"colour\"]" + around + ";way[\"highway\"=\"raceway\"][\"area\"=\"yes\"][\"motorsport\"]" + around
+			+ ";way[\"stroke\"=\"chequered\"]" + around
+			+ ";);out meta geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around
 			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around
 			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
+			+ ";relation[\"motorsport\"][\"colour\"]" + around + ";relation[\"stroke\"=\"chequered\"]" + around
 			+ ";);out meta geom;";
 	}
 
