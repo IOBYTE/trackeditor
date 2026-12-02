@@ -138,6 +138,11 @@ public final class Barriers
 		public final double width = 0; // ????
 		/** polygon rings; relation member ways are retained separately */
 		public final double[] lat, lon;
+		/**
+		 * the color its surface is painted (surface:colour, else colour: a name such
+		 * as red, or #rrggbb), as OpenStreetMap has it; null when it has none
+		 */
+		public String colour;
 
 		Runoff(long id, String surface, boolean area, double[] lat, double[] lon)
 		{
@@ -153,6 +158,71 @@ public final class Barriers
 	{
 	}
 
+	/** @return an area's painted color as OpenStreetMap tags it: surface:colour, else colour; null for none */
+	static String colourTag(Map<String, Object> tags)
+	{
+		String colour = Json.string(tags, "surface:colour");
+		if (colour == null)
+			colour = Json.string(tags, "colour");
+		return colour == null || colour.trim().isEmpty() ? null : colour.trim();
+	}
+
+	/**
+	 * @return the color an OpenStreetMap colour value names: #rrggbb or #rgb, or a
+	 *         name (white, red, blue, green...); null when it isn't one
+	 */
+	public static java.awt.Color colour(String value)
+	{
+		if (value == null)
+			return null;
+		String v = value.trim().toLowerCase(Locale.ROOT);
+		try
+		{
+			if (v.matches("#[0-9a-f]{6}"))
+				return new java.awt.Color(Integer.parseInt(v.substring(1), 16));
+			if (v.matches("#[0-9a-f]{3}"))
+				return new java.awt.Color(Integer.parseInt("" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3), 16));
+		}
+		catch (NumberFormatException e)
+		{
+			return null;
+		}
+		switch (v.replace(' ', '_'))
+		{
+		case "white":
+			return new java.awt.Color(0xF2, 0xF2, 0xEE);
+		case "red":
+			return new java.awt.Color(0xC8, 0x2A, 0x2A);
+		case "blue":
+			return new java.awt.Color(0x2A, 0x5C, 0xC8);
+		case "green":
+			return new java.awt.Color(0x3C, 0x9A, 0x4A);
+		case "yellow":
+			return new java.awt.Color(0xE8, 0xC8, 0x30);
+		case "orange":
+			return new java.awt.Color(0xE8, 0x80, 0x28);
+		case "black":
+			return new java.awt.Color(0x22, 0x22, 0x22);
+		case "grey":
+		case "gray":
+			return new java.awt.Color(0x90, 0x90, 0x90);
+		case "dark_grey":
+		case "dark_gray":
+			return new java.awt.Color(0x55, 0x55, 0x55);
+		case "light_grey":
+		case "light_gray":
+			return new java.awt.Color(0xC8, 0xC8, 0xC8);
+		case "brown":
+			return new java.awt.Color(0x8B, 0x5E, 0x34);
+		case "beige":
+			return new java.awt.Color(0xD8, 0xCC, 0xA8);
+		case "purple":
+			return new java.awt.Color(0x80, 0x40, 0xA0);
+		default:
+			return null;
+		}
+	}
+
 	/**
 	 * @return the Overpass query for the barriers within radius meters, the areas
 	 *         of ground with a surface (grass, sand, gravel: the sides' surfaces),
@@ -163,18 +233,24 @@ public final class Barriers
 	public static String query(double latitude, double longitude, double radius)
 	{
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
-		return "[out:json][timeout:90];(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
+		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
 			+ ";way[\"raceway\"~\"^(kerb|curb)$\"]" + around + ";way[\"motorsport\"~\"^(kerb|curb)$\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
 			+ ";way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";way[\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";way[\"area:highway\"][\"surface\"]" + around
 			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around
 			+ ";way[\"motorsport\"=\"run-off\"]" + around + ";way[\"raceway\"=\"run-off\"]" + around
+			+ ";way[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";way[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
+			+ ";way[\"highway\"=\"raceway\"][\"name\"~\"" + PIT_ROAD_NAME + "\",i]" + around
+			// service roads and paths near the raceways (shown, not part of the track)
+			+ ";way[\"highway\"~\"^(" + SERVICE_WAYS + ")$\"](around.rw:" + SERVICE_REACH + ")"
 			+ ";node[\"motorsport\"=\"marshal_post\"]" + around
-			+ ";way[\"motorsport\"=\"marshal_post\"]" + around + ";);out tags geom;(relation[\"area:highway\"=\"raceway\"]" + around
+			+ ";way[\"motorsport\"=\"marshal_post\"]" + around + ";);out meta geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around
-			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around + ";);out body geom;";
+			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around
+			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
+			+ ";);out meta geom;";
 	}
 
 	/**
@@ -370,6 +446,10 @@ public final class Barriers
 			Map<String, Object> tags = Json.object(element, "tags");
 			if (tags == null || tags.containsKey("barrier") || tags.containsKey("raceway") || tags.containsKey("motorsport"))
 				continue;
+			// a road or path (a service road, a footway: downloaded to be shown) is a
+			// line, closed or not, unless it's said to be an area
+			if (tags.containsKey("highway") && !"yes".equals(Json.string(tags, "area")))
+				continue;
 			String surface = surface(tags);
 			if (surface == null)
 				continue;
@@ -406,6 +486,235 @@ public final class Barriers
 	
 
 
+	/** the highway= values of the service roads and paths downloaded (shown between the road and the barriers) */
+	static final String	SERVICE_WAYS	= "service|track|footway|path|cycleway|bridleway|pedestrian|steps";
+	/** how far from the raceways' center lines they're downloaded, m */
+	static final int	SERVICE_REACH	= 200;
+
+	/** a service road or path: what it is (highway=) and its points; only shown, not part of the track */
+	public static final class ServiceWay
+	{
+		/** OpenStreetMap way id */
+		public final long		id;
+		/** its highway= value: service, footway, path... */
+		public final String		highway;
+		public final double[]	lat, lon;
+
+		ServiceWay(long id, String highway, double[] lat, double[] lon)
+		{
+			this.id = id;
+			this.highway = highway;
+			this.lat = lat;
+			this.lon = lon;
+		}
+
+		/** @return whether it's a road (service, track) rather than a path */
+		public boolean isRoad()
+		{
+			return "service".equals(highway) || "track".equals(highway);
+		}
+	}
+
+	/** @return the service roads and paths in an Overpass answer */
+	public static List<ServiceWay> parseServiceWays(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<ServiceWay> ways = new ArrayList<ServiceWay>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			if (!"way".equals(Json.string(element, "type")))
+				continue;
+			Map<String, Object> tags = Json.object(element, "tags");
+			String highway = tags == null ? null : Json.string(tags, "highway");
+			if (highway == null || !highway.matches(SERVICE_WAYS))
+				continue;
+			List<Object> geometry = Json.array(element, "geometry");
+			if (geometry == null || geometry.size() < 2)
+				continue;
+			double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+			for (int i = 0; i < lat.length; i++)
+			{
+				lat[i] = Json.number(geometry.get(i), "lat");
+				lon[i] = Json.number(geometry.get(i), "lon");
+			}
+			ways.add(new ServiceWay((long) Json.number(element, "id"), highway, lat, lon));
+		}
+		return ways;
+	}
+
+	/** the raceway= and motorsport= values a pit lane is mapped with */
+	static final String	PIT_LANE	= "pitlane|pit_lane";
+
+	/**
+	 * the names of the raceway ways (highway=raceway) that are pit roads: the pit
+	 * lane, its entry and exit (as Raceways.DEFAULT_EXCLUDE leaves them out of the
+	 * circuit), case ignored. Overpass's regular expressions have no \b, so a word
+	 * is a run of letters.
+	 */
+	static final String	PIT_ROAD_NAME	= "(^|[^a-z])pits?[ -]?(lane|road|exit|entry|in|out|straat)([^a-z]|$)|boxengasse|voie des stands|corsia (dei )?box|calle de boxes";
+
+	/**
+	 * a pit lane as OpenStreetMap maps it: its outline (an area) or its line, each
+	 * way's points; or a pit road (a raceway way named as the pit lane, its entry or
+	 * its exit), its line. They're shown, not part of the track.
+	 */
+	public static final class PitLane
+	{
+		/** OpenStreetMap way or relation id */
+		public final long			id;
+		/** its name, or null */
+		public String				name;
+		/** whether it's a raceway way named as a pit road, not tagged as a pit lane */
+		public boolean				road;
+		/** its ways' points (a multipolygon's members come in pieces) */
+		public final List<double[]>	lat	= new ArrayList<double[]>(), lon = new ArrayList<double[]>();
+		/** whether it's an area (a closed way, or a multipolygon), not a line */
+		public final boolean		area;
+
+		PitLane(long id, boolean area)
+		{
+			this.id = id;
+			this.area = area;
+		}
+	}
+
+	/** @return whether a raceway way's name is a pit road's (the pit lane, its entry or exit) */
+	public static boolean isPitRoadName(String name)
+	{
+		return name != null && java.util.regex.Pattern.compile(PIT_ROAD_NAME, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(name).find();
+	}
+
+	/**
+	 * @return the pit lanes (raceway=pitlane and the like: outlines and lines) and
+	 *         the pit roads (raceway ways named as the pit lane, its entry or exit:
+	 *         lines) in an Overpass answer
+	 */
+	public static List<PitLane> parsePitLanes(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<PitLane> lanes = new ArrayList<PitLane>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null)
+				continue;
+			String raceway = Json.string(tags, "raceway"), motorsport = Json.string(tags, "motorsport");
+			boolean tagged = raceway != null && raceway.matches(PIT_LANE) || motorsport != null && motorsport.matches(PIT_LANE);
+			boolean road = !tagged && "raceway".equals(Json.string(tags, "highway")) && isPitRoadName(Json.string(tags, "name"));
+			if (!tagged && !road)
+				continue;
+			String type = Json.string(element, "type");
+			long id = (long) Json.number(element, "id");
+			if ("way".equals(type))
+			{
+				List<Object> geometry = Json.array(element, "geometry");
+				if (geometry == null || geometry.size() < 2)
+					continue;
+				Object first = geometry.get(0), last = geometry.get(geometry.size() - 1);
+				// a raceway way is a line, even closed (a loop)
+				boolean closed = !road && !"raceway".equals(Json.string(tags, "highway")) && geometry.size() >= 4
+					&& Json.number(first, "lat") == Json.number(last, "lat") && Json.number(first, "lon") == Json.number(last, "lon")
+					&& !"no".equals(Json.string(tags, "area"));
+				PitLane lane = new PitLane(id, closed);
+				lane.name = Json.string(tags, "name");
+				lane.road = road;
+				addWay(lane, geometry);
+				lanes.add(lane);
+			}
+			else if ("relation".equals(type))
+			{
+				PitLane lane = new PitLane(id, true);
+				List<Object> members = Json.array(element, "members");
+				if (members != null)
+					for (Object member : members)
+						if ("way".equals(Json.string(member, "type")))
+							addWay(lane, Json.array(member, "geometry"));
+				if (!lane.lat.isEmpty())
+					lanes.add(lane);
+			}
+		}
+		// a pit road's outline: a raceway area (area:highway=raceway) round at least
+		// half of a pit road's points, as OpenStreetMap often maps the pit lane's area
+		// without saying it's the pit lane's (Circuit of the Americas)
+		List<PitLane> roads = new ArrayList<PitLane>();
+		for (PitLane lane : lanes)
+			if (lane.road)
+				roads.add(lane);
+		if (!roads.isEmpty())
+			for (Object element : Json.array(root, "elements"))
+			{
+				Map<String, Object> tags = Json.object(element, "tags");
+				if (tags == null || !"raceway".equals(Json.string(tags, "area:highway")))
+					continue;
+				String raceway = Json.string(tags, "raceway"), motorsport = Json.string(tags, "motorsport");
+				if (raceway != null && raceway.matches(PIT_LANE) || motorsport != null && motorsport.matches(PIT_LANE))
+					continue; // already a pit lane
+				PitLane outline = new PitLane((long) Json.number(element, "id"), true);
+				String type = Json.string(element, "type");
+				if ("way".equals(type))
+				{
+					List<Object> geometry = Json.array(element, "geometry");
+					if (geometry == null || geometry.size() < 4)
+						continue;
+					addWay(outline, geometry);
+				}
+				else if ("relation".equals(type))
+				{
+					List<Object> members = Json.array(element, "members");
+					if (members != null)
+						for (Object member : members)
+							if ("way".equals(Json.string(member, "type")))
+								addWay(outline, Json.array(member, "geometry"));
+				}
+				if (outline.lat.isEmpty())
+					continue;
+				for (PitLane road : roads)
+				{
+					int in = 0, all = 0;
+					for (int w = 0; w < road.lat.size(); w++)
+						for (int j = 0; j < road.lat.get(w).length; j++, all++)
+							if (inside(outline, road.lat.get(w)[j], road.lon.get(w)[j]))
+								in++;
+					if (all > 0 && 2 * in >= all)
+					{
+						outline.name = road.name;
+						outline.road = true;
+						lanes.add(outline);
+						break;
+					}
+				}
+			}
+		return lanes;
+	}
+
+	/** @return whether a point is inside an area: inside an odd number of its ways' edges (its outer rings, not its inner ones) */
+	private static boolean inside(PitLane area, double lat, double lon)
+	{
+		boolean in = false;
+		for (int w = 0; w < area.lat.size(); w++)
+		{
+			double[] la = area.lat.get(w), lo = area.lon.get(w);
+			for (int i = 0; i + 1 < la.length; i++)
+				if ((la[i] > lat) != (la[i + 1] > lat) && lon < lo[i] + (lat - la[i]) * (lo[i + 1] - lo[i]) / (la[i + 1] - la[i]))
+					in = !in;
+		}
+		return in;
+	}
+
+	private static void addWay(PitLane lane, List<Object> geometry)
+	{
+		if (geometry == null || geometry.size() < 2)
+			return;
+		double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+		for (int i = 0; i < lat.length; i++)
+		{
+			lat[i] = Json.number(geometry.get(i), "lat");
+			lon[i] = Json.number(geometry.get(i), "lon");
+		}
+		lane.lat.add(lat);
+		lane.lon.add(lon);
+	}
+
 	/** @return paved run-off outlines in an Overpass answer; never returns kerbs */
 	public static List<Runoff> parseRunoffs(String json) throws IOException
 	{
@@ -437,7 +746,11 @@ public final class Barriers
 				}
 				boolean closed = lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
 				if (closed)
-					runoffs.add(new Runoff((long) Json.number(element, "id"), surface, true, lat, lon));
+				{
+					Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, true, lat, lon);
+					runoff.colour = colourTag(tags);
+					runoffs.add(runoff);
+				}
 			}
 			else if ("relation".equals(type))
 			{
@@ -458,7 +771,9 @@ public final class Barriers
 								lon[i] = Json.number(geometry.get(i), "lon");
 							}
 							boolean closed = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
-							runoffs.add(new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon));
+							Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon);
+							runoff.colour = colourTag(tags);
+							runoffs.add(runoff);
 						}
 					}
 				}

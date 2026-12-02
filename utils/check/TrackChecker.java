@@ -1363,17 +1363,19 @@ public class TrackChecker
 	}
 
 	/**
-	 * The Georeference the track's file has (TORCS reads one; CSR's files carry it for
-	 * tools): the
-	 * Properties dialog checks the values typed there, but not those read.
+	 * The Georeference the track's file has, where the file keeps one (TORCS reads one;
+	 * CSR's experimental files carry it for tools; for the other games and modes it's
+	 * kept in the project file, and the track file's isn't saved): the Properties
+	 * dialog checks the values typed there, but not those read.
 	 */
 	private void checkGeoreference()
 	{
-		if (!trackContext.hasGeoreference())
+		if (!trackContext.keepsGeoreference())
 			return;
-		String problem = trackData.getGeoreference().problem(!trackContext.getCarsSportsRacing());
+		boolean torcs = trackContext.getGameType() == utils.GameType.TORCS;
+		String problem = trackData.getGeoreference().problem(torcs);
 		if (problem != null)
-			report.append("Georeference: " + problem + ": " + (trackContext.getCarsSportsRacing() ? "the tools that read it ignore" : "TORCS ignores")
+			report.append("Georeference: " + problem + ": " + (torcs ? "TORCS ignores" : "the tools that read it ignore")
 				+ " the latitude and longitude\n");
 	}
 

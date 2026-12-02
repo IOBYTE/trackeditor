@@ -133,13 +133,23 @@ public interface TrackContext
 	}
 
 	/**
-	 * @return whether the track has a Georeference (where it is on the earth): TORCS
-	 *         reads one; for CSR it's experimental, with the experimental preference on
-	 *         (its file carries it for the tools that place the track on a map); Speed
-	 *         Dreams' file has none. The barriers and the background image from
-	 *         OpenStreetMap and the map services are placed by it.
+	 * @return whether the track has a Georeference (where it is on the earth), for
+	 *         every game: kept in the track's file where it can be (see
+	 *         keepsGeoreference), else in its project file. The barriers and the
+	 *         background image from OpenStreetMap and the map services are placed by it.
 	 */
 	default boolean hasGeoreference()
+	{
+		return true;
+	}
+
+	/**
+	 * @return whether the track's file keeps the Georeference: TORCS reads one; CSR's
+	 *         file carries it with the experimental preference on (for the tools that
+	 *         place the track on a map). Otherwise (Speed Dreams, CSR without the
+	 *         preference) it's kept in the project file.
+	 */
+	default boolean keepsGeoreference()
 	{
 		return getGameType() == GameType.TORCS || getCsrExperimental();
 	}

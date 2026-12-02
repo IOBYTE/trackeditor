@@ -60,6 +60,7 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			fencesCheck			= new JCheckBox("Fences", true);
 	private final JCheckBox			gapsCheck			= new JCheckBox("No barrier where OpenStreetMap has none", true);
 	private final JCheckBox			endsCheck			= new JCheckBox("Segment ends where barriers end", true);
+	private final JCheckBox			positionsCheck		= new JCheckBox("Side widths from where the barriers are", true);
 	private final JCheckBox			heightsCheck		= new JCheckBox("Side heights from the ground at the barriers", true);
 	private final JCheckBox			fitCheck			= new JCheckBox("Split segments where a side's edge is more than", true);
 	private final JTextField		offField			= new JTextField("0.25", 4);
@@ -67,7 +68,8 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			widthsCheck			= new JCheckBox("Track widths from the outline of its surface", true);
 	private final JCheckBox			curbsCheck			= new JCheckBox("Curbs where OpenStreetMap has kerbs", true);
 	private final JCheckBox			surfacesCheck		= new JCheckBox("Side surfaces from the ground beside the track", true);
-	private final JCheckBox			runoffsCheck		= new JCheckBox("Paved run-offs from OpenStreetMap", true);
+	// run-offs don't give the sides a surface: the segments are split where they start and end
+	private final JCheckBox			runoffsCheck		= new JCheckBox("Split segments where paved run-offs start and end", true);
 	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
 	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
@@ -165,16 +167,31 @@ public class BarrierDialog extends JDialog
 				+ "their edges going on from the sides beside them; else they're left as they are. OpenStreetMap may just not have them.");
 		}
 		c.gridy = 4;
-		options.add(endsCheck, c);
+		// the side widths, then (with them) the segment ends where barriers end
+		JPanel positionsRow = new JPanel();
+		positionsRow.setLayout(new javax.swing.BoxLayout(positionsRow, javax.swing.BoxLayout.Y_AXIS));
+		positionsCheck.setAlignmentX(LEFT_ALIGNMENT);
+		endsCheck.setAlignmentX(LEFT_ALIGNMENT);
+		positionsRow.add(positionsCheck);
+		positionsRow.add(endsCheck);
+		options.add(positionsRow, c);
+		positionsCheck.setToolTipText("<html>Each side's outer edge goes to where OpenStreetMap's barrier is: its widths change, and the barrier is there.<br>"
+			+ "Off, only the barrier's type goes on the side (wall, guard rail, tyre wall or fence, with its height, width and surface):<br>"
+			+ "the side keeps its widths, so the barrier stays where the side ends (where the game's cars hit it), and no segment is split for barriers.</html>");
+		positionsCheck.addActionListener(e -> {
+			endsCheck.setEnabled(positionsCheck.isSelected());
+			match();
+		});
 		endsCheck.setToolTipText("<html>Splits segments where the barrier nearest the track ends or starts, so the side's width steps there,<br>"
 			+ "across the track, with no barrier along the step (where two overlap, an opening to get on and off the track)</html>");
 		c.gridy = 5;
 		options.add(heightsCheck, c);
 		if (!editorFrame.getVariableBorderWidth())
 		{
+			// experimental: not shown without CSR's version 4 file and the experimental preference
 			heightsCheck.setSelected(false);
 			heightsCheck.setEnabled(false);
-			heightsCheck.setToolTipText("CSR, experimental: needs CSR's version 4 file with the experimental preference on");
+			heightsCheck.setVisible(false);
 		}
 		else
 		{
@@ -191,6 +208,8 @@ public class BarrierDialog extends JDialog
 		fitRow.add(javax.swing.Box.createHorizontalStrut(4));
 		fitRow.add(new JLabel("m off the ground"));
 		options.add(fitRow, c);
+		// with the side heights it splits for
+		fitRow.setVisible(heightsCheck.isVisible());
 		fitCheck.setToolTipText("<html>CSR, experimental: a side's height changes linearly between its segment's ends, so where the ground<br>"
 			+ "at the barrier rises or falls in between, the side's edge leaves it. The segment is split at the step where the edge<br>"
 			+ "is furthest off the ground (no piece shorter than " + format(MIN_PIECE).replaceFirst("\\.0$", "") + " m), and again until no edge is further off than this.</html>");
@@ -208,37 +227,40 @@ public class BarrierDialog extends JDialog
 		options.add(curbsCheck, c);
 		if (!editorFrame.getVariableBorderWidth())
 		{
-			for (JCheckBox check : new JCheckBox[] { widthsCheck, curbsCheck })
-			{
-				check.setSelected(false);
-				check.setEnabled(false);
-				check.setToolTipText("CSR, experimental: needs CSR's version 4 file with the experimental preference on");
-			}
+			// experimental: not shown without CSR's version 4 file and the experimental preference
+			widthsCheck.setSelected(false);
+			widthsCheck.setEnabled(false);
+			widthsCheck.setVisible(false);
+			// curbs of one width along each segment (variable widths are experimental)
+			curbsCheck.setToolTipText("<html>Where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
+				+ "the side's border is a curb of one width along the segment: as wide as the kerb is at its widest there (a kerb line with no width tag: "
+				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
+				+ "The other sides' borders stay as they are.</html>");
 		}
 		else
 		{
 			// on for a new track; for this track as it was last time, and off once its edges
 			// are edited by hand (see trackEdgesEdited), so applying the barriers again doesn't
 			// put the outline's widths back
-			widthsCheck.setSelected(PREFERENCES.getBoolean(widthsPref(), true));
+			Boolean savedWidths = Properties.getInstance().getBarrierTrackWidths();
+			// (before the project kept it, the editor's preferences did, by the track's folder)
+			widthsCheck.setSelected(savedWidths != null ? savedWidths : PREFERENCES.getBoolean(widthsPref(), true));
 			widthsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps the outline of the track's surface (area:highway=raceway),<br>"
 				+ "each segment's track widths at its start and end are as far as the outline is from the center line, to the left and right.<br>"
 				+ "A width more than " + format(RoadSurface.MAX_CHANGE).replaceFirst("\\.0$", "") + " m from the track's is left out: it's another road's outline.<br>"
 				+ "It replaces track edges edited by hand (View, Edit track edges), so editing them turns it off for the track.<br>"
-				+ "It's on for a new track, and stays as you leave it for each track.</html>");
-			curbsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
-				+ "the side's border is a curb as wide as the kerb at the segment's start and end (a kerb line with no width tag: "
+				+ "It's on for a new track, and stays as you leave it for each track (kept in the project).</html>");
+			curbsCheck.setToolTipText("<html>Where OpenStreetMap has a kerb beside the road's edge (raceway=kerb, motorsport=kerb, barrier=kerb),<br>"
+				+ "the side's border is a curb as wide as the kerb "
+				+ (editorFrame.getVariableBorderWidth() ? "at the segment's start and end" : "(its widest, one width along each segment)")
+				+ " (a kerb line with no width tag: "
 				+ format(RoadSurface.KERB_LINE_WIDTH).replaceFirst("\\.0$", "") + " m),<br>and segments are split where kerbs start and end. "
 				+ "The other sides' borders stay as they are.</html>");
-			runoffsCheck.setToolTipText("<html>CSR, experimental: where OpenStreetMap maps a paved run-off area beside the road (motorsport=runoff, raceway=runoff: asphalt or concrete),<br>"
-					+ "the side gets its surface, and segments are split where run-offs start and end. Downloads from before need downloading again.</html>");
+			runoffsCheck.setToolTipText("<html>Where OpenStreetMap maps a paved run-off area beside the road (motorsport=runoff, raceway=runoff),<br>"
+					+ "segments are split where run-offs start and end. The sides don't get the run-off's surface. Downloads from before need downloading again.</html>");
 			runoffsCheck.addActionListener(e -> match());
 		}
-		widthsCheck.addActionListener(e -> {
-			if (widthsCheck.isEnabled())
-				PREFERENCES.putBoolean(widthsPref(), widthsCheck.isSelected());
-			match();
-		});
+		widthsCheck.addActionListener(e -> match());
 		curbsCheck.addActionListener(e -> match());
 		c.gridy = 9;
 		options.add(surfacesCheck, c);
@@ -248,30 +270,39 @@ public class BarrierDialog extends JDialog
 		surfacesCheck.addActionListener(e -> match());
 		c.gridy = 10;
 		options.add(runoffsCheck, c);
-		runoffsCheck.setToolTipText("<html>Each side gets the paved run-off's surface where OpenStreetMap maps it (motorsport=runoff, raceway=runoff: asphalt or concrete),<br>"
-			+ "when at least half of the side is on it, once the barriers have given the sides their widths. Downloads from before need downloading again.</html>");
+		// experimental: run-offs, with CSR's experimental preference on
+		if (!editorFrame.getCsrExperimental())
+		{
+			runoffsCheck.setSelected(false);
+			runoffsCheck.setEnabled(false);
+			runoffsCheck.setVisible(false);
+		}
+		runoffsCheck.setToolTipText("<html>Segments are split where OpenStreetMap's paved run-offs (motorsport=runoff, raceway=runoff) start and end beside the road.<br>"
+			+ "The sides don't get the run-off's surface (nor do the side surfaces from the ground count run-offs). Downloads from before need downloading again.</html>");
 		runoffsCheck.addActionListener(e -> match());
 		c.gridy = 11;		
 		options.add(marshalCheck, c);
 		if (!editorFrame.hasGraphicObjects())
 		{
+			// objects placed one by one: Speed Dreams, and CSR with the experimental
+			// preference on; not shown where the track can't have them
 			marshalCheck.setSelected(false);
 			marshalCheck.setEnabled(false);
-			marshalCheck.setToolTipText("Objects placed one by one: Speed Dreams, and CSR with the experimental preference on");
+			marshalCheck.setVisible(false);
 		}
 		else
 		{
-			marshalCheck.setSelected(PREFERENCES.getBoolean(MARSHAL_PREF, true));
+			Boolean savedMarshal = Properties.getInstance().getBarrierMarshalPosts();
+			// (before the project kept it, the editor's preferences did)
+			marshalCheck.setSelected(savedMarshal != null ? savedMarshal : PREFERENCES.getBoolean(MARSHAL_PREF, true));
 			marshalCheck.setToolTipText("<html>An object of the type \"" + utils.circuit.MarshalPosts.TYPE + "\" at each marshal post OpenStreetMap has (motorsport=marshal_post),<br>"
 				+ "facing the track, named with its number or name (the type is added when the track has none: its 3D model "
 				+ utils.circuit.MarshalPosts.MODEL + ").<br>The ones placed from OpenStreetMap before are replaced; ones placed by hand stay. "
-				+ "CSR, experimental: CSR doesn't build them yet. Downloads from before need downloading again.</html>");
+				+ "CSR doesn't build them yet. Downloads from before need downloading again.</html>");
 		}
-		marshalCheck.addActionListener(e -> {
-			if (marshalCheck.isEnabled())
-				PREFERENCES.putBoolean(MARSHAL_PREF, marshalCheck.isSelected());
-			match();
-		});
+		marshalCheck.addActionListener(e -> match());
+		loadOptions();
+		fitEnabled.run();
 		c.gridx = 0;
 		c.gridy = 12;
 		c.gridwidth = 2;
@@ -352,8 +383,9 @@ public class BarrierDialog extends JDialog
 				barriers = Barriers.parse(json);
 				readRoad(json);
 				downloadButton.setText("Download again");
-				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's source folder.", barriers.size(),
-					saved.lastModified()));
+				String osmTime = utils.geo.Raceways.osmTimestamp(json);
+				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's source folder%s.", barriers.size(),
+					saved.lastModified(), osmTime != null ? " (OpenStreetMap as of " + osmTime + ")" : ""));
 				match();
 			}
 			catch (IOException e)
@@ -363,10 +395,102 @@ public class BarrierDialog extends JDialog
 		}
 	}
 
-	/** Keeps where it is and how big for next time, however it closes. */
+	/**
+	 * The options as the project has them (Properties), the ones it doesn't have
+	 * staying as they are. One the track can't have (not shown, or TORCS's gaps) is
+	 * left off, and what's kept for it stays for when it can.
+	 */
+	private void loadOptions()
+	{
+		Properties p = Properties.getInstance();
+		load(wallsCheck, p.getBarrierWalls());
+		load(fencesCheck, p.getBarrierFences());
+		load(gapsCheck, p.getBarrierGaps());
+		load(endsCheck, p.getBarrierEnds());
+		load(positionsCheck, p.getBarrierSideWidths());
+		endsCheck.setEnabled(positionsCheck.isSelected());
+		load(heightsCheck, p.getBarrierSideHeights());
+		load(fitCheck, p.getBarrierSplitHeights());
+		if (!Double.isNaN(p.getBarrierSplitOff()))
+			offField.setText(format(p.getBarrierSplitOff()).replaceFirst("\\.0$", ""));
+		load(curbsCheck, p.getBarrierCurbs());
+		load(surfacesCheck, p.getBarrierSideSurfaces());
+		load(runoffsCheck, p.getBarrierRunoffs());
+	}
+
+	private void load(JCheckBox check, Boolean saved)
+	{
+		if (saved != null && available(check))
+			check.setSelected(saved);
+	}
+
+	/**
+	 * @return whether the track can have the option: the experimental ones only with
+	 *         CSR's experimental preference (and its version 4 file, for the ones the
+	 *         variable widths need), no barrier where there's none only where the game
+	 *         has a style for it, marshal posts only where the track has objects
+	 */
+	private boolean available(JCheckBox check)
+	{
+		if (check == gapsCheck)
+			return BarrierSides.noBarrierStyle(editorFrame) != null;
+		if (check == heightsCheck || check == fitCheck || check == widthsCheck)
+			return editorFrame.getVariableBorderWidth();
+		if (check == runoffsCheck)
+			return editorFrame.getCsrExperimental();
+		if (check == marshalCheck)
+			return editorFrame.hasGraphicObjects();
+		return true;
+	}
+
+	/**
+	 * Keeps the options in the project (Properties): each one the track can have,
+	 * and the project is modified when one changes.
+	 */
+	private void saveOptions()
+	{
+		Properties p = Properties.getInstance();
+		boolean changed = false;
+		changed |= save(wallsCheck, p.getBarrierWalls(), p::setBarrierWalls);
+		changed |= save(fencesCheck, p.getBarrierFences(), p::setBarrierFences);
+		changed |= save(gapsCheck, p.getBarrierGaps(), p::setBarrierGaps);
+		changed |= save(endsCheck, p.getBarrierEnds(), p::setBarrierEnds);
+		changed |= save(positionsCheck, p.getBarrierSideWidths(), p::setBarrierSideWidths);
+		changed |= save(heightsCheck, p.getBarrierSideHeights(), p::setBarrierSideHeights);
+		changed |= save(fitCheck, p.getBarrierSplitHeights(), p::setBarrierSplitHeights);
+		if (available(fitCheck) && off() != (Double.isNaN(p.getBarrierSplitOff()) ? OFF : p.getBarrierSplitOff()))
+		{
+			p.setBarrierSplitOff(off());
+			changed = true;
+		}
+		changed |= save(widthsCheck, p.getBarrierTrackWidths(), p::setBarrierTrackWidths);
+		changed |= save(curbsCheck, p.getBarrierCurbs(), p::setBarrierCurbs);
+		changed |= save(surfacesCheck, p.getBarrierSideSurfaces(), p::setBarrierSideSurfaces);
+		changed |= save(runoffsCheck, p.getBarrierRunoffs(), p::setBarrierRunoffs);
+		changed |= save(marshalCheck, p.getBarrierMarshalPosts(), p::setBarrierMarshalPosts);
+		distance();
+		if (changed)
+			editorFrame.documentIsModified = true;
+	}
+
+	/** @return whether it changed what's kept: not for a check box the track can't have */
+	private boolean save(JCheckBox check, Boolean saved, java.util.function.Consumer<Boolean> set)
+	{
+		if (!available(check))
+			return false;
+		boolean now = check.isSelected();
+		// the same as kept, or nothing kept and the default (all are on): nothing to keep
+		if (saved != null ? saved == now : now)
+			return false;
+		set.accept(now);
+		return true;
+	}
+
+	/** Keeps where it is and how big for next time, however it closes, and its options in the project. */
 	@Override
 	public void dispose()
 	{
+		saveOptions();
 		utils.Project project = editorFrame.getProject();
 		if (project != null && isShowing())
 		{
@@ -396,7 +520,7 @@ public class BarrierDialog extends JDialog
 	 */
 	public static void trackEdgesEdited()
 	{
-		PREFERENCES.putBoolean(widthsPref(), false);
+		Properties.getInstance().setBarrierTrackWidths(false);
 	}
 
 	/**
@@ -545,7 +669,9 @@ public class BarrierDialog extends JDialog
 						}
 					}
 					downloadButton.setText("Download again");
-					status.setText(String.format(Locale.US, "%d barrier lines within %.0f m of the track's middle.", barriers.size(), area[2]));
+					String osmTime = utils.geo.Raceways.osmTimestamp(json);
+					status.setText(String.format(Locale.US, "%d barrier lines within %.0f m of the track's middle%s.", barriers.size(), area[2],
+						osmTime != null ? " (OpenStreetMap as of " + osmTime + ")" : ""));
 					match();
 				}
 				catch (InterruptedException | ExecutionException | IOException e)
@@ -586,7 +712,7 @@ public class BarrierDialog extends JDialog
 	 */
 	private RoadSurface.Plan roadPlan(boolean widths, boolean curbs, boolean withRunoffs)
 	{
-		if (!editorFrame.getVariableBorderWidth() && !withRunoffs || !widths && !curbs && !withRunoffs)
+		if (!editorFrame.getVariableBorderWidth() && !withRunoffs && !curbs || !widths && !curbs && !withRunoffs)
 			return null;
 		List<double[][]> lines = new ArrayList<double[][]>();
 		if (widths && editorFrame.getVariableBorderWidth())
@@ -595,7 +721,9 @@ public class BarrierDialog extends JDialog
 				lines.add(xy(o.lat, o.lon));
 		}
 		List<RoadSurface.Kerb> nearKerbs = new ArrayList<RoadSurface.Kerb>();
-		if (curbs && editorFrame.getVariableBorderWidth())
+		// curbs of the kerbs' widths: at each segment's start and end, or (variable
+		// widths being experimental) one width along it, see RoadSurface.applyCurbs
+		if (curbs)
 		{
 			for (Barriers.Kerb k : kerbs)
 				nearKerbs.add(new RoadSurface.Kerb(xy(k.lat, k.lon), k.area, k.width));
@@ -627,15 +755,7 @@ public class BarrierDialog extends JDialog
 				list.add(new RoadSurface.Ground(a.surface, ways));
 			}
 		}
-		if (runoffsCheck.isSelected())
-		{
-			for (Barriers.Runoff r : runoffs)
-			{
-				List<double[][]> ways = new ArrayList<double[][]>();
-				ways.add(xy(r.lat, r.lon));
-				list.add(new RoadSurface.Ground(r.surface == null ? "asphalt" : r.surface, ways));
-			}
-		}
+		// not the paved run-offs: they don't give the sides a surface
 		return list;
 	}
 
@@ -653,7 +773,7 @@ public class BarrierDialog extends JDialog
 	{
 		return road != null && (widthsCheck.isSelected() && road.outlined + road.refused > 0
 			|| curbsCheck.isSelected() && !road.curbs.isEmpty()
-			|| runoffsCheck.isSelected() && !road.runoffs.isEmpty());
+			|| runoffsCheck.isSelected() && road.hasRunoffs && !road.ends.isEmpty());
 	}
 
 	/** Finds the sides that follow the barriers chosen, and shows it. */
@@ -677,26 +797,28 @@ public class BarrierDialog extends JDialog
 			counts[fence ? 1 : 0]++;
 		}
 		plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
-		// just imported: built again with segments ending where the barriers end
+		// just imported: built again with segments ending where the barriers end and
+		// where kerbs and paved run-offs start and end, all in one fit, so none of them
+		// splits a segment afterwards
 		boolean rebuilt = false;
 		java.util.function.BiPredicate<double[], double[]> once = rebuild;
 		rebuild = null;
-		if (once != null && endsCheck.isSelected() && !cuts(plan).isEmpty())
+		if (once != null)
+			road = roadPlan(false, curbsCheck.isSelected(), runoffsCheck.isSelected());
+		if (once != null && !cuts().isEmpty())
 		{
 			setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
 			try
 			{
-				// again while ends are off: where a barrier ends moves a little as the
-				// segments do, and from one round to the next ends are only off by that
-				for (int round = 0; round < REBUILDS && !cuts(plan).isEmpty(); round++)
+				// again while ends are off: where a barrier or a kerb ends moves a little
+				// as the segments do, and from one round to the next ends are only off by that
+				for (int round = 0; round < REBUILDS && !cuts().isEmpty(); round++)
 				{
-					double[] ends = new double[plan.ends.size()];
-					for (int i = 0; i < ends.length; i++)
-						ends[i] = plan.ends.get(i);
-					if (!once.test(ends, plan.alongStart))
+					if (!once.test(merged(endsAsked()), plan.alongStart))
 						break;
 					rebuilt = true;
 					plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+					road = roadPlan(false, curbsCheck.isSelected(), runoffsCheck.isSelected());
 				}
 			}
 			finally
@@ -707,21 +829,25 @@ public class BarrierDialog extends JDialog
 		road = roadPlan(widthsCheck.isSelected(), curbsCheck.isSelected(), runoffsCheck.isSelected());
 		StringBuilder text = new StringBuilder();
 		if (rebuilt)
-			text.append("The track was imported again with its segments ending where the barriers end.\n\n");
+			text.append("The track was imported again with its segments ending where the barriers"
+				+ (road != null && road.hasKerbs && curbsCheck.isSelected() ? ", kerbs" : "")
+				+ (road != null && road.hasRunoffs && runoffsCheck.isSelected() ? ", paved run-offs" : "") + " end.\n\n");
 		text.append(String.format(Locale.US, "OpenStreetMap has %d walls and the like and %d fences here (%s).\n\n", counts[0], counts[1], kinds()));
 		text.append(BarrierSides.summary(plan, lines.size()));
+		if (!positionsCheck.isSelected())
+			text.append("\n\nOnly the barriers' types go on the sides: their widths stay as they are, and no segment is split for barriers.");
 		if (editorFrame.getVariableBorderWidth())
-		{
 			text.append(String.format(Locale.US, "\n\nOpenStreetMap has %d kerb%s here, and %s.", kerbs.size(), kerbs.size() == 1 ? "" : "s",
 				outlines.isEmpty() ? "no outline of the track's surface" : "the outline of the track's surface"));
-			if (road != null && widthsCheck.isSelected() && road.hasKerbOutline)
-				text.append(String.format(Locale.US, "\nTrack widths: the outline gives both at %d of %d segment ends%s.", road.outlined,
-					road.halves.length - 1, road.refused > 0 ? String.format(Locale.US, " (%d width%s too far from the track's, left out)",
-						road.refused, road.refused == 1 ? "" : "s") : ""));
-			if (road != null && curbsCheck.isSelected() && road.hasKerbs)
-				text.append(String.format(Locale.US, "\nCurbs: %d segment side%s, split where kerbs start and end.", road.curbs.size(),
-					road.curbs.size() == 1 ? "" : "s"));
-		}
+		else if (curbsCheck.isSelected())
+			text.append(String.format(Locale.US, "\n\nOpenStreetMap has %d kerb%s here.", kerbs.size(), kerbs.size() == 1 ? "" : "s"));
+		if (road != null && widthsCheck.isSelected() && road.hasKerbOutline)
+			text.append(String.format(Locale.US, "\nTrack widths: the outline gives both at %d of %d segment ends%s.", road.outlined,
+				road.halves.length - 1, road.refused > 0 ? String.format(Locale.US, " (%d width%s too far from the track's, left out)",
+					road.refused, road.refused == 1 ? "" : "s") : ""));
+		if (road != null && curbsCheck.isSelected() && road.hasKerbs)
+			text.append(String.format(Locale.US, "\nCurbs: %d segment side%s%s, split where kerbs start and end.", road.curbs.size(),
+				road.curbs.size() == 1 ? "" : "s", editorFrame.getVariableBorderWidth() ? "" : " (one width along each segment)"));
 		if (surfacesCheck.isSelected())
 		{
 			java.util.Map<String, Integer> bySurface = new java.util.TreeMap<String, Integer>();
@@ -742,7 +868,7 @@ public class BarrierDialog extends JDialog
 				bySurface.merge(r.surface == null ? "asphalt" : r.surface, 1, Integer::sum);
 			text.append(runoffs.isEmpty() ? "\n\nOpenStreetMap has no paved run-off areas here."
 				: "\n\nOpenStreetMap has " + runoffs.size() + " paved run-off area" + (runoffs.size() == 1 ? "" : "s") + " here " + bySurface
-					+ ": the sides get their surface when at least half of each is on one.");
+					+ ": segments are split where they start and end (the sides don't get their surface).");
 		}
 		if (endsCheck.isSelected() || roadChanges())
 		{
@@ -778,16 +904,49 @@ public class BarrierDialog extends JDialog
 	 */
 	private List<Double> cuts()
 	{
-		List<Double> ends = new ArrayList<Double>();
-		if (endsCheck.isSelected())
-			ends.addAll(plan.ends);
-		if (road != null && curbsCheck.isSelected())
-			ends.addAll(road.ends);
-		if (road != null && runoffsCheck.isSelected())
-			ends.addAll(road.ends);
-		
-		return cuts(ends, plan.alongStart);
+		return cuts(endsAsked(), plan.alongStart);
 	}
+
+	/**
+	 * @return where segments are asked to end, m along the track: where barriers end
+	 *         (asked for), and where kerbs and paved run-offs start and end (curbs or
+	 *         run-offs asked for: the road's plan has the ones asked for)
+	 */
+	private List<Double> endsAsked()
+	{
+		List<Double> ends = new ArrayList<Double>();
+		if (endsCheck.isSelected() && positionsCheck.isSelected())
+			ends.addAll(plan.ends);
+		if (road != null && (curbsCheck.isSelected() || runoffsCheck.isSelected()))
+			ends.addAll(road.ends);
+		return ends;
+	}
+
+	/**
+	 * @return the ends, those within MERGE_ENDS of each other made one in their
+	 *         middle, so each is within NEAR_END of it (and isn't split again)
+	 */
+	private static double[] merged(List<Double> ends)
+	{
+		List<Double> sorted = new ArrayList<Double>(ends);
+		java.util.Collections.sort(sorted);
+		List<Double> out = new ArrayList<Double>();
+		for (int i = 0; i < sorted.size();)
+		{
+			int j = i + 1;
+			while (j < sorted.size() && sorted.get(j) - sorted.get(i) <= MERGE_ENDS)
+				j++;
+			out.add((sorted.get(i) + sorted.get(j - 1)) / 2);
+			i = j;
+		}
+		double[] a = new double[out.size()];
+		for (int i = 0; i < a.length; i++)
+			a[i] = out.get(i);
+		return a;
+	}
+
+	/** how near ends asked for the track imported again are made one, m (twice NEAR_END) */
+	private static final double		MERGE_ENDS			= 2 * NEAR_END;
 
 	/** how many times the zippers' segments are split and the sides matched again, at most */
 	private static final int		ZIP_ROUNDS			= 6;
@@ -1406,7 +1565,7 @@ public class BarrierDialog extends JDialog
 			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
 			// once more where the sides matched again still need segment ends (a long
 			// side's barrier curving in towards the track: BarrierSides.bulges)
-			List<Double> again = endsCheck.isSelected() ? cuts(new ArrayList<Double>(plan.ends), plan.alongStart) : new ArrayList<Double>();
+			List<Double> again = endsCheck.isSelected() && positionsCheck.isSelected() ? cuts(new ArrayList<Double>(plan.ends), plan.alongStart) : new ArrayList<Double>();
 			int more = again.isEmpty() ? 0 : split(again, undo);
 			if (more > 0)
 			{
@@ -1430,16 +1589,24 @@ public class BarrierDialog extends JDialog
 				widened = road.outlined;
 			}
 		}
-		if (curbsCheck.isSelected() && editorFrame.getVariableBorderWidth() && !kerbs.isEmpty())
+		if (curbsCheck.isSelected() && !kerbs.isEmpty())
 		{
 			editorFrame.refresh();
 			progress("Giving the sides the curbs of the kerbs...");
 			road = roadPlan(false, true, false);
+			// one width all round (variable widths being experimental): every barrier stays
+			// where it is as the curbs go in, as if locked, the sides narrower by the curbs
+			utils.circuit.BarrierLock.Held all = editorFrame.getVariableBorderWidth() ? null : utils.circuit.BarrierLock.holdAll(editorFrame);
 			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applyCurbs(editorFrame, road);
 			if (step != null)
 			{
 				undo.add(step);
 				curbed = road.curbs.size();
+				if (all != null)
+				{
+					utils.circuit.BarrierLock.Result kept = utils.circuit.BarrierLock.restore(editorFrame, all, null);
+					undo.add(kept.step);
+				}
 			}
 		}
 		if (widened + curbed > 0)
@@ -1455,7 +1622,7 @@ public class BarrierDialog extends JDialog
 		// segment ends, the sides matched again, until they need none, then their sides
 		// given the zippers' widths
 		int zipped = 0, zips = 0, zipSplits = 0;
-		if (editorFrame.getVariableBorderWidth())
+		if (editorFrame.getVariableBorderWidth() && positionsCheck.isSelected())
 		{
 			utils.circuit.Zipper.Result zip = null;
 			for (int round = 0; round < ZIP_ROUNDS; round++)
@@ -1483,10 +1650,12 @@ public class BarrierDialog extends JDialog
 		if (!plan.changes.isEmpty())
 		{
 			progress("Adding the barriers to " + plan.changes.size() + " segment side" + (plan.changes.size() == 1 ? "" : "s") + "...");
+			// only the barriers' types: the sides keep their widths
+			plan.typesOnly = !positionsCheck.isSelected();
 			undo.add(BarrierSides.apply(editorFrame, plan));
 		}
 		int fitted = 0;
-		if (withHeights && heights != null && !plan.changes.isEmpty())
+		if (withHeights && positionsCheck.isSelected() && heights != null && !plan.changes.isEmpty())
 		{
 			// the sides built first: their outer corners are on the barriers then
 			editorFrame.refresh();
@@ -1500,7 +1669,7 @@ public class BarrierDialog extends JDialog
 		// builds its corners from its own segment's edge, and the track climbs across a
 		// corner (a zipper's shared corners, and corners partway along another's edge)
 		int levelled = 0;
-		if (!plan.changes.isEmpty())
+		if (!plan.changes.isEmpty() && editorFrame.getVariableBorderWidth())
 		{
 			editorFrame.refresh();
 			int[] count = new int[1];
@@ -1521,18 +1690,7 @@ public class BarrierDialog extends JDialog
 				surfaced = sides.size();
 			}
 		}
-		if (runoffsCheck.isSelected() && !runoffs.isEmpty())
-		{
-			editorFrame.refresh();
-			progress("Giving the sides the surfaces of the paved run-offs...");
-			road = roadPlan(false, false, true);
-			utils.undo.UndoInterface step = road == null ? null : RoadSurface.applySideSurfaces(editorFrame, road.runoffs);
-			if (step != null)
-			{
-				undo.add(step);
-				surfaced += road.runoffs.size();
-			}
-		}
+		// the paved run-offs don't give the sides a surface (they only split segments)
 		// the marshal posts, as objects
 		int marshals = 0;
 		if (marshalCheck.isSelected() && editorFrame.hasGraphicObjects() && !marshalPosts.isEmpty())

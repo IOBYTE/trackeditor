@@ -228,7 +228,11 @@ public class NewProjectDialog extends JDialog
 		{
 			String[] items = editorFrame.getGameType().getTrackCategories();
 			trackCategoryComboBox = new JComboBox<String>(items);
-			trackCategoryComboBox.setSelectedItem("road");
+			// the category suggested (an import's), else road
+			String suggested = newProjectInfo != null && newProjectInfo.category != null
+				&& java.util.Arrays.asList(items).contains(newProjectInfo.category) ? newProjectInfo.category : "road";
+			trackCategoryComboBox.setSelectedItem(suggested);
+			lastCategory = suggested;
 			trackCategoryComboBox.setBounds(145, 37, 170, 23);
 			trackCategoryComboBox.addActionListener(new java.awt.event.ActionListener()
 			{

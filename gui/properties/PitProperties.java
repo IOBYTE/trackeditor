@@ -3278,6 +3278,11 @@ public class PitProperties extends PropertyPanel
 		initialSegments = null;
 		initialInstances = null;
 		initialPits = null;
+		// nor take back the generations accepted (Apply keeps the dialog open:
+		// the next generate starts again from here)
+		generateCount = 0;
+		undoCount = 0;
+		updateGenerateButtons();
 	}
 
 	/**

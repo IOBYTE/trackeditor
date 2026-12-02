@@ -97,6 +97,19 @@ public final class TrackFitter
 		 * point (where barriers end, say); null for none
 		 */
 		public double[]	breaks				= null;
+		/**
+		 * where segments should end when they end nearby, m along the data's center
+		 * line from its first point (where kerbs end, say): an end the fit needs within
+		 * snapDistance of one is moved onto it, and none is added for it; null for none
+		 */
+		public double[]	preferredEnds		= null;
+		/** how far an end the fit needs may move onto a preferred end, m */
+		public double	snapDistance		= 10.0;
+		/**
+		 * how far inside each edge the heights were sampled, m (EdgeHeights' inset):
+		 * Result.fitHeightsToWidth reads the heights off at the track's edges from there
+		 */
+		public double	heightInset			= 0;
 	}
 
 	/** breaks closer than this to another or to the start are left out, m */
@@ -130,6 +143,79 @@ public final class TrackFitter
 		public double				startX, startY, startHeading;
 		/** the Terrain Generation track step and the profil steps length the track should have, m (Options.trackStep) */
 		public double				trackStep;
+		/**
+		 * at each segment end (one more than the segments): how far left and right of
+		 * the data's center line the heights were sampled, m, and how far left of the
+		 * fitted center line the data's is, m; null when there are no widths or heights
+		 */
+		double[]					sampledLeft, sampledRight, centerOffset;
+		/** how fast sampledLeft and sampledRight change along the track, m/m */
+		double[]					sampledLeftSlope, sampledRightSlope;
+
+		/**
+		 * Gives the track one width all round, keeping its banking: the heights were
+		 * sampled at the data's edges, which aren't the track's when it gets one width
+		 * (a road 12 m wide in the data, banked 0.6 m, is banked 0.8 m at 16 m wide).
+		 * Each end's heights and slopes are read off the straight line across the
+		 * road through the two sampled, at the edges of a track this wide.
+		 *
+		 * @param width the track's width, m
+		 */
+		public void fitHeightsToWidth(double width)
+		{
+			if (!hasHeights || sampledLeft == null || segments.isEmpty())
+				return;
+			minHeight = Double.MAX_VALUE;
+			maxHeight = -Double.MAX_VALUE;
+			double half = width / 2;
+			for (int i = 0; i <= segments.size(); i++)
+			{
+				double across = sampledLeft[i] + sampledRight[i];
+				if (across < 1)
+					continue;
+				// where the edges are along the line from the right sample (0) to the left
+				// (1), and how fast that changes as the data's width does
+				double acrossSlope = sampledLeftSlope[i] + sampledRightSlope[i];
+				double atLeft = (half - centerOffset[i] + sampledRight[i]) / across;
+				double atRight = (-half - centerOffset[i] + sampledRight[i]) / across;
+				double atLeftSlope = (sampledRightSlope[i] - atLeft * acrossSlope) / across;
+				double atRightSlope = (sampledRightSlope[i] - atRight * acrossSlope) / across;
+				Segment before = i > 0 ? segments.get(i - 1) : null;
+				Segment after = i < segments.size() ? segments.get(i) : null;
+				double l = before != null ? before.getHeightEndLeft() : after.getHeightStartLeft();
+				double r = before != null ? before.getHeightEndRight() : after.getHeightStartRight();
+				double left = round(r + atLeft * (l - r), 1000), right = round(r + atRight * (l - r), 1000);
+				heightRange(left, right);
+				// the slopes, in %: the line's slope where the edges are, and its edges moving
+				double lt = after != null ? after.getProfilStartTangentLeft() : before.getProfilEndTangentLeft();
+				double rt = after != null ? after.getProfilStartTangentRight() : before.getProfilEndTangentRight();
+				double leftSlope = round(rt + atLeft * (lt - rt) + atLeftSlope * (l - r) * 100, 1000);
+				double rightSlope = round(rt + atRight * (lt - rt) + atRightSlope * (l - r) * 100, 1000);
+				if (before != null)
+				{
+					before.setHeightEndLeft(left);
+					before.setHeightEndRight(right);
+					before.setProfilEndTangentLeft(leftSlope);
+					before.setProfilEndTangentRight(rightSlope);
+				}
+				if (after != null)
+				{
+					if (i == 0)
+					{
+						after.setHeightStartLeft(left);
+						after.setHeightStartRight(right);
+					}
+					after.setProfilStartTangentLeft(leftSlope);
+					after.setProfilStartTangentRight(rightSlope);
+				}
+			}
+		}
+
+		private void heightRange(double left, double right)
+		{
+			minHeight = Math.min(minHeight, Math.min(left, right));
+			maxHeight = Math.max(maxHeight, Math.max(left, right));
+		}
 		/** whether the edges are where the data has them at the segments' ends (Options.foldOffset) */
 		public boolean				edgesAtData;
 		/**
@@ -286,11 +372,14 @@ public final class TrackFitter
 			result.warnings.add(String.format(Locale.US, "The last point is %.0f m from the first: the track was closed with a straight line.", spacing[m - 1]));
 
 		// resampled evenly; with breaks, evenly between them, with a sample at each
-		double[] knots = breaks(options.breaks, total);
+		double[] hard = breaks(options.breaks, total);
+		// and the preferred ends too, unless they're at a break
+		double[] knots = breaks(concat(hard, awayFrom(options.preferredEnds, hard)), total);
 		int n;
 		double ds;
 		double[] along;
 		int[] fixed;
+		int[] preferred = new int[0];
 		if (knots.length == 0)
 		{
 			n = Math.max(16, (int) Math.round(total / options.sampleSpacing));
@@ -312,7 +401,7 @@ public final class TrackFitter
 			}
 			ds = total / n;
 			along = new double[n + 1];
-			fixed = new int[knots.length];
+			int[] at = new int[knots.length];
 			int k = 0;
 			for (int i = 0; i <= knots.length; i++)
 			{
@@ -320,9 +409,19 @@ public final class TrackFitter
 				for (int j = 0; j < count[i]; j++)
 					along[k++] = from + (to - from) * j / count[i];
 				if (i < knots.length)
-					fixed[i] = k;
+					at[i] = k;
 			}
 			along[n] = total;
+			// the breaks must be ends; the other knots are preferred ends
+			List<Integer> must = new ArrayList<Integer>(), may = new ArrayList<Integer>();
+			for (int i = 0; i < knots.length; i++)
+				(Arrays.binarySearch(hard, knots[i]) >= 0 ? must : may).add(at[i]);
+			fixed = new int[must.size()];
+			for (int i = 0; i < fixed.length; i++)
+				fixed[i] = must.get(i);
+			preferred = new int[may.size()];
+			for (int i = 0; i < preferred.length; i++)
+				preferred[i] = may.get(i);
 		}
 		double[] x = new double[n], y = new double[n], wr = new double[n], wl = new double[n], zl = new double[n], zr = new double[n];
 		int seg = 0;
@@ -387,7 +486,7 @@ public final class TrackFitter
 
 		// the pieces: their ends, as sample indexes (n is the start again)
 		List<Integer> ends = split(heading, new double[][] { wr, wl, zl, zr },
-			new double[] { options.widthTolerance, options.widthTolerance, options.heightTolerance, options.heightTolerance }, n, fixed, options);
+			new double[] { options.widthTolerance, options.widthTolerance, options.heightTolerance, options.heightTolerance }, n, fixed, preferred, along, options);
 		result.startsAlong = new double[ends.size()];
 		for (int i = 0; i < ends.size(); i++)
 			result.startsAlong[i] = along[ends.get(i)];
@@ -400,7 +499,7 @@ public final class TrackFitter
 		for (int i = 0; i < pieces; i++)
 		{
 			int a = ends.get(i), b = ends.get(i + 1);
-			length[i] = fixed.length == 0 ? (b - a) * ds : along[b] - along[a];
+			length[i] = knots.length == 0 ? (b - a) * ds : along[b] - along[a];
 			double turn = heading[b] - h;
 			double radius = Math.abs(turn) > 1e-9 ? length[i] / Math.abs(turn) : Double.POSITIVE_INFINITY;
 			// a straight when it hardly turns (its heading stays within the tolerance)
@@ -520,6 +619,14 @@ public final class TrackFitter
 		result.maxWidth = 0;
 		int straights = 0, curves = 0;
 		double[] widths = new double[pieces + 1];
+		if (result.hasWidths && result.hasHeights)
+		{
+			result.sampledLeft = new double[pieces + 1];
+			result.sampledRight = new double[pieces + 1];
+			result.centerOffset = new double[pieces + 1];
+			result.sampledLeftSlope = new double[pieces + 1];
+			result.sampledRightSlope = new double[pieces + 1];
+		}
 		Segment previous = null;
 		for (int i = 0; i <= pieces; i++)
 		{
@@ -537,6 +644,12 @@ public final class TrackFitter
 			double halfLeft = Math.max(0.5, wl[k] + offset);
 			double halfRight = Math.max(0.5, wr[k] - offset);
 			widths[i] = halfLeft + halfRight;
+			if (result.sampledLeft != null)
+			{
+				result.sampledLeft[i] = Math.max(0, wl[k] - options.heightInset);
+				result.sampledRight[i] = Math.max(0, wr[k] - options.heightInset);
+				result.centerOffset[i] = offset;
+			}
 			result.minWidth = Math.min(result.minWidth, wl[k] + wr[k]);
 			result.maxWidth = Math.max(result.maxWidth, wl[k] + wr[k]);
 
@@ -549,9 +662,14 @@ public final class TrackFitter
 			// the slope of each edge here, in % of the length along the center line, as
 			// the profile's spline tangents take it: the profile then follows the data's
 			// slopes from one segment to the next instead of overshooting between them
-			double across = fixed.length == 0 ? 2 * ds : along[k + 1] - along[k] + (k > 0 ? along[k] - along[k - 1] : along[n] - along[n - 1]);
+			double across = knots.length == 0 ? 2 * ds : along[k + 1] - along[k] + (k > 0 ? along[k] - along[k - 1] : along[n] - along[n - 1]);
 			double slopeLeft = round((zl[(k + 1) % n] - zl[(k + n - 1) % n]) / across * 100, 1000);
 			double slopeRight = round((zr[(k + 1) % n] - zr[(k + n - 1) % n]) / across * 100, 1000);
+			if (result.sampledLeft != null)
+			{
+				result.sampledLeftSlope[i] = (wl[(k + 1) % n] - wl[(k + n - 1) % n]) / across;
+				result.sampledRightSlope[i] = (wr[(k + 1) % n] - wr[(k + n - 1) % n]) / across;
+			}
 			if (i > 0 && result.hasHeights)
 			{
 				Segment s = result.segments.get(i - 1);
@@ -933,12 +1051,14 @@ public final class TrackFitter
 	 * edge's height change linearly to within the tolerances (Douglas-Peucker on all
 	 * of them at once).
 	 */
-	private static List<Integer> split(double[] heading, double[][] values, double[] tolerances, int n, int[] fixed, Options options)
+	private static List<Integer> split(double[] heading, double[][] values, double[] tolerances, int n, int[] fixed, int[] preferred,
+		double[] along, Options options)
 	{
 		boolean[] end = new boolean[n + 1];
 		end[0] = end[n] = true;
-		// a closed track: start with the start and the point halfway, and the ends asked for
-		end[n / 2] = true;
+		// a closed track: start with the start and the point halfway (on a preferred
+		// end when one is near), and the ends asked for
+		end[snap(n / 2, 0, n, preferred, along, options.snapDistance)] = true;
 		for (int k : fixed)
 			end[k] = true;
 		Deque<int[]> todo = new ArrayDeque<int[]>();
@@ -973,6 +1093,8 @@ public final class TrackFitter
 			}
 			if (at >= 0)
 			{
+				// on a preferred end (where a kerb ends, say) when one is near
+				at = snap(at, a, b, preferred, along, options.snapDistance);
 				end[at] = true;
 				todo.push(new int[] { a, at });
 				todo.push(new int[] { at, b });
@@ -983,6 +1105,55 @@ public final class TrackFitter
 			if (end[k])
 				ends.add(k);
 		return ends;
+	}
+
+	/**
+	 * @return the preferred end inside a to b (exclusive) nearest k, when one is
+	 *         within reach of it along the line, else k
+	 */
+	private static int snap(int k, int a, int b, int[] preferred, double[] along, double reach)
+	{
+		int best = k;
+		double nearest = reach;
+		for (int p : preferred)
+			if (p > a && p < b && Math.abs(along[p] - along[k]) <= nearest)
+			{
+				nearest = Math.abs(along[p] - along[k]);
+				best = p;
+			}
+		return best;
+	}
+
+	/** @return the values more than MIN_BREAK from all of others (sorted), or null for none */
+	private static double[] awayFrom(double[] values, double[] others)
+	{
+		if (values == null)
+			return null;
+		List<Double> kept = new ArrayList<Double>();
+		for (double v : values)
+		{
+			int i = Arrays.binarySearch(others, v);
+			if (i < 0)
+				i = -i - 1;
+			if ((i == others.length || others[i] - v >= MIN_BREAK) && (i == 0 || v - others[i - 1] >= MIN_BREAK))
+				kept.add(v);
+		}
+		double[] out = new double[kept.size()];
+		for (int i = 0; i < out.length; i++)
+			out[i] = kept.get(i);
+		return out;
+	}
+
+	/** @return both, either of which may be null */
+	private static double[] concat(double[] a, double[] b)
+	{
+		if (a == null)
+			return b;
+		if (b == null)
+			return a;
+		double[] out = Arrays.copyOf(a, a.length + b.length);
+		System.arraycopy(b, 0, out, a.length, b.length);
+		return out;
 	}
 
 	/**

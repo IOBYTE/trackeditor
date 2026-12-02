@@ -173,7 +173,8 @@ public class XmlWriter
 		root.addContent(getHeader());
 		// TORCS reads it, and CSR's files carry it too (experimental: only with the
 		// experimental preference on); TORCS's track manual puts it after the header
-		if (trackContext.hasGeoreference() && !trackContext.getTrackData().getGeoreference().isEmpty())
+		// where the track's file keeps it: else it's in the project file
+		if (trackContext.keepsGeoreference() && !trackContext.getTrackData().getGeoreference().isEmpty())
 			root.addContent(getGeoreference());
 		if (extensions)
 			root.addContent(getLocal());
@@ -447,10 +448,15 @@ public class XmlWriter
 		addContent(segment, "z end right", "m", shape.getHeightEndRight());
 
 		// variable track width: the main track's half widths from the center line
-		addContent(segment, "width start left", "m", shape.getWidthStartLeft());
-		addContent(segment, "width start right", "m", shape.getWidthStartRight());
-		addContent(segment, "width end left", "m", shape.getWidthEndLeft());
-		addContent(segment, "width end right", "m", shape.getWidthEndRight());
+		// (experimental: only with CSR's version 4 file and the experimental
+		// preference on; saved otherwise they're dropped, as they aren't used)
+		if (trackContext.getVariableTrackWidth())
+		{
+			addContent(segment, "width start left", "m", shape.getWidthStartLeft());
+			addContent(segment, "width start right", "m", shape.getWidthStartRight());
+			addContent(segment, "width end left", "m", shape.getWidthEndLeft());
+			addContent(segment, "width end right", "m", shape.getWidthEndRight());
+		}
 
 		addContent(segment, "grade", "%", shape.getGrade());
 		addContent(segment, "banking start", "deg", shape.getBankingStart());
@@ -557,8 +563,10 @@ public class XmlWriter
 
 		// CSR's version 4 loader: a segment's border widths and heights, like a side's
 		// widths (the Main Track has none): the same at both ends is "width" or
-		// "height", which the loader reads first
-		boolean csr = trackContext.getCarsSportsRacing() && trackContext.getTrackData().getHeader().getVersion() == 4;
+		// "height", which the loader reads first. Experimental: only with the
+		// experimental preference on; saved otherwise a border has its one width and
+		// height, its start and end values dropped, as they aren't used
+		boolean csr = trackContext.getVariableBorderWidth();
 		addBorderValues(side, csr, "width", part.getBorderWidth(), part.getBorderStartWidth(), part.getBorderEndWidth(), false);
 		double height = part.getBorderHeight(), startHeight = part.getBorderStartHeight(), endHeight = part.getBorderEndHeight();
 		boolean keepEnds = false;

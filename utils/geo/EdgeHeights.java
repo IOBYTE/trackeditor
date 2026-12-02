@@ -334,7 +334,7 @@ public final class EdgeHeights
 	 * of the heights downloaded.
 	 */
 	public static void writeBounds(File file, String name, double[] x, double[] y, double[] wr, double[] wl, double[] zl, double[] zr,
-									RacewayFit fit, double inset, String source) throws IOException
+									RacewayFit fit, double inset, String source, String osmTimestamp) throws IOException
 	{
 		int n = x.length;
 		double[] s = fit.start(x, y);
@@ -344,8 +344,8 @@ public final class EdgeHeights
 		PrintWriter out = new PrintWriter(new OutputStreamWriter(new java.io.FileOutputStream(file), StandardCharsets.UTF_8));
 		try
 		{
-			out.printf(Locale.US, "# %s: center line and widths from OpenStreetMap; edge heights from %s, sampled %.1f m inside each edge\n", name,
-				source, inset);
+			out.printf(Locale.US, "# %s: center line and widths from OpenStreetMap%s; edge heights from %s, sampled %.1f m inside each edge\n", name,
+				osmTimestamp != null ? " (its data as of " + osmTimestamp + ")" : "", source, inset);
 			out.printf(Locale.US, "# Start: %.7f, %.7f at x %.4f, y %.4f; heading %.2f deg from north; x axis %.3f deg from north\n",
 				s[0], s[1], s[2], s[3], heading, s[5]);
 			out.print("right_bound_x,right_bound_y,right_bound_z,left_bound_x,left_bound_y,left_bound_z\n");

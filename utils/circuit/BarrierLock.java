@@ -40,6 +40,8 @@ public final class BarrierLock
 	public static final class Held
 	{
 		private final Map<SegmentSide, double[]>	offsets	= new IdentityHashMap<SegmentSide, double[]>();
+		/** every side held, whether locked or not, in any game (holdAll) */
+		private boolean								all;
 
 		/** @return the side's barrier's distances from the center line, start and end ; null when it isn't locked */
 		public double[] offsets(SegmentSide side)
@@ -65,6 +67,30 @@ public final class BarrierLock
 				SegmentSide side = right ? segment.getRight() : segment.getLeft();
 				if (side.isBarrierLocked())
 					held.offsets.put(side, offsets(trackContext, segment, right, state));
+			}
+		}
+		return held;
+	}
+
+	/**
+	 * @return where every side's barrier is now, locked or not, in any game: an edit
+	 *         that changes only the borders (OpenStreetMap's curbs on a track of one
+	 *         width all round) then leaves every barrier where it is, as if locked
+	 */
+	public static Held holdAll(TrackContext trackContext)
+	{
+		Held held = new Held();
+		held.all = true;
+		SegmentVector segments = trackContext.getTrackData() == null ? null : trackContext.getTrackData().getSegments();
+		if (segments == null)
+			return held;
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				state = GameSides.next(state, segment, right, trackContext);
+				held.offsets.put(right ? segment.getRight() : segment.getLeft(), offsets(trackContext, segment, right, state));
 			}
 		}
 		return held;
@@ -122,7 +148,7 @@ public final class BarrierLock
 	{
 		Result result = new Result();
 		SegmentVector segments = trackContext.getTrackData() == null ? null : trackContext.getTrackData().getSegments();
-		if (segments == null || held.offsets.isEmpty() || !available(trackContext))
+		if (segments == null || held.offsets.isEmpty() || !held.all && !available(trackContext))
 			return result;
 
 		Step step = new Step(segments);

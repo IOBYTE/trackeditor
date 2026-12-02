@@ -207,11 +207,11 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	private JToolBar			jToolBar							= null;
 	private JMenuItem			newMenuItem							= null;
-	/** File > Import's Track from OpenStreetMap: only with the experimental CSR preference */
+	/** File > Import's Track from OpenStreetMap: for every game (variable widths only with CSR's experimental preference) */
 	private JMenuItem			osmTrackMenuItem					= null;
-	/** File > Import's Barriers from OpenStreetMap: only where the track keeps its Georeference (see barriersShown) */
+	/** File > Import's Barriers from OpenStreetMap: for every game, placed by the track's Georeference (see barriersShown) */
 	private JMenuItem			barriersMenuItem					= null;
-	/** View > Get background image: only where the track keeps its Georeference */
+	/** View > Get background image: for every game, placed by the track's Georeference */
 	private JMenuItem			getBackgroundMenuItem				= null;
 	private JMenuItem			openMenuItem						= null;
 	private JMenu				recentFilesMenu						= null;
@@ -320,6 +320,15 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showOsmRunoffs						= false;
 	private JCheckBoxMenuItem	showOsmRunoffsItem;
 	private final static String	SHOW_OSM_RUNOFFS					= "ShowOsmRunoffs";
+	private boolean				showOsmSurfaces						= false;
+	private JCheckBoxMenuItem	showOsmSurfacesItem;
+	private final static String	SHOW_OSM_SURFACES					= "ShowOsmSurfaces";
+	private boolean				showOsmPitLanes						= false;
+	private JCheckBoxMenuItem	showOsmPitLanesItem;
+	private final static String	SHOW_OSM_PIT_LANES					= "ShowOsmPitLanes";
+	private boolean				showOsmServiceWays					= false;
+	private JCheckBoxMenuItem	showOsmServiceWaysItem;
+	private final static String	SHOW_OSM_SERVICE_WAYS				= "ShowOsmServiceWays";
 	private JCheckBoxMenuItem	editTrackEdgesItem;
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
@@ -494,6 +503,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		showMarshalPosts = preferences.getBoolean(SHOW_MARSHAL_POSTS, false);
 		showOsmKerbs = preferences.getBoolean(SHOW_OSM_KERBS, false);
 		showOsmRunoffs = preferences.getBoolean(SHOW_OSM_RUNOFFS, false);		
+		showOsmSurfaces = preferences.getBoolean(SHOW_OSM_SURFACES, false);
+		showOsmPitLanes = preferences.getBoolean(SHOW_OSM_PIT_LANES, false);
+		showOsmServiceWays = preferences.getBoolean(SHOW_OSM_SERVICE_WAYS, false);
 		// the View menu was made before they were read: its ticks as they are
 		tick(showCenterLineItem, showCenterLine);
 		tick(showRoadEdgesItem, showRoadEdges);
@@ -501,6 +513,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		tick(showMarshalPostsItem, showMarshalPosts);
 		tick(showOsmKerbsItem, showOsmKerbs);
 		tick(showOsmRunoffsItem, showOsmRunoffs);
+		tick(showOsmSurfacesItem, showOsmSurfaces);
+		tick(showOsmPitLanesItem, showOsmPitLanes);
+		tick(showOsmServiceWaysItem, showOsmServiceWays);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -1046,10 +1061,59 @@ public class EditorFrame extends JFrame implements TrackContext
 			view.repaint();
 	}
 
+	/** @return whether the 2D view draws OpenStreetMap's service roads and paths */
+	public boolean getShowOsmServiceWays()
+	{
+		// experimental: drawn only with CSR's experimental preference on
+		return showOsmServiceWays && getCsrExperimental();
+	}
+
+	public void setShowOsmServiceWays(boolean value)
+	{
+		showOsmServiceWays = value;
+		tick(showOsmServiceWaysItem, value);
+		preferences.putBoolean(SHOW_OSM_SERVICE_WAYS, showOsmServiceWays);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's pit lanes */
+	public boolean getShowOsmPitLanes()
+	{
+		// experimental: drawn only with CSR's experimental preference on
+		return showOsmPitLanes && getCsrExperimental();
+	}
+
+	public void setShowOsmPitLanes(boolean value)
+	{
+		showOsmPitLanes = value;
+		tick(showOsmPitLanesItem, value);
+		preferences.putBoolean(SHOW_OSM_PIT_LANES, showOsmPitLanes);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's areas of ground with a surface */
+	public boolean getShowOsmSurfaces()
+	{
+		// experimental: drawn only with CSR's experimental preference on
+		return showOsmSurfaces && getCsrExperimental();
+	}
+
+	public void setShowOsmSurfaces(boolean value)
+	{
+		showOsmSurfaces = value;
+		tick(showOsmSurfacesItem, value);
+		preferences.putBoolean(SHOW_OSM_SURFACES, showOsmSurfaces);
+		if (view != null)
+			view.repaint();
+	}
+
 	/** @return whether the 2D view draws OpenStreetMap's runoffs' outlines */
 	public boolean getShowOsmRunoffs()
 	{
-		return showOsmRunoffs;
+		// experimental: drawn only with CSR's experimental preference on
+		return showOsmRunoffs && getCsrExperimental();
 	}
 
 	public void setShowOsmRunoffs(boolean value)
@@ -1116,18 +1180,38 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * Shows File > Import's Track from OpenStreetMap only for CSR with the
-	 * experimental preference (Preferences: CSR: variable-width track and borders)
-	 * on: the tracks it makes have variable widths. The preference counts
-	 * for no other game. (Barriers from OpenStreetMap is there either way: it makes
-	 * side heights only with the preference on.)
+	 * Shows the OpenStreetMap tools, for every game (their experimental parts, such
+	 * as variable widths and side heights, only for CSR with the experimental
+	 * preference on), and the experimental tools only with it: View > Edit track
+	 * edges, and View's OpenStreetMap run-offs, surface areas, pit lanes and roads,
+	 * and service roads and paths. The OpenStreetMap tools are usable where the
+	 * track has a Georeference to place things by.
 	 */
 	private void updateExperimentalTools()
 	{
-		boolean on = getCsrExperimental();
-		// it makes tracks of variable width, which need it
+		// Track from OpenStreetMap is there for every game: its tracks have one width
+		// all round unless CSR's experimental preference is on
 		if (osmTrackMenuItem != null)
-			osmTrackMenuItem.setVisible(on);
+		{
+			osmTrackMenuItem.setVisible(true);
+			osmTrackMenuItem.setToolTipText("<html>A circuit's center line from OpenStreetMap's raceway, with no file: the start where you click it, "
+				+ "and the heights and barriers too if you like.<br>"
+				+ (getCsrExperimental() ? "Its widths where OpenStreetMap has them (a version 4 track); else one width all round.</html>"
+					: "One width all round: the width most of it has.</html>"));
+		}
+		// experimental: the track's widths change along it only with variable widths
+		boolean variable = getVariableTrackWidth();
+		if (editTrackEdgesItem != null)
+			editTrackEdgesItem.setVisible(variable);
+		// experimental: OpenStreetMap's run-offs, surface areas, pit lanes and roads,
+		// and service roads and paths (their settings are kept, for when it's on again)
+		boolean experimental = getCsrExperimental();
+		for (javax.swing.JMenuItem item : new javax.swing.JMenuItem[] { showOsmRunoffsItem, showOsmSurfacesItem, showOsmPitLanesItem,
+			showOsmServiceWaysItem })
+			if (item != null)
+				item.setVisible(experimental);
+		if (!variable && editTrackEdges)
+			setEditTrackEdges(false);
 		// shown where the track's file keeps a Georeference, and usable when the open
 		// track has one they can place things by
 		boolean placed = placed();
@@ -1172,11 +1256,9 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	/**
 	 * @return whether File > Import's Barriers from OpenStreetMap and the Show
-	 *         OpenStreetMap barriers button are shown: for
-	 *         TORCS, and CSR with the experimental preference on, whose track files
-	 *         keep the Georeference it places the barriers by (Speed Dreams' don't:
-	 *         after the track is saved and opened again, where it is on the earth is
-	 *         gone)
+	 *         OpenStreetMap barriers button are shown: for every game, as every
+	 *         track keeps the Georeference it places the barriers by (in its file, or
+	 *         else in its project file)
 	 */
 	boolean barriersShown()
 	{
@@ -1301,7 +1383,19 @@ public class EditorFrame extends JFrame implements TrackContext
 		{
 			recentFiles.remove(recentFiles.size() - 1);
 		}
+		storeRecentFiles();
+	}
 
+	/** Takes a file that's no longer there off the recent files. */
+	private void removeRecentFile(String filename)
+	{
+		if (recentFiles.remove(filename))
+			storeRecentFiles();
+	}
+
+	/** Keeps the recent files in the preferences */
+	private void storeRecentFiles()
+	{
 		for (int i = 0; i < recentFilesMax; i++)
 		{
 			if (i < recentFiles.size())
@@ -1378,6 +1472,14 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	private void openProject(String projectFileName)
 	{
+		// moved or deleted since (a recent file): say so, rather than the reader's bare path
+		if (!new File(projectFileName).isFile())
+		{
+			removeRecentFile(projectFileName);
+			JOptionPane.showMessageDialog(this, "The project file doesn't exist:\n" + projectFileName
+				+ "\n\nIt has been moved or deleted, so it's taken off the recent files.", "Project Open", JOptionPane.ERROR_MESSAGE);
+			return;
+		}
 		//System.out.println("openProject reading : " + projectFileName);
 
 		// read the project into a local first, so a failed open leaves the
@@ -1436,6 +1538,34 @@ public class EditorFrame extends JFrame implements TrackContext
 		Properties.getInstance().setViewZoom(view.getZoomFactor());
 		Properties.getInstance().setViewCenterX(center.getX());
 		Properties.getInstance().setViewCenterY(center.getY());
+	}
+
+	/**
+	 * Keeps the track's Georeference in the project where the track's file doesn't
+	 * keep it (Speed Dreams, CSR without the experimental preference), and none there
+	 * where the file does, so the two can't differ.
+	 */
+	private void storeGeoreference()
+	{
+		if (trackData == null)
+			return;
+		utils.circuit.Georeference g = trackData.getGeoreference();
+		Properties.getInstance().storeGeoreference(keepsGeoreference() || g == null || g.isEmpty() ? null : g);
+	}
+
+	/**
+	 * Takes the track's Georeference from its project when its file has none (a game
+	 * whose file doesn't keep it, or CSR's experimental preference off when it was
+	 * saved).
+	 */
+	private void takeProjectGeoreference()
+	{
+		if (trackData == null)
+			return;
+		utils.circuit.Georeference g = trackData.getGeoreference();
+		utils.circuit.Georeference kept = Properties.getInstance().getGeoreference();
+		if ((g == null || g.isEmpty()) && kept != null)
+			trackData.setGeoreference(kept);
 	}
 
 	/**
@@ -1623,7 +1753,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 
 		// ask before anything is written, so aborting leaves both files alone
-		if (!confirmWriteVersion())
+		if (!confirmWriteVersion() || !confirmDropExperimental())
 			return false;
 
 		String filename = Properties.getInstance().getPath();
@@ -1652,6 +1782,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			});
 			storeView();
 			storePitGenerator();
+			storeGeoreference();
 			encoder.writeObject(Properties.getInstance());
 			encoder.close();
 
@@ -1733,8 +1864,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	protected void importOsmTrack()
 	{
-		if (!getCsrExperimental())
-			return;
 		if (trackData != null && !canClose())
 			return;
 		OsmImportDialog dialog = new OsmImportDialog(this);
@@ -1745,6 +1874,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		createImported(dialog, imported, ", from OpenStreetMap", "Import Track from OpenStreetMap");
 	}
 
+	/** the track category an OpenStreetMap import starts in with the experimental CSR preference on */
+	private static final String	IMPORT_EXPERIMENTAL_CATEGORY	= "development";
+
 	/** the imported track as a new project, named after the track (with barriers when asked) */
 	private void createImported(OsmImportDialog dialog, utils.TrackFitter.Result imported, String from, String title)
 	{
@@ -1754,6 +1886,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (newProjectInfo.name.isEmpty())
 			newProjectInfo.name = "track";
 		newProjectInfo.description = name + from;
+		// with the experimental CSR preference on, it starts in CSR's development category
+		if (getCsrExperimental() && java.util.Arrays.asList(getGameType().getTrackCategories()).contains(IMPORT_EXPERIMENTAL_CATEGORY))
+			newProjectInfo.category = IMPORT_EXPERIMENTAL_CATEGORY;
 		NewProjectDialog newProject = new NewProjectDialog(this, newProjectInfo);
 		newProject.setVisible(true);
 		if (!NewProjectDialog.APPROVE)
@@ -1787,14 +1922,16 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 		refresh();
 		fitView();
-		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary() + kept, title, JOptionPane.INFORMATION_MESSAGE);
+		String osmTime = dialog.osmTimestamp();
+		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary()
+			+ (osmTime != null ? "\nOpenStreetMap's data as of " + osmTime + "." : "") + kept, title, JOptionPane.INFORMATION_MESSAGE);
 		if (dialog.wantsBarriers())
 		{
 			// once the barriers are here, the track is imported again with segments
 			// ending where they end (rather than split afterwards), unless it's been
-			// changed since
+			// changed since. The dialog waits for Download rather than starting it
 			final Imported built = new Imported(trackData, imported);
-			importBarriers(true, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
+			importBarriers(false, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
 		}
 	}
 
@@ -2057,8 +2194,10 @@ public class EditorFrame extends JFrame implements TrackContext
 					if (!Double.isNaN(imported.georeference.getAltitude()))
 						trackData.getLocalInfo().setAltitude(Math.round(imported.georeference.getAltitude()));
 				}
-				if (!getGameType().hasGeoreference())
-					imported.warnings.add(getGameType().getName() + "'s track file has no Georeference: the start's place is in Local Info.");
+				// only TORCS's track file and CSR's experimental one have a Georeference
+				if (!keepsGeoreference())
+					imported.warnings.add(getGameType().getName() + "'s track file has no Georeference: the track's place on the earth is kept in the project file"
+						+ (getGameType().hasSpeedDreamsExtensions() ? ", and the start's latitude, longitude and altitude are set in Local Info." : "."));
 			}
 			// the half widths, only where they're used: with the experimental preference
 			// on, and a width that changes (else the Main Track's width is the track's)
@@ -2074,11 +2213,15 @@ public class EditorFrame extends JFrame implements TrackContext
 				}
 				// what the import said about them no longer applies
 				imported.warnings.removeIf(w -> w.contains("half width"));
+				// the heights were sampled at (or just inside) the data's edges: the banking
+				// is kept at the track's
+				imported.fitHeightsToWidth(trackData.getMainTrack().getWidth());
+				// (the experimental preference isn't advertised: only a version 4 track with it on
+				// already gets the widths it lacks)
 				if (varies)
-					imported.warnings.add(String.format(java.util.Locale.US, "The file's width varies from %s to %s m, but the track is %s m wide all round "
-						+ "(the width most of it has): to build it with its widths, turn on \"CSR: variable-width track and borders (experimental)\" in Preferences%s "
-						+ "and import it again.", number(imported.minWidth), number(imported.maxWidth), number(trackData.getMainTrack().getWidth()),
-						getCarsSportsRacing() ? (newProjectInfo.version == 4 ? "" : " (for a version 4 track)") : " (CSR's version 4 tracks)"));
+					imported.warnings.add(String.format(java.util.Locale.US, "The file's width varies from %s to %s m: the track is %s m wide all round "
+						+ "(the width most of it has)%s.", number(imported.minWidth), number(imported.maxWidth), number(trackData.getMainTrack().getWidth()),
+						getCsrExperimental() ? ", as variable widths need a version 4 track" : ""));
 			}
 			// CSR, experimental: a road whose width changes is built in lanes, so a line painted
 			// down its middle doesn't zigzag (Terrain Generation's road lanes)
@@ -2295,8 +2438,49 @@ public class EditorFrame extends JFrame implements TrackContext
 		});
 		
 		
+		showOsmSurfacesItem = new JCheckBoxMenuItem("Show OpenStreetMap surface areas", showOsmSurfaces);
+		showOsmSurfacesItem.setToolTipText("<html>The areas of ground with a surface OpenStreetMap has, filled in their surface's color between the road and the barriers<br>"
+			+ "(on the curbs and sides, where they give the sides their surfaces):<br>"
+			+ "grass green, sand yellow, gravel gray-brown, asphalt dark gray, concrete light gray, dirt brown<br>"
+			+ "(an area's surface tag, else landuse=grass, natural=sand and the like), as Import barriers gives the sides their surfaces from:<br>"
+			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+		showOsmSurfacesItem.addActionListener(e -> {
+			setShowOsmSurfaces(showOsmSurfacesItem.isSelected());
+			if (showOsmSurfaces && view != null && view.osmSurfaceCount() == 0)
+				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with areas of ground with a surface (grass, sand, gravel...).\n\n"
+					+ "Segment > Import barriers downloads them where they're mapped.", "Surface areas", JOptionPane.INFORMATION_MESSAGE);
+		});
+
 		viewMenu.add(showOsmKerbsItem);
 		viewMenu.add(showOsmRunoffsItem);
+		viewMenu.add(showOsmSurfacesItem);
+		showOsmPitLanesItem = new JCheckBoxMenuItem("Show OpenStreetMap pit lanes and roads", showOsmPitLanes);
+		showOsmPitLanesItem.setToolTipText("<html>The outlines of the pit lanes OpenStreetMap has, in blue over the track, filled see-through:<br>"
+			+ "those mapped as areas (raceway=pitlane or pit_lane, or motorsport=), and the raceway area round each pit road,<br>"
+			+ "a raceway way named as the pit lane, its entry or exit (Pit Lane, Pit Entry, Pit Exit, Pit In, Pit Out...). No centre lines.<br>"
+			+ "They're only shown: they aren't part of the track.<br>"
+			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
+		showOsmPitLanesItem.addActionListener(e -> {
+			setShowOsmPitLanes(showOsmPitLanesItem.isSelected());
+			if (showOsmPitLanes && view != null && view.osmPitLaneCount() == 0)
+				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with pit lanes or pit roads (raceway=pitlane, or raceway ways named Pit Lane, Pit Entry, Pit Exit...).\n\n"
+					+ "Segment > Import barriers downloads them where they're mapped; a download from before needs downloading again.",
+					"Pit lanes and roads", JOptionPane.INFORMATION_MESSAGE);
+		});
+		viewMenu.add(showOsmPitLanesItem);
+		showOsmServiceWaysItem = new JCheckBoxMenuItem("Show OpenStreetMap service roads and paths", showOsmServiceWays);
+		showOsmServiceWaysItem.setToolTipText("<html>The service roads (highway=service, track) in orange, and the paths (footway, path, cycleway...) dashed in brown,<br>"
+			+ "that OpenStreetMap has between the road and the barriers (on the curbs and sides): access roads, marshals' paths, sidewalks.<br>"
+			+ "They're only shown: they aren't part of the track.<br>"
+			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
+		showOsmServiceWaysItem.addActionListener(e -> {
+			setShowOsmServiceWays(showOsmServiceWaysItem.isSelected());
+			if (showOsmServiceWays && view != null && view.osmServiceWayCount() == 0)
+				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with service roads or paths.\n\n"
+					+ "Segment > Import barriers downloads them where they're mapped; a download from before needs downloading again.",
+					"Service roads and paths", JOptionPane.INFORMATION_MESSAGE);
+		});
+		viewMenu.add(showOsmServiceWaysItem);
 		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
 		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
 			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
@@ -3114,8 +3298,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			importMenu.setText("Import");
 			importMenu.add(getImportMenuItem());
 			JMenuItem osmTrack = new JMenuItem("Track from OpenStreetMap...");
-			osmTrack.setToolTipText("A circuit's center line from OpenStreetMap's raceway, with no file: its widths where OpenStreetMap has them, "
-				+ "the start where you click it, and the heights and barriers too if you like");
+			// (its tooltip is set for the mode in updateExperimentalTools)
 			osmTrack.addActionListener(e -> importOsmTrack());
 			importMenu.add(osmTrack);
 			osmTrackMenuItem = osmTrack;
@@ -4565,6 +4748,14 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
+	/** The Properties dialog's Apply: its changes shown, the dialog still open. */
+	public void propertiesApplied()
+	{
+		if (view.segmentParamDialog != null)
+			view.segmentParamDialog.refresh();
+		refresh();
+	}
+
 	/** Returns an ImageIcon, or null if the path was invalid. */
 	protected static ImageIcon createNavigationIcon(String imageName)
 	{
@@ -5125,6 +5316,90 @@ public class EditorFrame extends JFrame implements TrackContext
 	 *
 	 * @return true to go on writing (in the version the track now has), false to abort
 	 */
+	/**
+	 * Asks before saving a track that has experimental values (variable track and
+	 * border widths, side heights...) without them: they're only written with CSR's
+	 * version 4 file and the experimental preference on (XmlWriter), so saving
+	 * otherwise drops them for good.
+	 *
+	 * @return whether to go on: nothing would be dropped, or the user said so
+	 */
+	private boolean confirmDropExperimental()
+	{
+		if (trackData == null || getVariableBorderWidth())
+			return true;
+		List<String> dropped = experimentalValues();
+		if (dropped.isEmpty())
+			return true;
+		String message = "This track has values that are experimental:\n\n  " + String.join("\n  ", dropped)
+			+ "\n\nThey're saved only with CSR's version 4 file and \"CSR: variable-width track and borders (experimental)\"\n"
+			+ "on in Preferences. Saving now drops them from the track's file for good.";
+		String[] options = { "Save anyway", "Cancel" };
+		// cancelling loses nothing, so it's the default
+		int choice = JOptionPane.showOptionDialog(this, message, "Experimental Values", JOptionPane.DEFAULT_OPTION,
+			JOptionPane.WARNING_MESSAGE, null, options, options[1]);
+		return choice == 0;
+	}
+
+	/**
+	 * Tells the user that the track just opened has experimental values it won't
+	 * show, use or save, with the preference off (or not CSR's version 4 file).
+	 */
+	private void showExperimentalValues()
+	{
+		if (trackData == null || getVariableBorderWidth())
+			return;
+		List<String> found = experimentalValues();
+		if (found.isEmpty())
+			return;
+		JOptionPane.showMessageDialog(this, "This track has values that are experimental:\n\n  " + String.join("\n  ", found)
+			+ "\n\nThey aren't shown, used or saved unless the track is CSR's version 4 file and\n"
+			+ "\"CSR: variable-width track and borders (experimental)\" is on in Preferences.\n"
+			+ "Saving the track as it is drops them for good.", "Experimental Values", JOptionPane.WARNING_MESSAGE);
+	}
+
+	/**
+	 * @return the track's experimental values, each kind with how many: variable
+	 *         track widths, border start and end widths and heights, side heights,
+	 *         locked barriers, side edge modes and tangents; empty for none
+	 */
+	private List<String> experimentalValues()
+	{
+		List<String> dropped = new ArrayList<String>();
+		if (trackData == null || trackData.getSegments() == null)
+			return dropped;
+		int widths = 0, borders = 0, heights = 0, locks = 0, edges = 0;
+		for (Segment segment : trackData.getSegments())
+		{
+			if (!Double.isNaN(segment.getWidthStartLeft()) || !Double.isNaN(segment.getWidthStartRight())
+				|| !Double.isNaN(segment.getWidthEndLeft()) || !Double.isNaN(segment.getWidthEndRight()))
+				widths++;
+			for (utils.circuit.SegmentSide side : new utils.circuit.SegmentSide[] { segment.getLeft(), segment.getRight() })
+			{
+				if (!Double.isNaN(side.getBorderStartWidth()) || !Double.isNaN(side.getBorderEndWidth())
+					|| !Double.isNaN(side.getBorderStartHeight()) || !Double.isNaN(side.getBorderEndHeight()))
+					borders++;
+				if (!Double.isNaN(side.getSideStartHeight()) || !Double.isNaN(side.getSideEndHeight()))
+					heights++;
+				if (side.isBarrierLocked())
+					locks++;
+				if (side.isEdgeSpline() || !Double.isNaN(side.getSideStartTangent()) || !Double.isNaN(side.getSideEndTangent()))
+					edges++;
+			}
+		}
+		if (widths > 0)
+			dropped.add(widths + " segment" + (widths == 1 ? "'s" : "s'") + " variable track widths");
+		if (borders > 0)
+			dropped.add(borders + " border" + (borders == 1 ? "'s" : "s'") + " start and end widths or heights (curb tapers)");
+		if (heights > 0)
+			dropped.add(heights + " side" + (heights == 1 ? "'s" : "s'") + " start and end heights");
+		if (locks > 0)
+			dropped.add(locks + " locked barrier" + (locks == 1 ? "" : "s"));
+		if (edges > 0)
+			dropped.add(edges + " side" + (edges == 1 ? "'s" : "s'") + " edge mode or tangents");
+		return dropped;
+	}
+
 	private boolean confirmWriteVersion()
 	{
 		int version = trackData.getHeader().getVersion();
@@ -5206,7 +5481,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			message("No track", "Nothing to export");
 			return false;
 		}
-		if (askVersion && !confirmWriteVersion())
+		if (askVersion && (!confirmWriteVersion() || !confirmDropExperimental()))
 			return false;
 
 		String fileName = Properties.getInstance().getPath();
@@ -5674,6 +5949,14 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	private void importTrackFile(String xmlFileName)
 	{
+		// moved or deleted since (a recent file)
+		if (!new File(xmlFileName).isFile())
+		{
+			removeRecentFile(xmlFileName);
+			JOptionPane.showMessageDialog(this, "The track file doesn't exist:\n" + xmlFileName
+				+ "\n\nIt has been moved or deleted, so it's taken off the recent files.", "Open Track", JOptionPane.ERROR_MESSAGE);
+			return;
+		}
 		// no project, so none of the open track's project settings apply: no
 		// background image, saved view or pit generator settings, and the segment
 		// name counters start from the names the file has
@@ -5798,11 +6081,15 @@ public class EditorFrame extends JFrame implements TrackContext
 			refresh();
 			return false;
 		}
+		// the Georeference from the project, where the track's file has none
+		takeProjectGeoreference();
 		refresh();
 
 		showTitle(file.getAbsolutePath());
 
 		showNumberWarnings(file, numberWarnings);
+		// what it has that isn't shown, used or saved outside experimental mode
+		showExperimentalValues();
 		return true;
 	}
 

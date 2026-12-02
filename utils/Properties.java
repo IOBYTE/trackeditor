@@ -46,13 +46,32 @@ public  class Properties
 	private EditorPoint			imgOffset				= new EditorPoint();
 	// whether trackgen makes the start bridge (Speed Dreams and CSR can leave it out, -nb)
 	private boolean				startBridge				= true;
-	// whether the track is drawn as its road only while the background image is shown
-	private boolean				roadOnly				= false;
+	// which parts of the track are drawn while the background image is shown
+	// (Properties > Image): the road, the borders (curbs), the sides and the barriers
+	private boolean				showRoad				= true;
+	private boolean				showCurbs				= true;
+	private boolean				showSides				= true;
+	private boolean				showBarriers			= true;
 	/** the picture the background was aligned from, and its matching points */
 	private String				alignImage				= "";
 	private String				alignPoints				= "";
 	/** how far out from the border's edge barriers from OpenStreetMap are looked for, m (BarrierDialog) */
 	private double				barrierDistance			= 80;
+	// the barrier import's options (BarrierDialog), each null when not set: the dialog's default
+	private Boolean			barrierWalls	= null;
+	private Boolean			barrierFences	= null;
+	private Boolean			barrierGaps	= null;
+	private Boolean			barrierEnds	= null;
+	private Boolean			barrierSideWidths	= null;
+	private Boolean			barrierSideHeights	= null;
+	private Boolean			barrierSplitHeights	= null;
+	private Boolean			barrierTrackWidths	= null;
+	private Boolean			barrierCurbs	= null;
+	private Boolean			barrierSideSurfaces	= null;
+	private Boolean			barrierRunoffs	= null;
+	private Boolean			barrierMarshalPosts	= null;
+	/** the barrier import's "m off the ground" the sides' edges may be before a segment is split, m; NaN when not set */
+	private double				barrierSplitOff	= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
 	private String				elevationSource			= null;
 	// whether the background image is shown (the Show background button)
@@ -62,6 +81,12 @@ public  class Properties
 	private double				initx;
 	// the track view: its zoom (0 when not saved) and the point at its center
 	private double				viewZoom				= 0;
+	// the track's Georeference, where its file doesn't keep one (see
+	// TrackContext.keepsGeoreference): NaN when not set
+	private double				geoLatitude				= Double.NaN;
+	private double				geoLongitude			= Double.NaN;
+	private double				geoAltitude				= Double.NaN;
+	private double				geoHeading				= Double.NaN;
 	private double				viewCenterX				= 0;
 	private double				viewCenterY				= 0;
 	// the 3D view's camera and raceline layer (see Track3DWindow), null when not saved
@@ -184,6 +209,70 @@ public  class Properties
 	/**
 	 * @return the track view's zoom when the project was saved, 0 when it wasn't
 	 */
+	/** @return the track's Georeference latitude, kept here where its file doesn't keep one; NaN for none */
+	public double getGeoLatitude()
+	{
+		return geoLatitude;
+	}
+
+	public void setGeoLatitude(double geoLatitude)
+	{
+		this.geoLatitude = geoLatitude;
+	}
+
+	/** @return the track's Georeference longitude, kept here where its file doesn't keep one; NaN for none */
+	public double getGeoLongitude()
+	{
+		return geoLongitude;
+	}
+
+	public void setGeoLongitude(double geoLongitude)
+	{
+		this.geoLongitude = geoLongitude;
+	}
+
+	/** @return the track's Georeference altitude, kept here where its file doesn't keep one; NaN for none */
+	public double getGeoAltitude()
+	{
+		return geoAltitude;
+	}
+
+	public void setGeoAltitude(double geoAltitude)
+	{
+		this.geoAltitude = geoAltitude;
+	}
+
+	/** @return the track's Georeference heading, kept here where its file doesn't keep one; NaN for none */
+	public double getGeoHeading()
+	{
+		return geoHeading;
+	}
+
+	public void setGeoHeading(double geoHeading)
+	{
+		this.geoHeading = geoHeading;
+	}
+
+	/** @return the track's Georeference as kept here, or null when none is */
+	public utils.circuit.Georeference getGeoreference()
+	{
+		utils.circuit.Georeference g = new utils.circuit.Georeference();
+		g.setLatitude(geoLatitude);
+		g.setLongitude(geoLongitude);
+		g.setAltitude(geoAltitude);
+		g.setHeading(geoHeading);
+		return g.isEmpty() ? null : g;
+	}
+
+	/** Keeps the track's Georeference here, or none (null) */
+	public void storeGeoreference(utils.circuit.Georeference g)
+	{
+		geoLatitude = g == null ? Double.NaN : g.getLatitude();
+		geoLongitude = g == null ? Double.NaN : g.getLongitude();
+		geoAltitude = g == null ? Double.NaN : g.getAltitude();
+		geoHeading = g == null ? Double.NaN : g.getHeading();
+	}
+
 	public double getViewZoom()
 	{
 		return viewZoom;
@@ -396,16 +485,72 @@ public  class Properties
 		this.showBackground = showBackground;
 	}
 
-	/** @return whether the track is drawn as its road only while the background image is shown */
+	/**
+	 * @return whether only the road is drawn while the background image is shown:
+	 *         the road shown and the curbs, sides and barriers not. Kept for the
+	 *         projects saved with the Road Only setting (and the Align dialog's)
+	 */
 	public boolean isRoadOnly()
 	{
-		return roadOnly;
+		return showRoad && !showCurbs && !showSides && !showBarriers;
 	}
 
-	/** @param roadOnly whether the track is drawn as its road only while the background image is shown */
+	/** @param roadOnly true to draw only the road while the background image is shown, false to draw all of the track */
 	public void setRoadOnly(boolean roadOnly)
 	{
-		this.roadOnly = roadOnly;
+		showRoad = true;
+		showCurbs = showSides = showBarriers = !roadOnly;
+	}
+
+	/** @return whether the road is drawn while the background image is shown */
+	public boolean isShowRoad()
+	{
+		return showRoad;
+	}
+
+	public void setShowRoad(boolean showRoad)
+	{
+		this.showRoad = showRoad;
+	}
+
+	/** @return whether the borders (curbs) are drawn while the background image is shown */
+	public boolean isShowCurbs()
+	{
+		return showCurbs;
+	}
+
+	public void setShowCurbs(boolean showCurbs)
+	{
+		this.showCurbs = showCurbs;
+	}
+
+	/** @return whether the sides are drawn while the background image is shown */
+	public boolean isShowSides()
+	{
+		return showSides;
+	}
+
+	public void setShowSides(boolean showSides)
+	{
+		this.showSides = showSides;
+	}
+
+	/** @return whether the barriers are drawn while the background image is shown */
+	public boolean isShowBarriers()
+	{
+		return showBarriers;
+	}
+
+	public void setShowBarriers(boolean showBarriers)
+	{
+		this.showBarriers = showBarriers;
+	}
+
+	/** @return the parts of a segment drawn while the background image is shown, Segment.DRAW_ROAD and the rest */
+	public int getShownParts()
+	{
+		return (showRoad ? utils.circuit.Segment.DRAW_ROAD : 0) | (showCurbs ? utils.circuit.Segment.DRAW_CURBS : 0)
+			| (showSides ? utils.circuit.Segment.DRAW_SIDES : 0) | (showBarriers ? utils.circuit.Segment.DRAW_BARRIERS : 0);
 	}
 
 	/** @return the picture the background image was aligned from: its name in the track's folder, or its whole path */
@@ -446,6 +591,162 @@ public  class Properties
 	public void setBarrierDistance(double barrierDistance)
 	{
 		this.barrierDistance = barrierDistance > 0 ? barrierDistance : 80;
+	}
+
+	/** @return the barrier import's option: walls, guard rails and tyre walls; null when not set */
+	public Boolean getBarrierWalls()
+	{
+		return barrierWalls;
+	}
+
+	/** @param barrierWalls the barrier import's option: walls, guard rails and tyre walls; null for the dialog's default */
+	public void setBarrierWalls(Boolean barrierWalls)
+	{
+		this.barrierWalls = barrierWalls;
+	}
+
+	/** @return the barrier import's option: fences; null when not set */
+	public Boolean getBarrierFences()
+	{
+		return barrierFences;
+	}
+
+	/** @param barrierFences the barrier import's option: fences; null for the dialog's default */
+	public void setBarrierFences(Boolean barrierFences)
+	{
+		this.barrierFences = barrierFences;
+	}
+
+	/** @return the barrier import's option: no barrier where OpenStreetMap has none; null when not set */
+	public Boolean getBarrierGaps()
+	{
+		return barrierGaps;
+	}
+
+	/** @param barrierGaps the barrier import's option: no barrier where OpenStreetMap has none; null for the dialog's default */
+	public void setBarrierGaps(Boolean barrierGaps)
+	{
+		this.barrierGaps = barrierGaps;
+	}
+
+	/** @return the barrier import's option: side widths from where the barriers are (off: only their types); null when not set */
+	public Boolean getBarrierSideWidths()
+	{
+		return barrierSideWidths;
+	}
+
+	/** @param barrierSideWidths the barrier import's option: side widths from where the barriers are; null for the dialog's default */
+	public void setBarrierSideWidths(Boolean barrierSideWidths)
+	{
+		this.barrierSideWidths = barrierSideWidths;
+	}
+
+	/** @return the barrier import's option: segment ends where barriers end; null when not set */
+	public Boolean getBarrierEnds()
+	{
+		return barrierEnds;
+	}
+
+	/** @param barrierEnds the barrier import's option: segment ends where barriers end; null for the dialog's default */
+	public void setBarrierEnds(Boolean barrierEnds)
+	{
+		this.barrierEnds = barrierEnds;
+	}
+
+	/** @return the barrier import's option: side heights from the ground at the barriers (CSR, experimental); null when not set */
+	public Boolean getBarrierSideHeights()
+	{
+		return barrierSideHeights;
+	}
+
+	/** @param barrierSideHeights the barrier import's option: side heights from the ground at the barriers (CSR, experimental); null for the dialog's default */
+	public void setBarrierSideHeights(Boolean barrierSideHeights)
+	{
+		this.barrierSideHeights = barrierSideHeights;
+	}
+
+	/** @return the barrier import's option: split segments where a side's edge is off the ground (CSR, experimental); null when not set */
+	public Boolean getBarrierSplitHeights()
+	{
+		return barrierSplitHeights;
+	}
+
+	/** @param barrierSplitHeights the barrier import's option: split segments where a side's edge is off the ground (CSR, experimental); null for the dialog's default */
+	public void setBarrierSplitHeights(Boolean barrierSplitHeights)
+	{
+		this.barrierSplitHeights = barrierSplitHeights;
+	}
+
+	/** @return the barrier import's option: track widths from the outline of its surface (CSR, experimental): off once the track's edges are edited by hand; null when not set */
+	public Boolean getBarrierTrackWidths()
+	{
+		return barrierTrackWidths;
+	}
+
+	/** @param barrierTrackWidths the barrier import's option: track widths from the outline of its surface (CSR, experimental): off once the track's edges are edited by hand; null for the dialog's default */
+	public void setBarrierTrackWidths(Boolean barrierTrackWidths)
+	{
+		this.barrierTrackWidths = barrierTrackWidths;
+	}
+
+	/** @return the barrier import's option: curbs where OpenStreetMap has kerbs; null when not set */
+	public Boolean getBarrierCurbs()
+	{
+		return barrierCurbs;
+	}
+
+	/** @param barrierCurbs the barrier import's option: curbs where OpenStreetMap has kerbs; null for the dialog's default */
+	public void setBarrierCurbs(Boolean barrierCurbs)
+	{
+		this.barrierCurbs = barrierCurbs;
+	}
+
+	/** @return the barrier import's option: side surfaces from the ground beside the track; null when not set */
+	public Boolean getBarrierSideSurfaces()
+	{
+		return barrierSideSurfaces;
+	}
+
+	/** @param barrierSideSurfaces the barrier import's option: side surfaces from the ground beside the track; null for the dialog's default */
+	public void setBarrierSideSurfaces(Boolean barrierSideSurfaces)
+	{
+		this.barrierSideSurfaces = barrierSideSurfaces;
+	}
+
+	/** @return the barrier import's option: split segments where paved run-offs start and end (CSR, experimental); null when not set */
+	public Boolean getBarrierRunoffs()
+	{
+		return barrierRunoffs;
+	}
+
+	/** @param barrierRunoffs the barrier import's option: split segments where paved run-offs start and end (CSR, experimental); null for the dialog's default */
+	public void setBarrierRunoffs(Boolean barrierRunoffs)
+	{
+		this.barrierRunoffs = barrierRunoffs;
+	}
+
+	/** @return the barrier import's option: marshal posts as objects; null when not set */
+	public Boolean getBarrierMarshalPosts()
+	{
+		return barrierMarshalPosts;
+	}
+
+	/** @param barrierMarshalPosts the barrier import's option: marshal posts as objects; null for the dialog's default */
+	public void setBarrierMarshalPosts(Boolean barrierMarshalPosts)
+	{
+		this.barrierMarshalPosts = barrierMarshalPosts;
+	}
+
+	/** @return how far off the ground a side's edge may be before the barrier import splits its segment, m; NaN when not set */
+	public double getBarrierSplitOff()
+	{
+		return barrierSplitOff;
+	}
+
+	/** @param barrierSplitOff how far off the ground a side's edge may be before the barrier import splits its segment, m; NaN for the default */
+	public void setBarrierSplitOff(double barrierSplitOff)
+	{
+		this.barrierSplitOff = barrierSplitOff > 0 ? barrierSplitOff : Double.NaN;
 	}
 
 	/**

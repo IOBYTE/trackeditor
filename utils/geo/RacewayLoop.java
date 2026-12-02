@@ -18,8 +18,11 @@ public final class RacewayLoop
 	public static final double	SPACING		= 2;
 	/** how near two ways' ends must be to join, m: OpenStreetMap's ways share their end nodes */
 	public static final double	JOIN		= 0.5;
-	/** how near a line the loop must keep to be made straight there, m (straighten) */
-	public static final double	STRAIGHTEN	= 1;
+	/**
+	 * how near a line the loop must keep to be made straight there, m (straighten):
+	 * by default 0, none, the loop as OpenStreetMap has it
+	 */
+	public static final double	STRAIGHTEN	= 0;
 	/** how long a straight must be to be made one, m */
 	public static final double	MIN_STRAIGHT	= 50;
 	/** how far the ends of a straight ease into it, m */

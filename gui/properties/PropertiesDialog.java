@@ -55,6 +55,7 @@ public class PropertiesDialog extends JDialog
 	private JPanel					pane					= null;
 	private JPanel					footerPanel				= null;
 	private JButton					okButton				= null;
+	private JButton					applyButton				= null;
 	private JButton					cancelButton			= null;
 	private TrackProperties			trackProperties			= null;
 	private PitProperties			pitProperties			= null;
@@ -330,6 +331,7 @@ public class PropertiesDialog extends JDialog
 			footerPanel.setBorder(javax.swing.BorderFactory.createEtchedBorder(javax.swing.border.EtchedBorder.LOWERED));
 			footerPanel.setPreferredSize(new Dimension(14, 35));
 			footerPanel.add(getOkButton(), null);
+			footerPanel.add(getApplyButton(), null);
 			footerPanel.add(getCancelButton(), null);
 		}
 		return footerPanel;
@@ -355,6 +357,19 @@ public class PropertiesDialog extends JDialog
 			});
 		}
 		return okButton;
+	}
+	/** Apply: the changes are made, as Ok makes them, and the dialog stays open */
+	private JButton getApplyButton()
+	{
+		if (applyButton == null)
+		{
+			applyButton = new JButton();
+			applyButton.setBounds(227, 5, 80, 25);
+			applyButton.setText("Apply");
+			applyButton.setToolTipText("Make the changes, and keep the dialog open");
+			applyButton.addActionListener(e -> apply());
+		}
+		return applyButton;
 	}
 	/**
 	 * This method initializes cancelButton
@@ -613,6 +628,28 @@ public class PropertiesDialog extends JDialog
 	 */
 	protected void exit()
 	{
+		if (applyChanges())
+		{
+			APPROVE = true;
+			cancel();
+		}
+	}
+
+	/**
+	 * Apply: makes the changes as Ok does, one undo step, and shows them in the
+	 * editor, the dialog open. Cancel afterwards keeps them (Undo takes them back).
+	 */
+	protected void apply()
+	{
+		if (!applyChanges())
+			return;
+		APPROVE = true;
+		editorFrame.propertiesApplied();
+	}
+
+	/** @return whether the changes were made: not when something has to be fixed first */
+	private boolean applyChanges()
+	{
 		// the pit segments have to exist, and the pits should end where they should:
 		// fitting the segments is an interactive fix, offered only when those are
 		// on in Preferences (Check reports the problem either way)
@@ -620,13 +657,13 @@ public class PropertiesDialog extends JDialog
 			|| (editorFrame.getInteractiveFixes() && !this.pitProperties.checkBuildingsEnd(this)))
 		{
 			getTabbedPane().setSelectedComponent(this.pitProperties);
-			return;
+			return false;
 		}
 		// the checks below can show other tabs
 		closing = true;
 		try
 		{
-			exitChecked();
+			return applyChecked();
 		}
 		finally
 		{
@@ -634,36 +671,36 @@ public class PropertiesDialog extends JDialog
 		}
 	}
 
-	private void exitChecked()
+	private boolean applyChecked()
 	{
 		// a value that isn't a number would be lost, so don't apply anything until it's fixed
 		if (!PropertyPanel.checkNumbers(this, getTabbedPane()))
-			return;
+			return false;
 		// names of cameras, lights, surfaces...
 		if (!PropertyPanel.checkNames(this, getTabbedPane()))
-			return;
+			return false;
 		String pitProblem = this.pitProperties.generateProblem();
 		if (pitProblem != null)
 		{
 			getTabbedPane().setSelectedComponent(this.pitProperties);
 			javax.swing.JOptionPane.showMessageDialog(this, pitProblem, "Properties", javax.swing.JOptionPane.ERROR_MESSAGE);
-			return;
+			return false;
 		}
 		if (!this.imageProperties.checkScale(this, getTabbedPane()))
-			return;
+			return false;
 		// cameras on segments that aren't there: picking them is an interactive fix,
 		// offered only when those are on in Preferences (Check reports them either way)
 		if (editorFrame.getInteractiveFixes() && !this.cameraProperties.checkSegments(this, getTabbedPane()))
-			return;
+			return false;
 		String georeferenceProblem = this.georeferenceProperties == null ? null : this.georeferenceProperties.problem();
 		if (georeferenceProblem != null)
 		{
 			getTabbedPane().setSelectedComponent(this.georeferenceProperties);
 			javax.swing.JOptionPane.showMessageDialog(this, georeferenceProblem, "Properties", javax.swing.JOptionPane.ERROR_MESSAGE);
-			return;
+			return false;
 		}
 
-		// Ok is one undo step; converting the track's version clears the undo list
+		// Ok (or Apply) is one undo step; converting the track's version clears the undo list
 		UndoProperties undo = new UndoProperties(editorFrame);
 		int version = editorFrame.getTrackData().getHeader().getVersion();
 		// CSR, experimental: the locked barriers stay where they are when the Main
@@ -709,8 +746,7 @@ public class PropertiesDialog extends JDialog
 				"Locked barrier", javax.swing.JOptionPane.WARNING_MESSAGE);
 
 		Properties.getInstance().valueChanged();
-		APPROVE = true;
-		cancel();
+		return true;
 	}
 
 	/**

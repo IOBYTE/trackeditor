@@ -197,6 +197,17 @@ public class Segment implements Cloneable
 	protected static final int	ARROW_END_RIGHT				= 30;
 	protected static final int	ARROW_START_RIGHT			= 31;
 
+	/** the parts of a segment draw(Graphics, AffineTransform, int) draws: its road */
+	public static final int		DRAW_ROAD					= 1;
+	/** its borders (curbs) */
+	public static final int		DRAW_CURBS					= 2;
+	/** its sides */
+	public static final int		DRAW_SIDES					= 4;
+	/** its barriers */
+	public static final int		DRAW_BARRIERS				= 8;
+	/** all of it */
+	public static final int		DRAW_ALL					= DRAW_ROAD | DRAW_CURBS | DRAW_SIDES | DRAW_BARRIERS;
+
 	/**
 	 * Which segment this is, kept by its copies (clone()), so an undo step can find
 	 * it after segments were inserted or removed before it, or the list was
@@ -547,6 +558,15 @@ public class Segment implements Cloneable
 	 */
 	public void draw(Graphics g, AffineTransform affineTransform, boolean roadOnly)
 	{
+		draw(g, affineTransform, roadOnly ? DRAW_ROAD : DRAW_ALL);
+	}
+
+	/**
+	 * Draws those parts of the segment (DRAW_ROAD, DRAW_CURBS, DRAW_SIDES and
+	 * DRAW_BARRIERS together), and its arrow.
+	 */
+	public void draw(Graphics g, AffineTransform affineTransform, int parts)
+	{
 		if (points == null || points.length < 4)
 			return;
 		affineTransform.transform(points, 0, trPoints, 0, points.length);
@@ -556,7 +576,7 @@ public class Segment implements Cloneable
 
 		for (int i = 0; i < points.length; i += 4)
 		{
-			if (!drawsQuad(i, roadOnly))
+			if (!drawsQuad(i, parts))
 				continue;
 			// clip calcul
 			minX = Integer.MAX_VALUE;
@@ -659,8 +679,77 @@ public class Segment implements Cloneable
 	 */
 	public void fill(Graphics g, AffineTransform affineTransform)
 	{
-		fillQuads(g, affineTransform, TRACK_START_LEFT, LEFT_BORDER_START_LEFT, RIGHT_BORDER_START_RIGHT, LEFT_SIDE_START_LEFT,
-			RIGHT_SIDE_START_RIGHT, LEFT_BARRIER_START_LEFT, RIGHT_BARRIER_START_RIGHT);
+		fill(g, affineTransform, DRAW_ALL);
+	}
+
+	/** Fills those parts of the segment (as draw), each step's, in the color set on g */
+	public void fill(Graphics g, AffineTransform affineTransform, int parts)
+	{
+		java.util.List<Integer> quads = new java.util.ArrayList<Integer>();
+		for (int q : new int[] { TRACK_START_LEFT, LEFT_BORDER_START_LEFT, RIGHT_BORDER_START_RIGHT, LEFT_SIDE_START_LEFT,
+			RIGHT_SIDE_START_RIGHT, LEFT_BARRIER_START_LEFT, RIGHT_BARRIER_START_RIGHT })
+			if ((partOf(q) & parts) != 0)
+				quads.add(q);
+		int[] chosen = new int[quads.size()];
+		for (int i = 0; i < chosen.length; i++)
+			chosen[i] = quads.get(i);
+		fillQuads(g, affineTransform, chosen);
+	}
+
+	/**
+	 * Adds those parts' quads (DRAW_CURBS and DRAW_SIDES, say), each step's, to
+	 * path as closed polygons all wound the same way, so that with the non-zero
+	 * rule the path is all of them together. Its points must be worked out.
+	 */
+	public void addQuads(java.awt.geom.Path2D path, int parts)
+	{
+		if (points == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return;
+		int stride = points.length / nbSteps;
+		for (int i = 0; i + 3 < points.length; i += 4)
+		{
+			int part = partOf(i % stride);
+			if (part == 0 || (part & parts) == 0)
+				continue;
+			double area = 0;
+			for (int j = 0; j < 4; j++)
+			{
+				Point3D p = points[i + j], q = points[i + (j + 1) % 4];
+				area += p.x * q.y - q.x * p.y;
+			}
+			if (Math.abs(area) < 1e-9)
+				continue;
+			for (int j = 0; j < 4; j++)
+			{
+				Point3D p = points[i + (area > 0 ? j : 3 - j)];
+				if (j == 0)
+					path.moveTo(p.x, p.y);
+				else
+					path.lineTo(p.x, p.y);
+			}
+			path.closePath();
+		}
+	}
+
+	/** @return which part a step's quad is (its first point's place in the step): DRAW_ROAD and the rest, 0 for the arrow */
+	private static int partOf(int quad)
+	{
+		switch (quad)
+		{
+			case TRACK_START_LEFT:
+				return DRAW_ROAD;
+			case LEFT_BORDER_START_LEFT:
+			case RIGHT_BORDER_START_RIGHT:
+				return DRAW_CURBS;
+			case LEFT_SIDE_START_LEFT:
+			case RIGHT_SIDE_START_RIGHT:
+				return DRAW_SIDES;
+			case LEFT_BARRIER_START_LEFT:
+			case RIGHT_BARRIER_START_RIGHT:
+				return DRAW_BARRIERS;
+			default:
+				return 0;
+		}
 	}
 
 	/** Fills those quads of each step (their first points' places in a step's points) */
@@ -694,10 +783,16 @@ public class Segment implements Cloneable
 	 */
 	protected boolean drawsQuad(int first, boolean roadOnly)
 	{
-		if (!roadOnly || nbSteps <= 0 || points.length % nbSteps != 0)
+		return drawsQuad(first, roadOnly ? DRAW_ROAD : DRAW_ALL);
+	}
+
+	/** @return whether the quad of points from first is drawn with those parts: the arrow always is */
+	protected boolean drawsQuad(int first, int parts)
+	{
+		if (parts == DRAW_ALL || nbSteps <= 0 || points.length % nbSteps != 0)
 			return true;
-		int quad = (first % (points.length / nbSteps)) / 4;
-		return quad == TRACK_START_LEFT / 4 || quad == ARROW_START_LEFT / 4;
+		int part = partOf(first % (points.length / nbSteps));
+		return part == 0 || (part & parts) != 0;
 	}
 
 	public void drag(Point2D.Double dragDelta)

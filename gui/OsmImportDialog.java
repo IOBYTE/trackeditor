@@ -39,6 +39,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 
 import utils.TrackFitter;
+import utils.geo.Barriers;
 import utils.geo.EdgeHeights;
 import utils.geo.ElevationSource;
 import utils.geo.RacewayFit;
@@ -99,6 +100,18 @@ public class OsmImportDialog extends JDialog
 	private final JTextField		widthField			= new JTextField("12", 4);
 	private final JTextField		straightenField		= new JTextField(number(RacewayLoop.STRAIGHTEN), 4);
 	private final JCheckBox			reverseCheck		= new JCheckBox("Reverse");
+	private final JCheckBox			kerbCheck			= new JCheckBox(KERB_TEXT, true);
+	private static final String		KERB_TEXT			= "Put segment ends where kerbs end";
+	/** the kerbs OpenStreetMap maps beside the raceways (Barriers.parseKerbs) */
+	private List<Barriers.Kerb>		kerbs				= new ArrayList<Barriers.Kerb>();
+	/** how far beyond the track's edge a kerb can be and be beside it, m */
+	private static final double		KERB_NEAR			= 3;
+	/** a kerb shorter than this along the track has no ends of its own, m */
+	private static final double		KERB_MIN			= 2;
+	/** an area kerb's taper ends where it's this much of its full width across */
+	private static final double		KERB_FULL			= 0.8;
+	/** an area kerb narrower than this has no tapers to find, m */
+	private static final double		KERB_TAPER_WIDTH	= 0.3;
 	private final JLabel			startInfo			= new JLabel(" ");
 	/** what a click on the map does: sets the start, marks a straight or moves the search center */
 	private final javax.swing.JRadioButton	clickStart	= new javax.swing.JRadioButton("Sets the start");
@@ -123,10 +136,16 @@ public class OsmImportDialog extends JDialog
 	/** the loop's center line and widths from its first point, as RacewayLoop.data has them (no heights) */
 	private double[][]				data;
 	private List<Raceways.Way>		allWays				= new ArrayList<Raceways.Way>();
-	// CSR, experimental: the outline of the track's surface where OpenStreetMap maps it, for the edges
+	// the outline of the track's surface where OpenStreetMap maps it, for the edges: with
+	// variable widths (CSR, experimental) the track's, else the one width it gets all
+	// round (the width most of it has)
 	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
-	// whether the edges can come from the outline: CSR, with the experimental preference on
-	private final boolean			outlinesAllowed;
+	/**
+	 * whether the track is imported with its widths as they change along it (CSR's
+	 * experimental preference): else it's one width all round, and the width
+	 * smoothing and tolerance aren't shown or used
+	 */
+	private final boolean			variableWidths;
 	// the public roads around the raceways, when they don't join up into a lap
 	// on their own (a circuit like Le Mans), and the stretches of them joining it
 	private RoadBridges.Roads		roads				= null;
@@ -214,7 +233,7 @@ public class OsmImportDialog extends JDialog
 	{
 		super(owner, TITLE, true);
 		barriersAllowed = !(owner instanceof EditorFrame) || ((EditorFrame) owner).barriersShown();
-		outlinesAllowed = owner instanceof EditorFrame && ((EditorFrame) owner).getCsrExperimental();
+		variableWidths = owner instanceof EditorFrame && ((EditorFrame) owner).getCsrExperimental();
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 		addWindowListener(new WindowAdapter()
 		{
@@ -368,6 +387,12 @@ public class OsmImportDialog extends JDialog
 		return result;
 	}
 
+	/** @return when OpenStreetMap's data the raceways are from was (UTC), or null when not known */
+	public String osmTimestamp()
+	{
+		return Raceways.osmTimestamp(racewaysJson);
+	}
+
 	/** the raceways' download in a track's source folder */
 	public static final String	RACEWAYS_SAVED	= "osm_raceways.json";
 	/** the edges' heights downloaded, in a track's source folder (EdgeHeights.writeBounds) */
@@ -478,13 +503,24 @@ public class OsmImportDialog extends JDialog
 		headingTolField.setToolTipText("A segment's heading may differ from the data's by this much, rad");
 		widthTolField.setToolTipText("A segment's half widths may differ from the data's by this much, m");
 		row(p, c, "Sample spacing", flow(sampleField, new JLabel("m   Track step"), trackStepField, new JLabel("m")));
-		row(p, c, "Width smoothing", flow(widthSmoothField, new JLabel("m   Line smoothing"), lineSmoothField, new JLabel("m")));
+		if (variableWidths)
+			row(p, c, "Width smoothing", flow(widthSmoothField, new JLabel("m   Line smoothing"), lineSmoothField, new JLabel("m")));
+		else
+			row(p, c, "Line smoothing", flow(lineSmoothField, new JLabel("m")));
 		row(p, c, "Height smoothing", flow(heightSmoothField, new JLabel("m")));
-		row(p, c, "Tolerances", flow(headingTolField, new JLabel("rad   "), widthTolField, new JLabel("m width")));
+		if (variableWidths)
+			row(p, c, "Tolerances", flow(headingTolField, new JLabel("rad   "), widthTolField, new JLabel("m width")));
+		else
+			row(p, c, "Tolerance", flow(headingTolField, new JLabel("rad")));
+		kerbCheck.setToolTipText(String.format(Locale.US, "<html>Where a segment has to end within %s m of where a kerb OpenStreetMap maps beside the track<br>"
+			+ "starts, ends or finishes tapering, it ends there instead: no segments are added for the kerbs</html>", number(new TrackFitter.Options().snapDistance)));
+		row(p, c, null, kerbCheck);
 		barriersCheck.setToolTipText("After the import, the walls, guard rails, tyre walls and fences OpenStreetMap has beside the track: "
 			+ "the sides get their widths and barriers from them.");
-		// only for TORCS and CSR (experimental): Speed Dreams' track file can't keep
-		// where the track is on the earth
+		// unchecked outside CSR's experimental mode: there it's asked for
+		if (!variableWidths)
+			barriersCheck.setSelected(false);
+		// where the track keeps where it is on the earth (every game: in its file or its project)
 		if (barriersAllowed)
 			row(p, c, null, barriersCheck);
 		return p;
@@ -701,14 +737,17 @@ public class OsmImportDialog extends JDialog
 			layoutCombo.setSelectedIndex(0);
 			choosingLayout = false;
 			startClicked = false;
-			outlines = outlinesAllowed ? Raceways.parseOutlines(json) : new ArrayList<Raceways.Outline>();
+			outlines = Raceways.parseOutlines(json);
+			kerbs = Barriers.parseKerbs(json);
 		}
 		catch (IOException e)
 		{
 			racewayInfo.setText(html("Can't read the raceways: " + e.getMessage(), BAD));
 			allWays = new ArrayList<Raceways.Way>();
 			outlines = new ArrayList<Raceways.Outline>();
+			kerbs = new ArrayList<Barriers.Kerb>();
 		}
+		kerbCheck.setText(kerbs.isEmpty() ? KERB_TEXT + " (none mapped here)" : String.format(Locale.US, "%s (%d mapped)", KERB_TEXT, kerbs.size()));
 		chooseMainCircuit();
 		if (!mainWays.isEmpty() && centerField.getText().trim().isEmpty())
 		{
@@ -1232,7 +1271,9 @@ public class OsmImportDialog extends JDialog
 		// and the edges where OpenStreetMap maps the surface's outline
 		int outlined = loop.outlined();
 		if (outlined > 0)
-			width += String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size());
+			width += variableWidths ? String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size())
+				: String.format(Locale.US, "; the outline of its surface gives the width on %.0f%%, and the track is the width most of it has all round",
+					100.0 * outlined / loop.size());
 		String straight = loop.straights == 0 ? "" : String.format(Locale.US, " %d straight%s made straight.", loop.straights, loop.straights == 1 ? "" : "s");
 		String name = circuitName();
 		fileInfo.setText(html(String.format(Locale.US, "%s: %.2f km, %s.%s", name != null ? name : "The circuit", loop.length() / 1000, width, straight), OK));
@@ -1376,7 +1417,8 @@ public class OsmImportDialog extends JDialog
 					heights = get();
 					heightsSource = source.name;
 					final EdgeHeights got = heights;
-					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, f, INSET, source.credit);
+					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, f, INSET, source.credit,
+						Raceways.osmTimestamp(racewaysJson));
 					String text = String.format(Locale.US, "%,d heights downloaded", heights.sampled);
 					if (heights.missing > 0)
 						text += String.format(Locale.US, ", %,d missing (filled from their neighbors)", heights.missing);
@@ -1477,6 +1519,9 @@ public class OsmImportDialog extends JDialog
 			options.heightSmoothing = option(heightSmoothField, "Height smoothing", 0);
 			options.headingTolerance = option(headingTolField, "The heading tolerance", 0.0001);
 			options.widthTolerance = option(widthTolField, "The width tolerance", 0.001);
+			// one width all round: the widths don't end segments
+			if (!variableWidths)
+				options.widthTolerance = 1e9;
 		}
 		catch (NumberFormatException e)
 		{
@@ -1491,6 +1536,11 @@ public class OsmImportDialog extends JDialog
 			if (answer != JOptionPane.OK_OPTION)
 				return;
 		}
+		if (kerbCheck.isSelected())
+			options.preferredEnds = kerbEnds(c);
+		// the heights downloaded are sampled this far inside the edges
+		if (heights != null)
+			options.heightInset = INSET;
 		double[] start = fit != null ? fit.start(c[0], c[1]) : null;
 		try
 		{
@@ -1505,6 +1555,108 @@ public class OsmImportDialog extends JDialog
 			return;
 		}
 		dispose();
+	}
+
+	/**
+	 * @return where the kerbs beside the lap start and end, and where those mapped
+	 *         as areas finish tapering (reach their full width), m along the center
+	 *         line c from its first point, as TrackFitter.Options.preferredEnds has
+	 *         them; null for none
+	 */
+	private double[] kerbEnds(double[][] c)
+	{
+		if (loop == null || kerbs.isEmpty())
+			return null;
+		int n = c[0].length;
+		double[] along = new double[n + 1];
+		for (int i = 0; i < n; i++)
+			along[i + 1] = along[i] + Math.hypot(c[0][(i + 1) % n] - c[0][i], c[1][(i + 1) % n] - c[1][i]);
+		double total = along[n];
+		List<Double> ends = new ArrayList<Double>();
+		for (Barriers.Kerb kerb : kerbs)
+		{
+			// where its points are along the lap and how far from the center line
+			// (left positive), those beside the track
+			List<double[]> at = new ArrayList<double[]>();
+			for (int j = 0; j < kerb.lat.length; j++)
+			{
+				if (kerb.area && j == kerb.lat.length - 1)
+					break; // the first point again
+				double[] p = loop.xy(kerb.lat[j], kerb.lon[j]);
+				double nearest = Double.MAX_VALUE, where = 0, side = 0, reach = 0;
+				for (int i = 0; i < n; i++)
+				{
+					int k = (i + 1) % n;
+					double dx = c[0][k] - c[0][i], dy = c[1][k] - c[1][i], length2 = dx * dx + dy * dy;
+					double t = length2 > 0 ? Math.max(0, Math.min(1, ((p[0] - c[0][i]) * dx + (p[1] - c[1][i]) * dy) / length2)) : 0;
+					double d = Math.hypot(c[0][i] + t * dx - p[0], c[1][i] + t * dy - p[1]);
+					if (d < nearest)
+					{
+						nearest = d;
+						where = along[i] + t * (along[i + 1] - along[i]);
+						side = dx * (p[1] - c[1][i]) - dy * (p[0] - c[0][i]) >= 0 ? 1 : -1;
+						reach = c[2] == null || c[3] == null ? 6 : Math.max(Math.max(c[2][i], c[3][i]), Math.max(c[2][k], c[3][k]));
+					}
+				}
+				if (nearest <= reach + KERB_NEAR)
+					at.add(new double[] { where, side * nearest });
+			}
+			if (at.size() < 2)
+				continue;
+			// the stretch of lap it's beside: round the lap from its points, less the widest gap between them
+			at.sort((u, v) -> Double.compare(u[0], v[0]));
+			int m = at.size(), after = 0;
+			double gap = -1;
+			for (int j = 0; j < m; j++)
+			{
+				double g = j + 1 < m ? at.get(j + 1)[0] - at.get(j)[0] : at.get(0)[0] + total - at.get(m - 1)[0];
+				if (g > gap)
+				{
+					gap = g;
+					after = (j + 1) % m;
+				}
+			}
+			double from = at.get(after)[0], length = total - gap;
+			if (length < KERB_MIN || length > total / 2)
+				continue;
+			ends.add(from);
+			ends.add(at.get((after + m - 1) % m)[0]);
+			if (kerb.area && m >= 4)
+			{
+				// its tapers: from each end to the first point at (nearly) its full width
+				// across, measured out from its edge nearest the center line
+				double sum = 0;
+				for (double[] q : at)
+					sum += q[1];
+				double side = Math.signum(sum), inner = Double.MAX_VALUE, outer = 0;
+				for (double[] q : at)
+				{
+					inner = Math.min(inner, side * q[1]);
+					outer = Math.max(outer, side * q[1]);
+				}
+				double full = outer - inner;
+				if (full < KERB_TAPER_WIDTH)
+					continue;
+				double first = Double.MAX_VALUE, last = -1;
+				for (double[] q : at)
+					if (side * q[1] - inner >= KERB_FULL * full)
+					{
+						double r = ((q[0] - from) % total + total) % total;
+						first = Math.min(first, r);
+						last = Math.max(last, r);
+					}
+				if (first >= KERB_MIN && first <= length - KERB_MIN)
+					ends.add((from + first) % total);
+				if (last > first && last >= KERB_MIN && last <= length - KERB_MIN)
+					ends.add((from + last) % total);
+			}
+		}
+		if (ends.isEmpty())
+			return null;
+		double[] out = new double[ends.size()];
+		for (int i = 0; i < out.length; i++)
+			out[i] = ends.get(i);
+		return out;
 	}
 
 	/** the center height along the lap */

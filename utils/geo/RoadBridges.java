@@ -51,7 +51,7 @@ public final class RoadBridges
 			}
 		double dLat = MARGIN / (RacewayFit.EARTH_RADIUS * Math.PI / 180);
 		double dLon = dLat / Math.max(0.1, Math.cos(Math.toRadians((s + n) / 2)));
-		return String.format(Locale.US, "[out:json][timeout:120];way[\"highway\"~\"^(%s)$\"](%.6f,%.6f,%.6f,%.6f);out tags geom;", ROADS, s - dLat,
+		return String.format(Locale.US, "[out:json][timeout:120];way[\"highway\"~\"^(%s)$\"](%.6f,%.6f,%.6f,%.6f);out meta geom;", ROADS, s - dLat,
 			w - dLon, n + dLat, e + dLon);
 	}
 

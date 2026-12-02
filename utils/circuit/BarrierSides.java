@@ -124,6 +124,12 @@ public class BarrierSides
 	public static final class Plan
 	{
 		public final List<Change>	changes		= new ArrayList<Change>();
+		/**
+		 * only the barriers' types (style, height, width, surface) go on the sides
+		 * (apply): their widths, edges and locks stay as they are, and the barrier
+		 * stays where the side ends
+		 */
+		public boolean				typesOnly;
 		/** for each hand (0 left, 1 right): its length, and how much of it follows a barrier, m */
 		public final double[]		sideLength	= new double[2], following = new double[2];
 		/** for each hand: the segments, and how many follow a barrier */
@@ -1994,14 +2000,15 @@ public class BarrierSides
 				side.setSideEndTangent(state.sideEndTangent);
 			step.after(segment, right);
 		}
-		alignOuterCorners(trackContext, plan, segments);
+		if (!plan.typesOnly)
+			alignOuterCorners(trackContext, plan, segments);
 		for (Change c : plan.changes)
 		{
 			SegmentSide side = c.right ? c.segment.getRight() : c.segment.getLeft();
 			step.before(c.segment, c.right);
-			if (!Double.isNaN(c.startWidth))
+			if (!plan.typesOnly && !Double.isNaN(c.startWidth))
 				side.setSideStartWidth(c.exact ? exact(c.startWidth) : round(c.startWidth));
-			if (!Double.isNaN(c.endWidth))
+			if (!plan.typesOnly && !Double.isNaN(c.endWidth))
 				side.setSideEndWidth(c.exact ? exact(c.endWidth) : round(c.endWidth));
 			side.setBarrierStyle(c.style);
 			if (!Double.isNaN(c.height))
@@ -2010,8 +2017,19 @@ public class BarrierSides
 				side.setBarrierWidth(round(c.barrierWidth));
 			if (c.surface != null)
 				side.setBarrierSurface(c.surface);
+			// no barrier (a zipper's side clipped short of its barrier, say): its width
+			// and height 0, as the game takes them whatever is set. A fence has no
+			// width either: none is set (the checker reports one that isn't 0)
+			String style = GameSides.of(c.segment, c.right, trackContext).barrierStyle;
+			if (style.equals("no barrier"))
+			{
+				side.setBarrierWidth(0);
+				side.setBarrierHeight(0);
+			}
+			else if (style.startsWith("fence"))
+				side.setBarrierWidth(Double.NaN);
 			// CSR, experimental: straight, or curving with the barrier by its slopes
-			if (trackContext.getVariableBorderWidth())
+			if (trackContext.getVariableBorderWidth() && !plan.typesOnly)
 			{
 				side.setSideEdgeMode(c.spline ? SegmentSide.EDGE_SPLINE : null);
 				side.setSideStartTangent(c.spline ? c.startTangent : Double.NaN);
@@ -2020,7 +2038,9 @@ public class BarrierSides
 			// CSR, experimental: a barrier found where it is on the earth stays there
 			// when the border or the track is edited (BarrierLock); not a gap's side,
 			// which has none
-			side.setBarrierLocked(trackContext.getVariableBorderWidth() && !c.gap);
+			// (only its type: it isn't where the side ends, so it isn't locked)
+			if (!plan.typesOnly)
+				side.setBarrierLocked(trackContext.getVariableBorderWidth() && !c.gap);
 			step.after(c.segment, c.right);
 		}
 		return step;
@@ -2364,6 +2384,10 @@ public class BarrierSides
 	public static UndoInterface levelSharedCorners(TrackContext trackContext, int[] count)
 	{
 		count[0] = 0;
+		// side heights are experimental (CSR's version 4 file with the preference on):
+		// without them a side's corners are where its segment's edge puts them
+		if (!trackContext.getVariableBorderWidth())
+			return null;
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		Values.Step step = new Values.Step(segments, "giving the sides' shared corners one height");
 		java.util.Map<SegmentSide, Values> before = new java.util.LinkedHashMap<SegmentSide, Values>();

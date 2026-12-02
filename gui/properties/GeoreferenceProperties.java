@@ -8,8 +8,9 @@ import utils.MutableDouble;
 import utils.circuit.Georeference;
 
 /**
- * The Georeference section (TORCS and CSR): where the main road center is at the
- * start of the first segment, and the heading there.
+ * The Georeference section: where the main road center is at the start of the
+ * first segment, and the heading there. Only TORCS's track file and CSR's
+ * experimental one have it; for the other games it's kept in the project file.
  */
 public class GeoreferenceProperties extends PropertyPanel
 {
@@ -45,11 +46,17 @@ public class GeoreferenceProperties extends PropertyPanel
 		addLabel(this, 1, longitudeLabel, "Longitude (deg)", 150);
 		addLabel(this, 2, altitudeLabel, "Altitude (m)", 150);
 		addLabel(this, 3, headingLabel, "Heading (deg)", 150);
+		String where = "";
+		if (!getEditorFrame().keepsGeoreference())
+			where = " " + getEditorFrame().getGameType().getName() + "'s track file has no Georeference: it's kept in the project file, "
+				+ "for placing OpenStreetMap's barriers and aerial images" + (getEditorFrame().getGameType().hasSpeedDreamsExtensions()
+					? " (the sun's place is Local Info's latitude and longitude)." : ".");
+		else if (getEditorFrame().getCarsSportsRacing())
+			where = " CSR's track loader doesn't read it: the file carries it for the tools that "
+				+ "put the track on a map (the sun's place is Local Info's latitude and longitude).";
 		addLabel(this, 5, noteLabel, "<html>The main road center at the start of the first segment: north latitude, " +
-			"east longitude, altitude above mean sea level, and heading clockwise from true north." +
-			(getEditorFrame().getCarsSportsRacing() ? " CSR's track loader doesn't read it: the file carries it for the tools that " +
-				"put the track on a map (the sun's place is Local Info's latitude and longitude)." : "") + "</html>", 10, 480);
-		noteLabel.setSize(480, getEditorFrame().getCarsSportsRacing() ? 80 : 50);
+			"east longitude, altitude above mean sea level, and heading clockwise from true north." + where + "</html>", 10, 480);
+		noteLabel.setSize(480, where.isEmpty() ? 50 : 80);
 
 		addTextField(this, 0, latitudeTextField, georeference().getLatitude(), 170, 125);
 		showFileText(latitudeTextField, null, "Georeference/latitude");
@@ -100,7 +107,7 @@ public class GeoreferenceProperties extends PropertyPanel
 		// the one that is set is red: the other is empty
 		if (latitudeProblem == null && longitudeProblem == null && Double.isNaN(latitude) != Double.isNaN(longitude))
 		{
-			String problem = Georeference.problem(latitude, longitude, !getEditorFrame().getCarsSportsRacing());
+			String problem = Georeference.problem(latitude, longitude, getEditorFrame().getGameType() == utils.GameType.TORCS);
 			if (Double.isNaN(longitude))
 				latitudeProblem = problem;
 			else
@@ -134,7 +141,7 @@ public class GeoreferenceProperties extends PropertyPanel
 		double longitude = getDouble(numberText(longitudeTextField).trim());
 
 		// as Check reports one read from the file
-		String problem = Georeference.problem(latitude, longitude, !getEditorFrame().getCarsSportsRacing());
+		String problem = Georeference.problem(latitude, longitude, getEditorFrame().getGameType() == utils.GameType.TORCS);
 		return problem == null ? null : "Georeference: " + problem + ".";
 	}
 

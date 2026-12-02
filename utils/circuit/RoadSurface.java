@@ -28,6 +28,16 @@ public final class RoadSurface
 	public static final double	INSIDE			= 0.5;
 	/** how far out from the road's edge a kerb can start and be the road's, m */
 	public static final double	KERB_REACH		= 1.5;
+	/**
+	 * the same for a track of one width all round, m: its edges are off the real
+	 * road's where the road is wider or narrower, so its kerbs can be further out
+	 */
+	public static final double	KERB_REACH_FIXED	= 6;
+	/**
+	 * how far inside the road the look for a kerb starts on a track of one width all
+	 * round, m: where the real road is narrower, its kerbs are inside the track's edge
+	 */
+	public static final double	INSIDE_FIXED	= 3;
 	/** the widest a curb is made, m */
 	public static final double	MAX_KERB		= 4;
 	/** a kerb line's width when it has no width tag, m: OpenStreetMap's lines don't say */
@@ -253,7 +263,7 @@ public final class RoadSurface
 			widths(trackContext, segments, kerbOutline, plan);
 		if (plan.hasKerbs)
 			for (int hand = 0; hand < 2; hand++)
-				curbs(segments, hand == 1, kerbs, plan);
+				curbs(segments, hand == 1, kerbs, plan, !trackContext.getVariableBorderWidth());
 		plan.hasRunoffs = runoffs != null && !runoffs.isEmpty();
 		if (plan.hasRunoffs)
 		{
@@ -496,7 +506,7 @@ public final class RoadSurface
 						double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
 						if (ol < 1e-9)
 							continue;
-						width(ex, ey, ox / ol, oy / ol, kerbs, chosen);
+						width(ex, ey, ox / ol, oy / ol, kerbs, chosen, !trackContext.getVariableBorderWidth());
 						if (chosen[0] >= 0)
 							used[chosen[0]] = true;
 					}
@@ -507,7 +517,7 @@ public final class RoadSurface
 	}
 
 	/** The curbs on one hand's sides, and where the kerbs along them start and end. */
-	private static void curbs(SegmentVector segments, boolean right, List<Kerb> kerbs, Plan plan)
+	private static void curbs(SegmentVector segments, boolean right, List<Kerb> kerbs, Plan plan, boolean fixed)
 	{
 		int count = segments.size();
 		// along the road's edge, the kerb's width out from it at each place (0 for none)
@@ -539,7 +549,7 @@ public final class RoadSurface
 					double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
 					if (ol < 1e-9)
 						continue;
-					samples.add(new double[] { along + middle * f, width(ex, ey, ox / ol, oy / ol, kerbs) });
+					samples.add(new double[] { along + middle * f, width(ex, ey, ox / ol, oy / ol, kerbs, null, fixed) });
 					segmentOf.add(s);
 				}
 				along += middle;
@@ -653,17 +663,20 @@ public final class RoadSurface
 	 *         beyond it (a second kerb against its outer edge, like a sausage kerb at an
 	 *         apex) isn't the road's.
 	 */
-	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs)
-	{
-		return width(ex, ey, ux, uy, kerbs, null);
-	}
-
-	/** @param chosen gets the index in kerbs of the kerb whose width it is, -1 for none (null: not wanted) */
-	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs, int[] chosen)
+	/**
+	 * @param chosen gets the index in kerbs of the kerb whose width it is, -1 for none (null: not wanted)
+	 * @param fixed the track is one width all round (variable widths being
+	 *            experimental): its edge is off the real road's, so a kerb can start
+	 *            further out (KERB_REACH_FIXED), and the width is the kerb's own, from
+	 *            where it starts, not from the track's edge (that would take in the road
+	 *            between them)
+	 */
+	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs, int[] chosen, boolean fixed)
 	{
 		if (chosen != null)
 			chosen[0] = -1;
-		double ox = ex - ux * INSIDE, oy = ey - uy * INSIDE, reach = INSIDE + KERB_REACH + MAX_KERB;
+		double start = fixed ? KERB_REACH_FIXED : KERB_REACH, in = fixed ? INSIDE_FIXED : INSIDE;
+		double ox = ex - ux * in, oy = ey - uy * in, reach = in + start + MAX_KERB;
 		double qx = ox + ux * reach, qy = oy + uy * reach;
 		double x0 = Math.min(ox, qx), x1 = Math.max(ox, qx), y0 = Math.min(oy, qy), y1 = Math.max(oy, qy);
 		double best = 0, nearest = Double.POSITIVE_INFINITY;
@@ -678,7 +691,7 @@ public final class RoadSurface
 				for (int i = 0; i + 1 < q.length; i++)
 				{
 					double t = hit(ox, oy, ux, uy, q[i], q[i + 1]);
-					if (!Double.isNaN(t) && t <= INSIDE + KERB_REACH)
+					if (!Double.isNaN(t) && t <= in + start)
 					{
 						double w = Double.isNaN(kerb.width) ? KERB_LINE_WIDTH : kerb.width;
 						if (t < nearest - NEAR_SAME || t < nearest + NEAR_SAME && w > best)
@@ -710,9 +723,11 @@ public final class RoadSurface
 			{
 				if (!inside)
 					enter = ts[i];
-				else if (enter <= INSIDE + KERB_REACH && ts[i] > INSIDE + 0.1)
+				// (one width all round: the kerb anywhere from inside the edge out, as wide as
+				// it is; else out past the road's edge, as wide as it is from there)
+				else if (enter <= in + start && ts[i] > (fixed ? enter : in) + 0.1)
 				{
-					double w = Math.min(MAX_KERB, ts[i] - INSIDE);
+					double w = Math.min(MAX_KERB, fixed ? ts[i] - enter : ts[i] - in);
 					if (enter < nearest - NEAR_SAME || enter < nearest + NEAR_SAME && w > best)
 					{
 						best = w;
@@ -816,6 +831,9 @@ public final class RoadSurface
 			}
 		}
 		Map<SegmentSide, Curb> curbs = new IdentityHashMap<SegmentSide, Curb>();
+		// a curb's start and end widths are experimental (CSR's version 4 file with the
+		// preference on): else it's one width along the segment, the kerb's widest there
+		boolean variable = trackContext.getVariableBorderWidth();
 		for (Curb c : plan.curbs)
 		{
 			SegmentSide side = c.right ? c.segment.getRight() : c.segment.getLeft();
@@ -831,11 +849,11 @@ public final class RoadSurface
 			side.setBorderStartHeight(Double.NaN);
 			side.setBorderEndHeight(Double.NaN);
 			side.setBorderHeight(curb && was.borderHeight > 0 ? was.borderHeight : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
-			if (c.startWidth == c.endWidth)
+			if (c.startWidth == c.endWidth || !variable)
 			{
 				side.setBorderStartWidth(Double.NaN);
 				side.setBorderEndWidth(Double.NaN);
-				side.setBorderWidth(c.startWidth);
+				side.setBorderWidth(Math.max(c.startWidth, c.endWidth));
 			}
 			else
 			{

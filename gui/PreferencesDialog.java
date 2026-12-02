@@ -500,7 +500,8 @@ public class PreferencesDialog extends JDialog
 			variableBorderCheckBox.setToolTipText("<html>CSR's version 4 tracks: a segment's track can have a start and an end width "
 				+ "on each side of its center line<br>(width start left, width start right, width end left, width end right), "
 				+ "and its borders a start and an end width and height.<br>The track is drawn, checked and saved with them; "
-				+ "when this is off the track is the Main Track's width all round,<br>and the file keeps the values it has.</html>");
+				+ "when this is off the track is the Main Track's width all round and each border has one width and height,<br>"
+				+ "and saving drops the variable widths and heights, the side heights and the other experimental values.</html>");
 			variableBorderCheckBox.setSelected(editorFrame.getVariableBorderWidthPreference());
 		}
 		return variableBorderCheckBox;

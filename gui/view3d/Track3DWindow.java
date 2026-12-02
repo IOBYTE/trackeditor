@@ -88,6 +88,7 @@ public class Track3DWindow extends JFrame
 	private final JToggleButton		racelineButton	= new JToggleButton("Raceline");
 	private final JToggleButton		terrainButton	= new JToggleButton("Terrain");
 	private final JToggleButton		objectsButton	= new JToggleButton("Objects");
+	private final JToggleButton		runoffsButton	= new JToggleButton("Runoffs");
 	private final JButton			camerasButton	= new JButton("Cameras ▾");
 	private final JToggleButton		showCamerasButton	= new JToggleButton("Show cameras");
 	private final JToggleButton		playButton		= new JToggleButton("Play cameras");
@@ -322,6 +323,10 @@ public class Track3DWindow extends JFrame
 		objectsButton.setToolTipText("<html>Show the objects trackgen placed last (the track's -obj-N.ac files) (O).<br>" +
 			"They are read from the files, so they don't follow your edits until you export the track again.</html>");
 		objectsButton.addActionListener(e -> setTerrain());
+		runoffsButton.setToolTipText("<html>Show OpenStreetMap's paved run-offs that the road runs into, laid on the sides in their surface's color (U):<br>"
+			+ "those the 2D view's Show OpenStreetMap Runoffs draws, from Import barriers' download.<br>"
+			+ "Only shown: the game builds each side with one surface.</html>");
+		runoffsButton.addActionListener(e -> setRunoffs());
 		JButton refresh = new JButton("Refresh");
 		refresh.setToolTipText("<html>Build the view again from the track as it is now (F5): for changes it doesn't follow by itself,<br>" +
 			"such as the Properties (Terrain Generation's road surface, surfaces and textures).</html>");
@@ -368,6 +373,7 @@ public class Track3DWindow extends JFrame
 		toolBar.add(racelineButton);
 		toolBar.add(terrainButton);
 		toolBar.add(objectsButton);
+		toolBar.add(runoffsButton);
 		toolBar.add(refresh);
 		toolBar.addSeparator();
 		toolBar.add(fit);
@@ -490,6 +496,13 @@ public class Track3DWindow extends JFrame
 					objectsButton.setSelected(!objectsButton.isSelected());
 					setTerrain();
 					break;
+				case KeyEvent.VK_U:
+					// experimental: only with CSR's experimental preference on
+					if (!editorFrame.getCsrExperimental())
+						break;
+					runoffsButton.setSelected(!runoffsButton.isSelected());
+					setRunoffs();
+					break;
 				case KeyEvent.VK_N:
 					nextCamera();
 					break;
@@ -579,6 +592,14 @@ public class Track3DWindow extends JFrame
 		rebuild();
 	}
 
+	/** OpenStreetMap's run-offs were turned on or off: they're laid on the sides when the view is built */
+	private void setRunoffs()
+	{
+		renderer.setShowRunoffs(runoffsButton.isSelected());
+		saveSettings();
+		rebuild();
+	}
+
 	/** The terrain or the objects were turned on or off */
 	private void setTerrain()
 	{
@@ -606,6 +627,8 @@ public class Track3DWindow extends JFrame
 		showCamerasButton.setSelected(preferences.getBoolean("View3DShowCameras", false));
 		terrainButton.setSelected(preferences.getBoolean("View3DTerrain", false));
 		objectsButton.setSelected(preferences.getBoolean("View3DObjects", false));
+		runoffsButton.setSelected(preferences.getBoolean("View3DRunoffs", false));
+		renderer.setShowRunoffs(runoffsButton.isSelected());
 		renderer.setShowCameras(showCamerasButton.isSelected());
 		renderer.setWireframe(wireframeButton.isSelected());
 		renderer.setLighting(lightingButton.isSelected());
@@ -628,6 +651,7 @@ public class Track3DWindow extends JFrame
 		preferences.putBoolean("View3DShowCameras", showCamerasButton.isSelected());
 		preferences.putBoolean("View3DTerrain", terrainButton.isSelected());
 		preferences.putBoolean("View3DObjects", objectsButton.isSelected());
+		preferences.putBoolean("View3DRunoffs", runoffsButton.isSelected());
 		preferences.putInt("View3DColor", colorBox.getSelectedIndex());
 		preferences.put("View3DHeightScale", (String) heightBox.getSelectedItem());
 	}
@@ -833,7 +857,16 @@ public class Track3DWindow extends JFrame
 			racelineButton.setSelected(saved != null ? saved[6] != 0 : TrackScene.namesRaceline(editorFrame));
 			renderer.setRaceline(racelineButton.isSelected());
 		}
-		RoadMesh mesh = RoadMesh.build(editorFrame, racelineButton.isSelected(), terrainButton.isSelected(), objectsButton.isSelected());
+		// the run-offs are experimental: only with CSR's experimental preference on
+		boolean experimental = editorFrame.getCsrExperimental();
+		if (runoffsButton.isVisible() != experimental)
+		{
+			runoffsButton.setVisible(experimental);
+			if (runoffsButton.getParent() != null)
+				runoffsButton.getParent().revalidate();
+		}
+		RoadMesh mesh = RoadMesh.build(editorFrame, racelineButton.isSelected(), terrainButton.isSelected(), objectsButton.isSelected(),
+			runoffsButton.isSelected() && experimental);
 		renderer.setMesh(mesh);
 
 		// from where it was last shown, else all of it in view

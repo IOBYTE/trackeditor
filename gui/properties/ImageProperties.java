@@ -59,7 +59,12 @@ public class ImageProperties extends PropertyPanel
 	private JTextField	imageOffsetXTextField	= new JTextField();
 	private JLabel 		imageOffsetYLabel		= new JLabel();
 	private JTextField	imageOffsetYTextField	= new JTextField();
-	private JCheckBox	roadOnlyCheckBox		= new JCheckBox("Road Only");
+	// which parts of the track are drawn over the background image
+	private JLabel		showLabel				= new JLabel();
+	private JCheckBox	roadCheckBox			= new JCheckBox("Road");
+	private JCheckBox	curbCheckBox			= new JCheckBox("Curb");
+	private JCheckBox	sideCheckBox			= new JCheckBox("Side");
+	private JCheckBox	barrierCheckBox			= new JCheckBox("Barrier");
 
 	// what an empty field means
 	private static final String	DEFAULT_SCALE	= "1";
@@ -98,10 +103,18 @@ public class ImageProperties extends PropertyPanel
 
 		this.add(getPathButton(), null);
 
-		roadOnlyCheckBox.setSelected(Properties.getInstance().isRoadOnly());
-		roadOnlyCheckBox.setToolTipText("While the background image is shown, draw only the road, not the borders, sides and barriers");
-		roadOnlyCheckBox.setBounds(6, 10 + 4 * 27, 200, 23);
-		this.add(roadOnlyCheckBox, null);
+		addLabel(this, 4, showLabel, "Show", 80);
+		Properties properties = Properties.getInstance();
+		JCheckBox[] shown = { roadCheckBox, curbCheckBox, sideCheckBox, barrierCheckBox };
+		boolean[] selected = { properties.isShowRoad(), properties.isShowCurbs(), properties.isShowSides(), properties.isShowBarriers() };
+		String[] what = { "the road", "the borders (curbs)", "the sides", "the barriers" };
+		for (int i = 0; i < shown.length; i++)
+		{
+			shown[i].setSelected(selected[i]);
+			shown[i].setToolTipText("While the background image is shown, draw " + what[i] + " only when this is checked");
+			shown[i].setBounds(100 + i * 80, 10 + 4 * 27, 78, 23);
+			this.add(shown[i], null);
+		}
 	}
 
 	/**
@@ -227,9 +240,14 @@ public class ImageProperties extends PropertyPanel
 		MutableDouble doubleResult = new MutableDouble();
 		boolean reload = false;
 
-		if (roadOnlyCheckBox.isSelected() != Properties.getInstance().isRoadOnly())
+		Properties properties = Properties.getInstance();
+		if (roadCheckBox.isSelected() != properties.isShowRoad() || curbCheckBox.isSelected() != properties.isShowCurbs()
+			|| sideCheckBox.isSelected() != properties.isShowSides() || barrierCheckBox.isSelected() != properties.isShowBarriers())
 		{
-			Properties.getInstance().setRoadOnly(roadOnlyCheckBox.isSelected());
+			properties.setShowRoad(roadCheckBox.isSelected());
+			properties.setShowCurbs(curbCheckBox.isSelected());
+			properties.setShowSides(sideCheckBox.isSelected());
+			properties.setShowBarriers(barrierCheckBox.isSelected());
 			getEditorFrame().documentIsModified = true;
 		}
 

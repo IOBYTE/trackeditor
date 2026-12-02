@@ -224,19 +224,24 @@ public final class Raceways
 	{
 	}
 
+	/** how far from the raceways' center lines the kerbs downloaded with them can be, m */
+	private static final int KERB_REACH = 30;
+
 	/** @return the Overpass query for the raceways within radius meters */
 	public static String query(double latitude, double longitude, double radius)
 	{
 		// and the layouts they're part of (route=raceway and type=circuit relations,
 		// whose ways can be public roads too), the start lines marked on them, and
 		// the outlines of the track's surface where they're mapped (area:highway).
-		// The ways need only their tags and points (out tags geom); the start lines'
-		// nodes their coordinates, and the relations their members, which out
-		// tags leaves out: those are out body (and geom gives each member its points)
+		// Each is out meta geom: its tags and points (a relation's members with theirs),
+		// and its version, last edit and changeset, kept in the source folder's
+		// download so two downloads can be told apart element by element
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
+		// and the kerbs beside them (Barriers.parseKerbs), for where segments end
+		String kerbs = "^(kerb|curb)$\"](around.rw:" + KERB_REACH + ");";
 		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(.rw;way[\"area:highway\"=\"raceway\"]" + around
-			+ ";);out tags geom;(node[\"raceway\"~\"^(start|finish|start[-_]finish)$\"]" + around + ";rel(bw.rw)[\"route\"=\"raceway\"];"
-			+ "rel(bw.rw)[\"type\"=\"circuit\"];relation[\"area:highway\"=\"raceway\"]" + around + ";);out body geom;";
+			+ ";way[\"raceway\"~\"" + kerbs + "way[\"motorsport\"~\"" + kerbs + "way[\"barrier\"~\"" + kerbs + ");out meta geom;(node[\"raceway\"~\"^(start|finish|start[-_]finish)$\"]" + around + ";rel(bw.rw)[\"route\"=\"raceway\"];"
+			+ "rel(bw.rw)[\"type\"=\"circuit\"];relation[\"area:highway\"=\"raceway\"]" + around + ";);out meta geom;";
 	}
 
 	/**
@@ -560,5 +565,18 @@ public final class Raceways
 	{
 		Integer n = map.get(key);
 		map.put(key, n == null ? 1 : n + 1);
+	}
+
+	/**
+	 * @param json an Overpass answer
+	 * @return when OpenStreetMap's data it's from was (its osm3s timestamp_osm_base,
+	 *         UTC, like 2026-12-01T22:25:57Z), or null when it doesn't say
+	 */
+	public static String osmTimestamp(String json)
+	{
+		if (json == null)
+			return null;
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"timestamp_osm_base\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+		return m.find() ? m.group(1) : null;
 	}
 }
