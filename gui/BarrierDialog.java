@@ -281,7 +281,9 @@ public class BarrierDialog extends JDialog
 			+ "Where a run-off (any surface: asphalt, concrete, gravel...) is long and narrow along the road (from within " + format(RoadSurface.RUNOFF_TOUCH) + " m of its edge or of a kerb's outer edge, no more than "
 			+ format(RoadSurface.NARROW_RUNOFF) + " m wide, along " + format(RoadSurface.LONG_RUNOFF) + " m or more),<br>"
 			+ "the side's border becomes the run-off: plan, of its surface (an untagged, painted or artificial turf one is taken to be paved: asphalt), as wide as it reaches out at the segment's start and end,<br>"
-			+ "with the kerb between the road and it, where there's one, as the curb inside the border. Only on a road with its own widths<br>"
+			+ "with the kerb between the road and it, where there's one, as the curb inside the border. Each end tapers from the border beside it<br>"
+			+ "along a short piece split off for it (twice the run-off's width, at least " + format(RoadSurface.TAPER_MIN) + " m), so the border and side meet without a step.<br>"
+			+ "Only on a road with its own widths<br>"
 			+ "(imported with variable widths, from OpenStreetMap's outline): with one width all round the track's edge isn't the road's.<br>"
 			+ "The sides don't get the run-off's surface (nor do the side surfaces from the ground count run-offs). Downloads from before need downloading again.</html>");
 		runoffsCheck.addActionListener(e -> match());

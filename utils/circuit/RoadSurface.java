@@ -421,7 +421,7 @@ public final class RoadSurface
 						kerbAt[s][j < 0 ? 0 : 1] = kerb;
 						continue;
 					}
-					samples.add(new double[] { along + middle * f, Double.isNaN(out) ? 0 : 1 });
+					samples.add(new double[] { along + middle * f, Double.isNaN(out) ? 0 : 1, out });
 					surfaces.add(surface[0]);
 					segmentOf.add(s);
 					kerbOf.add(kerb);
@@ -458,6 +458,33 @@ public final class RoadSurface
 		for (int i = 0; i < n; i++)
 			if (has[i] != has[(i + 1) % n] && (i + 1 < n))
 				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+		// a short piece at each end of a stretch, split off, where the border tapers from
+		// its neighbour's width (see the ends below): the border and side strips meet
+		// there, with no step across (a crack where their heights differ)
+		for (int i = 1; i < n; i++)
+		{
+			if (!has[i] || has[i - 1])
+				continue;
+			int j = i;
+			while (j + 1 < n && has[j + 1])
+				j++;
+			double start = (samples.get(i - 1)[0] + samples.get(i)[0]) / 2;
+			boolean ends = j + 1 < n;
+			double end = ends ? (samples.get(j)[0] + samples.get(j + 1)[0]) / 2 : samples.get(j)[0] + SAMPLE / 2;
+			double length = end - start;
+			double in = taper(samples, i, j, true), out = ends ? taper(samples, i, j, false) : 0;
+			// at most half the stretch
+			if (in + out > length / 2)
+			{
+				double k = length / 2 / (in + out);
+				in *= k;
+				out *= k;
+			}
+			plan.ends.add(start + in);
+			if (ends)
+				plan.ends.add(end - out);
+		}
+		List<RunoffBorder> found = new ArrayList<RunoffBorder>();
 		for (int s = 0; s < count; s++)
 		{
 			int with = 0, all = 0, kerbed = 0;
@@ -501,9 +528,68 @@ public final class RoadSurface
 				curbEnd = kerbAt[s][1] > 0 ? kerbAt[s][1] : widestKerb;
 			}
 			String surface = gameSurface(best);
-			plan.runoffBorders.add(new RunoffBorder(segments.get(s), right, round(Math.max(start, curbStart)), round(Math.max(end, curbEnd)),
+			found.add(new RunoffBorder(segments.get(s), right, round(Math.max(start, curbStart)), round(Math.max(end, curbEnd)),
 				surface, round(curbStart), round(curbEnd)));
 		}
+		// the ends of each stretch: the border tapers from the width of the border
+		// beside it (none: 0), along the short end piece split off for it, so the strips
+		// meet; the curb inside too, no wider than the border
+		java.util.Set<Segment> bordered = java.util.Collections.newSetFromMap(new IdentityHashMap<Segment, Boolean>());
+		for (RunoffBorder r : found)
+			bordered.add(r.segment);
+		for (RunoffBorder r : found)
+		{
+			int s = segments.indexOf(r.segment);
+			Segment previous = segments.get((s - 1 + count) % count), next = segments.get((s + 1) % count);
+			double startWidth = r.startWidth, endWidth = r.endWidth, curbStart = r.curbStartWidth, curbEnd = r.curbEndWidth;
+			if (!bordered.contains(previous))
+			{
+				startWidth = neighbourWidth(trackContext, previous, right, false);
+				curbStart = Math.min(curbStart, startWidth);
+			}
+			if (!bordered.contains(next))
+			{
+				endWidth = neighbourWidth(trackContext, next, right, true);
+				curbEnd = Math.min(curbEnd, endWidth);
+			}
+			plan.runoffBorders.add(new RunoffBorder(r.segment, right, startWidth, endWidth, r.surface, curbStart, curbEnd));
+		}
+	}
+
+	/** how long a run-off border's tapered end is at least, m */
+	public static final double	TAPER_MIN	= 3;
+
+	/**
+	 * @return how long the tapered end of a stretch of run-off is: twice as long as
+	 *         the run-off is wide near that end (its widest within TAPER_MIN * 3),
+	 *         at least TAPER_MIN
+	 * @param first the stretch's first sample, last its last
+	 * @param atStart the stretch's start, else its end
+	 */
+	private static double taper(List<double[]> samples, int first, int last, boolean atStart)
+	{
+		double from = samples.get(atStart ? first : last)[0], widest = 0;
+		for (int i = first; i <= last; i++)
+		{
+			double[] sample = samples.get(i);
+			if (Math.abs(sample[0] - from) <= TAPER_MIN * 3 && sample.length > 2 && !Double.isNaN(sample[2]))
+				widest = Math.max(widest, sample[2]);
+		}
+		return Math.max(TAPER_MIN, 2 * widest);
+	}
+
+	/**
+	 * @return the width of the border of the side beside a stretch of run-off, where
+	 *         it meets it: at the end of the side before it, or the start of the one
+	 *         after it; 0 for none
+	 */
+	private static double neighbourWidth(TrackContext trackContext, Segment segment, boolean right, boolean atStart)
+	{
+		GameSides.State state = GameSides.of(segment, right, trackContext);
+		if (state == null || "no border".equals(state.borderStyle))
+			return 0;
+		double width = atStart ? state.borderStartWidth : state.borderEndWidth;
+		return Double.isNaN(width) || width < 0 ? 0 : round(width);
 	}
 
 	/**
