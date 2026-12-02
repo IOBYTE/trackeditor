@@ -952,9 +952,11 @@ public class BarrierDialog extends JDialog
 		}
 		summary.setText(text.toString());
 		summary.setCaretPosition(0);
-		applyButton.setEnabled(!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty()
+		// not while the barriers or the ground's heights are downloading: the download
+		// turns it back on when it's done
+		applyButton.setEnabled(worker == null && (!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty()
 				|| surfacesCheck.isSelected() && !grounds.isEmpty()
-				|| runoffsCheck.isSelected() && !runoffs.isEmpty());
+				|| runoffsCheck.isSelected() && !runoffs.isEmpty()));
 	}
 
 	/**
