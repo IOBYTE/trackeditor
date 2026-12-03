@@ -238,8 +238,9 @@ public class BarrierSides
 	}
 
 	/**
-	 * @param gaps whether the sides with no barrier beside them get no barrier (see
-	 *        noBarrierStyle), their edges going on from the sides beside them
+	 * @param gaps whether the sides with no barrier beside them get none (gapStyle:
+	 *        CSR's invisible barrier, else the game's no barrier), their edges going
+	 *        on from the sides beside them
 	 */
 	public static Plan plan(TrackContext trackContext, List<Line> lines, double maxDistance, boolean gaps)
 	{
@@ -247,7 +248,7 @@ public class BarrierSides
 		plan.maxDistance = maxDistance;
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		boolean[][] pitSide = pitSide(trackContext, plan);
-		String none = noBarrierStyle(trackContext);
+		String none = gapStyle(trackContext);
 		gaps &= none != null;
 		// the gaps between two barriers' ends, any way they go: a side carried out to
 		// another part of the track stops at one (gapAcross)
@@ -1032,6 +1033,21 @@ public class BarrierSides
 	public static String noBarrierStyle(TrackContext trackContext)
 	{
 		return trackContext.getGameType().otherBarrierStylesAreWalls() ? null : "no barrier";
+	}
+
+	/**
+	 * @return the style for a side that has no barrier beside it, where the barriers
+	 *         the editor finds or fits leave one out (the barrier import's gaps, a side
+	 *         the import fits short of a curve's center): CSR's invisible barrier
+	 *         (experimental: with the preference on), which the cars still hit and
+	 *         trackgen's terrain still meets, else the game's no barrier
+	 *         (noBarrierStyle; null when it has none). Only a zipper's sides clipped
+	 *         short of their barrier get no barrier where there is an invisible one:
+	 *         trackgen leaves a side with no barrier out of the terrain's edge.
+	 */
+	public static String gapStyle(TrackContext trackContext)
+	{
+		return trackContext.getVariableBorderWidth() ? GameSides.INVISIBLE : noBarrierStyle(trackContext);
 	}
 
 	/**
@@ -2034,11 +2050,12 @@ public class BarrierSides
 				side.setBarrierWidth(round(c.barrierWidth));
 			if (c.surface != null)
 				side.setBarrierSurface(c.surface);
-			// no barrier (a zipper's side clipped short of its barrier, say): its width
-			// and height 0, as the game takes them whatever is set. A fence has no
-			// width either: none is set (the checker reports one that isn't 0)
+			// no barrier (a zipper's side clipped short of its barrier, say), or an
+			// invisible one (a gap): its width and height 0, as the game takes them
+			// whatever is set. A fence has no width either: none is set (the checker
+			// reports one that isn't 0)
 			String style = GameSides.of(c.segment, c.right, trackContext).barrierStyle;
-			if (style.equals("no barrier"))
+			if (style.equals("no barrier") || style.equals(GameSides.INVISIBLE))
 			{
 				side.setBarrierWidth(0);
 				side.setBarrierHeight(0);

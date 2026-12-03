@@ -505,6 +505,26 @@ public class TrackChecker
 		}
 	}
 
+	/** the parts of each segment that overlap: "curve 3's right side overlaps curve 9's right side", for each pair */
+	private static String overlappingParts(utils.circuit.TrackCrossing.Overlap overlap)
+	{
+		String[] names = { "right side", "road", "left side" };
+		java.util.List<String> pairs = new java.util.ArrayList<String>();
+		for (int firstPart = 0; firstPart < 3; firstPart++)
+		{
+			for (int secondPart = 0; secondPart < 3; secondPart++)
+			{
+				if (overlap.parts[firstPart][secondPart])
+					pairs.add(overlap.firstSegment + "'s " + names[firstPart] + " overlaps " + overlap.secondSegment + "'s "
+						+ names[secondPart]);
+			}
+		}
+		StringBuilder text = new StringBuilder();
+		for (int i = 0; i < pairs.size(); i++)
+			text.append(i == 0 ? "" : i == pairs.size() - 1 ? " and " : ", ").append(pairs.get(i));
+		return text.toString();
+	}
+
 	/**
 	 * Where the track passes over or through itself, in different segments: two
 	 * parts that overlap in plan, from one side's barrier to the other's, with
@@ -550,9 +570,18 @@ public class TrackChecker
 			// already reported as folding over or passing through itself
 			if (foldedSegments.contains(first) || foldedSegments.contains(second) || besideFolded.contains(pair(first, second)))
 				continue;
+			if (overlap.roadsOverlap())
+			{
+				report.append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
+					+ ") with their roads only " + format(overlap.heightDifference) + " m apart in height (less than " + format(MIN_CLEARANCE)
+					+ " m), so the road passes through itself\n", segment(second));
+				continue;
+			}
+			// only their sides (with their borders and barriers) overlap, or a side and a road
 			report.append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
-				+ ") with their roads only " + format(overlap.heightDifference) + " m apart in height (less than " + format(MIN_CLEARANCE)
-				+ " m), so the road passes through itself\n", segment(second));
+				+ "): " + overlappingParts(overlap) + ", only " + format(overlap.heightDifference) + " m apart in height (less than "
+				+ format(MIN_CLEARANCE) + " m), though their roads don't overlap. Trackgen can't build the terrain where the track's edges cross:"
+				+ " narrow those sides or their borders, or move the segments apart\n", segment(second));
 		}
 		if (trackContext.getGameType() != GameType.TORCS)
 			return;

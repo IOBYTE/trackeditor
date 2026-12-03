@@ -852,8 +852,9 @@ public final class TrackFitter
 				s.setSideStartWidth(want[side][i]);
 				s.setSideEndWidth(want[side][i]);
 			}
-		// TORCS makes any barrier but a fence a wall: a fence has no width
-		String none = trackContext.getGameType().otherBarrierStylesAreWalls() ? "fence" : "no barrier";
+		// TORCS makes any barrier but a fence a wall: a fence has no width; CSR, an
+		// invisible barrier, which trackgen's terrain still meets (BarrierSides.gapStyle)
+		String none = trackContext.getGameType().otherBarrierStylesAreWalls() ? "fence" : utils.circuit.BarrierSides.gapStyle(trackContext);
 		for (int side = 0; side < 2; side++)
 			for (int i = 0; i < n; i++)
 			{

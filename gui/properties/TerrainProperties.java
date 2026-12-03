@@ -100,6 +100,8 @@ public class TerrainProperties extends PropertyPanel
 	private JButton				deleteButton				= null;
 	private JTabbedPane			tabbedPane					= null;
 	private JButton				elevationMapButton			= null;
+	/** makes the elevation map from the ground's real heights (see gui.ElevationMapDialog) */
+	private JButton				generateElevationMapButton	= null;
 	private JButton				reliefFileButton			= null;
 	private JButton				tiledFileButton				= null;
 	// TORCS
@@ -216,7 +218,8 @@ public class TerrainProperties extends PropertyPanel
 		showFileText(minimumAltitudeTextField, null, "Graphic/Terrain Generation/minimum altitude");
 		addTextField(this, 7, groupSizeTextField, getEditorFrame().getTerrainGeneration().getGroupSize(), 140, 125);
 		showFileText(groupSizeTextField, null, "Graphic/Terrain Generation/group size");
-		addTextField(this, 8, elevationMapTextField, getEditorFrame().getTerrainGeneration().getElevationMap(), 140, 295);
+		// narrower than the relief file's, for Browse and Generate after it
+		addTextField(this, 8, elevationMapTextField, getEditorFrame().getTerrainGeneration().getElevationMap(), 140, 210);
 		addTextField(this, 9, reliefFileTextField, getEditorFrame().getTerrainGeneration().getReliefFile(), 140, 295);
 		// files that aren't found are shown in red, where Check looks for them
 		String trackFolder = Properties.getInstance().getPath();
@@ -231,6 +234,7 @@ public class TerrainProperties extends PropertyPanel
 		this.add(getDeleteButton(), null);
 		this.add(getTabbedPane(), null);
 		this.add(getElevationMapButton(), null);
+		this.add(getGenerateElevationMapButton(), null);
 		this.add(getReliefFileButton(), null);
 		this.add(getReliefBorderComboBox(), null);
 		if (getEditorFrame().getGameType().hasNoBridgeTrackgen())
@@ -429,7 +433,7 @@ public class TerrainProperties extends PropertyPanel
 		if (elevationMapButton == null)
 		{
 			elevationMapButton = new JButton();
-			elevationMapButton.setBounds(440, 225, 80, 25);
+			elevationMapButton.setBounds(355, 225, 80, 25);
 			elevationMapButton.setText("Browse");
 			elevationMapButton.addActionListener(new java.awt.event.ActionListener()
 			{
@@ -440,6 +444,39 @@ public class TerrainProperties extends PropertyPanel
 			});
 		}
 		return elevationMapButton;
+	}
+
+	/**
+	 * @return the button that makes the elevation map from the ground's real heights
+	 */
+	private JButton getGenerateElevationMapButton()
+	{
+		if (generateElevationMapButton == null)
+		{
+			generateElevationMapButton = new JButton();
+			generateElevationMapButton.setBounds(440, 225, 80, 25);
+			generateElevationMapButton.setText("Generate");
+			generateElevationMapButton.setToolTipText("Make the elevation map from the ground's real heights, where the Georeference puts the track");
+			generateElevationMapButton.addActionListener(e -> generateElevationMap());
+		}
+		return generateElevationMapButton;
+	}
+
+	/**
+	 * Makes the elevation map from the ground's real heights, over the track and the
+	 * border margin shown here (trackgen's default when empty), and shows its file,
+	 * minimum and maximum altitude here, kept with OK as when they're typed.
+	 */
+	protected void generateElevationMap()
+	{
+		double margin = getDouble(numberText(borderMarginTextField));
+		if (Double.isNaN(margin))
+			margin = TerrainGeneration.DEFAULT_BORDER_MARGIN;
+		new gui.ElevationMapDialog(SwingUtilities.getWindowAncestor(this), getEditorFrame(), margin, (fileName, minimum, maximum) -> {
+			elevationMapTextField.setText(fileName);
+			setTextField(minimumAltitudeTextField, minimum);
+			setTextField(maximumAltitudeTextField, maximum);
+		}).setVisible(true);
 	}
 
 	/**

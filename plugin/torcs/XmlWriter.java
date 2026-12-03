@@ -162,6 +162,12 @@ public class XmlWriter
 		doc.addContent(com);
 		com = new Comment(getLicence());
 		doc.addContent(com);
+		// where imported data comes from: the credits its licences ask for (a comment,
+		// not a key: the game doesn't read it)
+		String sources = utils.geo.DataCredits.comment(utils.geo.DataCredits.of(Properties.getInstance().getPath(),
+			trackContext.getTerrainGeneration() == null ? null : trackContext.getTerrainGeneration().getElevationMap()));
+		if (sources != null)
+			doc.addContent(new Comment(sources));
 		doc.addContent(type);
 		doc.setRootElement(root);
 		// TORCS reads none of Track Lights, Local Info and Sectors

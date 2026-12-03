@@ -21,8 +21,12 @@ public final class BarrierHeights
 {
 	/** the file in the track's folder */
 	public static final String	SAVED	= "osm_elevations.json";
-	/** the most apart the points along a barrier are, m (more with a coarser source) */
-	public static final double	SPACING	= 5;
+	/**
+	 * the most apart the points along a barrier are, m, from a source asked point by
+	 * point (more with a coarser source); one that sends areas is read every
+	 * AREA_SPACING m or at its resolution, as its heights cost nothing more
+	 */
+	public static final double	SPACING	= 5, AREA_SPACING = 1;
 	/** the WGS84 equator radius, m, for the distances along a barrier */
 	private static final double	RADIUS	= 6378137;
 
@@ -43,6 +47,8 @@ public final class BarrierHeights
 
 	/** where the heights come from (ElevationSource.name), and how to credit it */
 	public String				source, credit;
+	/** how far apart the points along the barriers are at most, m (see spacing); NaN when the file doesn't say */
+	public double				spacing			= Double.NaN;
 	/**
 	 * the ground's height under the road at points around the lap (latitude,
 	 * longitude, m; NaN where there's none): it ties these heights to the track's,
@@ -64,6 +70,7 @@ public final class BarrierHeights
 			BarrierHeights h = new BarrierHeights();
 			h.source = Json.string(root, "source");
 			h.credit = Json.string(root, "credit");
+			h.spacing = Json.number(root, "spacing");
 			List<Object> road = Json.array(root, "road");
 			if (road != null)
 				for (Object point : road)
@@ -102,6 +109,8 @@ public final class BarrierHeights
 		StringBuilder s = new StringBuilder("{\n");
 		s.append("\"source\": ").append(quote(source)).append(",\n");
 		s.append("\"credit\": ").append(quote(credit)).append(",\n");
+		if (!Double.isNaN(spacing))
+			s.append("\"spacing\": ").append(String.format(Locale.US, "%.3f", spacing)).append(",\n");
 		if (!road.isEmpty())
 		{
 			s.append("\"road\": [");
@@ -141,12 +150,29 @@ public final class BarrierHeights
 	 */
 	public boolean covers(List<Barriers.Barrier> barriers, ElevationSource from, double[] roadLat, double[] roadLon)
 	{
-		if (from != null && !from.name.equals(source))
+		if (from != null && (!from.name.equals(source) || !denseEnough(from)))
 			return false;
 		for (Barriers.Barrier b : barriers)
 			if (!ways.containsKey(b.id))
 				return false;
 		return roadLat == null || sameRoad(roadLat, roadLon);
+	}
+
+	/** @return the most apart the points along a barrier are from the source, m */
+	public static double spacing(ElevationSource from)
+	{
+		return from.sendsAreas() ? Math.max(AREA_SPACING, from.resolution) : Math.max(SPACING, from.spacing);
+	}
+
+	/**
+	 * @return whether the barriers' points are as close as the source's spacing
+	 *         asks (a file that doesn't say has the spacing points were asked for at
+	 *         before areas were read)
+	 */
+	private boolean denseEnough(ElevationSource from)
+	{
+		double had = Double.isNaN(spacing) ? Math.max(SPACING, from.spacing) : spacing;
+		return had <= spacing(from) + 1e-6;
 	}
 
 	/** @return whether the road's heights are at these points (to about 10 cm) */
@@ -176,9 +202,13 @@ public final class BarrierHeights
 			ways.clear();
 			road.clear();
 		}
+		// the barriers again, closer together: the road's heights are the same
+		else if (!denseEnough(from))
+			ways.clear();
 		source = from.name;
 		credit = from.credit;
-		double spacing = Math.max(SPACING, from.spacing);
+		double spacing = spacing(from);
+		this.spacing = spacing;
 		List<double[][]> lines = new ArrayList<double[][]>();
 		List<Long> ids = new ArrayList<Long>();
 		int count = 0;

@@ -178,7 +178,10 @@ public final class EdgeHeights
 		if (count == 0)
 			return;
 		points.append("],\"spatialReference\":{\"wkid\":4326}}");
-		String url = service + "?geometryType=esriGeometryMultipoint&returnFirstValueOnly=true&f=json&geometry="
+		// blended between the four pixels around each point, as the raster is (the service's
+		// default is the nearest pixel's height)
+		String url = service + "?geometryType=esriGeometryMultipoint&returnFirstValueOnly=true"
+			+ "&interpolation=RSP_BilinearInterpolation&f=json&geometry="
 			+ URLEncoder.encode(points.toString(), "UTF-8");
 		Object answer;
 		String refused = null;

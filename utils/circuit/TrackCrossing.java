@@ -2146,6 +2146,9 @@ public class TrackCrossing
 		return false;
 	}
 
+	/** a piece's parts, across it: from the right barrier's outer edge to the road, the road, and on to the left barrier's */
+	public static final int	PART_RIGHT	= 0, PART_ROAD = 1, PART_LEFT = 2;
+
 	/** Where the track overlaps itself without room between its two parts (see findOverlaps) */
 	public static final class Overlap
 	{
@@ -2153,6 +2156,24 @@ public class TrackCrossing
 		public String	firstSegment, secondSegment;
 		/** the middle of where they overlap, and how close in height their roads come there (m) */
 		public double	x, y, heightDifference;
+		/**
+		 * which of their parts overlap: [the first's][the second's] part, each
+		 * PART_RIGHT (the right side, with its border and barrier), PART_ROAD or
+		 * PART_LEFT
+		 */
+		public final boolean[][]	parts	= new boolean[3][3];
+
+		/** @return whether their roads overlap, or no one part of each does (it's in between) */
+		public boolean roadsOverlap()
+		{
+			if (parts[PART_ROAD][PART_ROAD])
+				return true;
+			for (boolean[] row : parts)
+				for (boolean part : row)
+					if (part)
+						return false;
+			return true;
+		}
 		// the overlapping pieces' middles, added up, and how many
 		private double	sumX, sumY;
 		private int		count;
@@ -2178,6 +2199,8 @@ public class TrackCrossing
 		double			distance;
 		/** its corners, in order round it: the start's right and left edge, the end's left and right */
 		final double[]	xs	= new double[4], ys = new double[4];
+		/** its parts' corners (PART_RIGHT, PART_ROAD, PART_LEFT), in the same order round each */
+		final double[][]	partXs	= new double[3][4], partYs = new double[3][4];
 		double			minX, minY, maxX, maxY;
 		/** the lowest and highest of its road, sides and borders */
 		double			lowZ, highZ;
@@ -2217,10 +2240,19 @@ public class TrackCrossing
 			for (int step = 0; step <= steps; step++)
 			{
 				double toStart = segmentToStart(segment, length * step / steps);
+				// the outer edges, then the road's right and left edges
 				BoundaryPoint[] station = { sampler.sampleOuterBoundary(segment, toStart, TR_SIDE_RGT, false),
-					sampler.sampleOuterBoundary(segment, toStart, TR_SIDE_LFT, false) };
-				if (!finite(station[0].x) || !finite(station[0].y) || !finite(station[1].x) || !finite(station[1].y)
-					|| !finite(station[0].minimumSurfaceZ) || !finite(station[0].maximumSurfaceZ))
+					sampler.sampleOuterBoundary(segment, toStart, TR_SIDE_LFT, false), new BoundaryPoint(), new BoundaryPoint() };
+				PlanPoint roadRight = localToGlobal(segment, toStart, 0.0);
+				PlanPoint roadLeft = localToGlobal(segment, toStart, GameTrack.width(segment, (float) toStart));
+				station[2].x = roadRight.x;
+				station[2].y = roadRight.y;
+				station[3].x = roadLeft.x;
+				station[3].y = roadLeft.y;
+				boolean planFinite = true;
+				for (BoundaryPoint point : station)
+					planFinite &= finite(point.x) && finite(point.y);
+				if (!planFinite || !finite(station[0].minimumSurfaceZ) || !finite(station[0].maximumSurfaceZ))
 				{
 					previous = null;
 					continue;
@@ -2249,7 +2281,7 @@ public class TrackCrossing
 					continue;
 				// the upper one's lowest road over the lower one's highest
 				double difference = Math.max(a.lowZ - b.highZ, b.lowZ - a.highZ);
-				if (!(difference < clearance) || !overlap(a, b))
+				if (!(difference < clearance) || !overlap(a.xs, a.ys, b.xs, b.ys))
 					continue;
 				Piece first = a.distance <= b.distance ? a : b;
 				Piece second = first == a ? b : a;
@@ -2263,6 +2295,15 @@ public class TrackCrossing
 					overlap.heightDifference = DBL_MAX;
 				}
 				overlap.heightDifference = Math.min(overlap.heightDifference, Math.max(0.0, difference));
+				for (int firstPart = 0; firstPart < 3; firstPart++)
+				{
+					for (int secondPart = 0; secondPart < 3; secondPart++)
+					{
+						if (!overlap.parts[firstPart][secondPart] && overlap(first.partXs[firstPart], first.partYs[firstPart],
+							second.partXs[secondPart], second.partYs[secondPart]))
+							overlap.parts[firstPart][secondPart] = true;
+					}
+				}
 				overlap.sumX += (first.minX + first.maxX + second.minX + second.maxX) / 4.0;
 				overlap.sumY += (first.minY + first.maxY + second.minY + second.maxY) / 4.0;
 				overlap.count++;
@@ -2298,6 +2339,17 @@ public class TrackCrossing
 			piece.lowZ = Math.min(piece.lowZ, corners[k].minimumSurfaceZ);
 			piece.highZ = Math.max(piece.highZ, corners[k].maximumSurfaceZ);
 		}
+		// each part's corners round it, as the piece's: start right, start left, end left, end right
+		BoundaryPoint[][] parts = { { start[0], start[2], end[2], end[0] }, { start[2], start[3], end[3], end[2] },
+			{ start[3], start[1], end[1], end[3] } };
+		for (int part = 0; part < 3; part++)
+		{
+			for (int k = 0; k < 4; k++)
+			{
+				piece.partXs[part][k] = parts[part][k].x;
+				piece.partYs[part][k] = parts[part][k].y;
+			}
+		}
 		piece.across = (Math.sqrt(distanceSquared(start[0].x, start[0].y, start[1].x, start[1].y))
 			+ Math.sqrt(distanceSquared(end[0].x, end[0].y, end[1].x, end[1].y))) / 2.0;
 		return piece;
@@ -2306,20 +2358,25 @@ public class TrackCrossing
 	// how far two pieces have to reach into each other to overlap, not only touch (m)
 	private static final double	OVERLAP_DEPTH	= 0.01;
 
-	/** @return whether the two pieces overlap in plan: no edge of either separates them (they are about convex) */
-	private static boolean overlap(Piece a, Piece b)
+	/**
+	 * @return whether two quadrilaterals, their corners in order round each,
+	 *         overlap in plan: no edge of either separates them (they are about
+	 *         convex). One with no width (a side of none) overlaps nothing.
+	 */
+	private static boolean overlap(double[] aXs, double[] aYs, double[] bXs, double[] bYs)
 	{
-		for (Piece piece : new Piece[] { a, b })
+		for (double[][] quad : new double[][][] { { aXs, aYs }, { bXs, bYs } })
 		{
+			double[] xs = quad[0], ys = quad[1];
 			for (int k = 0; k < 4; k++)
 			{
-				double edgeX = piece.xs[(k + 1) % 4] - piece.xs[k];
-				double edgeY = piece.ys[(k + 1) % 4] - piece.ys[k];
+				double edgeX = xs[(k + 1) % 4] - xs[k];
+				double edgeY = ys[(k + 1) % 4] - ys[k];
 				double length = Math.sqrt(edgeX * edgeX + edgeY * edgeY);
 				if (length <= CROSSING_PLAN_EPSILON)
 					continue;
 				double normalX = -edgeY / length, normalY = edgeX / length;
-				double[] first = project(a, normalX, normalY), second = project(b, normalX, normalY);
+				double[] first = project(aXs, aYs, normalX, normalY), second = project(bXs, bYs, normalX, normalY);
 				if (Math.min(first[1], second[1]) - Math.max(first[0], second[0]) <= OVERLAP_DEPTH)
 					return false;
 			}
@@ -2327,13 +2384,13 @@ public class TrackCrossing
 		return true;
 	}
 
-	/** @return the lowest and highest of the piece's corners along the direction */
-	private static double[] project(Piece piece, double x, double y)
+	/** @return the lowest and highest of the corners along the direction */
+	private static double[] project(double[] xs, double[] ys, double x, double y)
 	{
 		double low = DBL_MAX, high = -DBL_MAX;
 		for (int k = 0; k < 4; k++)
 		{
-			double value = piece.xs[k] * x + piece.ys[k] * y;
+			double value = xs[k] * x + ys[k] * y;
 			low = Math.min(low, value);
 			high = Math.max(high, value);
 		}

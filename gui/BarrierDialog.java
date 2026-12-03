@@ -155,7 +155,8 @@ public class BarrierDialog extends JDialog
 		options.add(fencesCheck, c);
 		c.gridy = 3;
 		options.add(gapsCheck, c);
-		if (BarrierSides.noBarrierStyle(editorFrame) == null)
+		String gapStyle = BarrierSides.gapStyle(editorFrame);
+		if (gapStyle == null)
 		{
 			gapsCheck.setSelected(false);
 			gapsCheck.setEnabled(false);
@@ -163,8 +164,13 @@ public class BarrierDialog extends JDialog
 		}
 		else
 		{
-			gapsCheck.setToolTipText("The sides with no barrier beside them (the inside of a corner, a gap for a service road) get no barrier, "
-				+ "their edges going on from the sides beside them; else they're left as they are. OpenStreetMap may just not have them.");
+			// CSR: an invisible barrier, which the cars still hit and trackgen's terrain still meets
+			if (gapStyle.equals(utils.circuit.GameSides.INVISIBLE))
+				gapsCheck.setText("Invisible barrier where OpenStreetMap has none");
+			gapsCheck.setToolTipText("The sides with no barrier beside them (the inside of a corner, a gap for a service road) get "
+				+ (gapStyle.equals(utils.circuit.GameSides.INVISIBLE) ? "an invisible barrier (the cars still hit it, and trackgen's terrain still meets the side)"
+					: "no barrier")
+				+ ", their edges going on from the sides beside them; else they're left as they are. OpenStreetMap may just not have them.");
 		}
 		c.gridy = 4;
 		// the side widths, then (with them) the segment ends where barriers end
@@ -440,7 +446,7 @@ public class BarrierDialog extends JDialog
 	private boolean available(JCheckBox check)
 	{
 		if (check == gapsCheck)
-			return BarrierSides.noBarrierStyle(editorFrame) != null;
+			return BarrierSides.gapStyle(editorFrame) != null;
 		if (check == heightsCheck || check == fitCheck || check == widthsCheck)
 			return editorFrame.getVariableBorderWidth();
 		if (check == runoffsCheck)
@@ -939,7 +945,8 @@ public class BarrierDialog extends JDialog
 			for (BarrierSides.Change ch : plan.changes)
 			{
 				if (ch.gap)
-					text.append(String.format(Locale.US, "\n  %s %s: no barrier", ch.segment.getName(), ch.right ? "right" : "left"));
+					text.append(String.format(Locale.US, "\n  %s %s: %s", ch.segment.getName(), ch.right ? "right" : "left",
+						ch.style == null ? "no barrier" : ch.style));
 				else if (ch.foreign)
 					// no barrier of its own: out to another part of the track's
 					text.append(String.format(Locale.US, "\n  %s %s: no barrier, out to another part's %s, %s to %s m out", ch.segment.getName(),

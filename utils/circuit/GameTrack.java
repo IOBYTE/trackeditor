@@ -745,7 +745,20 @@ public class GameTrack
 	 */
 	public float[] gameOrigin()
 	{
+		float[] bounds = gameBounds();
+		return new float[] { bounds[0], bounds[1], bounds[2] };
+	}
+
+	/**
+	 * @return the game's bounds in the editor's frame, as the track loader finds
+	 *         them (see gameOrigin): the lowest x, y and z, then the highest, each
+	 *         from 0. The game moves the track by the lowest (its origin), so its
+	 *         track min is 0 and its max the highest less the lowest.
+	 */
+	public float[] gameBounds()
+	{
 		float[] min = { 0, 0, 0 };
+		float[] max = { 0, 0, 0 };
 		for (Seg main : segs)
 		{
 			Seg[] chain = { main, main.rside, main.rside == null ? null : main.rside.rside,
@@ -756,7 +769,10 @@ public class GameTrack
 					continue;
 				for (float[] v : seg.vertex)
 					for (int i = 0; i < 3; i++)
+					{
 						min[i] = Math.min(min[i], v[i]);
+						max[i] = Math.max(max[i], v[i]);
+					}
 				if (seg.type == TR_LFT || seg.type == TR_RGT)
 				{
 					float sign = seg.type == TR_LFT ? 1 : -1;
@@ -768,14 +784,17 @@ public class GameTrack
 						for (int j = 1; j <= 36; j++)
 						{
 							double a = a0 + sign * seg.arc * j / 36;
-							min[0] = (float) Math.min(min[0], seg.centerX + r * Math.cos(a));
-							min[1] = (float) Math.min(min[1], seg.centerY + r * Math.sin(a));
+							double x = seg.centerX + r * Math.cos(a), y = seg.centerY + r * Math.sin(a);
+							min[0] = (float) Math.min(min[0], x);
+							min[1] = (float) Math.min(min[1], y);
+							max[0] = (float) Math.max(max[0], x);
+							max[1] = (float) Math.max(max[1], y);
 						}
 					}
 				}
 			}
 		}
-		return min;
+		return new float[] { min[0], min[1], min[2], max[0], max[1], max[2] };
 	}
 
 	public float length()

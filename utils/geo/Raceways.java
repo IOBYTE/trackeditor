@@ -38,10 +38,24 @@ public final class Raceways
 	/**
 	 * @return the answer, unless Overpass says it ran into an error (out of time or
 	 *         memory): it still answers then, with what it found so far, which can
-	 *         be nothing, and a remark saying so
+	 *         be nothing, and a remark saying so. Or unless it isn't JSON at all (every
+	 *         query asks for [out:json]): a broken server can answer "200 OK" with an
+	 *         HTML page saying what went wrong, which is then the error, so the next
+	 *         server is tried
 	 */
-	private static String answer(String text) throws IOException
+	static String answer(String text) throws IOException
 	{
+		String start = text.trim();
+		if (!start.startsWith("{"))
+		{
+			java.util.regex.Matcher e = java.util.regex.Pattern.compile("(?is)Error\\s*</strong>\\s*:?\\s*(.*?)\\s*</p>").matcher(start);
+			String why = e.find() ? e.group(1) : start.replaceAll("(?s)<[^>]*>", " ");
+			why = why.replaceAll("(?s)<[^>]*>", " ").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+				.replaceAll("\\s+", " ").trim();
+			if (why.length() > 200)
+				why = why.substring(0, 200) + "…";
+			throw new IOException(why.isEmpty() ? "not an Overpass answer" : "not an Overpass answer: " + why);
+		}
 		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"remark\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(text);
 		if (m.find() && m.group(1).matches("(?is).*\\b(error|timed out|timeout|out of memory)\\b.*"))
 			throw new IOException("Overpass couldn't finish: " + m.group(1).replace("\\\"", "\""));

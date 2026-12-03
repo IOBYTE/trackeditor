@@ -484,13 +484,16 @@ public final class GameSides
 			String radius = radii[0] == radii[1] ? "radius" : ends[i] + " radius";
 			String widthName = "the side's " + (sides[0] == sides[1] ? "" : ends[i] + " ") + "width";
 			String fix;
-			if (noBarrier && !state.barrierStyle.equals("no barrier"))
+			// the style for no barrier there: CSR's invisible barrier, which trackgen's
+			// terrain still meets, else no barrier (BarrierSides.gapStyle)
+			String open = BarrierSides.gapStyle(trackContext);
+			if (noBarrier && open != null && !state.barrierStyle.equals("no barrier") && !state.barrierStyle.equals(INVISIBLE))
 			{
 				// a side that ends at the center leaves its barrier no length: the style for that is no barrier
 				fix = sideReaches
-					? narrower(widthName, sides[i], borders[i], radii[i] - toBorder) + " and its barrier style to no barrier (a barrier at the center has no length), "
+					? narrower(widthName, sides[i], borders[i], radii[i] - toBorder) + " and its barrier style to " + open + " (a barrier at the center has no length), "
 						+ larger(radius, reach)
-					: "set its barrier style to no barrier, or " + narrower(widthName, sides[i], borders[i], radii[i] - toBorder - state.barrierWidth)
+					: "set its barrier style to " + open + ", or " + narrower(widthName, sides[i], borders[i], radii[i] - toBorder - state.barrierWidth)
 						+ ", " + larger(radius, reach);
 			}
 			else

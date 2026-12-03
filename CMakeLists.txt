@@ -18,6 +18,7 @@ set(_JAVA_SRC
       gui/DefaultSurfacesDialog.java
       gui/DeltaPanel.java
       gui/EditorFrame.java
+      gui/ElevationMapDialog.java
       gui/MenuScroller.java
       gui/NewProjectDialog.java
       gui/OsmImportDialog.java
@@ -116,7 +117,9 @@ set(_JAVA_SRC
       utils/TrackFitter.java
       utils/geo/BarrierHeights.java
       utils/geo/Barriers.java
+      utils/geo/DataCredits.java
       utils/geo/EdgeHeights.java
+      utils/geo/ElevationMap.java
       utils/geo/ElevationSource.java
       utils/geo/GeoTiff.java
       utils/geo/Imagery.java
@@ -124,6 +127,7 @@ set(_JAVA_SRC
       utils/geo/RacewayFit.java
       utils/geo/RacewayLoop.java
       utils/geo/Places.java
+      utils/geo/Projections.java
       utils/geo/BritishGrid.java
       utils/geo/RdNew.java
       utils/geo/Raceways.java

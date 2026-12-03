@@ -23,6 +23,10 @@ public abstract class ElevationSource
 	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
 	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
 	public static String	gsiTiles		= "https://cyberjapandata.gsi.go.jp/xyz";
+	/** USGS 3DEP's image service, for an area as a GeoTIFF (USGS.area) */
+	public static String	usgsExport		= "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
+	/** its catalog of the rasters it's made from: which, when published, how fine (see USGS's check for newer data) */
+	public static String	usgsCatalog		= "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/query";
 
 	/** shown in the source list */
 	public final String		name;
@@ -47,6 +51,34 @@ public abstract class ElevationSource
 	/** @return the heights (NaN where there's none) at points given as latitude and longitude, degrees */
 	public abstract double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException;
 
+	/** Heights over an area a source sends whole (see area). */
+	public interface Area
+	{
+		/** @return the height at a latitude and longitude (degrees), NaN where there's none */
+		double at(double lat, double lon);
+	}
+
+	/** the most pixels across or down an area's piece is asked for in */
+	public static final int		AREA_PIECE	= 2000;
+
+	/**
+	 * @return the heights over an area (latitude and longitude, degrees) at about
+	 *         resolution m a pixel, from a source that can send them whole (an
+	 *         elevation map, see ElevationMap); null when this one can't: ask for
+	 *         points instead
+	 * @throws IOException when it can but this time didn't, or progress stopped it ("cancelled")
+	 */
+	public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress) throws IOException
+	{
+		return null;
+	}
+
+	/** @return whether area can send an area whole */
+	public boolean sendsAreas()
+	{
+		return false;
+	}
+
 	@Override
 	public String toString()
 	{
@@ -62,10 +94,461 @@ public abstract class ElevationSource
 			return EdgeHeights.covers(lat, lon);
 		}
 
+		/**
+		 * The heights at the points, from the same pieces area sends (so the track's
+		 * edges, the barriers and the terrain map read the same pixels); from the point
+		 * service when they can't be had, or the points are spread too far for them
+		 */
 		@Override
 		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
 		{
-			return EdgeHeights.usgs(lat, lon, progress);
+			double south = Double.MAX_VALUE, west = Double.MAX_VALUE, north = -Double.MAX_VALUE, east = -Double.MAX_VALUE;
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]))
+					continue;
+				south = Math.min(south, lat[i]);
+				north = Math.max(north, lat[i]);
+				west = Math.min(west, lon[i]);
+				east = Math.max(east, lon[i]);
+			}
+			if (south > north)
+				return EdgeHeights.usgs(lat, lon, progress);
+			Area area;
+			try
+			{
+				area = area(south, west, north, east, resolution, progress);
+			}
+			catch (IOException e)
+			{
+				if ("cancelled".equals(e.getMessage()))
+					throw e;
+				// too far apart, or the image service didn't answer: point by point
+				return EdgeHeights.usgs(lat, lon, progress);
+			}
+			double[] z = new double[lat.length];
+			for (int i = 0; i < lat.length; i++)
+				z[i] = valid(lat[i], lon[i]) ? area.at(lat[i], lon[i]) : Double.NaN;
+			return z;
+		}
+
+		@Override
+		public boolean sendsAreas()
+		{
+			return true;
+		}
+
+		/** the pixels across and down a piece */
+		private static final int					PIECE		= 1000;
+		/** the most pieces one area is downloaded in, and the most kept in memory (about 4 MB each) */
+		private static final int					MOST_PIECES	= 48, KEPT = 64;
+		/** how many times a piece is asked for before giving up */
+		private static final int					TRIES		= 3;
+		/** how often a kept piece is checked for newer data, ms */
+		private static final long					CHECK_EVERY	= 30L * 24 * 60 * 60 * 1000;
+		/**
+		 * where the pieces are kept between sessions, as downloaded (GeoTIFFs), each
+		 * with what it was made from (a .json beside it, see checkNewer)
+		 */
+		private final java.io.File					folder		= new java.io.File(
+			new java.io.File(System.getProperty("user.home"), ".trackeditor"), "usgs-3dep");
+		/** the pieces read this session, by their grid and place */
+		private final java.util.Map<String, GeoTiff>	pieces		= new java.util.LinkedHashMap<String, GeoTiff>(16, 0.75f, true)
+		{
+			@Override
+			protected boolean removeEldestEntry(java.util.Map.Entry<String, GeoTiff> eldest)
+			{
+				return size() > KEPT;
+			}
+		};
+
+		/**
+		 * A grid the pieces are on: its spatial reference, its pixel size (in its
+		 * units), its name in the kept files, and where a latitude and longitude (GPS,
+		 * WGS84) is on it.
+		 */
+		final class Grid
+		{
+			final int					wkid;
+			final double				px;
+			final String				name;
+			final Projections.Projection	projection;
+
+			Grid(int wkid, double px, String name, Projections.Projection projection)
+			{
+				this.wkid = wkid;
+				this.px = px;
+				this.name = name;
+				this.projection = projection;
+			}
+		}
+
+		/**
+		 * @return the grid for an area around a place: Web Mercator, resolution at the
+		 *         whole degree of latitude nearest. Not the lidar's own NAD83 UTM grid:
+		 *         its pixels would be blended once rather than twice, but that changes
+		 *         heights by 3 mm RMS (13 mm at most, across COTA's banks), and needs
+		 *         the service's datum shift (about 1 m) copied here, where Web
+		 *         Mercator has the service make it.
+		 */
+		private Grid grid(double lat, double lon, double resolution)
+		{
+			double px = resolution / Math.cos(Math.toRadians(Math.round(lat)));
+			return new Grid(3857, px, String.format(Locale.US, "%d", Math.round(px * 1e6)), Projections.WEB_MERCATOR);
+		}
+
+		/**
+		 * The 3DEP image service's exportImage: 32 bit float GeoTIFFs in pieces of
+		 * PIECE pixels on a grid fixed in Web Mercator (see grid), a pixel more all round each so the
+		 * blend at a piece's edge has its neighbors, kept for the session and in the
+		 * folder: so the areas a track asks for have the same pixels.
+		 *
+		 * @throws IOException also when the area needs more than MOST_PIECES pieces
+		 */
+		@Override
+		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress)
+			throws IOException
+		{
+			final Grid grid = grid((south + north) / 2, (west + east) / 2, resolution);
+			// the area's corners and the middles of its sides on the grid
+			double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+			for (double la : new double[] { south, (south + north) / 2, north })
+				for (double lo : new double[] { west, (west + east) / 2, east })
+				{
+					double[] p = grid.projection.project(la, lo);
+					minX = Math.min(minX, p[0]);
+					maxX = Math.max(maxX, p[0]);
+					minY = Math.min(minY, p[1]);
+					maxY = Math.max(maxY, p[1]);
+				}
+			final double size = PIECE * grid.px;
+			final int i0 = (int) Math.floor((minX - 2 * grid.px) / size), i1 = (int) Math.floor((maxX + 2 * grid.px) / size);
+			final int j0 = (int) Math.floor((minY - 2 * grid.px) / size), j1 = (int) Math.floor((maxY + 2 * grid.px) / size);
+			final int across = i1 - i0 + 1, down = j1 - j0 + 1;
+			if ((long) across * down > MOST_PIECES)
+				throw new IOException(String.format(Locale.US, "the area is too big to download whole (%d pieces of %.0f m)", across * down,
+					PIECE * resolution));
+			final GeoTiff[] tiffs = new GeoTiff[across * down];
+			// the pieces downloaded now, and the kept ones due a check for newer data
+			List<int[]> fresh = new ArrayList<int[]>(), due = new ArrayList<int[]>();
+			if (progress != null && !progress.done(0, tiffs.length))
+				throw new IOException("cancelled");
+			// the ones in memory or in the folder first, then the rest downloaded a few at once
+			int[] done = { 0 };
+			for (int j = j0, k = 0; j <= j1; j++)
+				for (int i = i0; i <= i1; i++, k++)
+				{
+					String key = key(grid, i, j);
+					GeoTiff tiff;
+					synchronized (pieces)
+					{
+						tiff = pieces.get(key);
+					}
+					if (tiff == null)
+					{
+						tiff = kept(grid, i, j);
+						if (tiff != null && checkDue(key))
+							due.add(new int[] { i, j, k });
+					}
+					if (tiff == null)
+					{
+						fresh.add(new int[] { i, j, k });
+						continue;
+					}
+					tiffs[k] = tiff;
+					if (progress != null && !progress.done(++done[0], tiffs.length))
+						throw new IOException("cancelled");
+				}
+			downloadAll(grid, fresh, tiffs, done, tiffs.length, progress);
+			if (!fresh.isEmpty() || !due.isEmpty())
+				checkNewer(grid, fresh, due, tiffs);
+			return (lat, lon) -> {
+				double[] p = grid.projection.project(lat, lon);
+				int i = (int) Math.floor(p[0] / size), j = (int) Math.floor(p[1] / size);
+				if (i < i0 || i > i1 || j < j0 || j > j1)
+					return Double.NaN;
+				double z = tiffs[(j - j0) * across + (i - i0)].at(p[0], p[1]);
+				return !Double.isNaN(z) && z > -1000 ? z : Double.NaN;
+			};
+		}
+
+		/** how many pieces are downloaded at once */
+		private static final int					AT_ONCE		= 4;
+
+		/**
+		 * Downloads the pieces (i across, j up, and where in tiffs) into tiffs, AT_ONCE
+		 * at a time, counting each in done and telling progress (null for none) of
+		 * total. The first that can't be had stops the rest.
+		 */
+		private void downloadAll(final Grid grid, List<int[]> wanted, final GeoTiff[] tiffs, int[] done, int total,
+			EdgeHeights.Progress progress) throws IOException
+		{
+			if (wanted.isEmpty())
+				return;
+			java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(AT_ONCE, wanted.size()), r -> {
+				Thread t = new Thread(r, "USGS 3DEP pieces");
+				t.setDaemon(true);
+				return t;
+			});
+			java.util.concurrent.CompletionService<int[]> downloads = new java.util.concurrent.ExecutorCompletionService<int[]>(pool);
+			try
+			{
+				for (final int[] p : wanted)
+					downloads.submit(() -> {
+						tiffs[p[2]] = download(grid, p[0], p[1]);
+						return p;
+					});
+				for (int n = 0; n < wanted.size(); n++)
+				{
+					try
+					{
+						downloads.take().get();
+					}
+					catch (InterruptedException e)
+					{
+						// stopped (the dialog's Cancel)
+						Thread.currentThread().interrupt();
+						throw new IOException("cancelled");
+					}
+					catch (java.util.concurrent.ExecutionException e)
+					{
+						Throwable cause = e.getCause();
+						throw cause instanceof IOException ? (IOException) cause : new IOException(String.valueOf(cause), cause);
+					}
+					if (progress != null && !progress.done(++done[0], total))
+						throw new IOException("cancelled");
+				}
+			}
+			finally
+			{
+				// the rest stop: those still downloading finish in the background and are kept
+				pool.shutdownNow();
+			}
+		}
+
+		/** @return a piece's name, in memory and in the folder */
+		private String key(Grid grid, int i, int j)
+		{
+			return grid.name + "_" + i + "_" + j;
+		}
+
+		/** @return the piece i across and j up, with a pixel more all round: left, bottom, right, top (the grid's units) */
+		private double[] box(Grid grid, int i, int j)
+		{
+			double size = PIECE * grid.px;
+			return new double[] { i * size - grid.px, j * size - grid.px, (i + 1) * size + grid.px, (j + 1) * size + grid.px };
+		}
+
+		/** @return the piece as kept in the folder (and now in memory), or null when it isn't, or is spoiled (then it's deleted) */
+		private GeoTiff kept(Grid grid, int i, int j)
+		{
+			String key = key(grid, i, j);
+			java.io.File file = new java.io.File(folder, key + ".tif");
+			if (!file.isFile())
+				return null;
+			try
+			{
+				GeoTiff tiff = noData(GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath()), box(grid, i, j)));
+				synchronized (pieces)
+				{
+					pieces.put(key, tiff);
+				}
+				return tiff;
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// spoiled (a write cut short): downloaded again
+				file.delete();
+				return null;
+			}
+		}
+
+		/** @return the piece downloaded (and kept, in the folder and in memory) */
+		private GeoTiff download(Grid grid, int i, int j) throws IOException
+		{
+			String key = key(grid, i, j);
+			double[] b = box(grid, i, j);
+			String u = String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=%d&imageSR=%d&size=%d,%d&format=tiff"
+				+ "&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&compression=LZ77&f=image",
+				usgsExport, b[0], b[1], b[2], b[3], grid.wkid, grid.wkid, PIECE + 2, PIECE + 2);
+			IOException last = null;
+			for (int attempt = 0; attempt < TRIES; attempt++)
+			{
+				if (attempt > 0)
+					pause(2000 * attempt);
+				byte[] bytes;
+				try
+				{
+					bytes = Web.get(u);
+				}
+				catch (IOException e)
+				{
+					if ("cancelled".equals(e.getMessage()))
+						throw e;
+					last = e;
+					continue;
+				}
+				GeoTiff tiff;
+				try
+				{
+					tiff = noData(GeoTiff.read(bytes, b));
+				}
+				catch (IOException e)
+				{
+					// an error instead of a picture: the service is busy at times, so it's asked again
+					last = new IOException("USGS: " + Web.text(bytes).replaceAll("\\s+", " ").trim());
+					continue;
+				}
+				keep(bytes, new java.io.File(folder, key + ".tif"));
+				synchronized (pieces)
+				{
+					pieces.put(key, tiff);
+				}
+				return tiff;
+			}
+			throw last;
+		}
+
+		/** @return whether a kept piece's sources were last looked at longer ago than CHECK_EVERY (or never) */
+		private boolean checkDue(String key)
+		{
+			Object record = record(key);
+			double checked = record == null ? Double.NaN : Json.number(record, "checked");
+			return !(System.currentTimeMillis() - checked < CHECK_EVERY);
+		}
+
+		/** @return what's kept beside a piece about where it's from, or null */
+		private Object record(String key)
+		{
+			java.io.File file = new java.io.File(folder, key + ".json");
+			try
+			{
+				return file.isFile() ? Json.parse(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8))
+					: null;
+			}
+			catch (IOException | RuntimeException e)
+			{
+				return null;
+			}
+		}
+
+		/**
+		 * Asks the service's catalog once which of its rasters are where the pieces are
+		 * (their id, publication date and finest pixel size), and keeps that beside
+		 * each piece with when. A kept piece due a check whose finest raster is now
+		 * newer, or that now has a raster as fine or finer it didn't have, is
+		 * downloaded again. When the catalog doesn't answer, the pieces are as they
+		 * are, and checked next time.
+		 */
+		private void checkNewer(Grid grid, List<int[]> fresh, List<int[]> due, GeoTiff[] tiffs) throws IOException
+		{
+			double left = Double.MAX_VALUE, bottom = Double.MAX_VALUE, right = -Double.MAX_VALUE, top = -Double.MAX_VALUE;
+			List<int[]> all = new ArrayList<int[]>(fresh);
+			all.addAll(due);
+			for (int[] p : all)
+			{
+				double[] b = box(grid, p[0], p[1]);
+				left = Math.min(left, b[0]);
+				bottom = Math.min(bottom, b[1]);
+				right = Math.max(right, b[2]);
+				top = Math.max(top, b[3]);
+			}
+			List<double[]> rasters = new ArrayList<double[]>();
+			try
+			{
+				String envelope = String.format(Locale.US, "{\"xmin\":%.3f,\"ymin\":%.3f,\"xmax\":%.3f,\"ymax\":%.3f,\"spatialReference\":{\"wkid\":%d}}",
+					left, bottom, right, top, grid.wkid);
+				String u = usgsCatalog + "?where=" + URLEncoder.encode("Category=1", "UTF-8") + "&geometry=" + URLEncoder.encode(envelope, "UTF-8")
+					+ "&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,pubdate,LowPS&returnGeometry=false&f=json";
+				Object answer = Json.parse(Web.text(Web.get(u)));
+				List<Object> features = Json.array(answer, "features");
+				if (features == null)
+					return;
+				for (Object feature : features)
+				{
+					Object a = Json.object(feature, "attributes");
+					rasters.add(new double[] { Json.number(a, "OBJECTID"), Json.number(a, "pubdate"), Json.number(a, "LowPS") });
+				}
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// no answer: checked next time
+				return;
+			}
+			List<int[]> again = new ArrayList<int[]>();
+			for (int[] p : due)
+			{
+				String key = key(grid, p[0], p[1]);
+				if (!newer(record(key), rasters))
+					continue;
+				synchronized (pieces)
+				{
+					pieces.remove(key);
+				}
+				new java.io.File(folder, key + ".tif").delete();
+				again.add(p);
+			}
+			downloadAll(grid, again, tiffs, new int[] { 0 }, again.size(), null);
+			StringBuilder text = new StringBuilder("{\"checked\": ").append(System.currentTimeMillis()).append(", \"rasters\": [");
+			for (int r = 0; r < rasters.size(); r++)
+				text.append(r == 0 ? "" : ", ").append(String.format(Locale.US, "[%.0f, %.0f, %s]", rasters.get(r)[0], rasters.get(r)[1],
+					Double.isNaN(rasters.get(r)[2]) ? "null" : String.format(Locale.US, "%.6f", rasters.get(r)[2])));
+			text.append("]}\n");
+			byte[] bytes = text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			for (int[] p : all)
+				keep(bytes, new java.io.File(folder, key(grid, p[0], p[1]) + ".json"));
+		}
+
+		/**
+		 * @return whether the catalog has a raster now that the piece's record (null:
+		 *         none) didn't, or a newer publication of one, as fine as the finest it
+		 *         had or finer: what the service sends there may be different
+		 */
+		private boolean newer(Object record, List<double[]> rasters)
+		{
+			List<Object> had = record == null ? null : Json.array(record, "rasters");
+			if (had == null)
+				// a piece kept before records were: as it is, checked from now on
+				return false;
+			double finest = Double.MAX_VALUE;
+			java.util.Set<String> known = new java.util.HashSet<String>();
+			for (Object r : had)
+			{
+				@SuppressWarnings("unchecked")
+				List<Object> v = (List<Object>) r;
+				known.add(((Number) v.get(0)).longValue() + " " + ((Number) v.get(1)).longValue());
+				if (v.size() > 2 && v.get(2) instanceof Number)
+					finest = Math.min(finest, ((Number) v.get(2)).doubleValue());
+			}
+			for (double[] r : rasters)
+				if (!(r[2] > finest * 1.01) && !known.contains((long) r[0] + " " + (long) r[1]))
+					return true;
+			return false;
+		}
+
+		/** @return the piece with no data (the asked for value, or another the file gives) as none, so it isn't blended in */
+		private GeoTiff noData(GeoTiff tiff)
+		{
+			for (int k = 0; k < tiff.values.length; k++)
+				if (!(tiff.values[k] > -1000) || tiff.values[k] == tiff.noData)
+					tiff.values[k] = Float.NaN;
+			return tiff;
+		}
+
+		/** Keeps a file in the folder, whole or not at all; one that can't be is made again next time. */
+		private void keep(byte[] bytes, java.io.File file)
+		{
+			try
+			{
+				java.nio.file.Files.createDirectories(folder.toPath());
+				java.io.File temp = new java.io.File(folder, file.getName() + "." + Thread.currentThread().getId() + ".tmp");
+				java.nio.file.Files.write(temp.toPath(), bytes);
+				java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// not kept
+			}
 		}
 	};
 
@@ -302,8 +785,8 @@ public abstract class ElevationSource
 	{
 		/** A modest square around each group of points; WCS requests stay well below its pixel limit. */
 		private static final int TILE = 400;
-		private final Imagery.Projection[] projections = {
-			Imagery.utm(32, false), Imagery.utm(33, false), Imagery.utm(35, false)
+		private final Projections.Projection[] projections = {
+			Projections.utm(32, false), Projections.utm(33, false), Projections.utm(35, false)
 		};
 		private final String	kartverketDtm32	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25832";
 		private final String	kartverketDtm33	= "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833";
@@ -400,9 +883,9 @@ public abstract class ElevationSource
 		private static final double					TILE		= 500;
 		private static final int					PIXELS		= 100;
 		/** the mainland, the Balearic Islands, Ceuta and Melilla: ETRS89 / UTM zone 30N, EPSG:25830 */
-		private final Imagery.Projection			mainland	= Imagery.utm(30, false);
+		private final Projections.Projection			mainland	= Projections.utm(30, false);
 		/** the Canary Islands: REGCAN95 / UTM zone 28N, EPSG:4083 */
-		private final Imagery.Projection			islands		= Imagery.utm(28, false);
+		private final Projections.Projection			islands		= Projections.utm(28, false);
 
 		@Override
 		public boolean covers(double lat, double lon)
@@ -641,7 +1124,7 @@ public abstract class ElevationSource
 		private static final String WCS = "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1";
 		private static final String COVERAGE = "EL.ElevationGridCoverage";
 		private static final String CRS = "http://www.opengis.net/def/crs/EPSG/0/25832";
-		private final Imagery.Projection projection = Imagery.utm(32, false);
+		private final Projections.Projection projection = Projections.utm(32, false);
 
 		@Override
 		public boolean covers(double lat, double lon)
