@@ -270,11 +270,14 @@ foreach(_PLATFORM windows-amd64 linux-amd64 linux-aarch64 macosx-universal)
 endforeach()
 
 # Target Java 8: --release catches accidental use of post-8 APIs at
-# compile time; -source/-target is the fallback when building with JDK 8
+# compile time; -source/-target is the fallback when building with JDK 8.
+# The sources are UTF-8 (as Eclipse has them): without -encoding, javac reads
+# them in the system's encoding (Cp1252 on Windows), which turns their other
+# characters into others, or fails on ones it has none for
 if(Java_VERSION_MAJOR VERSION_GREATER_EQUAL "9")
-   set(CMAKE_JAVA_COMPILE_FLAGS "--release" "8")
+   set(CMAKE_JAVA_COMPILE_FLAGS "--release" "8" "-encoding" "UTF-8")
 else()
-   set(CMAKE_JAVA_COMPILE_FLAGS "-source" "1.8" "-target" "1.8")
+   set(CMAKE_JAVA_COMPILE_FLAGS "-source" "1.8" "-target" "1.8" "-encoding" "UTF-8")
 endif()
 
 # The editor's own classes and resources, in the build folder: only a step
