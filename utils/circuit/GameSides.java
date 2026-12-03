@@ -489,9 +489,12 @@ public final class GameSides
 			String open = BarrierSides.gapStyle(trackContext);
 			if (noBarrier && open != null && !state.barrierStyle.equals("no barrier") && !state.barrierStyle.equals(INVISIBLE))
 			{
-				// a side that ends at the center leaves its barrier no length: the style for that is no barrier
+				// a side that ends at the center leaves its barrier no length: the style for that is the game's no barrier,
+				// which trackgen leaves out of the terrain's edge (an invisible one would put a barrier of no length in it)
+				String none = BarrierSides.noBarrierStyle(trackContext);
 				fix = sideReaches
-					? narrower(widthName, sides[i], borders[i], radii[i] - toBorder) + " and its barrier style to " + open + " (a barrier at the center has no length), "
+					? narrower(widthName, sides[i], borders[i], radii[i] - toBorder) + " and its barrier style to " + (none != null ? none : open)
+						+ " (a barrier at the center has no length), "
 						+ larger(radius, reach)
 					: "set its barrier style to " + open + ", or " + narrower(widthName, sides[i], borders[i], radii[i] - toBorder - state.barrierWidth)
 						+ ", " + larger(radius, reach);
