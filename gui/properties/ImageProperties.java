@@ -59,6 +59,8 @@ public class ImageProperties extends PropertyPanel
 	private JTextField	imageOffsetXTextField	= new JTextField();
 	private JLabel 		imageOffsetYLabel		= new JLabel();
 	private JTextField	imageOffsetYTextField	= new JTextField();
+	/** the image's position and scale can't be changed: not dragged in the 2D view, nor in these fields */
+	private JCheckBox	lockedCheckBox			= new JCheckBox("Position locked");
 	// which parts of the track are drawn over the background image
 	private JLabel		showLabel				= new JLabel();
 	private JCheckBox	roadCheckBox			= new JCheckBox("Road");
@@ -103,6 +105,14 @@ public class ImageProperties extends PropertyPanel
 
 		this.add(getPathButton(), null);
 
+		lockedCheckBox.setSelected(Properties.getInstance().isImageLocked());
+		lockedCheckBox.setToolTipText("<html>The image stays where it is: it can't be dragged in the 2D view, and its scale and offsets can't be changed here.<br>"
+			+ "Get Background Image locks the image it places, as it's placed where it is on the earth.</html>");
+		lockedCheckBox.setBounds(235, 10 + 2 * 27, 150, 23);
+		lockedCheckBox.addActionListener(e -> lockFields());
+		this.add(lockedCheckBox, null);
+		lockFields();
+
 		addLabel(this, 4, showLabel, "Show", 80);
 		Properties properties = Properties.getInstance();
 		JCheckBox[] shown = { roadCheckBox, curbCheckBox, sideCheckBox, barrierCheckBox };
@@ -115,6 +125,15 @@ public class ImageProperties extends PropertyPanel
 			shown[i].setBounds(100 + i * 80, 10 + 4 * 27, 78, 23);
 			this.add(shown[i], null);
 		}
+	}
+
+	/** The scale and offset fields can't be changed while the position is locked. */
+	private void lockFields()
+	{
+		boolean unlocked = !lockedCheckBox.isSelected();
+		imageScaleTextField.setEnabled(unlocked);
+		imageOffsetXTextField.setEnabled(unlocked);
+		imageOffsetYTextField.setEnabled(unlocked);
 	}
 
 	/**
@@ -248,6 +267,12 @@ public class ImageProperties extends PropertyPanel
 			properties.setShowCurbs(curbCheckBox.isSelected());
 			properties.setShowSides(sideCheckBox.isSelected());
 			properties.setShowBarriers(barrierCheckBox.isSelected());
+			getEditorFrame().documentIsModified = true;
+		}
+
+		if (lockedCheckBox.isSelected() != properties.isImageLocked())
+		{
+			properties.setImageLocked(lockedCheckBox.isSelected());
 			getEditorFrame().documentIsModified = true;
 		}
 

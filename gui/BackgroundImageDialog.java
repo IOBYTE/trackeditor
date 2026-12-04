@@ -595,6 +595,8 @@ public class BackgroundImageDialog extends JDialog
 		properties.setImage(fileName);
 		properties.setImageScale(res);
 		properties.setImgOffset(new EditorPoint(left - first.x, top - first.y));
+		// placed where it is on the earth: locked, so a drag can't move it off
+		properties.setImageLocked(true);
 		editorFrame.documentIsModified = true;
 		editorFrame.getCircuitView().setBackgroundImage(fileName);
 	}

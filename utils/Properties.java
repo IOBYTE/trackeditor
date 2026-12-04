@@ -71,6 +71,8 @@ public  class Properties
 	private Boolean			barrierRunoffs	= null;
 	private Boolean			barrierMarshalPosts	= null;
 	private Boolean			barrierBuildings	= null;
+	/** the background image's position and scale can't be changed (see isImageLocked) */
+	private boolean			imageLocked			= false;
 	/** the barrier import's "m off the ground" the sides' edges may be before a segment is split, m; NaN when not set */
 	private double				barrierSplitOff	= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
@@ -173,6 +175,21 @@ public  class Properties
 	public void setImageScale(double imageScale)
 	{
 		this.imageScale = imageScale;
+	}
+
+	/**
+	 * @return whether the background image's position and scale are locked: it can't
+	 *         be dragged in the 2D view, nor its scale and offset changed in Properties
+	 *         &gt; Image (Get Background Image locks the image it places)
+	 */
+	public boolean isImageLocked()
+	{
+		return imageLocked;
+	}
+
+	public void setImageLocked(boolean imageLocked)
+	{
+		this.imageLocked = imageLocked;
 	}
 
 	/**

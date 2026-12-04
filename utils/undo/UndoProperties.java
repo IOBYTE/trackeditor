@@ -174,6 +174,7 @@ public class UndoProperties implements UndoInterface
 		final double	scale;
 		final double	offsetX;
 		final double	offsetY;
+		final boolean	locked;
 
 		Image()
 		{
@@ -182,6 +183,7 @@ public class UndoProperties implements UndoInterface
 			scale = properties.getImageScale();
 			offsetX = properties.getImgOffset().getX();
 			offsetY = properties.getImgOffset().getY();
+			locked = properties.isImageLocked();
 		}
 
 		void restore()
@@ -190,6 +192,7 @@ public class UndoProperties implements UndoInterface
 			properties.setImage(file);
 			properties.setImageScale(scale);
 			properties.getImgOffset().setLocation(offsetX, offsetY);
+			properties.setImageLocked(locked);
 		}
 
 		@Override
@@ -199,13 +202,13 @@ public class UndoProperties implements UndoInterface
 				return false;
 			Image image = (Image) other;
 			return java.util.Objects.equals(file, image.file) && Double.compare(scale, image.scale) == 0
-				&& Double.compare(offsetX, image.offsetX) == 0 && Double.compare(offsetY, image.offsetY) == 0;
+				&& Double.compare(offsetX, image.offsetX) == 0 && Double.compare(offsetY, image.offsetY) == 0 && locked == image.locked;
 		}
 
 		@Override
 		public int hashCode()
 		{
-			return java.util.Objects.hash(file, scale, offsetX, offsetY);
+			return java.util.Objects.hash(file, scale, offsetX, offsetY, locked);
 		}
 	}
 }

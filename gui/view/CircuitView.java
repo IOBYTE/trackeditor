@@ -741,8 +741,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				Point2D.Double point = reliefShape.getPoint2D(real);
 				reliefOffset.setLocation(point.x - real.x, point.y - real.y);
 			}
-			// (not while editing the track's edges: the photo is what they're fitted to)
-			else if (!editorFrame.getEditTrackEdges())
+			// (not while editing the track's edges: the photo is what they're fitted to;
+			// nor while its position is locked, Properties > Image)
+			else if (!editorFrame.getEditTrackEdges() && !Properties.getInstance().isImageLocked())
 			{
 				Point2D.Double tmp = new Point2D.Double(imgOffsetStart.getX(),imgOffsetStart.getY());
 				screenToReal(e, tmp);
@@ -1116,8 +1117,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				invalidate();
 				repaint();
 			}
-			// the background image, dragged (not while editing the track's edges)
-			else if (!editorFrame.getEditTrackEdges())
+			// the background image, dragged (not while editing the track's edges, nor
+			// while its position is locked)
+			else if (!editorFrame.getEditTrackEdges() && !Properties.getInstance().isImageLocked())
 			{
 			    EditorPoint offset = Properties.getInstance().getImgOffset();
 				Point2D.Double tmp = new Point2D.Double(0, 0);

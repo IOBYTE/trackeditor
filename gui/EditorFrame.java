@@ -335,6 +335,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private final static String	SHOW_OSM_SERVICE_WAYS				= "ShowOsmServiceWays";
 	/** View > Show OpenStreetMap buildings: the same as the tool bar's button */
 	private JCheckBoxMenuItem	showOsmBuildingsItem;
+	/** View > Show OpenStreetMap barriers: the same as the tool bar's button */
+	private JCheckBoxMenuItem	showOsmBarriersItem;
 	private JCheckBoxMenuItem	editTrackEdgesItem;
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
@@ -1245,6 +1247,12 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 			show(toggleButtonOsmBarriers, barriersShown());
 		}
+		if (showOsmBarriersItem != null)
+		{
+			showOsmBarriersItem.setVisible(barriersShown());
+			showOsmBarriersItem.setEnabled(placed);
+			tick(showOsmBarriersItem, toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected());
+		}
 		if (toggleButtonOsmBuildings != null)
 		{
 			placedOnly(toggleButtonOsmBuildings, placed);
@@ -1758,6 +1766,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		Properties.getInstance().setImage("");
 		Properties.getInstance().setImageScale(1);
 		Properties.getInstance().setImgOffset(new EditorPoint());
+		Properties.getInstance().setImageLocked(false);
 	}
 
 	/**
@@ -2506,6 +2515,11 @@ public class EditorFrame extends JFrame implements TrackContext
 					"Service roads and paths", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showOsmServiceWaysItem);
+		showOsmBarriersItem = new JCheckBoxMenuItem("Show OpenStreetMap barriers", false);
+		showOsmBarriersItem.setToolTipText("<html>OpenStreetMap's barriers as red lines; the same as the tool bar's barrier button.<br>"
+			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+		showOsmBarriersItem.addActionListener(e -> setOsmBarriersShown(showOsmBarriersItem.isSelected()));
+		viewMenu.add(showOsmBarriersItem);
 		showOsmBuildingsItem = new JCheckBoxMenuItem("Show OpenStreetMap buildings", false);
 		showOsmBuildingsItem.setToolTipText("<html>The buildings and building parts OpenStreetMap has, as brown outlines (the parts dashed); the same as the tool bar's house button.<br>"
 			+ "From Import barriers' download with its Buildings option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
@@ -4230,21 +4244,28 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonOsmBarriers = new JToggleButton(osmBarriersIcon());
 			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines: the ones Barriers from OpenStreetMap<br>"
 				+ "downloaded for the track (File &gt; Import), where they are by its georeference</html>");
-			toggleButtonOsmBarriers.addActionListener(e -> {
-				if (toggleButtonOsmBarriers.isSelected())
-				{
-					if (!showOsmBarriers(false))
-						toggleButtonOsmBarriers.setSelected(false);
-				}
-				else
-				{
-					osmBarriersShown = null;
-					view.setOsmBarriers(null);
-				}
-			});
+			toggleButtonOsmBarriers.addActionListener(e -> setOsmBarriersShown(toggleButtonOsmBarriers.isSelected()));
 			updateExperimentalTools();
 		}
 		return toggleButtonOsmBarriers;
+	}
+
+	/**
+	 * Shows OpenStreetMap's barriers, or stops: the tool bar's button and the View
+	 * menu's item, kept the same.
+	 */
+	private void setOsmBarriersShown(boolean on)
+	{
+		boolean shown = on && showOsmBarriers(false);
+		if (!shown)
+		{
+			osmBarriersShown = null;
+			if (view != null)
+				view.setOsmBarriers(null);
+		}
+		if (toggleButtonOsmBarriers != null)
+			toggleButtonOsmBarriers.setSelected(shown);
+		tick(showOsmBarriersItem, shown);
 	}
 
 	/**

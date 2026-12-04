@@ -54,7 +54,7 @@ public class UndoBackgroundImage implements UndoInterface
 	{
 		Properties properties = Properties.getInstance();
 		EditorPoint offset = properties.getImgOffset();
-		return new Object[] { properties.getImage(), properties.getImageScale(), offset.getX(), offset.getY() };
+		return new Object[] { properties.getImage(), properties.getImageScale(), offset.getX(), offset.getY(), properties.isImageLocked() };
 	}
 
 	private static byte[] read(File file)
@@ -91,6 +91,7 @@ public class UndoBackgroundImage implements UndoInterface
 		properties.setImage((String) state[0]);
 		properties.setImageScale((Double) state[1]);
 		properties.getImgOffset().setLocation((Double) state[2], (Double) state[3]);
+		properties.setImageLocked((Boolean) state[4]);
 		editorFrame.getCircuitView().setBackgroundImage((String) state[0]);
 		editorFrame.documentIsModified = true;
 	}
