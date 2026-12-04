@@ -95,6 +95,10 @@ public class OsmImportDialog extends JDialog
 	private final JTextField		widthTolField		= new JTextField(4);
 
 	private final JCheckBox			barriersCheck		= new JCheckBox("Then add barriers from OpenStreetMap", true);
+	/** Get Background Image after the import (and after the barriers, when they're added too) */
+	private final JCheckBox			backgroundCheck		= new JCheckBox("Then get a background image", true);
+	/** the terrain's elevation map made after the import (and after the barriers, when they're added too) */
+	private final JCheckBox			elevationMapCheck	= new JCheckBox("Then generate a terrain elevation map", true);
 	/** whether the barriers can be added: as File > Import shows them (EditorFrame.barriersShown) */
 	private final boolean			barriersAllowed;
 	private final JTextField		widthField			= new JTextField("12", 4);
@@ -208,6 +212,18 @@ public class OsmImportDialog extends JDialog
 		return heights != null ? heightsSource : null;
 	}
 
+	/** @return whether to get a background image after the import (BackgroundImageDialog) */
+	public boolean wantsBackgroundImage()
+	{
+		return backgroundCheck.isSelected();
+	}
+
+	/** @return whether to generate the terrain's elevation map after the import (ElevationMapDialog) */
+	public boolean wantsElevationMap()
+	{
+		return elevationMapCheck.isSelected();
+	}
+
 	/** @return whether to add the barriers from OpenStreetMap after the import (BarrierDialog) */
 	public boolean wantsBarriers()
 	{
@@ -285,7 +301,25 @@ public class OsmImportDialog extends JDialog
 		JPanel content = new JPanel(new BorderLayout(10, 8));
 		content.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
 		content.add(left, BorderLayout.CENTER);
-		content.add(right, BorderLayout.EAST);
+		// the options scroll when they don't fit: their messages (raceways, start,
+		// heights) wrap to more lines once they're filled in, after the dialog is sized
+		final javax.swing.JScrollPane rightScroll = new javax.swing.JScrollPane(right,
+			javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
+		{
+			private static final long serialVersionUID = 1L;
+
+			// wide enough for the options and the scroll bar, so its showing doesn't squeeze them
+			@Override
+			public java.awt.Dimension getPreferredSize()
+			{
+				java.awt.Dimension d = super.getPreferredSize();
+				d.width += getVerticalScrollBar().getPreferredSize().width;
+				return d;
+			}
+		};
+		rightScroll.setBorder(BorderFactory.createEmptyBorder());
+		rightScroll.getVerticalScrollBar().setUnitIncrement(16);
+		content.add(rightScroll, BorderLayout.EAST);
 		content.add(buttons, BorderLayout.SOUTH);
 		setContentPane(content);
 		getRootPane().setDefaultButton(importButton);
@@ -523,6 +557,16 @@ public class OsmImportDialog extends JDialog
 		// where the track keeps where it is on the earth (every game: in its file or its project)
 		if (barriersAllowed)
 			row(p, c, null, barriersCheck);
+		// last, after the barriers: adding them builds the track again, which starts its
+		// project and terrain settings afresh
+		backgroundCheck.setToolTipText("<html>After the import (and after the barriers, when they're added too), Get Background Image opens:<br>"
+			+ "an aerial image where the track is, turned and scaled to it.</html>");
+		row(p, c, null, backgroundCheck);
+		elevationMapCheck.setToolTipText("<html>After the import (and after the barriers and the background image, when they're asked for too),<br>"
+			+ "Generate Elevation Map opens: the ground's real heights around the track, for the terrain trackgen adds,<br>"
+			+ "from the same source as the track's heights when they were downloaded. It sets the Elevation Map,<br>"
+			+ "Minimum Altitude and Maximum Altitude in Properties &gt; Terrain.</html>");
+		row(p, c, null, elevationMapCheck);
 		return p;
 	}
 

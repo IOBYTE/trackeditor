@@ -84,7 +84,9 @@ public class ElevationMapDialog extends JDialog
 		JLabel intro = new JLabel("<html><body style='width:420px'>Makes the terrain's elevation map from the ground's real heights, "
 			+ "for the heights of the terrain trackgen adds around the track (the track keeps its own). It covers the track and the "
 			+ "border margin around it, and is moved to the track's heights where the road is. It's saved in the track's folder, "
-			+ "and the Elevation Map, Minimum Altitude and Maximum Altitude are set; OK in Properties keeps them.</body></html>");
+			+ "and the Elevation Map, Minimum Altitude and Maximum Altitude are set"
+			// from Properties > Terrain, its fields; otherwise (after an import) the track's
+			+ (owner == editorFrame ? " in Properties &gt; Terrain." : "; OK in Properties keeps them.") + "</body></html>");
 		content.add(intro, BorderLayout.NORTH);
 
 		JPanel options = new JPanel(new GridBagLayout());

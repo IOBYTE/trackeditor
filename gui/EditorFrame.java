@@ -1967,6 +1967,44 @@ public class EditorFrame extends JFrame implements TrackContext
 			final Imported built = new Imported(trackData, imported);
 			importBarriers(false, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
 		}
+		// after the barriers (their dialog waits until it's closed): adding them builds
+		// the track again, with a new project's settings (no background image) and new
+		// terrain settings (no elevation map), and only while nothing can be undone
+		if (dialog.wantsBackgroundImage())
+			getBackgroundImage();
+		if (dialog.wantsElevationMap())
+			generateElevationMap();
+	}
+
+	/** View > Get background image: an aerial image where the track is (BackgroundImageDialog), or why there can't be one */
+	private void getBackgroundImage()
+	{
+		String problem = BackgroundImageDialog.problem(this);
+		if (problem != null)
+		{
+			JOptionPane.showMessageDialog(this, problem, "Get Background Image", JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		new BackgroundImageDialog(this).setVisible(true);
+	}
+
+	/**
+	 * The terrain's elevation map, as Properties > Terrain > Generate makes it, over the
+	 * track and its border margin (trackgen's default when it has none): the map's file,
+	 * minimum and maximum altitude are set on the track straight away.
+	 */
+	private void generateElevationMap()
+	{
+		TerrainGeneration terrain = getTerrainGeneration();
+		double margin = terrain.getBorderMargin();
+		if (Double.isNaN(margin) || margin < 0)
+			margin = TerrainGeneration.DEFAULT_BORDER_MARGIN;
+		new ElevationMapDialog(this, this, margin, (fileName, minimum, maximum) -> {
+			terrain.setElevationMap(fileName);
+			terrain.setMinimumAltitude(minimum);
+			terrain.setMaximumAltitude(maximum);
+			documentIsModified = true;
+		}).setVisible(true);
 	}
 
 	/** how far a barrier's end may move as the track is imported again and still be the same end, m */
@@ -2547,15 +2585,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		getBackgroundMenuItem = getBackground;
 		getBackground.setToolTipText("An aerial image where the track is (its Georeference), turned and scaled to the track: "
 			+ "USGS in the United States, PDOK in the Netherlands, Sentinel-2 elsewhere, or your own with its world file");
-		getBackground.addActionListener(e -> {
-			String problem = BackgroundImageDialog.problem(this);
-			if (problem != null)
-			{
-				JOptionPane.showMessageDialog(this, problem, "Get Background Image", JOptionPane.INFORMATION_MESSAGE);
-				return;
-			}
-			new BackgroundImageDialog(this).setVisible(true);
-		});
+		getBackground.addActionListener(e -> getBackgroundImage());
 		viewMenu.add(getBackground);
 		JMenuItem alignBackground = new JMenuItem("Align background image...");
 		alignBackground.setToolTipText("A picture of the circuit without a world file (a screenshot, a scanned map): placed under the track "
@@ -4668,13 +4698,15 @@ public class EditorFrame extends JFrame implements TrackContext
 		// TORCS and CSR (and Speed Dreams when chosen) make acc files with accc, which
 		// needs its settings
 		List<List<String>> acccSteps = null;
+		// accc's settings not set in Properties > Terrain > ACC have defaults (see
+		// TerrainGeneration.DEFAULT_ACC_GROUP_DISTANCES); its group distances must rise
 		if (acc && makesAccWithAccc())
 		{
-			String missing = getMissingAcccSettings();
-			if (missing != null)
+			String groups = getTerrainGeneration().getAccGroupDistanceProblem();
+			if (groups != null)
 			{
-				JOptionPane.showMessageDialog(this, "Set the accc " + missing + " in Properties > Terrain > ACC:\n" +
-					"accc needs them to make the acc file.", "Exporting ACC", JOptionPane.ERROR_MESSAGE);
+				JOptionPane.showMessageDialog(this, "In Properties > Terrain > ACC, the " + groups + ".\n"
+					+ "accc needs group 1 < group 2 < group 3 to make the acc file.", "Exporting ACC", JOptionPane.ERROR_MESSAGE);
 				return;
 			}
 		}
@@ -4784,24 +4816,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * @return the accc settings that aren't set, or null: without the group and split
-	 *         distances accc doesn't group the track by distance
-	 */
-	private String getMissingAcccSettings()
-	{
-		TerrainGeneration terrain = getTerrainGeneration();
-		List<String> missing = new ArrayList<String>();
-		for (int i = 0; i < TerrainGeneration.ACC_GROUP_DISTANCE_KEYS.length; i++)
-		{
-			if (Double.isNaN(terrain.getAccGroupDistance(i)))
-				missing.add("group " + (i + 1) + " distance");
-		}
-		if (Double.isNaN(terrain.getAccSplitDistance()))
-			missing.add("split distance");
-		return missing.isEmpty() ? null : String.join(", ", missing);
-	}
-
-	/**
 	 * @return how TORCS and CSR (and Speed Dreams when chosen) make an acc track, one
 	 *         program after the other, like
 	 *         TORCS's tracks are made: trackgen checks the track (-z), makes the track,
@@ -4873,14 +4887,14 @@ public class EditorFrame extends JFrame implements TrackContext
 			accc.add(base + "-trk-raceline.ac");
 		}
 		accc.add("-d3");
-		accc.add(acccNumber(terrain.getAccGroupDistance(2)));
+		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(2)));
 		accc.add("-d2");
-		accc.add(acccNumber(terrain.getAccGroupDistance(1)));
+		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(1)));
 		accc.add("-d1");
-		accc.add(acccNumber(terrain.getAccGroupDistance(0)));
+		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(0)));
 		accc.add("-S");
-		accc.add(acccNumber(terrain.getAccSplitDistance()));
-		if ("yes".equals(terrain.getAccExtendedStrips()))
+		accc.add(acccNumber(terrain.getAccSplitDistanceOrDefault()));
+		if (terrain.getAccExtendedStripsOrDefault())
 			accc.add("-es");
 		steps.add(accc);
 

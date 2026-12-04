@@ -113,7 +113,7 @@ public class TerrainProperties extends PropertyPanel
 	private SurfaceComboBox[]	bridgeSurfaceComboBoxes		= new SurfaceComboBox[TerrainGeneration.CROSSING_BRIDGE_SURFACE_KEYS.length];
 	// accc
 	private JTextField[]		accGroupDistanceTextFields	= new JTextField[TerrainGeneration.ACC_GROUP_DISTANCE_KEYS.length];
-	private JTextField			accSplitDistanceTextField	= hintTextField("none (no split)");
+	private JTextField			accSplitDistanceTextField	= hintTextField(acccHint(TerrainGeneration.DEFAULT_ACC_SPLIT_DISTANCE));
 	private JComboBox<String>	accExtendedStripsComboBox	= null;
 	// CSR, experimental: how trackgen builds the road's surface
 	private JComboBox<String>	roadLanesComboBox			= null;
@@ -853,6 +853,12 @@ public class TerrainProperties extends PropertyPanel
 	 * @return what accc needs to make a .acc track from trackgen's .ac files (kept in
 	 *         the track for every game: no game or trackgen reads them)
 	 */
+	/** @return a field's hint for accc's default distance: "300 (default)" */
+	private static String acccHint(double meters)
+	{
+		return (meters == Math.rint(meters) ? String.valueOf((long) meters) : String.valueOf(meters)) + " (default)";
+	}
+
 	private javax.swing.JPanel getAccPanel()
 	{
 		javax.swing.JPanel panel = new javax.swing.JPanel();
@@ -860,12 +866,12 @@ public class TerrainProperties extends PropertyPanel
 		TerrainGeneration terrain = getEditorFrame().getTerrainGeneration();
 
 		String[] names = {"Group 1 Distance", "Group 2 Distance", "Group 3 Distance"};
-		String[] tips = {"accc -d1: the distance of group 1 (for example 300 m)",
-			"accc -d2: the distance of group 2 (for example 500 m)",
-			"accc -d3: the largest distance of the groups (for example 1000 m)"};
+		String[] tips = {"accc -d1: objects closer than this go in group 1 (default 300 m)",
+			"accc -d2: objects closer than this go in group 2 (default 500 m)",
+			"accc -d3: objects closer than this go in group 3; the largest of the three, as farther ones are left out (default 1000 m)"};
 		for (int i = 0; i < accGroupDistanceTextFields.length; i++)
 		{
-			accGroupDistanceTextFields[i] = hintTextField("none (no grouping)");
+			accGroupDistanceTextFields[i] = hintTextField(acccHint(TerrainGeneration.DEFAULT_ACC_GROUP_DISTANCES[i]));
 			addLabel(panel, i, new JLabel(), names[i], 120);
 			addTextField(panel, i, accGroupDistanceTextFields[i], terrain.getAccGroupDistance(i), 140, 125);
 			accGroupDistanceTextFields[i].setToolTipText(tips[i]);
@@ -873,19 +879,19 @@ public class TerrainProperties extends PropertyPanel
 		}
 		addLabel(panel, 3, new JLabel(), "Split Distance", 120);
 		addTextField(panel, 3, accSplitDistanceTextField, terrain.getAccSplitDistance(), 140, 125);
-		accSplitDistanceTextField.setToolTipText("accc -S: the distance at which TERRAIN objects are split (for example, 300 m)");
+		accSplitDistanceTextField.setToolTipText("accc -S: the distance at which TERRAIN objects are split (default 300 m)");
 		showFileText(accSplitDistanceTextField, null, "Graphic/Terrain Generation/" + utils.circuit.TerrainGeneration.ACC_SPLIT_DISTANCE_KEY);
 
 		addLabel(panel, 4, new JLabel(), "Extended Strips", 120);
-		String[] items = {"none (no)", "yes", "no"};
+		String[] items = {"none (" + TerrainGeneration.DEFAULT_ACC_EXTENDED_STRIPS + ")", "yes", "no"};
 		accExtendedStripsComboBox = new JComboBox<String>(items);
 		accExtendedStripsComboBox.setBounds(140, 10 + 4 * 27, 125, 23);
 		selectItem(accExtendedStripsComboBox, terrain.getAccExtendedStrips());
-		accExtendedStripsComboBox.setToolTipText("accc -es: the extended file format for strips");
+		accExtendedStripsComboBox.setToolTipText("accc -es: the extended file format for strips (default yes)");
 		panel.add(accExtendedStripsComboBox);
 
 		JLabel note = new JLabel("<html>The settings accc needs to make a .acc track from trackgen's .ac files. " +
-			"accc doesn't group by distance without the group distances.</html>");
+			"Ones left empty get the defaults shown, which aren't written to the track.</html>");
 		note.setBounds(10, 10 + 6 * 27, 480, 50);
 		panel.add(note);
 

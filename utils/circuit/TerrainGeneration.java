@@ -37,6 +37,13 @@ public class TerrainGeneration
 		{"acc group 1 distance", "acc group 2 distance", "acc group 3 distance"};
 	public static final String		ACC_SPLIT_DISTANCE_KEY			= "acc terrain split distance";
 	public static final String		ACC_EXTENDED_STRIPS_KEY			= "acc extended strips";
+	// what accc is given when the track doesn't say (nothing is written to the track
+	// for them): groups at 300, 500 and 1000 m (accc's -d3 must be the largest, as an
+	// object no group's distance reaches is left out of the groups), TERRAIN objects
+	// split at 300 m, and strips in the extended format
+	public static final double[]	DEFAULT_ACC_GROUP_DISTANCES		= {300, 500, 1000};
+	public static final double		DEFAULT_ACC_SPLIT_DISTANCE		= 300;
+	public static final String		DEFAULT_ACC_EXTENDED_STRIPS		= "yes";
 	// CSR, experimental: how trackgen builds the road's surface (the editor's 3D view
 	// builds it so; the track loader and the physics never read them)
 	public static final String		ROAD_LANES_KEY					= "road lanes";
@@ -366,6 +373,11 @@ public class TerrainGeneration
 	{
 		accGroupDistances[index] = distance;
 	}
+	/** @return accc's -d1, -d2 or -d3 (index 0, 1 or 2): the track's, or the default when it has none */
+	public double getAccGroupDistanceOrDefault(int index)
+	{
+		return Double.isNaN(accGroupDistances[index]) ? DEFAULT_ACC_GROUP_DISTANCES[index] : accGroupDistances[index];
+	}
 
 	/** @return accc's -S: the distance TERRAIN objects are split at */
 	public double getAccSplitDistance()
@@ -376,6 +388,46 @@ public class TerrainGeneration
 	{
 		this.accSplitDistance = accSplitDistance;
 	}
+	/**
+	 * @return what's wrong with accc's group distances as it gets them (the track's, or
+	 *         the defaults), or null: each must be greater than 0, and each greater than
+	 *         the one before (-d1 &lt; -d2 &lt; -d3), as accc puts an object in the first
+	 *         group whose distance it's closer than, and leaves out one that's no closer
+	 *         than -d3
+	 */
+	public String getAccGroupDistanceProblem()
+	{
+		java.util.List<String> problems = new java.util.ArrayList<String>();
+		double before = 0;
+		for (int i = 0; i < accGroupDistances.length; i++)
+		{
+			double distance = getAccGroupDistanceOrDefault(i);
+			String which = "group " + (i + 1) + " distance " + accNumber(distance) + " m"
+				+ (Double.isNaN(accGroupDistances[i]) ? " (the default)" : "");
+			if (Double.isInfinite(distance) || !(distance > 0))
+			{
+				problems.add(which + " must be greater than 0");
+				continue;
+			}
+			if (i > 0 && !(distance > before))
+				problems.add(which + " must be greater than group " + i + "'s " + accNumber(before) + " m"
+					+ (i == 1 ? ", or group 2 gets nothing" : ": objects " + accNumber(before) + " m or more away are left out of the groups"));
+			before = Math.max(before, distance);
+		}
+		return problems.isEmpty() ? null : String.join("; ", problems);
+	}
+
+	/** @return a distance without a needless .0 */
+	private static String accNumber(double meters)
+	{
+		return meters == Math.rint(meters) && Math.abs(meters) < 1e15 ? Long.toString((long) meters) : Double.toString(meters);
+	}
+
+	/** @return accc's -S: the track's, or the default when it has none */
+	public double getAccSplitDistanceOrDefault()
+	{
+		return Double.isNaN(accSplitDistance) ? DEFAULT_ACC_SPLIT_DISTANCE : accSplitDistance;
+	}
 
 	/** @return "yes" for accc's -es (the extended file format for strips), "no" or null */
 	public String getAccExtendedStrips()
@@ -385,6 +437,11 @@ public class TerrainGeneration
 	public void setAccExtendedStrips(String accExtendedStrips)
 	{
 		this.accExtendedStrips = accExtendedStrips;
+	}
+	/** @return whether accc gets -es: the track's "yes" or "no", or the default when it has neither */
+	public boolean getAccExtendedStripsOrDefault()
+	{
+		return "yes".equals(accExtendedStrips == null ? DEFAULT_ACC_EXTENDED_STRIPS : accExtendedStrips);
 	}
 
 	/**

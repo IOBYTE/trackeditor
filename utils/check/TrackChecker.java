@@ -2520,6 +2520,12 @@ public class TrackChecker
 	{
 		checkRoadSurface();
 
+		// accc's -d1, -d2 and -d3 (Export ACC)
+		String groups = trackData.getGraphic().getTerrainGeneration().getAccGroupDistanceProblem();
+		if (groups != null)
+			report.append("Terrain Generation ACC " + groups + ". Export ACC won't run accc until they rise from group 1 to group 3.\n",
+				properties("Terrain", "ACC"));
+
 		// TORCS trackgen stops with an error for these
 		if (trackContext.getGameType().hasTorcsTrackgenKeys())
 		{

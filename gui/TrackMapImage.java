@@ -21,7 +21,6 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
-import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
@@ -47,7 +46,12 @@ public final class TrackMapImage
 
 	private static final Color	LINE			= Color.WHITE;
 	private static final Color	EDGE			= new Color(40, 40, 40);
-	private static final Color	START			= new Color(220, 30, 30);
+	// the dark halo around the white line, so it shows on a light background too (as
+	// the games' own outlines have): from faint at its outside to dark against the line
+	private static final int[]	HALO_ALPHAS		= { 60, 90, 140 };
+	// Speed Dreams' outlines' shadow (as Dijon's outline.png has it): its alpha 1, 2...
+	// pixels out from the white line, nearly black at the line and fading to nothing
+	private static final int[]	SHADOW_ALPHAS	= { 245, 217, 191, 166, 145, 124, 101, 77, 53, 30, 8 };
 	// how far apart the centerline's points are, in meters
 	private static final double	STEP			= 1;
 	// room left for antialiasing beyond the margin, in pixels
@@ -67,7 +71,7 @@ public final class TrackMapImage
 	/** The parts of the start marker, around the start of the track in the picture */
 	private static final class Marker
 	{
-		// filled white with a dark edge (the flag) or filled in red (the start mark)
+		// filled white with a dark edge (the flag)
 		final List<Shape>	parts	= new ArrayList<Shape>();
 		final Color			fill;
 		final BasicStroke	edge;
@@ -116,7 +120,12 @@ public final class TrackMapImage
 		}
 
 		int size = map ? MAP_SIZE : OUTLINE_SIZE;
-		double line = map ? 22 : 8;
+		// Speed Dreams' and CSR's outlines as theirs are drawn (Dijon's, for one): an
+		// 11 pixel white line in a dark shadow 11 pixels wide on each side
+		double line = map ? 22 : 11;
+		// the halo's width on each side of the line, pixels; the line and its halo are what's fitted
+		double halo = map ? 6 : SHADOW_ALPHAS.length;
+		double drawn = line + 2 * halo;
 		// as TORCS's maps: max(2, size / 128), plus room for antialiasing
 		double margin = Math.max(2, size / 128.0) + SMOOTHING;
 
@@ -126,23 +135,25 @@ public final class TrackMapImage
 		double[] start = points.get(0);
 		double ax = Math.cos(first.angleZS), ay = -Math.sin(first.angleZS);
 		double lx = ay, ly = -ax;
-		Marker marker = map ? flag(ax, ay, lx, ly, line) : startMark(lx, ly, line);
-		Rectangle2D markerBounds = marker.bounds();
+		// TORCS's map has a flag at the start; Speed Dreams' and CSR's outlines have no
+		// mark at all, as theirs don't
+		Marker marker = map ? flag(ax, ay, lx, ly, line) : null;
+		Rectangle2D markerBounds = marker == null ? null : marker.bounds();
 
 		// the largest scale at which the line and the marker fit: the space they
 		// take grows with the scale (it's convex in it), so the scales that fit
 		// are from 0 up to the one looked for
 		double room = size - 2 * margin;
 		double hi = 1;
-		while (span(points, line, start, markerBounds, hi) < room && hi < 1e9)
+		while (span(points, drawn, start, markerBounds, hi) < room && hi < 1e9)
 			hi *= 2;
 		double lo = 0;
-		if (span(points, line, start, markerBounds, lo) >= room)
+		if (span(points, drawn, start, markerBounds, lo) >= room)
 			throw new NotDrawableException("The picture is too small for the track.");
 		for (int i = 0; i < 60; i++)
 		{
 			double mid = (lo + hi) / 2;
-			if (span(points, line, start, markerBounds, mid) <= room)
+			if (span(points, drawn, start, markerBounds, mid) <= room)
 				lo = mid;
 			else
 				hi = mid;
@@ -163,7 +174,7 @@ public final class TrackMapImage
 		}
 
 		// the drawing centered
-		double[] b = bounds(points, line, start, markerBounds, scale);
+		double[] b = bounds(points, drawn, start, markerBounds, scale);
 		double ox = size / 2.0 - (b[0] + b[2]) / 2, oy = size / 2.0 - (b[1] + b[3]) / 2;
 
 		BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
@@ -184,12 +195,34 @@ public final class TrackMapImage
 					path.lineTo(x, y);
 			}
 			path.closePath();
+			if (!map)
+			{
+				// the shadow, pixel by pixel from its outside in: each narrower ring replaces
+				// what's under it, so each pixel has the alpha for its distance from the line
+				java.awt.Composite over = g.getComposite();
+				g.setComposite(java.awt.AlphaComposite.Src);
+				for (int k = SHADOW_ALPHAS.length; k >= 1; k--)
+				{
+					g.setColor(new Color(0, 0, 0, SHADOW_ALPHAS[k - 1]));
+					g.setStroke(new BasicStroke((float) (line + 2 * k), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+					g.draw(path);
+				}
+				g.setComposite(over);
+			}
+			// the halo, widest and faintest first, each narrower one darkening it nearer the line
+			for (int i = 0; map && i < HALO_ALPHAS.length; i++)
+			{
+				double width = line + 2 * halo * (HALO_ALPHAS.length - i) / HALO_ALPHAS.length;
+				g.setColor(new Color(0, 0, 0, HALO_ALPHAS[i]));
+				g.setStroke(new BasicStroke((float) width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				g.draw(path);
+			}
 			g.setColor(LINE);
 			g.setStroke(new BasicStroke((float) line, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 			g.draw(path);
 
 			AffineTransform at = AffineTransform.getTranslateInstance(ox + start[0] * scale, oy - start[1] * scale);
-			for (Shape part : marker.parts)
+			for (Shape part : marker == null ? new ArrayList<Shape>() : marker.parts)
 			{
 				Shape placed = at.createTransformedShape(part);
 				g.setColor(marker.fill);
@@ -235,6 +268,8 @@ public final class TrackMapImage
 		minY -= line / 2;
 		maxX += line / 2;
 		maxY += line / 2;
+		if (marker == null)
+			return new double[] { minX, minY, maxX, maxY };
 		double sx = start[0] * scale, sy = -start[1] * scale;
 		minX = Math.min(minX, sx + marker.getMinX());
 		minY = Math.min(minY, sy + marker.getMinY());
@@ -271,16 +306,6 @@ public final class TrackMapImage
 		Marker marker = new Marker(LINE, new BasicStroke((float) Math.max(2, line / 8), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 		marker.parts.add(poleShape);
 		marker.parts.add(flagShape);
-		return marker;
-	}
-
-	/** A red mark across the track at the start line, around the start */
-	private static Marker startMark(double lx, double ly, double line)
-	{
-		double reach = line * 1.4;
-		BasicStroke stroke = new BasicStroke((float) Math.max(2, line * 0.6), BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER);
-		Marker marker = new Marker(START, null);
-		marker.parts.add(stroke.createStrokedShape(new Line2D.Double(-lx * reach, -ly * reach, lx * reach, ly * reach)));
 		return marker;
 	}
 
