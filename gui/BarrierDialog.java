@@ -72,6 +72,8 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			runoffsCheck		= new JCheckBox("Run-offs: split segments, narrow ones become borders", true);
 	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
 	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
+	/** OpenStreetMap's buildings downloaded too (off unless asked: they're many), for the Show OpenStreetMap buildings button */
+	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings", false);
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
 	private List<Barriers.SurfaceArea>	grounds			= new ArrayList<Barriers.SurfaceArea>();
 	private List<Barriers.Runoff>		runoffs			= new ArrayList<Barriers.Runoff>();
@@ -111,6 +113,8 @@ public class BarrierDialog extends JDialog
 	private final JButton			applyButton			= new JButton("Apply");
 
 	private List<Barriers.Barrier>	barriers;
+	/** the download's buildings in the track's frame (none when it was downloaded without them) */
+	private List<gui.view.CircuitView.OsmBuilding>	buildings	= new ArrayList<gui.view.CircuitView.OsmBuilding>();
 	private BarrierSides.Plan		plan;
 	private SwingWorker<String, Void>	worker;
 	/**
@@ -264,7 +268,6 @@ public class BarrierDialog extends JDialog
 				+ "The other sides' borders stay as they are.</html>");
 			runoffsCheck.setToolTipText("<html>Where OpenStreetMap maps a run-off area beside the road (motorsport=runoff, raceway=runoff),<br>"
 					+ "segments are split where run-offs start and end. The sides don't get the run-off's surface. Downloads from before need downloading again.</html>");
-			runoffsCheck.addActionListener(e -> match());
 		}
 		widthsCheck.addActionListener(e -> match());
 		curbsCheck.addActionListener(e -> match());
@@ -314,15 +317,27 @@ public class BarrierDialog extends JDialog
 				+ "CSR doesn't build them yet. Downloads from before need downloading again.</html>");
 		}
 		marshalCheck.addActionListener(e -> match());
+		buildingsCheck.addActionListener(e -> match());
+		c.gridy = 12;
+		options.add(buildingsCheck, c);
+		buildingsCheck.setToolTipText("<html>The download has OpenStreetMap's buildings too, and the parts they're mapped in (building=*, building:part=*),<br>"
+			+ "kept with the barriers. The summary below sums up the ones within the terrain border: how many, their footprint,<br>"
+			+ "where their heights are from, the tallest and their kinds; the Show OpenStreetMap buildings button draws them in the 2D view.<br>"
+			+ "Nothing is built from them yet. Downloads from before need downloading again.</html>");
+		// one width all round (not CSR's experimental mode): the sides keep their widths
+		// and their barriers unless asked, as there are no zippers to fit sides that
+		// reach far out (see defaultOn)
+		positionsCheck.setSelected(defaultOn(positionsCheck));
+		gapsCheck.setSelected(gapsCheck.isSelected() && defaultOn(gapsCheck));
 		loadOptions();
 		fitEnabled.run();
 		c.gridx = 0;
-		c.gridy = 12;
+		c.gridy = 13;
 		c.gridwidth = 2;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 13;
+		c.gridy = 14;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -395,6 +410,7 @@ public class BarrierDialog extends JDialog
 				String json = new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8);
 				barriers = Barriers.parse(json);
 				readRoad(json);
+				readBuildings(json);
 				downloadButton.setText("Download again");
 				String osmTime = utils.geo.Raceways.osmTimestamp(json);
 				status.setText(String.format(Locale.US, "%d barrier lines from the download of %tF in the track's source folder%s.", barriers.size(),
@@ -429,6 +445,7 @@ public class BarrierDialog extends JDialog
 		load(curbsCheck, p.getBarrierCurbs());
 		load(surfacesCheck, p.getBarrierSideSurfaces());
 		load(runoffsCheck, p.getBarrierRunoffs());
+		load(buildingsCheck, p.getBarrierBuildings());
 	}
 
 	private void load(JCheckBox check, Boolean saved)
@@ -481,19 +498,38 @@ public class BarrierDialog extends JDialog
 		changed |= save(surfacesCheck, p.getBarrierSideSurfaces(), p::setBarrierSideSurfaces);
 		changed |= save(runoffsCheck, p.getBarrierRunoffs(), p::setBarrierRunoffs);
 		changed |= save(marshalCheck, p.getBarrierMarshalPosts(), p::setBarrierMarshalPosts);
+		// off unless asked: kept only when it's on, or was
+		if (p.getBarrierBuildings() != null ? p.getBarrierBuildings() != buildingsCheck.isSelected() : buildingsCheck.isSelected())
+		{
+			p.setBarrierBuildings(buildingsCheck.isSelected());
+			changed = true;
+		}
 		distance();
 		if (changed)
 			editorFrame.documentIsModified = true;
 	}
 
 	/** @return whether it changed what's kept: not for a check box the track can't have */
+	/**
+	 * @return whether an option is on when the project keeps nothing for it: all are,
+	 *         but outside CSR's experimental mode the side widths from where the
+	 *         barriers are, and no barrier where OpenStreetMap has none, which are off
+	 *         there (the sides keep their widths and barriers unless asked)
+	 */
+	private boolean defaultOn(JCheckBox check)
+	{
+		if (check == positionsCheck || check == gapsCheck)
+			return editorFrame.getCsrExperimental();
+		return true;
+	}
+
 	private boolean save(JCheckBox check, Boolean saved, java.util.function.Consumer<Boolean> set)
 	{
 		if (!available(check))
 			return false;
 		boolean now = check.isSelected();
-		// the same as kept, or nothing kept and the default (all are on): nothing to keep
-		if (saved != null ? saved == now : now)
+		// the same as kept, or nothing kept and the default: nothing to keep
+		if (saved != null ? saved == now : now == defaultOn(check))
 			return false;
 		set.accept(now);
 		return true;
@@ -626,6 +662,7 @@ public class BarrierDialog extends JDialog
 		if (worker != null)
 			return;
 		final double[] area = searchArea(Math.max(distance(), 100));
+		final boolean withBuildings = buildingsCheck.isSelected();
 		// the Overpass server searches first, then answers: while it searches
 		// there's only the time to show, then what has arrived
 		final long started = System.currentTimeMillis();
@@ -646,7 +683,7 @@ public class BarrierDialog extends JDialog
 			@Override
 			protected String doInBackground() throws Exception
 			{
-				return Barriers.download(area[0], area[1], area[2], (bytes, attempt) -> {
+				return Barriers.download(area[0], area[1], area[2], withBuildings, (bytes, attempt) -> {
 					if (attempt != arrived[1])
 						arrived[0] = -1;
 					arrived[1] = attempt;
@@ -668,6 +705,7 @@ public class BarrierDialog extends JDialog
 					String json = get();
 					barriers = Barriers.parse(json);
 					readRoad(json);
+					readBuildings(json);
 					File saved = savedFile();
 					if (saved != null)
 					{
@@ -683,8 +721,12 @@ public class BarrierDialog extends JDialog
 					}
 					downloadButton.setText("Download again");
 					String osmTime = utils.geo.Raceways.osmTimestamp(json);
-					status.setText(String.format(Locale.US, "%d barrier lines within %.0f m of the track's middle%s.", barriers.size(), area[2],
+					String withThem = withBuildings
+						? String.format(Locale.US, " and %d building%s", buildings.size(), buildings.size() == 1 ? "" : "s") : "";
+					status.setText(String.format(Locale.US, "%d barrier lines%s within %.0f m of the track's middle%s.", barriers.size(), withThem, area[2],
 						osmTime != null ? " (OpenStreetMap as of " + osmTime + ")" : ""));
+					// the 2D view draws what was downloaded, when it's showing them
+					editorFrame.osmDownloaded();
 					match();
 				}
 				catch (InterruptedException | ExecutionException | IOException e)
@@ -699,6 +741,51 @@ public class BarrierDialog extends JDialog
 	}
 
 	/** Keeps the download's kerbs and the outline of the track's surface (CSR, experimental). */
+	/** Reads the buildings in a download, in the track's frame (none when it has none, or can't be read). */
+	private void readBuildings(String json)
+	{
+		buildings = new ArrayList<gui.view.CircuitView.OsmBuilding>();
+		try
+		{
+			for (Barriers.Building b : Barriers.parseBuildings(json))
+			{
+				List<double[][]> lines = new ArrayList<double[][]>();
+				for (double[][] outline : b.outlines)
+				{
+					double[][] points = new double[outline.length][];
+					for (int i = 0; i < points.length; i++)
+						points[i] = frame.xy(outline[i][0], outline[i][1]);
+					lines.add(points);
+				}
+				buildings.add(new gui.view.CircuitView.OsmBuilding(b.part, lines, b.inner, b.kind, b.name, b.height, b.minHeight, b.heightFrom));
+			}
+		}
+		catch (IOException e)
+		{
+			// none
+		}
+	}
+
+	/**
+	 * @return the buildings' stats for the summary: the ones wholly within the
+	 *         terrain border (the track's bounds and its border margin, where trackgen
+	 *         builds terrain); empty when there are none and Buildings is off
+	 */
+	private String buildingStats()
+	{
+		if (buildings.isEmpty())
+			return buildingsCheck.isSelected()
+				? "\n\nBuildings: the download has none. One from before the Buildings option has none: Download again." : "";
+		gui.view.CircuitView view = editorFrame.getCircuitView();
+		List<gui.view.CircuitView.OsmBuilding> inside = view != null ? view.osmBuildingsInside(buildings) : buildings;
+		StringBuilder text = new StringBuilder(String.format(Locale.US,
+			"\n\nBuildings within the terrain border (the track's bounds and its border margin; %d more in the download are outside it):",
+			buildings.size() - inside.size()));
+		for (String line : gui.view.CircuitView.osmBuildingStats(inside))
+			text.append("\n  ").append(line);
+		return text.toString();
+	}
+
 	private void readRoad(String json)
 	{
 		try
@@ -957,6 +1044,7 @@ public class BarrierDialog extends JDialog
 						kindsOf(ch), format(ch.startWidth), format(ch.endWidth), ch.found < 0.95 ? String.format(Locale.US, " (%.0f%% of it)", ch.found * 100) : ""));
 			}
 		}
+		text.append(buildingStats());
 		summary.setText(text.toString());
 		summary.setCaretPosition(0);
 		// not while the barriers or the ground's heights are downloading: the download
@@ -1819,6 +1907,10 @@ public class BarrierDialog extends JDialog
 		results.add(follow + " segment side" + (follow == 1 ? " follows" : "s follow") + " a barrier now.");
 		if (gaps > 0)
 			results.add(gaps + " segment side" + (gaps == 1 ? " has" : "s have") + " no barrier.");
+		if (plan.shortOfCenter > 0 && !plan.typesOnly)
+			results.add(plan.shortOfCenter + " segment side" + (plan.shortOfCenter == 1 ? " stops" : "s stop")
+				+ " short of the center of the curve it's the inside of: out to its barrier the game would fold it over"
+				+ " (with one width all round the hairpins aren't zipped).");
 		if (splits > 0)
 			results.add(splits + " segment" + (splits == 1 ? " was" : "s were") + " split where barriers or kerbs end.");
 		if (widened > 0)

@@ -1989,6 +1989,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowOsmServiceWays())
 				drawOsmServiceWays((Graphics2D) g);
 			
+			if (osmBuildings != null)
+				drawOsmBuildings((Graphics2D) g);
+
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -2798,6 +2801,222 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		g2.setColor(oldColor);
 		g2.setStroke(oldStroke);
 		g2.setFont(oldFont);
+	}
+
+	/** a building of OpenStreetMap's, or a part of one, to draw: its outlines' lines in the track's frame, m */
+	public static final class OsmBuilding
+	{
+		final boolean			part;
+		final List<double[][]>	lines;
+		/** for each line, whether it's an inner one (a courtyard) */
+		final boolean[]			inner;
+		/** what it is (building=* or building:part=*), and its name or null */
+		final String			kind, name;
+		/** its height, m, NaN for unknown; where its walls start, m */
+		final double			height, minHeight;
+		/** where the height is from: "height", "levels", or null */
+		final String			heightFrom;
+		/** its footprint, m²: its closed outer lines less its inner ones */
+		final double			area;
+
+		public OsmBuilding(boolean part, List<double[][]> lines, boolean[] inner, String kind, String name, double height, double minHeight,
+			String heightFrom)
+		{
+			this.part = part;
+			this.lines = lines;
+			this.inner = inner;
+			this.kind = kind;
+			this.name = name;
+			this.height = height;
+			this.minHeight = minHeight;
+			this.heightFrom = heightFrom;
+			double a = 0;
+			for (int l = 0; l < lines.size(); l++)
+			{
+				double[][] line = lines.get(l);
+				double[] first = line[0], last = line[line.length - 1];
+				if (line.length < 4 || first[0] != last[0] || first[1] != last[1])
+					continue;
+				double twice = 0;
+				for (int i = 0; i + 1 < line.length; i++)
+					twice += line[i][0] * line[i + 1][1] - line[i + 1][0] * line[i][1];
+				a += (inner != null && l < inner.length && inner[l] ? -1 : 1) * Math.abs(twice) / 2;
+			}
+			area = Math.max(0, a);
+		}
+
+		/** @return its label: its name or what it is, and its height (L for one from levels), or "?" for none */
+		String label()
+		{
+			String what = name != null ? name : "yes".equals(kind) ? (part ? "part" : "building") : kind;
+			String high = Double.isNaN(height) ? "?" : String.format(java.util.Locale.US, "%.0f m%s", height, "levels".equals(heightFrom) ? " (L)" : "");
+			if (minHeight > 0)
+				high += String.format(java.util.Locale.US, " from %.0f m", minHeight);
+			return what + " " + high;
+		}
+	}
+
+	/** OpenStreetMap's buildings: drawn as brown outlines, filled lightly; null for none */
+	private List<OsmBuilding>	osmBuildings	= null;
+
+	/** Shows OpenStreetMap's buildings (the Show OpenStreetMap buildings button), or none (null). */
+	public void setOsmBuildings(List<OsmBuilding> buildings)
+	{
+		osmBuildings = buildings;
+		repaint();
+	}
+
+	/**
+	 * Draws OpenStreetMap's buildings, under the barriers: the whole buildings filled
+	 * lightly, with a brown outline, and their parts' outlines thinner and dashed
+	 * (a building mapped in parts has both). A multipolygon's lines are filled
+	 * together, even-odd, so its courtyards stay open.
+	 */
+	private void drawOsmBuildings(Graphics2D g)
+	{
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke whole = new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND);
+		java.awt.Stroke part = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_ROUND, 10f,
+			new float[] { 4f, 3f }, 0f);
+		Color fill = new Color(0xC8, 0xA0, 0x78, 90), outline = new Color(0x6E, 0x4A, 0x2A);
+		for (OsmBuilding b : osmBuildingsInside())
+		{
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double(java.awt.geom.Path2D.WIND_EVEN_ODD);
+			for (double[][] line : b.lines)
+			{
+				for (int i = 0; i < line.length; i++)
+				{
+					Point2D.Double p = new Point2D.Double(line[i][0], line[i][1]);
+					affineTransform.transform(p, p);
+					if (i == 0)
+						path.moveTo(p.x, p.y);
+					else
+						path.lineTo(p.x, p.y);
+				}
+				double[] first = line[0], last = line[line.length - 1];
+				if (first[0] == last[0] && first[1] == last[1])
+					path.closePath();
+			}
+			if (!b.part)
+			{
+				g.setColor(fill);
+				g.fill(path);
+			}
+			g.setColor(outline);
+			g.setStroke(b.part ? part : whole);
+			g.draw(path);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/**
+	 * @return the buildings' stats, a line each: how many buildings and parts, their
+	 *         footprint, where their heights are from, how many are raised off the
+	 *         ground, the tallest, and the commonest kinds (for the barrier import)
+	 */
+	public static List<String> osmBuildingStats(List<OsmBuilding> buildings)
+	{
+		int whole = 0, parts = 0, byHeight = 0, byLevels = 0, raised = 0;
+		double area = 0, partsArea = 0;
+		OsmBuilding tallest = null;
+		java.util.TreeMap<String, Integer> kinds = new java.util.TreeMap<String, Integer>();
+		for (OsmBuilding b : buildings)
+		{
+			if (b.part)
+			{
+				parts++;
+				partsArea += b.area;
+			}
+			else
+			{
+				whole++;
+				area += b.area;
+				kinds.merge(b.kind, 1, Integer::sum);
+			}
+			if ("height".equals(b.heightFrom))
+				byHeight++;
+			else if ("levels".equals(b.heightFrom))
+				byLevels++;
+			if (b.minHeight > 0)
+				raised++;
+			if (!Double.isNaN(b.height) && (tallest == null || b.height > tallest.height))
+				tallest = b;
+		}
+		List<String> lines = new ArrayList<String>();
+		lines.add(String.format(java.util.Locale.US, "%d building%s, and %d part%s", whole, whole == 1 ? "" : "s", parts, parts == 1 ? "" : "s"));
+		lines.add(String.format(java.util.Locale.US, "Footprint: %,.0f m\u00b2 (parts %,.0f m\u00b2)", area, partsArea));
+		int none = whole + parts - byHeight - byLevels;
+		lines.add(String.format(java.util.Locale.US, "Heights: %d tagged, %d from levels (L, %.0f m each), %d none", byHeight, byLevels,
+			utils.geo.Barriers.LEVEL, none));
+		if (raised > 0)
+			lines.add(String.format(java.util.Locale.US, "Raised off the ground (min_height): %d", raised));
+		if (tallest != null)
+			lines.add("Tallest: " + tallest.label());
+		if (!kinds.isEmpty())
+		{
+			StringBuilder kindLine = new StringBuilder("Kinds:");
+			int shown = 0;
+			for (java.util.Map.Entry<String, Integer> e : kinds.entrySet().stream().sorted((x, y) -> y.getValue() - x.getValue())
+				.collect(java.util.stream.Collectors.toList()))
+			{
+				if (shown++ == 8)
+				{
+					kindLine.append(", ...");
+					break;
+				}
+				kindLine.append(shown == 1 ? " " : ", ").append(e.getKey()).append(' ').append(e.getValue());
+			}
+			lines.add(kindLine.toString());
+		}
+		return lines;
+	}
+
+	/** @return how many buildings the 2D view shows (0 when it shows none) */
+	public int osmBuildingCount()
+	{
+		return osmBuildings == null ? 0 : osmBuildingsInside().size();
+	}
+
+	/**
+	 * @return the buildings wholly within the terrain's border, the area trackgen
+	 *         builds terrain on (the track's bounds and the border margin around them,
+	 *         see objectMapArea): the ones that could stand in the game. All of them
+	 *         when the track has no bounds yet.
+	 */
+	private List<OsmBuilding> osmBuildingsInside()
+	{
+		return osmBuildingsInside(osmBuildings);
+	}
+
+	/** @return those of the buildings wholly within the terrain's border (see osmBuildingsInside()) */
+	public List<OsmBuilding> osmBuildingsInside(List<OsmBuilding> buildings)
+	{
+		if (boundingRectangle == null || boundingRectangle.getWidth() <= 0 || boundingRectangle.getHeight() <= 0)
+			return buildings;
+		Rectangle2D.Double area = objectMapArea();
+		List<OsmBuilding> inside = new ArrayList<OsmBuilding>();
+		for (OsmBuilding b : buildings)
+		{
+			boolean in = true;
+			for (double[][] line : b.lines)
+			{
+				for (double[] point : line)
+					if (!area.contains(point[0], point[1]))
+					{
+						in = false;
+						break;
+					}
+				if (!in)
+					break;
+			}
+			if (in)
+				inside.add(b);
+		}
+		return inside;
 	}
 
 	/** OpenStreetMap's barriers, in the track's frame, m: drawn as red lines; null for none */

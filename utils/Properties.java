@@ -70,6 +70,7 @@ public  class Properties
 	private Boolean			barrierSideSurfaces	= null;
 	private Boolean			barrierRunoffs	= null;
 	private Boolean			barrierMarshalPosts	= null;
+	private Boolean			barrierBuildings	= null;
 	/** the barrier import's "m off the ground" the sides' edges may be before a segment is split, m; NaN when not set */
 	private double				barrierSplitOff	= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
@@ -735,6 +736,18 @@ public  class Properties
 	public void setBarrierMarshalPosts(Boolean barrierMarshalPosts)
 	{
 		this.barrierMarshalPosts = barrierMarshalPosts;
+	}
+
+	/** @return the barrier import's option: download OpenStreetMap's buildings too; null when not set */
+	public Boolean getBarrierBuildings()
+	{
+		return barrierBuildings;
+	}
+
+	/** @param barrierBuildings the barrier import's option: download OpenStreetMap's buildings too; null for the dialog's default (off) */
+	public void setBarrierBuildings(Boolean barrierBuildings)
+	{
+		this.barrierBuildings = barrierBuildings;
 	}
 
 	/** @return how far off the ground a side's edge may be before the barrier import splits its segment, m; NaN when not set */

@@ -106,6 +106,13 @@ public class BarrierSides
 		double						alongFrom, alongTo;
 		/** whether the side's width steps at the segment's start: a barrier ends or starts there */
 		public boolean				step;
+		/**
+		 * one width all round (variable widths being experimental): the side is on the
+		 * inside of a curve and was cut short of the curve's center, where the game
+		 * would fold it over (see shortOfCenters); and whether even its barrier didn't
+		 * fit there, so it gets the game's no barrier (or, in TORCS, a fence)
+		 */
+		public boolean				shortOfCenter, noRoomForBarrier;
 		/** how much of the side found a barrier, 0 to 1, and of what kinds, m each */
 		public double				found;
 		public Map<String, Double>	kinds	= new LinkedHashMap<String, Double>();
@@ -171,6 +178,8 @@ public class BarrierSides
 		public int						accessLined;
 		/** the furthest a barrier's end moves there, m, along its end piece */
 		public double					accessMoved;
+		/** how many sides on the inside of a curve were cut short of its center (shortOfCenters) */
+		public int						shortOfCenter;
 	}
 
 	/**
@@ -455,7 +464,53 @@ public class BarrierSides
 		if (trackContext.getVariableBorderWidth())
 			tangents(plan, segments);
 		bulges(plan);
+		// one width all round: no zippers (experimental) to end the sides inside a
+		// tight curve, so none reaches past the curve's center
+		if (!trackContext.getVariableBorderWidth())
+			shortOfCenters(trackContext, plan);
 		return plan;
+	}
+
+	/**
+	 * One width all round (variable widths being experimental, the hairpins aren't
+	 * zipped, see Zipper): a side on the inside of a curve that, out to its barrier,
+	 * would reach past the curve's center, where the game folds it and its barrier
+	 * over, is cut short of the center, as TrackFitter.fitSidesToCurves does on an
+	 * import. Where even its barrier doesn't fit, the side goes as far as it can with
+	 * none: the game's no barrier (TORCS: a fence, which has no width).
+	 */
+	private static void shortOfCenters(TrackContext trackContext, Plan plan)
+	{
+		for (Change c : plan.changes)
+		{
+			Segment segment = c.segment;
+			if (!(segment instanceof Curve) || c.right != segment.getType().equals("rgt"))
+				continue;
+			GameSides.State state = GameSides.of(segment, c.right, trackContext);
+			double radius = Math.min(((Curve) segment).getRadiusStart(), ((Curve) segment).getValidRadiusEnd());
+			double[] w = segment.getValidMainWidths(trackContext);
+			double inner = c.right ? Math.max(w[1], w[3]) : Math.max(w[0], w[2]);
+			double border = Math.max(state.borderStartWidth, state.borderEndWidth);
+			// the barrier's width: the one the plan gives it, else the side's; none for a
+			// fence, no barrier or an invisible one
+			String style = c.style != null ? c.style : state.barrierStyle;
+			double barrier = !Double.isNaN(c.barrierWidth) ? c.barrierWidth : state.barrierWidth;
+			if (style == null || style.startsWith("fence") || style.equals("no barrier") || style.equals(GameSides.INVISIBLE) || !(barrier > 0))
+				barrier = 0;
+			double withBarrier = radius - 0.1 - inner - border - barrier, without = radius - 0.1 - inner - border;
+			double start = Double.isNaN(c.startWidth) ? state.sideStartWidth : c.startWidth;
+			double end = Double.isNaN(c.endWidth) ? state.sideEndWidth : c.endWidth;
+			if (Math.max(start, end) <= withBarrier)
+				continue;
+			c.shortOfCenter = true;
+			plan.shortOfCenter++;
+			double room = withBarrier >= 0 ? withBarrier : Math.max(0, without);
+			c.noRoomForBarrier = withBarrier < 0 && barrier > 0;
+			c.startWidth = Math.max(0, Math.min(start, Math.floor(room * 100) / 100));
+			c.endWidth = Math.max(0, Math.min(end, Math.floor(room * 100) / 100));
+			// exactly as cut, not rounded up past it
+			c.exact = false;
+		}
 	}
 
 	/** how far a straight side's edge may go past its barrier's face between its ends, m */
@@ -1012,7 +1067,9 @@ public class BarrierSides
 				plan.changes.add(change);
 				continue;
 			}
-			boolean reaches = !samples.isEmpty();
+			// (only where the zippers end it: CSR, experimental; with one width all round
+			// it would overlap that part's side, where trackgen can't build the terrain)
+			boolean reaches = !samples.isEmpty() && trackContext.getVariableBorderWidth();
 			for (Sample sample : samples)
 				reaches &= !Double.isNaN(sample.ahead);
 			if (reaches)
@@ -2044,6 +2101,10 @@ public class BarrierSides
 			if (!plan.typesOnly && !Double.isNaN(c.endWidth))
 				side.setSideEndWidth(c.exact ? exact(c.endWidth) : round(c.endWidth));
 			side.setBarrierStyle(c.style);
+			// cut short of a curve's center with no room for its barrier: the game's no
+			// barrier (TORCS: a fence, which has no width)
+			if (c.noRoomForBarrier && !plan.typesOnly)
+				side.setBarrierStyle(trackContext.getGameType().otherBarrierStylesAreWalls() ? "fence" : noBarrierStyle(trackContext));
 			if (!Double.isNaN(c.height))
 				side.setBarrierHeight(round(c.height));
 			if (!Double.isNaN(c.barrierWidth))

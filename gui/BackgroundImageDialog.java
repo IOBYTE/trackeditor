@@ -97,6 +97,8 @@ public class BackgroundImageDialog extends JDialog
 		lon0 = geo.getLongitude();
 		frame = new Imagery.Frame(lat0, lon0, Double.isNaN(geo.getHeading()) ? 90 : geo.getHeading());
 		extent = extent(editorFrame);
+		// the margin the terrain has (trackgen's border margin), so the image covers it all
+		marginField.setText(format(terrainMargin(editorFrame)));
 
 		for (Imagery.Source s : Imagery.sources())
 			sourceCombo.addItem(s);
@@ -116,7 +118,7 @@ public class BackgroundImageDialog extends JDialog
 		own.add(ownBrowse, BorderLayout.EAST);
 		row(p, c, "Your image", own);
 		row(p, c, "Its coordinates", projectionCombo);
-		row(p, c, "Margin", flow(marginField, new JLabel("m around the track")));
+		row(p, c, "Margin", flow(marginField, new JLabel("m around the track (the terrain's border margin: " + format(terrainMargin(editorFrame)) + " m)")));
 		row(p, c, "Pixels", flow(resolutionField, new JLabel("m each")));
 		row(p, c, "Save as", flow(fileField, new JLabel("in the track's folder")));
 		c.gridx = 0;
@@ -210,6 +212,19 @@ public class BackgroundImageDialog extends JDialog
 		return null;
 	}
 
+	/** @return the track's terrain border margin, m: Terrain Generation's border margin, or trackgen's 100 m when it has none */
+	static double terrainMargin(EditorFrame editorFrame)
+	{
+		double margin = editorFrame.getTrackData().getGraphic().getTerrainGeneration().getBorderMargin();
+		return Double.isNaN(margin) || margin < 0 ? utils.circuit.TerrainGeneration.DEFAULT_BORDER_MARGIN : margin;
+	}
+
+	/** @return a number of meters without a needless .0 */
+	private static String format(double meters)
+	{
+		return meters == Math.rint(meters) ? String.format(Locale.US, "%.0f", meters) : String.format(Locale.US, "%.1f", meters);
+	}
+
 	private static double[] extent(EditorFrame editorFrame)
 	{
 		double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
@@ -286,7 +301,7 @@ public class BackgroundImageDialog extends JDialog
 	{
 		Imagery.Source s = source();
 		double finest = s == null ? 0.25 : s.resolution;
-		double margin = number(marginField, 50);
+		double margin = number(marginField, terrainMargin(editorFrame));
 		double width = extent[2] - extent[0] + 2 * margin, height = extent[3] - extent[1] + 2 * margin;
 		double res = Math.max(finest, Math.max(width, height) / MAX_PIXELS);
 		resolutionField.setText(String.format(Locale.US, "%.2f", Math.ceil(res * 100) / 100));
@@ -329,7 +344,7 @@ public class BackgroundImageDialog extends JDialog
 	private void getImage()
 	{
 		final Imagery.Source s = source();
-		final double margin = number(marginField, 50), res = number(resolutionField, Double.NaN);
+		final double margin = number(marginField, terrainMargin(editorFrame)), res = number(resolutionField, Double.NaN);
 		if (!(res > 0))
 		{
 			info.setText("<html><div style='color:#a32d2d'>Pixels needs a size in meters.</div></html>");

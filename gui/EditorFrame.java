@@ -199,6 +199,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	private JToggleButton		toggleButtonOsmBarriers				= null;
 	/** the barriers file shown and when it was changed, so another track's (or a new download) is read again */
 	private String				osmBarriersShown					= null;
+	/** shows OpenStreetMap's buildings (downloaded with the barriers) on the 2D view */
+	private JToggleButton		toggleButtonOsmBuildings			= null;
+	/** the barriers file whose buildings are shown, and when it was changed */
+	private String				osmBuildingsShown					= null;
 	JButton						undoButton							= null;
 	JButton						redoButton							= null;
 	JMenu						viewMenu							= new JMenu();
@@ -329,6 +333,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showOsmServiceWays					= false;
 	private JCheckBoxMenuItem	showOsmServiceWaysItem;
 	private final static String	SHOW_OSM_SERVICE_WAYS				= "ShowOsmServiceWays";
+	/** View > Show OpenStreetMap buildings: the same as the tool bar's button */
+	private JCheckBoxMenuItem	showOsmBuildingsItem;
 	private JCheckBoxMenuItem	editTrackEdgesItem;
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
@@ -1239,6 +1245,25 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 			show(toggleButtonOsmBarriers, barriersShown());
 		}
+		if (toggleButtonOsmBuildings != null)
+		{
+			placedOnly(toggleButtonOsmBuildings, placed);
+			if ((!barriersShown() || !placed) && toggleButtonOsmBuildings.isSelected())
+			{
+				toggleButtonOsmBuildings.setSelected(false);
+				osmBuildingsShown = null;
+				if (view != null)
+					view.setOsmBuildings(null);
+			}
+			show(toggleButtonOsmBuildings, barriersShown());
+		}
+		if (showOsmBuildingsItem != null)
+		{
+			showOsmBuildingsItem.setVisible(barriersShown());
+			showOsmBuildingsItem.setEnabled(placed);
+			tick(showOsmBuildingsItem, toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected());
+		}
+
 	}
 
 	/**
@@ -2481,6 +2506,12 @@ public class EditorFrame extends JFrame implements TrackContext
 					"Service roads and paths", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showOsmServiceWaysItem);
+		showOsmBuildingsItem = new JCheckBoxMenuItem("Show OpenStreetMap buildings", false);
+		showOsmBuildingsItem.setToolTipText("<html>The buildings and building parts OpenStreetMap has, as brown outlines (the parts dashed); the same as the tool bar's house button.<br>"
+			+ "From Import barriers' download with its Buildings option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ " in the track's folder.</html>");
+		showOsmBuildingsItem.addActionListener(e -> setOsmBuildingsShown(showOsmBuildingsItem.isSelected()));
+		viewMenu.add(showOsmBuildingsItem);
 		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
 		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
 			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
@@ -4269,6 +4300,143 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
+	/**
+	 * The barrier import downloaded OpenStreetMap again: the 2D view draws the new
+	 * barriers and buildings, where it's showing them.
+	 */
+	public void osmDownloaded()
+	{
+		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
+			showOsmBarriers(true);
+		if (toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected())
+			showOsmBuildings(true);
+	}
+
+	/**
+	 * The Show OpenStreetMap buildings button: the 2D view draws the buildings the
+	 * barrier import downloaded with the barriers (its Buildings option, kept in
+	 * osm_barriers.json), where they are on the earth by the track's georeference.
+	 */
+	private JToggleButton getToggleButtonOsmBuildings()
+	{
+		if (toggleButtonOsmBuildings == null)
+		{
+			toggleButtonOsmBuildings = new JToggleButton(osmBuildingsIcon());
+			toggleButtonOsmBuildings.setToolTipText("<html>Show OpenStreetMap's buildings: the ones Barriers from OpenStreetMap downloaded<br>"
+				+ "for the track with its Buildings option (File &gt; Import), where they are by its georeference</html>");
+			toggleButtonOsmBuildings.addActionListener(e -> setOsmBuildingsShown(toggleButtonOsmBuildings.isSelected()));
+			updateExperimentalTools();
+		}
+		return toggleButtonOsmBuildings;
+	}
+
+	/**
+	 * Shows OpenStreetMap's buildings, or stops: the tool bar's button and the View
+	 * menu's item, kept the same.
+	 */
+	private void setOsmBuildingsShown(boolean on)
+	{
+		boolean shown = on && showOsmBuildings(false);
+		if (!shown)
+		{
+			osmBuildingsShown = null;
+			if (view != null)
+				view.setOsmBuildings(null);
+		}
+		if (toggleButtonOsmBuildings != null)
+			toggleButtonOsmBuildings.setSelected(shown);
+		tick(showOsmBuildingsItem, shown);
+	}
+
+	/**
+	 * Reads the buildings in the track's OpenStreetMap barriers download and has the
+	 * 2D view draw them, unless they're the ones it already shows.
+	 *
+	 * @param quiet whether to say nothing when there are none (on a refresh)
+	 * @return whether there are some to show
+	 */
+	private boolean showOsmBuildings(boolean quiet)
+	{
+		String title = "Show OpenStreetMap buildings";
+		String path = Properties.getInstance().getPath();
+		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
+		if (trackData == null || geo == null || file == null || !file.isFile())
+		{
+			osmBuildingsShown = null;
+			view.setOsmBuildings(null);
+			if (!quiet)
+				message(title, trackData == null ? "There's no track."
+					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its buildings can't be found."
+						: "There's nothing downloaded for this track: File > Import > Barriers from OpenStreetMap, with its Buildings option, downloads them.");
+			return false;
+		}
+		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading();
+		if (key.equals(osmBuildingsShown))
+			return true;
+		try
+		{
+			List<utils.geo.Barriers.Building> buildings = utils.geo.Barriers.parseBuildings(new String(Files.readAllBytes(file.toPath()),
+				java.nio.charset.StandardCharsets.UTF_8));
+			if (buildings.isEmpty())
+			{
+				osmBuildingsShown = null;
+				view.setOsmBuildings(null);
+				if (!quiet)
+					message(title, "The download for this track has no buildings: File > Import > Barriers from OpenStreetMap, turn its Buildings option on, "
+						+ "and Download again.");
+				return false;
+			}
+			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			List<gui.view.CircuitView.OsmBuilding> shown = new ArrayList<gui.view.CircuitView.OsmBuilding>();
+			for (utils.geo.Barriers.Building b : buildings)
+			{
+				List<double[][]> lines = new ArrayList<double[][]>();
+				for (double[][] outline : b.outlines)
+				{
+					double[][] points = new double[outline.length][];
+					for (int i = 0; i < points.length; i++)
+						points[i] = frame.xy(outline[i][0], outline[i][1]);
+					lines.add(points);
+				}
+				shown.add(new gui.view.CircuitView.OsmBuilding(b.part, lines, b.inner, b.kind, b.name, b.height, b.minHeight, b.heightFrom));
+			}
+			osmBuildingsShown = key;
+			view.setOsmBuildings(shown);
+			return true;
+		}
+		catch (Exception ex)
+		{
+			osmBuildingsShown = null;
+			view.setOsmBuildings(null);
+			if (!quiet)
+				message(title, "Couldn't read " + file.getName() + ": " + ex.getMessage());
+			return false;
+		}
+	}
+
+	/** @return the Show OpenStreetMap buildings button's picture: a house's outline */
+	private static javax.swing.Icon osmBuildingsIcon()
+	{
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		java.awt.Graphics2D g = image.createGraphics();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.geom.Path2D.Double house = new java.awt.geom.Path2D.Double();
+		house.moveTo(4, 21);
+		house.lineTo(4, 11);
+		house.lineTo(12, 4);
+		house.lineTo(20, 11);
+		house.lineTo(20, 21);
+		house.closePath();
+		g.setColor(new java.awt.Color(0xC8, 0xA0, 0x78));
+		g.fill(house);
+		g.setColor(new java.awt.Color(0x6E, 0x4A, 0x2A));
+		g.setStroke(new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		g.draw(house);
+		g.dispose();
+		return new ImageIcon(image);
+	}
+
 	/** @return the Show OpenStreetMap barriers button's picture: a red barrier line beside a road */
 	private static javax.swing.Icon osmBarriersIcon()
 	{
@@ -4429,6 +4597,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			jToolBar.add(getToggleButtonDelete());
 			jToolBar.add(getToggleButtonSubdivide());
 			jToolBar.add(getToggleButtonOsmBarriers());
+			jToolBar.add(getToggleButtonOsmBuildings());
 			jToolBar.add(getButtonZoomPlus());
 			jToolBar.add(getButtonZoomOne());
 			jToolBar.add(getButtonZoomMinus());
@@ -6144,6 +6313,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		updateExperimentalTools();
 		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
 			showOsmBarriers(true);
+		if (toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected())
+			showOsmBuildings(true);
 		view.redrawCircuit();
 		this.validate();
 		this.repaint();

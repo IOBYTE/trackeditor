@@ -260,6 +260,17 @@ public final class Barriers
 	 */
 	public static String query(double latitude, double longitude, double radius)
 	{
+		return query(latitude, longitude, radius, false);
+	}
+
+	/**
+	 * @param buildings whether the buildings come too, and their parts (building=*,
+	 *        building:part=*: their outlines, with height, building:levels, roof:shape
+	 *        and the like; see parseBuildings)
+	 * @return the Overpass query: see query(double, double, double)
+	 */
+	public static String query(double latitude, double longitude, double radius, boolean buildings)
+	{
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
 		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
 			+ ";way[\"raceway\"~\"^(kerb|curb)$\"]" + around + ";way[\"motorsport\"~\"^(kerb|curb)$\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
@@ -276,6 +287,8 @@ public final class Barriers
 			// painted motorsport areas and raceway areas, with their colour (kept, not used yet)
 			+ ";way[\"motorsport\"][\"colour\"]" + around + ";way[\"highway\"=\"raceway\"][\"area\"=\"yes\"][\"motorsport\"]" + around
 			+ ";way[\"stroke\"=\"chequered\"]" + around
+			// the buildings, when asked for
+			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around : "")
 			+ ";);out meta geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
@@ -283,6 +296,7 @@ public final class Barriers
 			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around
 			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
 			+ ";relation[\"motorsport\"][\"colour\"]" + around + ";relation[\"stroke\"=\"chequered\"]" + around
+			+ (buildings ? ";relation[\"building\"]" + around + ";relation[\"building:part\"]" + around : "")
 			+ ";);out meta geom;";
 	}
 
@@ -292,7 +306,155 @@ public final class Barriers
 	 */
 	public static String download(double latitude, double longitude, double radius, Web.Received received) throws IOException
 	{
-		return Raceways.overpass(query(latitude, longitude, radius), received);
+		return download(latitude, longitude, radius, false, received);
+	}
+
+	/** @param buildings whether the buildings come too (see query) */
+	public static String download(double latitude, double longitude, double radius, boolean buildings, Web.Received received)
+		throws IOException
+	{
+		return Raceways.overpass(query(latitude, longitude, radius, buildings), received);
+	}
+
+	/**
+	 * A building, or a part of one, as OpenStreetMap maps it: its outline (or, mapped
+	 * as a multipolygon, the lines of its outer and inner outlines), and its height.
+	 */
+	public static final class Building
+	{
+		public final long			id;
+		/** whether it's a part of a building (building:part=*), not a whole one */
+		public final boolean		part;
+		/** what it is (building=*, or building:part=*'s value: yes, grandstand, garage...) */
+		public final String			kind;
+		/** its name, or null */
+		public final String			name;
+		/**
+		 * its height, m (height=*, or building:levels=* at LEVEL each), NaN when
+		 * OpenStreetMap says neither; and where its walls start above the ground, m
+		 * (min_height=*, or building:min_level=*), 0 when it doesn't say
+		 */
+		public final double			height, minHeight;
+		/** where its height is from: "height" (height=*), "levels" (building:levels=*), or null for neither */
+		public final String			heightFrom;
+		/** its outlines' lines, latitude and longitude in degrees: [line][point][0 lat, 1 lon] */
+		public final List<double[][]>	outlines;
+		/** for each of its outlines' lines, whether it's an inner one (a courtyard: role=inner) */
+		public final boolean[]		inner;
+
+		Building(long id, boolean part, String kind, String name, double height, double minHeight, String heightFrom, List<double[][]> outlines,
+			boolean[] inner)
+		{
+			this.heightFrom = heightFrom;
+			this.inner = inner;
+			this.id = id;
+			this.part = part;
+			this.kind = kind;
+			this.name = name;
+			this.height = height;
+			this.minHeight = minHeight;
+			this.outlines = outlines;
+		}
+	}
+
+	/** how high a building's level is taken to be, m (building:levels) */
+	public static final double	LEVEL	= 3;
+
+	/** @return the buildings and their parts in an Overpass answer (out geom): ways, and relations' members */
+	public static List<Building> parseBuildings(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Building> buildings = new ArrayList<Building>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			String type = Json.string(element, "type");
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !("way".equals(type) || "relation".equals(type)))
+				continue;
+			String whole = Json.string(tags, "building"), part = Json.string(tags, "building:part");
+			if (whole == null && part == null)
+				continue;
+			List<double[][]> outlines = new ArrayList<double[][]>();
+			List<Boolean> inners = new ArrayList<Boolean>();
+			if ("way".equals(type))
+			{
+				if (addLine(outlines, Json.array(element, "geometry")))
+					inners.add(false);
+			}
+			else
+				for (Object member : Json.array(element, "members"))
+					if (addLine(outlines, Json.array(member, "geometry")))
+						inners.add("inner".equals(Json.string(member, "role")));
+			if (outlines.isEmpty())
+				continue;
+			boolean[] inner = new boolean[inners.size()];
+			for (int i = 0; i < inner.length; i++)
+				inner[i] = inners.get(i);
+			String heightFrom = "height";
+			double height = buildingMeters(Json.string(tags, "height"));
+			if (Double.isNaN(height))
+			{
+				height = LEVEL * levels(Json.string(tags, "building:levels"));
+				heightFrom = Double.isNaN(height) ? null : "levels";
+			}
+			double minHeight = buildingMeters(Json.string(tags, "min_height"));
+			if (Double.isNaN(minHeight))
+				minHeight = LEVEL * levels(Json.string(tags, "building:min_level"));
+			buildings.add(new Building((long) Json.number(element, "id"), whole == null, whole != null ? whole : part, Json.string(tags, "name"),
+				height, Double.isNaN(minHeight) ? 0 : minHeight, heightFrom, outlines, inner));
+		}
+		return buildings;
+	}
+
+	/**
+	 * Adds a line of an Overpass answer's geometry (points with lat and lon) to the
+	 * outlines, when it has two points or more.
+	 *
+	 * @return whether it was added
+	 */
+	private static boolean addLine(List<double[][]> outlines, List<Object> geometry)
+	{
+		List<double[]> points = new ArrayList<double[]>();
+		for (Object point : geometry)
+		{
+			double lat = Json.number(point, "lat"), lon = Json.number(point, "lon");
+			if (!Double.isNaN(lat) && !Double.isNaN(lon))
+				points.add(new double[] { lat, lon });
+		}
+		if (points.size() < 2)
+			return false;
+		outlines.add(points.toArray(new double[0][]));
+		return true;
+	}
+
+	/** @return a building's height tag (meters, or feet), m; NaN when there's none, or it isn't one */
+	static double buildingMeters(String tag)
+	{
+		if (tag == null)
+			return Double.NaN;
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*(m|ft|'|feet)?\\s*$").matcher(tag.toLowerCase(Locale.ROOT));
+		if (!m.find())
+			return Double.NaN;
+		double v = Double.parseDouble(m.group(1).replace(',', '.'));
+		if ("ft".equals(m.group(2)) || "'".equals(m.group(2)) || "feet".equals(m.group(2)))
+			v *= 0.3048;
+		return v >= 0 && v < 1000 ? v : Double.NaN;
+	}
+
+	/** @return a number of levels, NaN when there's none, or it isn't one */
+	static double levels(String tag)
+	{
+		if (tag == null)
+			return Double.NaN;
+		try
+		{
+			double v = Double.parseDouble(tag.trim().replace(',', '.'));
+			return v >= 0 && v < 300 ? v : Double.NaN;
+		}
+		catch (NumberFormatException e)
+		{
+			return Double.NaN;
+		}
 	}
 
 	/** @return the barriers in an Overpass answer (out geom) */
