@@ -1361,15 +1361,15 @@ public class BarrierDialog extends JDialog
 		final BarrierHeights got = heights != null ? heights : new BarrierHeights();
 		downloadButton.setEnabled(false);
 		applyButton.setEnabled(false);
-		status.setText("Getting the ground's heights along the barriers from " + source.name + "...");
+		final DownloadClock clock = new DownloadClock(status::setText);
+		clock.start("Getting the ground's heights along the barriers from " + source.name + "...");
 		worker = new SwingWorker<String, Void>()
 		{
 			@Override
 			protected String doInBackground() throws Exception
 			{
 				got.download(near, source, lat, lon, (count, of) -> {
-					javax.swing.SwingUtilities.invokeLater(() -> status.setText(String.format(Locale.US,
-						"Getting the ground's heights along the barriers from %s... %d of %d", source.name, count, of)));
+					clock.doing(String.format(Locale.US, "Getting the ground's heights along the barriers from %s... %d of %d", source.name, count, of));
 					return !isCancelled();
 				});
 				return null;
@@ -1378,6 +1378,7 @@ public class BarrierDialog extends JDialog
 			@Override
 			protected void done()
 			{
+				clock.stop();
 				worker = null;
 				downloadButton.setEnabled(true);
 				applyButton.setEnabled(true);

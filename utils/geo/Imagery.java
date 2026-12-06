@@ -319,7 +319,7 @@ public final class Imagery
 			}
 			catch (IOException e)
 			{
-				if (!tooSlow(e) || Math.max(pw, ph) <= SMALLEST_PIECE)
+				if (!Web.tooSlow(e) || Math.max(pw, ph) <= SMALLEST_PIECE)
 					throw e;
 				int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
 				piece(g, x, y, hw, hh, xmin, ymax, px, progress);
@@ -335,14 +335,6 @@ public final class Imagery
 			if (part == null)
 				throw new IOException(name + ": " + Web.text(bytes).replaceAll("\\s+", " ").trim());
 			g.drawImage(part, x, y, pw, ph, null);
-		}
-
-		/** @return whether a request failed because the server was too slow or busy for it, not because it was wrong */
-		static boolean tooSlow(IOException e)
-		{
-			String m = e.getMessage() == null ? "" : e.getMessage();
-			return m.startsWith("HTTP 502") || m.startsWith("HTTP 503") || m.startsWith("HTTP 504") || e instanceof java.net.SocketTimeoutException
-				|| m.toLowerCase(Locale.ROOT).contains("timed out");
 		}
 	}
 

@@ -187,7 +187,8 @@ public final class EdgeHeights
 		String refused = null;
 		try
 		{
-			answer = Json.parse(Web.text(Web.getOnce(url)));
+			// waiting while the service is busy (HTTP 429): it's no reason to ask for fewer points
+			answer = Json.parse(Web.text(Web.getOnce(url, null)));
 			Object error = Json.object(answer, "error");
 			if (error != null)
 				refused = message(error);

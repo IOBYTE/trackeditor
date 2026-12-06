@@ -21,6 +21,30 @@ public abstract class ElevationSource
 	public static String	pdokAhn			= "https://service.pdok.nl/rws/ahn/wcs/v1_0";
 	public static String	ignAltimetry	= "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json";
 	public static String	eaLidar			= "https://environment.data.gov.uk/geoservices/datasets/13787b9a-26a4-4775-8523-806d13af58fc/wcs";
+	/** the Environment Agency's LIDAR composite DTM, as 5 km tiles (zipped GeoTIFFs): then the year, 1 (m), and the tile */
+	public static String	eaTiles			= "https://environment.data.gov.uk/tiles/collections/survey/lidar_composite_dtm";
+	/** the composite's year the tiles are from */
+	static final int		TILES_YEAR		= 2022;
+
+	/**
+	 * @return a 5 km tile's names, from its south west corner on the National Grid:
+	 *         the download page's (SP64se) and its address's (SP6540); null outside
+	 *         the Grid
+	 */
+	static String[] tileNames(double x0, double y0)
+	{
+		long e = (long) Math.floor(x0 / 5000) * 5000, n = (long) Math.floor(y0 / 5000) * 5000;
+		if (e < 0 || n < 0 || e >= 700000 || n >= 1300000)
+			return null;
+		int e100 = (int) (e / 100000), n100 = (int) (n / 100000);
+		int l1 = (19 - n100) - (19 - n100) % 5 + (e100 + 10) / 5, l2 = (19 - n100) * 5 % 25 + e100 % 5;
+		// no I
+		char c1 = (char) ('A' + (l1 > 7 ? l1 + 1 : l1)), c2 = (char) ('A' + (l2 > 7 ? l2 + 1 : l2));
+		long ek = e % 100000 / 1000, nk = n % 100000 / 1000;
+		String letters = "" + c1 + c2;
+		String quarter = (nk % 10 >= 5 ? "n" : "s") + (ek % 10 >= 5 ? "e" : "w");
+		return new String[] { letters + (ek / 10) + (nk / 10) + quarter, String.format(Locale.US, "%s%02d%02d", letters, ek, nk) };
+	}
 	public static String	ideeMdt			= "https://servicios.idee.es/wcs-inspire/mdt";
 	public static String	gsiTiles		= "https://cyberjapandata.gsi.go.jp/xyz";
 	/** USGS 3DEP's image service, for an area as a GeoTIFF (USGS.area) */
@@ -718,58 +742,463 @@ public abstract class ElevationSource
 	public static final ElevationSource			EA			= new ElevationSource("Environment Agency LIDAR, 1 m (England)",
 		"Environment Agency LIDAR Composite DTM 1 m (\u00a9 Environment Agency, Open Government Licence)", 1, 2)
 	{
-		/** each square fetched, m (a pixel a meter) */
-		private static final int	TILE	= 400;
-
 		@Override
 		public boolean covers(double lat, double lon)
 		{
 			return inside(lat, lon, ENGLAND);
 		}
 
+		/**
+		 * The heights at the points, from the same 1 km GeoTIFF squares area fetches
+		 * (so the track's edges, the barriers and the terrain map read the same
+		 * pixels), only the squares the points are in: far fewer requests than a
+		 * small square for each few points
+		 */
 		@Override
 		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
 		{
 			double[] z = new double[lat.length];
 			Arrays.fill(z, Double.NaN);
 			double[][] grid = new double[lat.length][];
-			java.util.Map<Long, List<Integer>> tiles = new java.util.TreeMap<Long, List<Integer>>();
+			java.util.Set<Long> keys = new java.util.LinkedHashSet<Long>();
+			List<long[]> squares = new ArrayList<long[]>();
 			for (int i = 0; i < lat.length; i++)
 			{
 				if (!valid(lat[i], lon[i]))
 					continue;
 				grid[i] = BritishGrid.fromLatLon(lat[i], lon[i]);
-				long key = ((long) Math.floor(grid[i][0] / TILE) << 32) ^ ((long) Math.floor(grid[i][1] / TILE) & 0xffffffffL);
-				List<Integer> list = tiles.get(key);
-				if (list == null)
-					tiles.put(key, list = new ArrayList<Integer>());
-				list.add(i);
+				long sx = (long) Math.floor(grid[i][0] / AREA_TILE), sy = (long) Math.floor(grid[i][1] / AREA_TILE);
+				if (keys.add(squareKey(grid[i][0], grid[i][1])))
+					squares.add(new long[] { sx, sy });
 			}
-			int done = 0;
-			for (List<Integer> points : tiles.values())
+			if (squares.isEmpty())
+				return z;
+			java.util.Map<Long, List<GeoTiff>> bySquare = fetchSquares(squares, progress);
+			for (int i = 0; i < lat.length; i++)
+				if (grid[i] != null)
+					z[i] = at(bySquare, grid[i][0], grid[i][1]);
+			return z;
+		}
+
+		/** the squares a whole area is fetched in, m (a pixel a meter): halved where the service is too slow for one */
+		private static final int	AREA_TILE	= 1000;
+		/** the smallest square halving goes to, m */
+		private static final int	SMALLEST	= 250;
+		/** the least time between a whole area's requests, ms: longer, up to SLOWEST_PAUSE, each time the service says it's had too many */
+		private static final int	AREA_PAUSE	= 2000;
+		/** the longest time between a whole area's requests, ms */
+		private static final int	SLOWEST_PAUSE	= 16000;
+		/** the time between this area's requests, ms (see AREA_PAUSE) */
+		private volatile int		areaPause	= AREA_PAUSE;
+
+		@Override
+		public boolean sendsAreas()
+		{
+			return true;
+		}
+
+		/**
+		 * The terrain's outline (the box's sides, turned on the National Grid) and
+		 * the 1 km squares of the Grid it touches, each fetched from the coverage
+		 * service with a meter more all round, so a point near a square's side blends
+		 * pixels on both sides of it. A square outside the survey (the sea, Wales,
+		 * Scotland) has no heights; the area fails only when no square has any.
+		 */
+		@Override
+		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress)
+			throws IOException
+		{
+			// the outline on the Grid: points along the box's sides, as the Grid is turned to latitude and longitude
+			final int along = 16;
+			double[][] outline = new double[4 * along][];
+			for (int k = 0; k < along; k++)
 			{
-				double[] p = grid[points.get(0)];
-				double x0 = Math.floor(p[0] / TILE) * TILE, y0 = Math.floor(p[1] / TILE) * TILE;
-				pause(300);
-				String url = String.format(Locale.US,
-					"%s?service=WCS&version=2.0.1&request=GetCoverage&coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
-						+ "&format=image/tiff&geotiff:compression=Deflate&subset=E(%.0f,%.0f)&subset=N(%.0f,%.0f)",
-					eaLidar, x0, x0 + TILE, y0, y0 + TILE);
-				byte[] bytes = Web.get(url);
-				if (bytes.length > 0 && bytes[0] == '<')
+				double t = (double) k / along;
+				outline[k] = BritishGrid.fromLatLon(south, west + (east - west) * t);
+				outline[along + k] = BritishGrid.fromLatLon(south + (north - south) * t, east);
+				outline[2 * along + k] = BritishGrid.fromLatLon(north, east - (east - west) * t);
+				outline[3 * along + k] = BritishGrid.fromLatLon(north - (north - south) * t, west);
+			}
+			double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+			for (double[] p : outline)
+			{
+				minX = Math.min(minX, p[0]);
+				minY = Math.min(minY, p[1]);
+				maxX = Math.max(maxX, p[0]);
+				maxY = Math.max(maxY, p[1]);
+			}
+			List<long[]> squares = new ArrayList<long[]>();
+			for (long i = (long) Math.floor(minX / AREA_TILE); i * AREA_TILE < maxX; i++)
+				for (long j = (long) Math.floor(minY / AREA_TILE); j * AREA_TILE < maxY; j++)
+					if (touches(outline, i * AREA_TILE, j * AREA_TILE, AREA_TILE))
+						squares.add(new long[] { i, j });
+
+			final java.util.Map<Long, List<GeoTiff>> bySquare = fetchSquares(squares, progress);
+			return (lat, lon) -> {
+				double[] g = BritishGrid.fromLatLon(lat, lon);
+				return at(bySquare, g[0], g[1]);
+			};
+		}
+
+		/**
+		 * Fetches the 1 km squares of the National Grid (their numbers east and north),
+		 * two seconds or more apart (see areaPause). A square outside the survey (the sea,
+		 * Wales, Scotland) has no heights; they fail only when no square has any, or
+		 * the service still has too many requests after waiting.
+		 * @return the pieces by the square they're for (squareKey)
+		 */
+		private java.util.Map<Long, List<GeoTiff>> fetchSquares(List<long[]> squares, EdgeHeights.Progress progress) throws IOException
+		{
+			final List<GeoTiff> pieces = new ArrayList<GeoTiff>();
+			IOException last = null;
+			int done = 0;
+			areaPause = AREA_PAUSE;
+			for (long[] square : squares)
+			{
+				try
 				{
-					// a service exception (outside the survey, say): its text
-					String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
-					throw new IOException("Environment Agency: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+					fromTiles(square[0] * AREA_TILE, square[1] * AREA_TILE, AREA_TILE, pieces);
 				}
-				GeoTiff tiff = GeoTiff.read(bytes, new double[] { x0, y0, x0 + TILE, y0 + TILE });
-				for (int i : points)
-					z[i] = tiff.at(grid[i][0], grid[i][1]);
-				done += points.size();
-				if (progress != null && !progress.done(done, lat.length))
+				catch (IOException e)
+				{
+					if ("cancelled".equals(e.getMessage()))
+						throw e;
+					// still too many after waiting: the other squares would be turned away too
+					if (Web.tooMany(e))
+						throw new IOException("HTTP 429 from environment.data.gov.uk: the Environment Agency's service still had too many requests after waiting and asking again " + Web.RATE_WAITS + " times."
+							+ " Try again later (its limit is for everyone asking from your network)"
+							+ (Web.lastBusy().isEmpty() ? "." : ". It said: " + Web.lastBusy()));
+					last = e;
+				}
+				done++;
+				if (progress != null && !progress.done(done, squares.size()))
 					throw new IOException("cancelled");
 			}
-			return z;
+			if (pieces.isEmpty())
+				throw last != null ? last : new IOException("Environment Agency: no heights here");
+			// each piece by its 1 km square, to find a point's quickly
+			final java.util.Map<Long, List<GeoTiff>> bySquare = new java.util.HashMap<Long, List<GeoTiff>>();
+			for (GeoTiff piece : pieces)
+			{
+				long key = squareKey(piece.left + piece.pixelX * piece.width / 2, piece.top - piece.pixelY * piece.height / 2);
+				List<GeoTiff> list = bySquare.get(key);
+				if (list == null)
+					bySquare.put(key, list = new ArrayList<GeoTiff>());
+				list.add(piece);
+			}
+			return bySquare;
+		}
+
+		/** @return the height at a point of the Grid, from the piece whose own square has it (each has a meter more all round, to blend across its sides); NaN for none */
+		private double at(java.util.Map<Long, List<GeoTiff>> bySquare, double x, double y)
+		{
+			List<GeoTiff> list = bySquare.get(squareKey(x, y));
+			if (list != null)
+				for (GeoTiff piece : list)
+					if (x >= piece.left + 1 && x <= piece.left + piece.pixelX * piece.width - 1 && y <= piece.top - 1
+						&& y >= piece.top - piece.pixelY * piece.height + 1)
+						return piece.at(x, y);
+			return Double.NaN;
+		}
+
+		private long squareKey(double x, double y)
+		{
+			return ((long) Math.floor(x / AREA_TILE) << 32) ^ ((long) Math.floor(y / AREA_TILE) & 0xffffffffL);
+		}
+
+		/**
+		 * Fetches the square size m across from (x0, y0) with a meter more all round,
+		 * or its four quarters when the service is too slow or busy for it (HTTP 502,
+		 * 503 or 504, or no answer in time)
+		 */
+		private void fetch(double x0, double y0, int size, List<GeoTiff> pieces) throws IOException
+		{
+			double[] box = { x0 - 1, y0 - 1, x0 + size + 1, y0 + size + 1 };
+			// downloaded before (by the import, the barriers, the terrain map, or an
+			// earlier try): not asked for again
+			java.io.File file = kept(x0, y0, size);
+			if (fresh(file))
+				try
+				{
+					pieces.add(GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath()), box));
+					return;
+				}
+				catch (IOException | RuntimeException damaged)
+				{
+					file.delete();
+				}
+			// its quarters were downloaded before, the service being too slow for it
+			if (size > SMALLEST && quartersKept(x0, y0, size))
+			{
+				quarters(x0, y0, size, pieces);
+				return;
+			}
+			// two seconds or more apart, longer each time the service turns one away (HTTP 429), which Web waits out
+			pause(areaPause);
+			int busy = Web.busyAnswers();
+			String url = String.format(Locale.US,
+				"%s?service=WCS&version=2.0.1&request=GetCoverage&coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
+					+ "&format=image/tiff&geotiff:compression=Deflate&subset=E(%.0f,%.0f)&subset=N(%.0f,%.0f)",
+				eaLidar, box[0], box[2], box[1], box[3]);
+			byte[] bytes;
+			try
+			{
+				bytes = size > SMALLEST ? Web.getOnce(url, null) : Web.getPatiently(url);
+			}
+			catch (IOException e)
+			{
+				if (Web.busyAnswers() != busy)
+					areaPause = Math.min(SLOWEST_PAUSE, 2 * areaPause);
+				if (size <= SMALLEST || !Web.tooSlow(e))
+					throw e;
+				quarters(x0, y0, size, pieces);
+				return;
+			}
+			// slower while the service is busy, faster again as it answers
+			areaPause = Web.busyAnswers() != busy ? Math.min(SLOWEST_PAUSE, 2 * areaPause) : Math.max(AREA_PAUSE, areaPause * 3 / 4);
+			if (bytes.length > 0 && bytes[0] == '<')
+			{
+				// a service exception (outside the survey, say): its text
+				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				throw new IOException("Environment Agency: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+			}
+			GeoTiff piece = GeoTiff.read(bytes, box);
+			pieces.add(piece);
+			keep(file, bytes);
+		}
+
+		/**
+		 * The square size m across from (x0, y0), with a meter more all round, from the
+		 * survey's 5 km tiles (downloaded once each and kept, see tile): a few large
+		 * downloads, where the coverage service is asked for each square and turns
+		 * many away (HTTP 429). From the coverage service when a tile can't be had.
+		 */
+		private void fromTiles(double x0, double y0, int size, List<GeoTiff> pieces) throws IOException
+		{
+			int w = size + 2;
+			double left = x0 - 1, top = y0 + size + 1;
+			float[] values = new float[w * w];
+			Arrays.fill(values, Float.NaN);
+			boolean any = false;
+			try
+			{
+				for (long tx = (long) Math.floor(left / TILE_SIZE); tx * TILE_SIZE < left + w; tx++)
+					for (long ty = (long) Math.floor((top - w) / TILE_SIZE); ty * TILE_SIZE < top; ty++)
+					{
+						// the square's own tile (a square is in one), and its neighbors' only
+						// for the meter more all round when they're here already: not
+						// downloaded for that
+						boolean own = tx == (long) Math.floor(x0 / TILE_SIZE) && ty == (long) Math.floor(y0 / TILE_SIZE);
+						byte[] tif = tile(tx * TILE_SIZE, ty * TILE_SIZE, own);
+						if (tif == null)
+							continue;
+						GeoTiff part = GeoTiff.readWindow(tif, left, top, w, w);
+						for (int i = 0; i < values.length; i++)
+							if (!Float.isNaN(part.values[i]))
+							{
+								values[i] = part.values[i];
+								any = true;
+							}
+					}
+			}
+			catch (IOException e)
+			{
+				if ("cancelled".equals(e.getMessage()) || Web.tooMany(e))
+					throw e;
+				// the tiles can't be had: the coverage service
+				fetch(x0, y0, size, pieces);
+				return;
+			}
+			if (!any)
+				throw new IOException("Environment Agency: no survey here");
+			pieces.add(GeoTiff.of(w, w, values, left, top, 1, 1));
+		}
+
+		/** the survey's tiles, m across */
+		private static final int	TILE_SIZE	= 5000;
+		/** the tiles read this session (the GeoTIFFs, about 70 MB each), by name; let go when memory's short */
+		private final java.util.Map<String, java.lang.ref.SoftReference<byte[]>>	tiles	= new java.util.HashMap<String, java.lang.ref.SoftReference<byte[]>>();
+		/** the tiles the survey doesn't have (the sea, say), by name, this session */
+		private final java.util.Set<String>	noTiles	= new java.util.HashSet<String>();
+
+		/**
+		 * @return the GeoTIFF of the 5 km tile with its south west corner at (x0, y0):
+		 *         kept (as the download page names it,
+		 *         lidar_composite_dtm-2022-1-SP64se.zip; one downloaded by hand can be
+		 *         put there), else downloaded and kept; null when the survey has none,
+		 *         or it isn't here and isn't to be downloaded
+		 */
+		private synchronized byte[] tile(double x0, double y0, boolean download) throws IOException
+		{
+			String[] name = tileNames(x0, y0);
+			if (name == null || noTiles.contains(name[0]))
+				return null;
+			java.lang.ref.SoftReference<byte[]> held = tiles.get(name[0]);
+			byte[] tif = held == null ? null : held.get();
+			if (tif != null)
+				return tif;
+			java.io.File file = new java.io.File(keptFolder, "lidar_composite_dtm-" + TILES_YEAR + "-1-" + name[0] + ".zip");
+			if (file.isFile())
+				try
+				{
+					tif = tifIn(java.nio.file.Files.readAllBytes(file.toPath()));
+				}
+				catch (IOException | RuntimeException damaged)
+				{
+					file.delete();
+				}
+			if (tif == null && !download)
+				return null;
+			if (tif == null)
+			{
+				pause(areaPause);
+				byte[] zip;
+				try
+				{
+					zip = Web.getPatiently(eaTiles + "/" + TILES_YEAR + "/1/" + name[1]);
+				}
+				catch (IOException e)
+				{
+					if (e.getMessage() != null && e.getMessage().startsWith("HTTP 404"))
+					{
+						noTiles.add(name[0]);
+						return null;
+					}
+					throw e;
+				}
+				tif = tifIn(zip);
+				keep(file, zip);
+			}
+			tiles.put(name[0], new java.lang.ref.SoftReference<byte[]>(tif));
+			return tif;
+		}
+
+		/** @return the DTM GeoTIFF in a tile's zip */
+		private byte[] tifIn(byte[] zip) throws IOException
+		{
+			try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip)))
+			{
+				for (java.util.zip.ZipEntry e; (e = in.getNextEntry()) != null;)
+				{
+					String n = e.getName().toLowerCase(Locale.ROOT);
+					if (n.endsWith(".tif") || n.endsWith(".tiff"))
+					{
+						java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(e.getSize() > 0 ? (int) e.getSize() : 1 << 20);
+						byte[] buffer = new byte[1 << 16];
+						for (int r; (r = in.read(buffer)) > 0;)
+							out.write(buffer, 0, r);
+						return out.toByteArray();
+					}
+				}
+			}
+			throw new IOException("Environment Agency: the tile has no GeoTIFF");
+		}
+
+		/** fetches a square's four quarters, each on its own: one outside the survey doesn't lose the others */
+		private void quarters(double x0, double y0, int size, List<GeoTiff> pieces) throws IOException
+		{
+			int half = size / 2, fetched = pieces.size();
+			IOException last = null;
+			for (double[] q : new double[][] { { x0, y0 }, { x0 + half, y0 }, { x0, y0 + half }, { x0 + half, y0 + half } })
+				try
+				{
+					fetch(q[0], q[1], half, pieces);
+				}
+				catch (IOException quarter)
+				{
+					if ("cancelled".equals(quarter.getMessage()) || Web.tooMany(quarter))
+						throw quarter;
+					last = quarter;
+				}
+			if (pieces.size() == fetched && last != null)
+				throw last;
+		}
+
+		/** how long a downloaded square is kept, ms (the composite is remade once a year) */
+		private static final long	KEEP		= 180L * 24 * 60 * 60 * 1000;
+		/** where the downloaded squares are kept between sessions, as downloaded (GeoTIFFs) */
+		private final java.io.File	keptFolder	= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "ea-lidar");
+
+		/** @return the file the square size m across from (x0, y0) is kept in */
+		private java.io.File kept(double x0, double y0, int size)
+		{
+			return new java.io.File(keptFolder, String.format(Locale.US, "%.0f-%.0f-%d.tif", x0, y0, size));
+		}
+
+		private boolean fresh(java.io.File file)
+		{
+			return file.isFile() && System.currentTimeMillis() - file.lastModified() < KEEP;
+		}
+
+		/** @return whether any of a square's quarters (or theirs) was downloaded before */
+		private boolean quartersKept(double x0, double y0, int size)
+		{
+			int half = size / 2;
+			if (half < SMALLEST)
+				return false;
+			for (double[] q : new double[][] { { x0, y0 }, { x0 + half, y0 }, { x0, y0 + half }, { x0 + half, y0 + half } })
+				if (fresh(kept(q[0], q[1], half)) || quartersKept(q[0], q[1], half))
+					return true;
+			return false;
+		}
+
+		/** keeps a downloaded square; not kept when it can't be written: downloaded again next time */
+		private void keep(java.io.File file, byte[] bytes)
+		{
+			try
+			{
+				keptFolder.mkdirs();
+				java.io.File part = new java.io.File(keptFolder, file.getName() + ".part");
+				java.nio.file.Files.write(part.toPath(), bytes);
+				java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// downloaded again next time
+			}
+		}
+
+		/** @return whether a point is inside a ring */
+		private boolean inside(double[][] ring, double x, double y)
+		{
+			boolean in = false;
+			for (int i = 0, j = ring.length - 1; i < ring.length; j = i++)
+				if ((ring[i][1] > y) != (ring[j][1] > y) && x < (ring[j][0] - ring[i][0]) * (y - ring[i][1]) / (ring[j][1] - ring[i][1]) + ring[i][0])
+					in = !in;
+			return in;
+		}
+
+		/** @return whether the segments p to q and r to s cross */
+		private boolean crosses(double[] p, double[] q, double[] r, double[] s)
+		{
+			double d1 = side(r, s, p), d2 = side(r, s, q), d3 = side(p, q, r), d4 = side(p, q, s);
+			return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0));
+		}
+
+		private double side(double[] a, double[] b, double[] c)
+		{
+			return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+		}
+
+		/** @return whether a square (from x0, y0, size m across) touches the outline (a ring of points, inside included) */
+		private boolean touches(double[][] outline, double x0, double y0, double size)
+		{
+			double x1 = x0 + size, y1 = y0 + size;
+			for (double[] p : outline)
+				if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1)
+					return true;
+			double[][] corners = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+			for (double[] c : corners)
+				if (inside(outline, c[0], c[1]))
+					return true;
+			for (int i = 0; i < outline.length; i++)
+			{
+				double[] a = outline[i], b = outline[(i + 1) % outline.length];
+				for (int k = 0; k < 4; k++)
+					if (crosses(a, b, corners[k], corners[(k + 1) % 4]))
+						return true;
+			}
+			return false;
 		}
 	};
 

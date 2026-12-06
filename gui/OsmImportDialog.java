@@ -981,6 +981,14 @@ public class OsmImportDialog extends JDialog
 			worker.cancel(true);
 			worker = null;
 		}
+		// the layouts are the place before's: none until the new place's raceways arrive
+		layouts = new ArrayList<Raceways.Layout>();
+		foundLayout = 0;
+		choosingLayout = true;
+		layoutCombo.removeAllItems();
+		layoutCombo.addItem(NO_LAYOUT);
+		layoutCombo.setSelectedIndex(0);
+		choosingLayout = false;
 		// what the search is doing, how long it's taken, and which try it's on
 		final String[] stage = { "Looking for places called " + name + " (OpenStreetMap's place search)" };
 		final long[] since = { System.currentTimeMillis() };
@@ -1438,7 +1446,8 @@ public class OsmImportDialog extends JDialog
 		final ElevationSource source = source();
 		if (source == null)
 			return;
-		heightsInfo.setText(html("Downloading from " + source.name + "...", null));
+		final DownloadClock clock = new DownloadClock(text -> heightsInfo.setText(html(text, null)));
+		clock.start("Downloading from " + source.name + "...");
 		start(new SwingWorker<EdgeHeights, int[]>()
 		{
 			@Override
@@ -1454,12 +1463,13 @@ public class OsmImportDialog extends JDialog
 			protected void process(List<int[]> chunks)
 			{
 				int[] last = chunks.get(chunks.size() - 1);
-				heightsInfo.setText(html(String.format(Locale.US, "Downloading from %s... %,d of %,d", source.name, last[0], last[1]), null));
+				clock.doing(String.format(Locale.US, "Downloading from %s... %,d of %,d", source.name, last[0], last[1]));
 			}
 
 			@Override
 			protected void done()
 			{
+				long took = clock.stop();
 				if (worker == this)
 					worker = null;
 				if (isCancelled())
@@ -1471,7 +1481,7 @@ public class OsmImportDialog extends JDialog
 					final EdgeHeights got = heights;
 					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, f, INSET, source.credit,
 						Raceways.osmTimestamp(racewaysJson));
-					String text = String.format(Locale.US, "%,d heights downloaded", heights.sampled);
+					String text = String.format(Locale.US, "%,d heights downloaded in %d s", heights.sampled, took);
 					if (heights.missing > 0)
 						text += String.format(Locale.US, ", %,d missing (filled from their neighbors)", heights.missing);
 					text += ".<br>" + heightRange(heights.left, heights.right);

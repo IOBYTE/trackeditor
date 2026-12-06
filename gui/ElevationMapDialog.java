@@ -59,6 +59,12 @@ public class ElevationMapDialog extends JDialog
 	private final java.io.File							buildingsFile;
 	private final JButton								closeButton	= new JButton("Close");
 	private SwingWorker<ElevationMap.Result, Void>		worker;
+	/** what the download is doing, shown with the seconds it's taken (see ticks) */
+	private volatile String								doing;
+	/** when the download started, ms */
+	private long										started;
+	/** shows the seconds the download has taken, and the wait for a busy service, every second */
+	private final javax.swing.Timer						ticks			= new javax.swing.Timer(1000, e -> showDoing());
 
 	private final Imagery.Frame							frame;
 	private final GameTrack								track;
@@ -164,6 +170,14 @@ public class ElevationMapDialog extends JDialog
 		setLocationRelativeTo(owner);
 	}
 
+	@Override
+	public void dispose()
+	{
+		// closed while downloading (the window's close box): no more seconds to show
+		ticks.stop();
+		super.dispose();
+	}
+
 	/** Shows the map's size, and how many heights the source is asked for. */
 	private void showArea()
 	{
@@ -199,7 +213,10 @@ public class ElevationMapDialog extends JDialog
 		sourceCombo.setEnabled(false);
 		buildingsBox.setEnabled(false);
 		closeButton.setText("Cancel");
-		status.setText("Getting the ground's heights from " + source.name + "...");
+		doing = "Getting the ground's heights from " + source.name + "...";
+		started = System.currentTimeMillis();
+		ticks.start();
+		showDoing();
 		worker = new SwingWorker<ElevationMap.Result, Void>()
 		{
 			@Override
@@ -213,9 +230,9 @@ public class ElevationMapDialog extends JDialog
 					pads = utils.geo.BuildingPads.pads(buildings, frame, border);
 				}
 				ElevationMap.Result result = ElevationMap.make(area, road, frame, source, (count, of) -> {
+					doing = String.format(Locale.US, "Getting the ground's heights from %s... %d of %d", source.name, count, of);
 					SwingUtilities.invokeLater(() -> {
-						if (worker != null)
-							status.setText(String.format(Locale.US, "Getting the ground's heights from %s... %d of %d", source.name, count, of));
+						showDoing();
 					});
 					return !isCancelled();
 				}, pads);
@@ -231,6 +248,8 @@ public class ElevationMapDialog extends JDialog
 			protected void done()
 			{
 				worker = null;
+				ticks.stop();
+				long took = (System.currentTimeMillis() - started + 500) / 1000;
 				generateButton.setEnabled(true);
 				sourceCombo.setEnabled(true);
 				buildingsBox.setEnabled(buildingsFile != null);
@@ -256,8 +275,8 @@ public class ElevationMapDialog extends JDialog
 					String from = r.fromArea ? "from a GeoTIFF of the area"
 						: String.format(Locale.US, "from %d heights %.0f m apart", r.samples, r.spacing)
 							+ (r.fallback == null ? "" : " (" + source.name + " couldn't send it as a GeoTIFF: " + r.fallback + ")");
-					status.setText(String.format(Locale.US, "<html><body style='width:420px'>Saved %s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</body></html>",
-						file.getName(), r.image.getWidth(), r.image.getHeight(), r.pixel, r.minimum, r.maximum, from, moved, missing, pads));
+					status.setText(String.format(Locale.US, "<html><body style='width:420px'>Saved %s in %d s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</body></html>",
+						file.getName(), took, r.image.getWidth(), r.image.getHeight(), r.pixel, r.minimum, r.maximum, from, moved, missing, pads));
 					pack();
 				}
 				catch (InterruptedException | ExecutionException e)
@@ -271,6 +290,19 @@ public class ElevationMapDialog extends JDialog
 			}
 		};
 		worker.execute();
+	}
+
+	/** Shows what the download is doing, the seconds it's taken, and how long it's waiting for a busy service. */
+	private void showDoing()
+	{
+		// only while downloading (the first time before the worker's made)
+		if (!ticks.isRunning() || doing == null)
+			return;
+		long seconds = (System.currentTimeMillis() - started) / 1000;
+		int busy = utils.geo.Web.busySeconds();
+		status.setText(String.format(Locale.US, "%s (%d s)", doing, seconds)
+			+ (busy > 0 ? String.format(Locale.US, ", the service says too many requests: asking again in %d s", busy)
+				+ (utils.geo.Web.lastBusy().isEmpty() ? "" : " (" + utils.geo.Web.lastBusy() + ")") : ""));
 	}
 
 	private void error(String text)

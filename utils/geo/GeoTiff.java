@@ -75,6 +75,29 @@ public final class GeoTiff
 	 */
 	public static GeoTiff read(byte[] bytes, double[] box) throws IOException
 	{
+		return read(bytes, box, null);
+	}
+
+	/**
+	 * Reads only part of a georeferenced file: the blocks it's in decoded, none
+	 * other (a 5 km LIDAR tile read a square at a time, say)
+	 * @param window the part: its left and top edges (map units, on the file's
+	 *            pixel edges), and its width and height in the file's pixels;
+	 *            pixels outside the file are no data (NaN)
+	 */
+	public static GeoTiff readWindow(byte[] bytes, double left, double top, int width, int height) throws IOException
+	{
+		return read(bytes, null, new double[] { left, top, width, height });
+	}
+
+	/** @return an image made from heights (row by row from the top), with no data NaN */
+	public static GeoTiff of(int width, int height, float[] values, double left, double top, double pixelX, double pixelY)
+	{
+		return new GeoTiff(width, height, values, left, top, pixelX, pixelY, Double.NaN);
+	}
+
+	private static GeoTiff read(byte[] bytes, double[] box, double[] window) throws IOException
+	{
 		if (bytes.length < 8)
 			throw new IOException("not a TIFF");
 		ByteBuffer b = ByteBuffer.wrap(bytes);
@@ -168,42 +191,6 @@ public final class GeoTiff
 		if (bits % 8 != 0 || bytesPer < 1 || bytesPer > 8)
 			throw new IOException("TIFF: " + bits + " bit samples");
 
-		boolean tiled = tags.containsKey(322);
-		int blockW = tiled ? (int) one(tags, 322, 0) : width;
-		int blockH = tiled ? (int) one(tags, 323, 0) : (int) Math.min(height, one(tags, 278, height));
-		long[] offsets = tags.get(tiled ? 324 : 273), counts = tags.get(tiled ? 325 : 279);
-		if (offsets == null || counts == null)
-			throw new IOException("TIFF: no image data");
-		int across = (width + blockW - 1) / blockW;
-
-		float[] values = new float[width * height];
-		for (int k = 0; k < offsets.length; k++)
-		{
-			byte[] raw = new byte[(int) counts[k]];
-			System.arraycopy(bytes, (int) offsets[k], raw, 0, raw.length);
-			int rowsHere = tiled ? blockH : Math.min(blockH, height - k * blockH);
-			int expected = blockW * rowsHere * bytesPer;
-			byte[] block = decompress(raw, compression, expected);
-			if (block.length < expected)
-				throw new IOException("TIFF: a block is short");
-			undoPredictor(block, predictor, blockW, rowsHere, bytesPer, b.order());
-			ByteBuffer bb = ByteBuffer.wrap(block).order(predictor == 3 ? ByteOrder.BIG_ENDIAN : b.order());
-			int bx = tiled ? (k % across) * blockW : 0, by = tiled ? (k / across) * blockH : k * blockH;
-			for (int r = 0; r < rowsHere; r++)
-			{
-				int y = by + r;
-				if (y >= height)
-					break;
-				for (int c = 0; c < blockW; c++)
-				{
-					int x = bx + c;
-					if (x >= width)
-						break;
-					values[y * width + x] = (float) sample(bb, (r * blockW + c) * bytesPer, bytesPer, format);
-				}
-			}
-		}
-
 		double[] scale = doubles.get(33550), tie = doubles.get(33922), transform = doubles.get(34264);
 		if ((scale == null || tie == null || tie.length < 6) && transform != null && transform.length >= 8 && transform[1] == 0
 			&& transform[4] == 0)
@@ -212,9 +199,10 @@ public final class GeoTiff
 			scale = new double[] { transform[0], -transform[5] };
 			tie = new double[] { 0, 0, 0, transform[3], transform[7], 0 };
 		}
-		if (scale == null || tie == null || tie.length < 6)
+		boolean georeferenced = scale != null && tie != null && tie.length >= 6;
+		if (!georeferenced)
 		{
-			if (box == null)
+			if (box == null || window != null)
 				throw new IOException("TIFF: not georeferenced (no pixel scale or tie point)");
 			scale = new double[] { (box[2] - box[0]) / width, (box[3] - box[1]) / height };
 			tie = new double[] { 0, 0, 0, box[0], box[3], 0 };
@@ -243,6 +231,74 @@ public final class GeoTiff
 				// none
 			}
 		}
+		// a window: where it is in the file, in its pixels (the window's pixels, as the file's, must be the file's)
+		int outW = width, outH = height, offX = 0, offY = 0;
+		if (window != null)
+		{
+			offX = (int) Math.round((window[0] - left) / scale[0]);
+			offY = (int) Math.round((top - window[1]) / scale[1]);
+			if (Math.abs(left + offX * scale[0] - window[0]) > 1e-3 * Math.abs(scale[0]) || Math.abs(top - offY * scale[1] - window[1]) > 1e-3 * Math.abs(scale[1]))
+				throw new IOException("TIFF: the part isn't on the file's pixels");
+			outW = (int) window[2];
+			outH = (int) window[3];
+		}
+		boolean tiled = tags.containsKey(322);
+		int blockW = tiled ? (int) one(tags, 322, 0) : width;
+		int blockH = tiled ? (int) one(tags, 323, 0) : (int) Math.min(height, one(tags, 278, height));
+		long[] offsets = tags.get(tiled ? 324 : 273), counts = tags.get(tiled ? 325 : 279);
+		if (offsets == null || counts == null)
+			throw new IOException("TIFF: no image data");
+		int across = (width + blockW - 1) / blockW;
+
+		float[] values = new float[outW * outH];
+		if (window != null)
+			java.util.Arrays.fill(values, Float.NaN);
+		for (int k = 0; k < offsets.length; k++)
+		{
+			if (window != null)
+			{
+				// only the blocks the window's in
+				int bx0 = tiled ? (k % across) * blockW : 0, by0 = tiled ? (k / across) * blockH : k * blockH;
+				if (bx0 >= offX + outW || bx0 + blockW <= offX || by0 >= offY + outH || by0 + blockH <= offY)
+					continue;
+			}
+			byte[] raw = new byte[(int) counts[k]];
+			System.arraycopy(bytes, (int) offsets[k], raw, 0, raw.length);
+			int rowsHere = tiled ? blockH : Math.min(blockH, height - k * blockH);
+			int expected = blockW * rowsHere * bytesPer;
+			byte[] block = decompress(raw, compression, expected);
+			if (block.length < expected)
+				throw new IOException("TIFF: a block is short");
+			undoPredictor(block, predictor, blockW, rowsHere, bytesPer, b.order());
+			ByteBuffer bb = ByteBuffer.wrap(block).order(predictor == 3 ? ByteOrder.BIG_ENDIAN : b.order());
+			int bx = tiled ? (k % across) * blockW : 0, by = tiled ? (k / across) * blockH : k * blockH;
+			for (int r = 0; r < rowsHere; r++)
+			{
+				int y = by + r;
+				if (y >= height)
+					break;
+				for (int c = 0; c < blockW; c++)
+				{
+					int x = bx + c;
+					if (x >= width)
+						break;
+					if (window == null)
+						values[y * width + x] = (float) sample(bb, (r * blockW + c) * bytesPer, bytesPer, format);
+					else
+					{
+						int ox = x - offX, oy = y - offY;
+						if (ox < 0 || oy < 0 || ox >= outW || oy >= outH)
+							continue;
+						float v = (float) sample(bb, (r * blockW + c) * bytesPer, bytesPer, format);
+						// no data as NaN: the window's own
+						values[oy * outW + ox] = v == noData || Math.abs(v) > 1e30 ? Float.NaN : v;
+					}
+				}
+			}
+		}
+
+		if (window != null)
+			return new GeoTiff(outW, outH, values, window[0], window[1], scale[0], scale[1], Double.NaN);
 		return new GeoTiff(width, height, values, left, top, scale[0], scale[1], noData);
 	}
 

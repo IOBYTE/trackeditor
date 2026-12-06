@@ -18,6 +18,7 @@ set(_JAVA_SRC
       gui/DefaultObjectsDialog.java
       gui/DefaultSurfacesDialog.java
       gui/DeltaPanel.java
+      gui/DownloadClock.java
       gui/EditorFrame.java
       gui/ElevationMapDialog.java
       gui/MenuScroller.java

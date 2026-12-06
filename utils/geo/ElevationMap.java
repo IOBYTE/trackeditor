@@ -256,7 +256,8 @@ public final class ElevationMap
 		}
 		catch (IOException e)
 		{
-			if ("cancelled".equals(e.getMessage()))
+			// a service that's too busy for the area is too busy for its heights a point at a time: many more requests
+			if ("cancelled".equals(e.getMessage()) || Web.tooMany(e))
 				throw e;
 			result.fallback = e.getMessage() == null ? e.toString() : e.getMessage();
 		}
