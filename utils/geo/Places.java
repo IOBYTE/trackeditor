@@ -62,10 +62,14 @@ public final class Places
 	{
 	}
 
-	/** @return the places named like name: race tracks first, then as OpenStreetMap ranks them */
+	/**
+	 * @return the places named like name: race tracks first, then as OpenStreetMap
+	 *         ranks them; their names in English where OpenStreetMap has them
+	 *         (name:en), else as they're named there
+	 */
 	public static List<Place> search(String name) throws IOException
 	{
-		String url = service + "?format=jsonv2&limit=10&q=" + URLEncoder.encode(name.trim(), "UTF-8");
+		String url = service + "?format=jsonv2&limit=10&accept-language=en&q=" + URLEncoder.encode(name.trim(), "UTF-8");
 		return parse(Web.text(Web.get(url)));
 	}
 
@@ -254,8 +258,12 @@ public final class Places
 						names.add(plain(value));
 			if (names.isEmpty())
 				continue;
-			String local = Json.string(tags, "name"), english = Json.string(tags, "name:en");
-			String shown = local == null ? english : english != null && !english.equals(local) ? local + " (" + english + ")" : local;
+			// in English where it has a name in English (or an international one), else its name
+			String shown = Json.string(tags, "name:en");
+			if (shown == null)
+				shown = Json.string(tags, "int_name");
+			if (shown == null)
+				shown = Json.string(tags, "name");
 			found.add(new Object[] { names, shown == null ? "Circuit layout" : shown, (long) Json.number(element, "id"), new double[] { lat, lon } });
 		}
 		return found;

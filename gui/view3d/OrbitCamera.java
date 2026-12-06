@@ -93,6 +93,44 @@ public class OrbitCamera
 		pitch = Math.max(Math.toRadians(-85), Math.min(Math.toRadians(89), pitch + dy * 0.008));
 	}
 
+	/** the narrowest and widest field of view looking around, degrees */
+	public static final double	LOOK_FOV_MIN	= 10, LOOK_FOV_MAX = 100;
+
+	/**
+	 * Turns the view around the eye, which stays where it is, by a mouse movement in
+	 * pixels: what's under the cursor follows it, as in Street View.
+	 */
+	public void turn(double dx, double dy, int viewportHeight)
+	{
+		double[] eye = eye();
+		double perPixel = Math.toRadians(fov) / Math.max(1, viewportHeight);
+		double viewYaw = yaw - Math.PI + dx * perPixel;
+		double viewPitch = Math.max(Math.toRadians(-85), Math.min(Math.toRadians(85), -pitch + dy * perPixel));
+		look(eye, viewYaw, viewPitch);
+	}
+
+	/** Moves the eye to a place, looking the same way. */
+	public void moveEye(double x, double y, double z)
+	{
+		look(new double[] { x, y, z }, yaw - Math.PI, -pitch);
+	}
+
+	/** Narrows (below 1) or widens the field of view, the eye staying where it is. */
+	public void widen(double factor)
+	{
+		fov = Math.max(LOOK_FOV_MIN, Math.min(LOOK_FOV_MAX, fov * factor));
+	}
+
+	private void look(double[] eye, double viewYaw, double viewPitch)
+	{
+		yaw = viewYaw + Math.PI;
+		pitch = -viewPitch;
+		double c = Math.cos(viewPitch);
+		targetX = eye[0] + distance * c * Math.cos(viewYaw);
+		targetY = eye[1] + distance * c * Math.sin(viewYaw);
+		targetZ = eye[2] + distance * Math.sin(viewPitch);
+	}
+
 	/** Moves the center so the track follows a mouse movement in pixels. */
 	public void pan(double dx, double dy, int viewportHeight)
 	{

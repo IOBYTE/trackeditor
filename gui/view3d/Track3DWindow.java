@@ -60,7 +60,9 @@ import utils.circuit.GameTrack;
  * A separate window that shows the open track's road in 3D and follows every edit
  * made in the main window. Left-drag rotates, right-drag (or Shift and left-drag)
  * pans, the wheel zooms toward the road under the cursor, a double-click fits the
- * track in the window.
+ * track in the window. Looking around (as in Street View), the eye stays where it
+ * is: a drag turns the view, the wheel changes the field of view, a double-click
+ * steps to the road there.
  */
 public class Track3DWindow extends JFrame
 {
@@ -94,6 +96,7 @@ public class Track3DWindow extends JFrame
 	private final JToggleButton		showCamerasButton	= new JToggleButton("Show cameras");
 	private final JToggleButton		playButton		= new JToggleButton("Play cameras");
 	private final JToggleButton		driveButton		= new JToggleButton("Drive");
+	private final JToggleButton		lookButton		= new JToggleButton("Look around");
 	private final JComboBox<String>	colorBox		= new JComboBox<String>(new String[] { "textures", "by surface", "by height", "plain" });
 	private final JComboBox<String>	heightBox		= new JComboBox<String>(new String[] { "1", "2", "5", "10" });
 	private TrackData				shownTrack;
@@ -352,6 +355,9 @@ public class Track3DWindow extends JFrame
 		camerasButton.addActionListener(e -> showCameras());
 		showCamerasButton.setToolTipText("Show where the track's cameras are, in the colors the 2D view gives them (M)");
 		showCamerasButton.addActionListener(e -> setShowCameras(showCamerasButton.isSelected()));
+		lookButton.setToolTipText("<html>Stand still and look around, as in Street View (V): drag to turn, the wheel zooms in and out,<br>"
+			+ "double-click the road to step there. In the main window, right-click the track and choose 3D view here to stand there.</html>");
+		lookButton.addActionListener(e -> setLookAround(lookButton.isSelected()));
 		JButton zoomIn = new JButton("+");
 		zoomIn.setToolTipText("Zoom in (+, or the wheel)");
 		zoomIn.addActionListener(e -> zoom(0.8));
@@ -387,6 +393,7 @@ public class Track3DWindow extends JFrame
 		toolBar.add(fit);
 		toolBar.add(top);
 		toolBar.add(angled);
+		toolBar.add(lookButton);
 		toolBar.add(camerasButton);
 		toolBar.add(showCamerasButton);
 		toolBar.add(zoomIn);
@@ -449,7 +456,9 @@ public class Track3DWindow extends JFrame
 				double dx = (e.getX() - lastX) * scale, dy = (e.getY() - lastY) * scale;
 				lastX = e.getX();
 				lastY = e.getY();
-				if (panning)
+				if (lookButton.isSelected())
+					renderer.camera.turn(dx, dy, renderer.getHeight());
+				else if (panning)
 					renderer.camera.pan(dx, dy, renderer.getHeight());
 				else
 					renderer.camera.orbit(dx, dy);
@@ -459,13 +468,25 @@ public class Track3DWindow extends JFrame
 			public void mouseClicked(MouseEvent e)
 			{
 				if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e))
-					frame();
+				{
+					if (lookButton.isSelected())
+					{
+						double scale = surfaceScale();
+						renderer.stepTo((int) (e.getX() * scale), (int) (e.getY() * scale), PLACE_EYE);
+						requestRedraw();
+					}
+					else
+						frame();
+				}
 			}
 
 			public void mouseWheelMoved(MouseWheelEvent e)
 			{
 				double scale = surfaceScale();
-				renderer.zoomAt((int) (e.getX() * scale), (int) (e.getY() * scale), Math.pow(1.15, e.getPreciseWheelRotation()));
+				if (lookButton.isSelected())
+					renderer.camera.widen(Math.pow(1.15, e.getPreciseWheelRotation()));
+				else
+					renderer.zoomAt((int) (e.getX() * scale), (int) (e.getY() * scale), Math.pow(1.15, e.getPreciseWheelRotation()));
 				requestRedraw();
 			}
 		};
@@ -515,6 +536,9 @@ public class Track3DWindow extends JFrame
 				case KeyEvent.VK_N:
 					nextCamera();
 					break;
+				case KeyEvent.VK_V:
+					setLookAround(!lookButton.isSelected());
+					break;
 				case KeyEvent.VK_F5:
 					refresh();
 					break;
@@ -552,7 +576,9 @@ public class Track3DWindow extends JFrame
 				{
 					int dx = e.getKeyCode() == KeyEvent.VK_LEFT ? -1 : e.getKeyCode() == KeyEvent.VK_RIGHT ? 1 : 0;
 					int dy = e.getKeyCode() == KeyEvent.VK_UP ? -1 : e.getKeyCode() == KeyEvent.VK_DOWN ? 1 : 0;
-					if (e.isShiftDown())
+					if (lookButton.isSelected())
+						renderer.camera.turn(-dx * step * 2, -dy * step * 2, renderer.getHeight());
+					else if (e.isShiftDown())
 						renderer.camera.pan(-dx * step, -dy * step, renderer.getHeight());
 					else
 						renderer.camera.orbit(dx * step / 2, dy * step / 2);
@@ -701,8 +727,26 @@ public class Track3DWindow extends JFrame
 		return values;
 	}
 
+	/**
+	 * Starts or stops looking around from where the eye is, as in Street View; it
+	 * stops playing the cameras or driving.
+	 */
+	private void setLookAround(boolean on)
+	{
+		lookButton.setSelected(on);
+		if (on && player.isActive())
+		{
+			playButton.setSelected(false);
+			driveButton.setSelected(false);
+			player.setActive(false);
+		}
+		canvas.requestFocusInWindow();
+		requestRedraw();
+	}
+
 	private void fit(boolean top)
 	{
+		setLookAround(false);
 		player.setPlaying(false);
 		RoadMesh mesh = renderer.getMesh();
 		if (mesh != null && !mesh.isEmpty())
@@ -712,6 +756,7 @@ public class Track3DWindow extends JFrame
 
 	private void frame()
 	{
+		setLookAround(false);
 		player.setPlaying(false);
 		RoadMesh mesh = renderer.getMesh();
 		if (mesh != null && !mesh.isEmpty())
@@ -741,6 +786,60 @@ public class Track3DWindow extends JFrame
 		RoadMesh mesh = renderer.getMesh();
 		if (mesh != null && !mesh.cameras.isEmpty())
 			lookFromCamera((cameraIndex + 1) % mesh.cameras.size());
+	}
+
+	/** how high the eye is above the track's surface when the view is put at a place, m: about Street View's camera */
+	private static final double	PLACE_EYE		= 2.5;
+	/** how far ahead it turns around, m, and its field of view, degrees */
+	private static final double	PLACE_AHEAD		= 30, PLACE_FOV = 60;
+
+	/**
+	 * Looks from a place in the open window (see EditorFrame.open3DViewAt): the eye
+	 * PLACE_EYE above the track's surface nearest (x, y), looking level that way
+	 *
+	 * @param yaw radians from the x axis, in the track's frame
+	 */
+	public static void lookFromPlace(double x, double y, double yaw)
+	{
+		if (instance != null && instance.isDisplayable())
+			instance.lookFrom(x, y, yaw);
+	}
+
+	private void lookFrom(double x, double y, double yaw)
+	{
+		RoadMesh mesh = renderer.getMesh();
+		if (mesh == null || mesh.isEmpty() || mesh.scene == null || mesh.scene.track == null)
+			return;
+		GameTrack track = mesh.scene.track;
+		// the step nearest, to find the surface's height from
+		GameTrack.Seg near = null;
+		double best = Double.MAX_VALUE;
+		for (GameTrack.Seg s : track.segs)
+		{
+			double cx = (s.vertex[GameTrack.TR_SL][0] + s.vertex[GameTrack.TR_SR][0] + s.vertex[GameTrack.TR_EL][0] + s.vertex[GameTrack.TR_ER][0]) / 4;
+			double cy = (s.vertex[GameTrack.TR_SL][1] + s.vertex[GameTrack.TR_SR][1] + s.vertex[GameTrack.TR_EL][1] + s.vertex[GameTrack.TR_ER][1]) / 4;
+			double d = Math.hypot(cx - x, cy - y);
+			if (d < best)
+			{
+				best = d;
+				near = s;
+			}
+		}
+		if (near == null)
+			return;
+		double ground = track.heightG(near, (float) x, (float) y);
+		if (Double.isNaN(ground) || Double.isInfinite(ground))
+			ground = (near.vertex[GameTrack.TR_SL][2] + near.vertex[GameTrack.TR_SR][2]) / 2;
+		double scale = renderer.getHeightScale();
+		double[] eye = { x, y, ground * scale + PLACE_EYE };
+		cameraIndex = -1;
+		player.setPlaying(false);
+		renderer.camera.lookFrom(eye, yaw, 0, PLACE_AHEAD, PLACE_FOV, mesh);
+		lookButton.setSelected(true);
+		trackLabel.setText(String.format(java.util.Locale.US, "From %.0f, %.0f", x, y));
+		setExtendedState(getExtendedState() & ~ICONIFIED);
+		toFront();
+		requestRedraw();
 	}
 
 	/** Looks from the track's camera, toward the middle of what it films. */
@@ -784,7 +883,10 @@ public class Track3DWindow extends JFrame
 
 	private void zoom(double factor)
 	{
-		renderer.camera.zoom(factor, null);
+		if (lookButton.isSelected())
+			renderer.camera.widen(factor);
+		else
+			renderer.camera.zoom(factor, null);
 		requestRedraw();
 	}
 
@@ -800,6 +902,7 @@ public class Track3DWindow extends JFrame
 		player.setActive(false);
 		if (button.isSelected())
 		{
+			lookButton.setSelected(false);
 			player.setDrive(drive);
 			player.setActive(true);
 		}

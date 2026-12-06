@@ -56,6 +56,9 @@ public class Track3DRenderer implements GLEventListener
 	// a zoom toward the road under the cursor, done after the next frame (it needs its depth)
 	private volatile int			zoomX, zoomY;
 	private volatile double			zoomFactor	= 0;
+	// a step to the road under the cursor, looking around: also after the next frame
+	private volatile int			stepX		= -1, stepY;
+	private volatile double			stepEye;
 
 	private final Track3DWindow		window;
 	private final GLU				glu			= new GLU();
@@ -170,6 +173,14 @@ public class Track3DRenderer implements GLEventListener
 		zoomX = x;
 		zoomY = y;
 		zoomFactor = factor;
+	}
+
+	/** Moves the eye eyeHeight above the road under (x, y), after the next frame. */
+	void stepTo(int x, int y, double eyeHeight)
+	{
+		stepY = y;
+		stepEye = eyeHeight;
+		stepX = x;
 	}
 
 	int getHeight()
@@ -408,6 +419,16 @@ public class Track3DRenderer implements GLEventListener
 			zoomFactor = 0;
 			camera.zoom(factor, roadUnder(gl, zoomX, zoomY));
 			window.requestRedraw();
+		}
+		if (stepX >= 0)
+		{
+			double[] road = roadUnder(gl, stepX, stepY);
+			stepX = -1;
+			if (road != null)
+			{
+				camera.moveEye(road[0], road[1], road[2] + stepEye);
+				window.requestRedraw();
+			}
 		}
 
 		window.frameDrawn(ms, drawnTriangles);

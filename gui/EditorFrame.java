@@ -3205,6 +3205,32 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
+	/**
+	 * Opens the 3D view looking from a place, or moves it there when it's open: the
+	 * eye above the track's surface at (x, y), looking level that way.
+	 *
+	 * @param yaw the way to look, radians from the x axis (the track's frame)
+	 */
+	public void open3DViewAt(double x, double y, double yaw)
+	{
+		view3DAction.setEnabled(false);
+		try
+		{
+			gui.view3d.Track3DWindow.open(this, error -> {
+				view3DAction.setEnabled(true);
+				if (error != null)
+					show3DViewError(error);
+				else
+					gui.view3d.Track3DWindow.lookFromPlace(x, y, yaw);
+			});
+		}
+		catch (Throwable t)
+		{
+			view3DAction.setEnabled(true);
+			show3DViewError(t);
+		}
+	}
+
 	private void show3DViewError(Throwable t)
 	{
 		t.printStackTrace();

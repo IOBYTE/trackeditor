@@ -990,6 +990,138 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		{
 			// the background image: a press without a move isn't an edit
 			pendingDragUndo = null;
+			// a click, not a drag: a menu for the place (Street View there)
+			if (origin != null && origin.distance(e.getPoint()) <= 3)
+				placeMenu(e);
+		}
+	}
+
+	/**
+	 * A right-click on the ground of a track placed on the earth (a georeference):
+	 * Street View there in the browser, facing along the track (where it's nearest)
+	 * or back along it.
+	 */
+	private void placeMenu(MouseEvent e)
+	{
+		// with the objects shown, a right-click is for them
+		if (editorFrame.getTrackData() == null || showObjects)
+			return;
+		final Point2D.Double real = new Point2D.Double();
+		screenToReal(e, real);
+		double[][] piece = nearestTrackPiece(real.x, real.y);
+		if (piece == null)
+			return;
+		final double yaw = Math.atan2(piece[1][1] - piece[0][1], piece[1][0] - piece[0][0]);
+		JPopupMenu menu = new JPopupMenu();
+		// the editor's 3D view, there (any track)
+		JMenuItem view = new JMenuItem("3D view here, facing along the track");
+		view.setToolTipText("Opens the 3D view (or moves it) to look from here, " + PLACE_EYE_TIP + ", the way the track runs nearest here");
+		view.addActionListener(a -> editorFrame.open3DViewAt(real.x, real.y, yaw));
+		menu.add(view);
+		JMenuItem viewBack = new JMenuItem("3D view here, facing back along the track");
+		viewBack.addActionListener(a -> editorFrame.open3DViewAt(real.x, real.y, yaw + Math.PI));
+		menu.add(viewBack);
+		// Google's Street View, there (a track placed on the earth)
+		utils.circuit.Georeference geo = editorFrame.getTrackData().getGeoreference();
+		if (geo != null)
+		{
+			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			final double[] at = frame.latLon(real.x, real.y);
+			final double heading = trackHeading(frame, piece);
+			menu.addSeparator();
+			JMenuItem along = new JMenuItem("Street View here, facing along the track");
+			along.setToolTipText("Opens Google Street View in your browser at the nearest place it has pictures, facing the way the track runs nearest here");
+			along.addActionListener(a -> streetView(at, heading));
+			menu.add(along);
+			JMenuItem back = new JMenuItem("Street View here, facing back along the track");
+			back.addActionListener(a -> streetView(at, (heading + 180) % 360));
+			menu.add(back);
+			// both at once
+			menu.addSeparator();
+			JMenuItem both = new JMenuItem("3D view and Street View here, facing along the track");
+			both.setToolTipText("Opens the 3D view here and Google Street View in your browser, both facing the way the track runs nearest here");
+			both.addActionListener(a -> {
+				editorFrame.open3DViewAt(real.x, real.y, yaw);
+				streetView(at, heading);
+			});
+			menu.add(both);
+			JMenuItem bothBack = new JMenuItem("3D view and Street View here, facing back along the track");
+			bothBack.addActionListener(a -> {
+				editorFrame.open3DViewAt(real.x, real.y, yaw + Math.PI);
+				streetView(at, (heading + 180) % 360);
+			});
+			menu.add(bothBack);
+		}
+		menu.show(this, e.getX(), e.getY());
+	}
+
+	private static final String	PLACE_EYE_TIP	= "2.5 m above the track's surface";
+
+	/** @return the piece of the track's center line nearest (x, y): its start and end, the way the track runs; null when there's no track */
+	private double[][] nearestTrackPiece(double x, double y)
+	{
+		double best = Double.POSITIVE_INFINITY;
+		double[] from = null, to = null;
+		for (Segment segment : editorFrame.getTrackData().getSegments())
+		{
+			java.awt.geom.Path2D.Double path = segment.centerLine();
+			if (path == null)
+				continue;
+			double[] c = new double[6], last = null;
+			for (java.awt.geom.PathIterator it = path.getPathIterator(null, 0.5); !it.isDone(); it.next())
+			{
+				int type = it.currentSegment(c);
+				double[] p = { c[0], c[1] };
+				if (type == java.awt.geom.PathIterator.SEG_LINETO && last != null)
+				{
+					double d = java.awt.geom.Line2D.ptSegDist(last[0], last[1], p[0], p[1], x, y);
+					if (d < best && (p[0] != last[0] || p[1] != last[1]))
+					{
+						best = d;
+						from = last;
+						to = p;
+					}
+				}
+				last = p;
+			}
+		}
+		return from == null ? null : new double[][] { from, to };
+	}
+
+	/** @return the compass heading (degrees clockwise from north) a piece of the track runs, on the earth */
+	private static double trackHeading(utils.geo.Imagery.Frame frame, double[][] piece)
+	{
+		double[] a = frame.latLon(piece[0][0], piece[0][1]), b = frame.latLon(piece[1][0], piece[1][1]);
+		double lat1 = Math.toRadians(a[0]), lat2 = Math.toRadians(b[0]), dLon = Math.toRadians(b[1] - a[1]);
+		double bearing = Math.toDegrees(Math.atan2(Math.sin(dLon) * Math.cos(lat2), Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)));
+		return (bearing + 360) % 360;
+	}
+
+	/** @return Google Maps' address for Street View at a place, facing a heading (NaN: as Google chooses) */
+	public static String streetViewUrl(double[] latLon, double heading)
+	{
+		return String.format(java.util.Locale.US, "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=%.7f,%.7f", latLon[0], latLon[1])
+			+ (Double.isNaN(heading) ? "" : String.format(java.util.Locale.US, "&heading=%.0f", heading)) + "&pitch=0&fov=90";
+	}
+
+	/** Opens Street View in the browser, or shows its address when there's no browser to open */
+	private void streetView(double[] latLon, double heading)
+	{
+		String url = streetViewUrl(latLon, heading);
+		try
+		{
+			if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE))
+			{
+				java.awt.Desktop.getDesktop().browse(new java.net.URI(url));
+				return;
+			}
+			// (Linux desktops Java doesn't know)
+			new ProcessBuilder("xdg-open", url).start();
+		}
+		catch (Exception ex)
+		{
+			JOptionPane.showMessageDialog(this, "<html>Couldn't open the browser. Street View is at:<br>" + url + "</html>", "Street View",
+				JOptionPane.INFORMATION_MESSAGE);
 		}
 	}
 
