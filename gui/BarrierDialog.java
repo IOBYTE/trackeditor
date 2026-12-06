@@ -1000,11 +1000,120 @@ public class BarrierDialog extends JDialog
 			|| runoffsCheck.isSelected() && road.hasRunoffs && !road.ends.isEmpty());
 	}
 
+	/** the invisible barriers drawn in the 2D view, and those the import added that were removed there (read as the sides are matched) */
+	private utils.geo.InvisibleBarriers	invisible	= new utils.geo.InvisibleBarriers();
+
+	/** @return the sides matched to the barriers chosen, and the invisible ones drawn (InvisibleBarriers) */
+	private BarrierSides.Plan planSides()
+	{
+		List<double[][]> yours = new ArrayList<double[][]>(), removed = new ArrayList<double[][]>();
+		for (utils.geo.InvisibleBarriers.Line line : invisible.yours())
+		{
+			double[][] points = new double[line.lat.length][];
+			for (int i = 0; i < points.length; i++)
+				points[i] = frame.xy(line.lat[i], line.lon[i]);
+			yours.add(points);
+		}
+		for (double[] r : invisible.removed)
+			removed.add(new double[][] { frame.xy(r[0], r[1]), frame.xy(r[2], r[3]) });
+		yoursXY = yours;
+		return BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected(), yours, removed);
+	}
+
+	/** the invisible barriers drawn, in the editor's frame, as planSides last used them */
+	private List<double[][]>	yoursXY	= new ArrayList<double[][]>();
+
+	/**
+	 * @return the barriers the hairpins' zippers grow the sides out to: the ones
+	 *         chosen, and the invisible ones, drawn and added across gaps (as the
+	 *         sides are matched to them, see planSides)
+	 */
+	private List<BarrierSides.Line> zipperLines()
+	{
+		List<BarrierSides.Line> all = new ArrayList<BarrierSides.Line>(lines);
+		String none = BarrierSides.gapStyle(editorFrame);
+		List<double[][]> invisibleLines = new ArrayList<double[][]>(yoursXY);
+		invisibleLines.addAll(plan.invisibleBridges);
+		for (double[][] points : invisibleLines)
+			if (points.length >= 2)
+				all.add(new BarrierSides.Line(none, BarrierSides.INVISIBLE_KIND, Double.NaN, 0, points));
+		return all;
+	}
+
+	/** @return the file the invisible barriers are kept in */
+	private File invisibleFile()
+	{
+		return utils.SourceFolder.file(Properties.getInstance().getPath(), utils.geo.InvisibleBarriers.SAVED);
+	}
+
+	/**
+	 * Keeps the invisible barriers the plan added across gaps (the editor's), so the
+	 * 2D view shows them with OpenStreetMap's barriers, where they can be moved or
+	 * deleted (then they're yours, or removed)
+	 */
+	private void keepEditorsInvisible()
+	{
+		List<utils.geo.InvisibleBarriers.Line> editors = new ArrayList<utils.geo.InvisibleBarriers.Line>();
+		for (double[][] points : plan.invisibleBridges)
+		{
+			double[] lat = new double[points.length], lon = new double[points.length];
+			for (int i = 0; i < points.length; i++)
+			{
+				double[] ll = frame.latLon(points[i][0], points[i][1]);
+				lat[i] = ll[0];
+				lon[i] = ll[1];
+			}
+			editors.add(new utils.geo.InvisibleBarriers.Line(false, lat, lon));
+		}
+		if (same(editors, invisible.editors()))
+			return;
+		invisible.lines.removeAll(invisible.editors());
+		invisible.lines.addAll(editors);
+		File file = invisibleFile();
+		if (file == null)
+			return;
+		try
+		{
+			invisible.write(file);
+			editorFrame.invisibleBarriersMatched();
+		}
+		catch (IOException e)
+		{
+			// not shown: matched again next time
+		}
+	}
+
+	/** @return whether two lists of the editor's invisible barriers are the same, to a centimeter or so */
+	private static boolean same(List<utils.geo.InvisibleBarriers.Line> a, List<utils.geo.InvisibleBarriers.Line> b)
+	{
+		if (a.size() != b.size())
+			return false;
+		for (int k = 0; k < a.size(); k++)
+		{
+			utils.geo.InvisibleBarriers.Line p = a.get(k), q = b.get(k);
+			if (p.lat.length != q.lat.length)
+				return false;
+			for (int i = 0; i < p.lat.length; i++)
+				if (Math.abs(p.lat[i] - q.lat[i]) > 1e-7 || Math.abs(p.lon[i] - q.lon[i]) > 1e-7)
+					return false;
+		}
+		return true;
+	}
+
 	/** Finds the sides that follow the barriers chosen, and shows it. */
 	private void match()
 	{
 		if (barriers == null)
 			return;
+		try
+		{
+			invisible = utils.geo.InvisibleBarriers.read(invisibleFile());
+		}
+		catch (IOException e)
+		{
+			// none: the file can't be read
+			invisible = new utils.geo.InvisibleBarriers();
+		}
 		lines = new ArrayList<BarrierSides.Line>();
 		chosen = new ArrayList<Barriers.Barrier>();
 		int[] counts = new int[2];
@@ -1020,7 +1129,7 @@ public class BarrierDialog extends JDialog
 			chosen.add(b);
 			counts[fence ? 1 : 0]++;
 		}
-		plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+		plan = planSides();
 		// just imported: built again with segments ending where the barriers end and
 		// where kerbs and paved run-offs start and end, all in one fit, so none of them
 		// splits a segment afterwards
@@ -1041,7 +1150,7 @@ public class BarrierDialog extends JDialog
 					if (!once.test(merged(endsAsked()), plan.alongStart))
 						break;
 					rebuilt = true;
-					plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+					plan = planSides();
 					road = roadPlan(false, curbsCheck.isSelected(), runoffsCheck.isSelected());
 				}
 			}
@@ -1051,6 +1160,7 @@ public class BarrierDialog extends JDialog
 			}
 		}
 		road = roadPlan(widthsCheck.isSelected(), curbsCheck.isSelected(), runoffsCheck.isSelected());
+		keepEditorsInvisible();
 		StringBuilder text = new StringBuilder();
 		if (rebuilt)
 			text.append("The track was imported again with its segments ending where the barriers"
@@ -1821,7 +1931,7 @@ public class BarrierDialog extends JDialog
 			// the sides again, for the segments as they are now
 			editorFrame.refresh();
 			progress("Matching the sides to the barriers again, for the segments as they are now...");
-			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+			plan = planSides();
 			// once more where the sides matched again still need segment ends (a long
 			// side's barrier curving in towards the track: BarrierSides.bulges)
 			List<Double> again = endsCheck.isSelected() && positionsCheck.isSelected() ? cuts(new ArrayList<Double>(plan.ends), plan.alongStart) : new ArrayList<Double>();
@@ -1830,7 +1940,7 @@ public class BarrierDialog extends JDialog
 			{
 				splits += more;
 				editorFrame.refresh();
-				plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+				plan = planSides();
 			}
 		}
 		// CSR, experimental: the track's widths from the outline, then the curbs from
@@ -1898,7 +2008,7 @@ public class BarrierDialog extends JDialog
 			// the barriers again, out from the road and curbs as they are now
 			editorFrame.refresh();
 			progress("Matching the sides to the barriers again, for the road as it is now...");
-			plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+			plan = planSides();
 		}
 		// CSR, experimental: the hairpins' zippers: segments split where they need
 		// segment ends, the sides matched again, until they need none, then their sides
@@ -1910,7 +2020,7 @@ public class BarrierDialog extends JDialog
 			for (int round = 0; round < ZIP_ROUNDS; round++)
 			{
 				progress("Working out the sides inside the hairpins...");
-				zip = utils.circuit.Zipper.zip(editorFrame, plan, lines, zip, round == ZIP_ROUNDS - 1);
+				zip = utils.circuit.Zipper.zip(editorFrame, plan, zipperLines(), zip, round == ZIP_ROUNDS - 1);
 				// (the last time round: as they are, the zippers that need more cuts left out)
 				if (zip.cuts.isEmpty() || round == ZIP_ROUNDS - 1)
 					break;
@@ -1920,7 +2030,7 @@ public class BarrierDialog extends JDialog
 				if (split == 0)
 					break;
 				editorFrame.refresh();
-				plan = BarrierSides.plan(editorFrame, lines, distance(), gapsCheck.isSelected());
+				plan = planSides();
 			}
 			if (zip != null)
 			{
@@ -1935,6 +2045,17 @@ public class BarrierDialog extends JDialog
 			// only the barriers' types: the sides keep their widths
 			plan.typesOnly = !positionsCheck.isSelected();
 			undo.add(BarrierSides.apply(editorFrame, plan));
+		}
+		// two parts of the track's sides that end on one barrier, or on barriers close
+		// together, kept apart: trackgen's terrain goes round their edges as one outline
+		int[] untangled = new int[2];
+		if (!plan.changes.isEmpty() && positionsCheck.isSelected())
+		{
+			editorFrame.refresh();
+			progress("Keeping the sides of two parts of the track apart for trackgen's terrain...");
+			utils.undo.UndoInterface step = BarrierSides.untangle(editorFrame, untangled);
+			if (step != null)
+				undo.add(step);
 		}
 		int fitted = 0;
 		if (withHeights && positionsCheck.isSelected() && heights != null && !plan.changes.isEmpty())
@@ -2031,6 +2152,10 @@ public class BarrierDialog extends JDialog
 			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped in " + zips + " corner" + (zips == 1 ? "" : "s")
 				+ " where the sides would overlap: they end where they meet, every corner shared" + (zipSplits > 0 ? " (" + zipSplits + " segments split for them)" : "")
 				+ ".");
+		if (untangled[0] > 0)
+			results.add(String.format(Locale.US, "%d side%s pulled in up to %.2f m: %s outer edge came within %.1f m of another part of the track's,"
+				+ " which trackgen's terrain can't go between.", untangled[0], untangled[0] == 1 ? " was" : "s were", untangled[1] / 100.0,
+				untangled[0] == 1 ? "its" : "their", BarrierSides.EDGE_GAP));
 		if (levelled > 0)
 			results.add(levelled + " corner" + (levelled == 1 ? " where sides meet was" : "s where sides meet were") + " given one height, so there's no vertical hole there.");
 		if (marshals > 0)

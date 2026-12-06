@@ -128,6 +128,7 @@ set(_JAVA_SRC
       utils/geo/ElevationMap.java
       utils/geo/ElevationSource.java
       utils/geo/GeoTiff.java
+      utils/geo/InvisibleBarriers.java
       utils/geo/Imagery.java
       utils/geo/Json.java
       utils/geo/RacewayFit.java

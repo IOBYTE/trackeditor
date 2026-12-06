@@ -199,6 +199,13 @@ public class BarrierSides
 		public double					accessMoved;
 		/** how many sides on the inside of a curve were cut short of its center (shortOfCenters) */
 		public int						shortOfCenter;
+		/** for each hand: the sides whose barrier another part of the track has built (see shared), and how much side, m */
+		public final int[]				shared		= new int[2];
+		public final double[]			sharedLength	= new double[2];
+		/** how many invisible barriers drawn (plan's yours) it matched to */
+		public int						yours;
+		/** the invisible barriers it added across gaps between barriers' ends that sides meet (see bridges): each its two ends */
+		public final List<double[][]>	invisibleBridges	= new ArrayList<double[][]>();
 	}
 
 	/**
@@ -272,18 +279,42 @@ public class BarrierSides
 	 */
 	public static Plan plan(TrackContext trackContext, List<Line> lines, double maxDistance, boolean gaps)
 	{
+		return plan(trackContext, lines, maxDistance, gaps, null, null);
+	}
+
+	/**
+	 * @param yours invisible barriers drawn (utils.geo.InvisibleBarriers), in the
+	 *        editor's frame: matched as the barriers are, as invisible barriers
+	 *        (gapStyle; a game with none: the sides end there, keeping their
+	 *        style); null for none
+	 * @param removed the ends of the invisible barriers across gaps the plan isn't
+	 *        to add (see bridges): each the two ends, in the editor's frame; null for none
+	 */
+	public static Plan plan(TrackContext trackContext, List<Line> lines, double maxDistance, boolean gaps, List<double[][]> yours,
+		List<double[][]> removed)
+	{
 		Plan plan = new Plan();
 		plan.maxDistance = maxDistance;
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		boolean[][] pitSide = pitSide(trackContext, plan);
 		String none = gapStyle(trackContext);
 		gaps &= none != null;
+		if (yours != null && !yours.isEmpty())
+		{
+			lines = new ArrayList<Line>(lines);
+			for (double[][] points : yours)
+				if (points.length >= 2)
+				{
+					lines.add(new Line(none, INVISIBLE_KIND, Double.NaN, 0, points));
+					plan.yours++;
+				}
+		}
 		// the gaps between two barriers' ends, any way they go: a side carried out to
 		// another part of the track stops at one (gapAcross)
 		List<double[][]> endGaps = endGaps(lines);
 		double[] alongStart = new double[segments.size() + 1];
 		double[][] road = roadEdges(segments, alongStart);
-		lines = bridges(lines, none != null ? road : null);
+		lines = bridges(lines, none != null ? road : null, removed);
 		double lapLength = alongStart[segments.size()];
 		plan.alongStart = alongStart;
 		for (int hand = 0; hand < 2; hand++)
@@ -405,8 +436,10 @@ public class BarrierSides
 					change.style = state.barrierStyle;
 				else if (INVISIBLE_KIND.equals(most(change.kinds)))
 				{
-					// mostly across a gap between two barriers' ends (see bridges): an invisible barrier
-					change.style = none;
+					// mostly across a gap between two barriers' ends (see bridges), or one
+					// drawn: an invisible barrier (a game with none: the side ends there, its
+					// style as it is)
+					change.style = none != null ? none : state.barrierStyle;
 					change.barrierWidth = 0;
 				}
 				else
@@ -484,6 +517,16 @@ public class BarrierSides
 					before.endWidth = Math.max(0, w - toFace(before, before.endLine));
 			}
 		}
+		// the invisible barriers added across gaps that sides meet (the others change nothing)
+		java.util.Set<Line> met = new java.util.LinkedHashSet<Line>();
+		for (Change c : plan.changes)
+			if (c.samples != null)
+				for (Sample sample : c.samples)
+					if (sample.line != null && sample.line.invisible)
+						met.add(sample.line);
+		for (Line line : lines)
+			if (met.contains(line))
+				plan.invisibleBridges.add(line.points);
 		joinRuns(plan, segments);
 		fillHoles(plan);
 		// CSR, experimental: the sides that curve with their barriers
@@ -494,7 +537,140 @@ public class BarrierSides
 		// tight curve, so none reaches past the curve's center
 		if (!trackContext.getVariableBorderWidth())
 			shortOfCenters(trackContext, plan);
+		// a barrier two parts of the track share: built once (shared), the sides' widths as they are now
+		if (GameSides.INVISIBLE.equals(none))
+			shared(plan);
 		return plan;
+	}
+
+	/** how near two parts' finds on one barrier are to be the same place on it, m */
+	static final double	SHARED_NEAR		= 1;
+	/** how far apart along the track two finds are to be on two parts of it, m */
+	static final double	SHARED_APART	= 60;
+	/** the shortest stretch of shared barrier, or of one not shared, between segment ends there, m */
+	static final double	SHARED_RUN		= 10;
+
+	/**
+	 * CSR: a barrier two parts of the track both follow (a wall between two parallel
+	 * stretches, the pit wall between the pit lane and the straight) is built once:
+	 * by the part that comes first along the lap; the other's side ends on it the
+	 * same (its widths as matched) with an invisible barrier, which the cars still
+	 * hit and trackgen's terrain still meets, and which neither trackgen nor the 3D
+	 * view builds. Two parts share it where their finds on the same barrier are
+	 * within SHARED_NEAR and SHARED_APART or more apart along the track. A side that
+	 * shares it for MATCHED of its finds or more is invisible; segment ends go where
+	 * a stretch of it starts and ends (ends), so a side that shares it for some of
+	 * its length is split there.
+	 */
+	private static void shared(Plan plan)
+	{
+		double lap = plan.alongStart[plan.alongStart.length - 1];
+		// every find on a barrier (not an invisible one), by a grid of SHARED_NEAR cells
+		java.util.Map<Long, List<Object[]>> grid = new java.util.HashMap<Long, List<Object[]>>();
+		for (Change c : plan.changes)
+		{
+			if (c.gap || c.foreign || c.samples == null)
+				continue;
+			for (Sample sample : c.samples)
+				if (sample.hit != null && sample.line != null && !sample.line.invisible && !INVISIBLE_KIND.equals(sample.line.kind))
+				{
+					long key = sharedCell(sample.hit[0], sample.hit[1]);
+					List<Object[]> list = grid.get(key);
+					if (list == null)
+						grid.put(key, list = new ArrayList<Object[]>());
+					list.add(new Object[] { sample, c });
+				}
+		}
+		// each find another part's find on the same barrier is beside, earlier along the lap: that part builds it
+		java.util.Set<Sample> second = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Sample, Boolean>());
+		for (List<Object[]> list : grid.values())
+			for (Object[] o : list)
+			{
+				Sample a = (Sample) o[0];
+				long cx = (long) Math.floor(a.hit[0] / SHARED_NEAR), cy = (long) Math.floor(a.hit[1] / SHARED_NEAR);
+				for (long dx = -1; dx <= 1 && !second.contains(a); dx++)
+					for (long dy = -1; dy <= 1 && !second.contains(a); dy++)
+					{
+						List<Object[]> near = grid.get(((cx + dx) << 32) ^ ((cy + dy) & 0xffffffffL));
+						if (near == null)
+							continue;
+						for (Object[] p : near)
+						{
+							Sample b = (Sample) p[0];
+							if (b == a || b.line != a.line || b.along >= a.along)
+								continue;
+							double apart = Math.abs(a.along - b.along);
+							apart = Math.min(apart, lap - apart);
+							if (apart >= SHARED_APART && Math.hypot(a.hit[0] - b.hit[0], a.hit[1] - b.hit[1]) <= SHARED_NEAR)
+							{
+								second.add(a);
+								break;
+							}
+						}
+					}
+			}
+		if (second.isEmpty())
+			return;
+		for (Change c : plan.changes)
+		{
+			if (c.gap || c.foreign || c.samples == null)
+				continue;
+			double found = 0, theirs = 0;
+			for (Sample sample : c.samples)
+				if (sample.hit != null)
+				{
+					found += sample.weight;
+					if (second.contains(sample))
+						theirs += sample.weight;
+				}
+			if (found <= 0 || theirs / found < MATCHED)
+				continue;
+			c.style = GameSides.INVISIBLE;
+			c.barrierWidth = 0;
+			c.height = Double.NaN;
+			c.surface = null;
+			int hand = c.right ? 1 : 0;
+			plan.shared[hand]++;
+			plan.sharedLength[hand] += c.alongTo - c.alongFrom;
+		}
+		// segment ends where a stretch of shared barrier starts and ends, along each hand's
+		// finds in order (runs of SHARED_RUN or more either side)
+		for (int hand = 0; hand < 2; hand++)
+		{
+			List<Sample> lap2 = new ArrayList<Sample>();
+			for (Change c : plan.changes)
+				if ((c.right ? 1 : 0) == hand && !c.gap && !c.foreign && c.samples != null)
+					for (Sample sample : c.samples)
+						if (sample.hit != null)
+							lap2.add(sample);
+			lap2.sort((x, y) -> Double.compare(x.along, y.along));
+			int runStart = 0;
+			List<double[]> runs = new ArrayList<double[]>();
+			for (int i = 1; i <= lap2.size(); i++)
+				if (i == lap2.size() || second.contains(lap2.get(i)) != second.contains(lap2.get(runStart))
+					|| lap2.get(i).along - lap2.get(i - 1).along > SHARED_RUN)
+				{
+					runs.add(new double[] { lap2.get(runStart).along, lap2.get(i - 1).along, second.contains(lap2.get(runStart)) ? 1 : 0 });
+					runStart = i;
+				}
+			for (int r = 0; r < runs.size(); r++)
+			{
+				double[] run = runs.get(r);
+				if (run[2] == 0 || run[1] - run[0] < SHARED_RUN)
+					continue;
+				// where it starts, after a run of its own finds; where it ends, before one
+				double[] before = r > 0 ? runs.get(r - 1) : null, after = r + 1 < runs.size() ? runs.get(r + 1) : null;
+				if (before != null && before[2] == 0 && before[1] - before[0] >= SHARED_RUN && run[0] - before[1] <= SHARED_RUN)
+					plan.ends.add((before[1] + run[0]) / 2);
+				if (after != null && after[2] == 0 && after[1] - after[0] >= SHARED_RUN && after[0] - run[1] <= SHARED_RUN)
+					plan.ends.add((run[1] + after[0]) / 2);
+			}
+		}
+	}
+
+	private static long sharedCell(double x, double y)
+	{
+		return ((long) Math.floor(x / SHARED_NEAR) << 32) ^ ((long) Math.floor(y / SHARED_NEAR) & 0xffffffffL);
 	}
 
 	/**
@@ -1567,7 +1743,7 @@ public class BarrierSides
 	 *         end; an invisible one is seen from any distance (it closes the gap the
 	 *         side would reach through, near the track or not).
 	 */
-	private static List<Line> bridges(List<Line> lines, double[][] road)
+	private static List<Line> bridges(List<Line> lines, double[][] road, List<double[][]> removed)
 	{
 		List<Line> all = new ArrayList<Line>(lines);
 		for (int i = 0; i < lines.size(); i++)
@@ -1594,12 +1770,26 @@ public class BarrierSides
 						boolean onB = lb > 1e-9 && -((b[0] - qb[0]) * gx + (b[1] - qb[1]) * gy) / (lb * gap) > END_TO_END;
 						if (gap <= BRIDGE && (onA || onB))
 							all.add(new Line(lines.get(i), a, lines.get(j), b, false));
-						else if (road != null && !crosses(a, b, road, lines))
+						else if (road != null && !crosses(a, b, road, lines) && !removed(a, b, removed))
 							all.add(new Line(lines.get(i), a, lines.get(j), b, true));
 					}
 			}
 		}
 		return all;
+	}
+
+	/** how near an invisible barrier's ends have to be to a removed one's to be it, m */
+	private static final double	REMOVED_NEAR	= 1;
+
+	/** @return whether a-b is one of the invisible barriers across gaps removed (either way round) */
+	private static boolean removed(double[] a, double[] b, List<double[][]> removed)
+	{
+		if (removed != null)
+			for (double[][] r : removed)
+				if (Math.hypot(r[0][0] - a[0], r[0][1] - a[1]) < REMOVED_NEAR && Math.hypot(r[1][0] - b[0], r[1][1] - b[1]) < REMOVED_NEAR
+					|| Math.hypot(r[0][0] - b[0], r[0][1] - b[1]) < REMOVED_NEAR && Math.hypot(r[1][0] - a[0], r[1][1] - a[1]) < REMOVED_NEAR)
+					return true;
+		return false;
 	}
 
 	/** @return whether the line a-b crosses the road's edge or a barrier (touching one at its ends doesn't count) */
@@ -2577,6 +2767,202 @@ public class BarrierSides
 		return steps;
 	}
 
+	/** how far apart two parts of the track's sides' outer edges are kept, m: trackgen's terrain goes between them */
+	public static final double	EDGE_GAP		= 0.3;
+	/** how many times untangle looks again after pulling sides in */
+	private static final int	UNTANGLE_ROUNDS	= 6;
+
+	/**
+	 * CSR (and any game whose trackgen builds terrain): trackgen's terrain goes round
+	 * the track along the sides' outer edges, every side with a barrier (an invisible
+	 * one too), as one outline that mustn't cross itself. Where two parts of the track
+	 * end on one barrier from either side, or on barriers that close, their edges can
+	 * cross or touch (each side's width is fitted to the barrier on its own): one of
+	 * them is pulled in till they're EDGE_GAP apart, an invisible barrier's side (the
+	 * other part has the wall there, see shared) before one with a barrier, else the
+	 * one later along the lap. The edges are the game's (GameTrack), as trackgen has them.
+	 *
+	 * @param count set to how many sides were pulled in, and (count[1]) the most, cm
+	 * @return the undo step, or null when none was pulled in
+	 */
+	public static UndoInterface untangle(TrackContext trackContext, int[] count)
+	{
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Values.Step step = new Values.Step(segments, "keeping two parts of the track's sides apart for trackgen's terrain");
+		Map<String, Segment> byName = new java.util.HashMap<String, Segment>();
+		for (Segment segment : segments)
+			byName.put(segment.getName(), segment);
+		java.util.Set<String> pulled = new java.util.HashSet<String>();
+		double most = 0;
+		for (int round = 0; round < UNTANGLE_ROUNDS; round++)
+		{
+			// the shapes as the sides are now (the game's edges are built from them)
+			reshape(trackContext);
+			GameTrack g = GameTrack.build(trackContext);
+			// each hand's sides' outer edges, step by step: outer start, outer end, inner start, inner end
+			Map<String, double[]> pull = new java.util.LinkedHashMap<String, double[]>();
+			for (int hand = 0; hand < 2; hand++)
+			{
+				int side = hand == 1 ? GameTrack.TR_SIDE_LFT : GameTrack.TR_SIDE_RGT;
+				List<double[][]> edges = new ArrayList<double[][]>();
+				List<GameTrack.Seg> mains = new ArrayList<GameTrack.Seg>();
+				List<Integer> at = new ArrayList<Integer>();
+				for (int i = 0; i < g.segs.size(); i++)
+				{
+					GameTrack.Seg m = g.segs.get(i);
+					if (m.barrier[side] == null || m.barrier[side].style == GameTrack.TR_NO_BARRIER || (m.raceInfo & GameTrack.TR_PITBUILD) != 0)
+						continue;
+					GameTrack.Seg o = m;
+					for (int k = 0; k < 4 && o.side(side) != null && o.side(side) != m; k++)
+						o = o.side(side);
+					if (o == m)
+						continue;
+					int os = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SR : GameTrack.TR_SL, oe = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_ER : GameTrack.TR_EL;
+					int is = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SL : GameTrack.TR_SR, ie = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_EL : GameTrack.TR_ER;
+					edges.add(new double[][] { { o.vertex[os][0], o.vertex[os][1] }, { o.vertex[oe][0], o.vertex[oe][1] }, { o.vertex[is][0], o.vertex[is][1] },
+						{ o.vertex[ie][0], o.vertex[ie][1] } });
+					mains.add(m);
+					at.add(i);
+				}
+				int n = g.segs.size();
+				for (int p = 0; p < edges.size(); p++)
+					for (int q = p + 1; q < edges.size(); q++)
+					{
+						int apart = Math.abs(at.get(p) - at.get(q));
+						if (Math.min(apart, n - apart) < 3)
+							continue;
+						double[][] a = edges.get(p), b = edges.get(q);
+						if (java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1]) >= EDGE_GAP
+							&& java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1]) >= EDGE_GAP
+							&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[0][0], a[0][1]) >= EDGE_GAP
+							&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[1][0], a[1][1]) >= EDGE_GAP
+							&& !java.awt.geom.Line2D.linesIntersect(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1], b[1][0], b[1][1]))
+							continue;
+						// the one pulled in: an invisible barrier's, else the later
+						boolean pInvisible = mains.get(p).barrier[side].style == GameTrack.TR_INVISIBLE;
+						boolean qInvisible = mains.get(q).barrier[side].style == GameTrack.TR_INVISIBLE;
+						boolean pullP = pInvisible && !qInvisible;
+						double[][] v = pullP ? a : b, o = pullP ? b : a;
+						String key = (pullP ? mains.get(p) : mains.get(q)).name + (hand == 1 ? "|L" : "|R");
+						double need = pullNeeded(v, o);
+						double[] was = pull.get(key);
+						if (need > 0 && (was == null || was[0] < need))
+							pull.put(key, new double[] { need });
+					}
+			}
+			if (pull.isEmpty())
+				break;
+			for (Map.Entry<String, double[]> e : pull.entrySet())
+			{
+				String name = e.getKey().substring(0, e.getKey().length() - 2);
+				boolean right = e.getKey().endsWith("|R");
+				Segment segment = byName.get(name);
+				if (segment == null)
+					continue;
+				GameSides.State state = GameSides.of(segment, right, trackContext);
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				double by = e.getValue()[0];
+				step.before(segment, right);
+				side.setSideStartWidth(Math.max(0, round2(state.sideStartWidth - by)));
+				side.setSideEndWidth(Math.max(0, round2(state.sideEndWidth - by)));
+				step.after(segment, right);
+				pulled.add(e.getKey());
+				most = Math.max(most, by);
+			}
+		}
+		if (!pulled.isEmpty())
+			reshape(trackContext);
+		count[0] = pulled.size();
+		count[1] = (int) Math.round(most * 100);
+		return pulled.isEmpty() ? null : step;
+	}
+
+	/** Works the segments' shapes out again (as the 2D view does when it redraws): the game's edges are built from them. */
+	private static void reshape(TrackContext trackContext)
+	{
+		trackContext.getTrackData().calculateSegmentValues(trackContext);
+		utils.Properties.getInstance().setCurrentA(0);
+		utils.Properties.getInstance().setCurrentY(0);
+		utils.Properties.getInstance().setCurrentX(0);
+		int i = 0;
+		for (Segment segment : trackContext.getTrackData().getSegments())
+		{
+			segment.setCount(++i);
+			try
+			{
+				segment.calcShape(trackContext);
+			}
+			catch (Exception e)
+			{
+				// as the view does: the others still
+			}
+		}
+	}
+
+	/** @return a width to a centimeter, up: pulled in at least as far as needed */
+	private static double round2(double w)
+	{
+		return Math.floor(w * 100) / 100;
+	}
+
+	/**
+	 * @param v a side's outer edge piece and its inner edge's (outer start, outer end,
+	 *            inner start, inner end)
+	 * @param o another part's outer edge piece, the same
+	 * @return how far v's outer edge comes in (all along: its start and end widths
+	 *         both) to be EDGE_GAP from o's, m; 0 when it is
+	 */
+	private static double pullNeeded(double[][] v, double[][] o)
+	{
+		double need = 0;
+		// v's ends, along v's way out (inner to outer corner), to o's edge
+		for (int k = 0; k < 2; k++)
+		{
+			double[] outer = v[k], inner = v[k + 2];
+			double ux = outer[0] - inner[0], uy = outer[1] - inner[1], w = Math.hypot(ux, uy);
+			if (w < 1e-6)
+				continue;
+			ux /= w;
+			uy /= w;
+			double reach = along(inner, ux, uy, o[0], o[1]);
+			if (!Double.isNaN(reach))
+				need = Math.max(need, w - (reach - EDGE_GAP));
+		}
+		// o's ends, onto v's piece: how far out v's edge is there, and o's end
+		double ex = v[1][0] - v[0][0], ey = v[1][1] - v[0][1], l2 = ex * ex + ey * ey;
+		for (int k = 0; k < 2; k++)
+		{
+			double[] p = o[k];
+			double t = l2 < 1e-12 ? 0 : ((p[0] - v[0][0]) * ex + (p[1] - v[0][1]) * ey) / l2;
+			if (t < 0 || t > 1)
+				continue;
+			double ix = v[2][0] + (v[3][0] - v[2][0]) * t, iy = v[2][1] + (v[3][1] - v[2][1]) * t;
+			double ox = v[0][0] + ex * t, oy = v[0][1] + ey * t;
+			double ux = ox - ix, uy = oy - iy, w = Math.hypot(ux, uy);
+			if (w < 1e-6)
+				continue;
+			double s = ((p[0] - ix) * ux + (p[1] - iy) * uy) / w;
+			// only o's end out in front of v's side, not off to one side of it
+			double off = Math.abs((p[0] - ix) * uy - (p[1] - iy) * ux) / w;
+			if (s > 0 && off < Math.sqrt(l2))
+				need = Math.max(need, w - (s - EDGE_GAP));
+		}
+		return Math.max(0, Math.min(need, 50));
+	}
+
+	/** @return how far from a along the way (ux, uy) the line through p and q is, where it's between them (a little either way); NaN for none */
+	private static double along(double[] a, double ux, double uy, double[] p, double[] q)
+	{
+		double ex = q[0] - p[0], ey = q[1] - p[1];
+		double den = ux * ey - uy * ex;
+		if (Math.abs(den) < 1e-12)
+			return Double.NaN;
+		double wx = p[0] - a[0], wy = p[1] - a[1];
+		double t = (wx * ey - wy * ex) / den, u = (wx * uy - wy * ux) / den;
+		double slack = 0.5 / Math.max(1e-6, Math.hypot(ex, ey));
+		return u >= -slack && u <= 1 + slack && t > 0 ? t : Double.NaN;
+	}
+
 	/**
 	 * Makes the sides meet without vertical holes. Each side builds its corners from
 	 * its own segment's edge, and across a corner the track climbs, so where a
@@ -2917,6 +3303,14 @@ public class BarrierSides
 			s.append(String.format(Locale.US, "%d access gaps lined up: the barrier before ends and the next starts on one line across the track, each end moved up to %.2f m.\n",
 				plan.accessLined > 0 ? plan.accessLined : plan.accessGaps.size(), moved));
 		}
+		if (plan.shared[0] + plan.shared[1] > 0)
+			s.append(String.format(Locale.US, "%d segment sides, %.0f m, follow a barrier another part of the track follows too: it's built once,"
+				+ " by the part first along the lap, and these sides have an invisible barrier there.\n", plan.shared[0] + plan.shared[1],
+				plan.sharedLength[0] + plan.sharedLength[1]));
+		if (plan.yours > 0 || !plan.invisibleBridges.isEmpty())
+			s.append(String.format(Locale.US, "Invisible barriers: %d of yours, %d the editor added across gaps between barriers' ends"
+				+ " (shown with OpenStreetMap's barriers in the 2D view, where they can be drawn, moved and deleted).\n", plan.yours,
+				plan.invisibleBridges.size()));
 		if (plan.pitSide != null)
 			s.append("The " + plan.pitSide + " side from the pit entry to the pit exit is left as it is: the pit lane is there.\n");
 		int curving = 0;

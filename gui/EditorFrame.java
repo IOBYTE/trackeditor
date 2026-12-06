@@ -2583,6 +2583,17 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
 		showOsmBarriersItem.addActionListener(e -> setOsmBarriersShown(showOsmBarriersItem.isSelected()));
 		viewMenu.add(showOsmBarriersItem);
+		JMenuItem drawInvisibleItem = new JMenuItem("Draw an invisible barrier");
+		drawInvisibleItem.setToolTipText("<html>Shows OpenStreetMap's barriers, then click the invisible barrier's points in the 2D view:<br>"
+			+ "on a barrier's end it snaps there (and ends, once it has two points); right-click, double-click or Enter ends it, Escape stops.<br>"
+			+ "The barrier import matches the sides to it as to OpenStreetMap's barriers (CSR: an invisible barrier).<br>"
+			+ "Kept in " + utils.SourceFolder.NAME + "/" + utils.geo.InvisibleBarriers.SAVED + " in the track's folder, not in the track.</html>");
+		drawInvisibleItem.addActionListener(e -> {
+			setOsmBarriersShown(true);
+			if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected() || showOsmBarriersItem.isSelected())
+				view.startInvisibleBarrier(null);
+		});
+		viewMenu.add(drawInvisibleItem);
 		showOsmBuildingsItem = new JCheckBoxMenuItem("Show OpenStreetMap buildings", false);
 		showOsmBuildingsItem.setToolTipText("<html>The buildings and building parts OpenStreetMap has, as brown outlines (the parts dashed); the same as the tool bar's house button.<br>"
 			+ "From Import barriers' download with its Buildings option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
@@ -4401,7 +4412,9 @@ public class EditorFrame extends JFrame implements TrackContext
 						: "There are no barriers downloaded for this track: File > Import > Barriers from OpenStreetMap downloads them.");
 			return false;
 		}
-		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading();
+		File invisibleFile = utils.SourceFolder.file(path, utils.geo.InvisibleBarriers.SAVED);
+		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading()
+			+ "|" + (invisibleFile == null ? 0 : invisibleFile.lastModified());
 		if (key.equals(osmBarriersShown))
 			return true;
 		try
@@ -4417,8 +4430,26 @@ public class EditorFrame extends JFrame implements TrackContext
 					points[i] = frame.xy(b.lat[i], b.lon[i]);
 				lines.add(points);
 			}
+			// the invisible barriers with them, yours and the editor's (InvisibleBarriers)
+			List<gui.view.CircuitView.Invisible> invisible = new ArrayList<gui.view.CircuitView.Invisible>();
+			try
+			{
+				for (utils.geo.InvisibleBarriers.Line line : utils.geo.InvisibleBarriers.read(invisibleFile).lines)
+				{
+					List<double[]> points = new ArrayList<double[]>();
+					for (int i = 0; i < line.lat.length; i++)
+						points.add(frame.xy(line.lat[i], line.lon[i]));
+					invisible.add(new gui.view.CircuitView.Invisible(line.yours, points));
+				}
+			}
+			catch (Exception ex)
+			{
+				if (!quiet)
+					message(title, "Couldn't read " + invisibleFile.getName() + ": " + ex.getMessage());
+			}
 			osmBarriersShown = key;
 			view.setOsmBarriers(lines);
+			view.setInvisibleBarriers(invisible);
 			return true;
 		}
 		catch (Exception ex)
@@ -4435,6 +4466,68 @@ public class EditorFrame extends JFrame implements TrackContext
 	 * The barrier import downloaded OpenStreetMap again: the 2D view draws the new
 	 * barriers and buildings, where it's showing them.
 	 */
+	/**
+	 * Keeps the invisible barriers as the 2D view has them now (drawn, moved or
+	 * deleted there): in the track's source folder, InvisibleBarriers.SAVED.
+	 *
+	 * @param lines all of them, yours and the editor's, in the track's frame
+	 * @param removed the ends of the editor's ones just deleted or changed (made
+	 *            yours): the barrier import doesn't add them again
+	 * @return whether they were kept
+	 */
+	public boolean saveInvisibleBarriers(List<gui.view.CircuitView.Invisible> lines, List<double[][]> removed)
+	{
+		String title = "Invisible barriers";
+		String path = Properties.getInstance().getPath();
+		File file = utils.SourceFolder.file(path, utils.geo.InvisibleBarriers.SAVED);
+		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
+		if (file == null || geo == null)
+		{
+			message(title, "The invisible barriers can't be kept: the track has no folder, or isn't placed on the earth (no georeference).");
+			return false;
+		}
+		utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+		try
+		{
+			utils.geo.InvisibleBarriers kept = utils.geo.InvisibleBarriers.read(file);
+			kept.lines.clear();
+			for (gui.view.CircuitView.Invisible line : lines)
+			{
+				double[] lat = new double[line.points.size()], lon = new double[lat.length];
+				for (int i = 0; i < lat.length; i++)
+				{
+					double[] ll = frame.latLon(line.points.get(i)[0], line.points.get(i)[1]);
+					lat[i] = ll[0];
+					lon[i] = ll[1];
+				}
+				if (lat.length >= 2)
+					kept.lines.add(new utils.geo.InvisibleBarriers.Line(line.yours, lat, lon));
+			}
+			for (double[][] ends : removed)
+			{
+				double[] a = frame.latLon(ends[0][0], ends[0][1]), b = frame.latLon(ends[1][0], ends[1][1]);
+				kept.removed.add(new double[] { a[0], a[1], b[0], b[1] });
+			}
+			kept.write(file);
+			// shown as kept (not read again: the view has them)
+			if (osmBarriersShown != null)
+				osmBarriersShown = osmBarriersShown.substring(0, osmBarriersShown.lastIndexOf('|') + 1) + file.lastModified();
+			return true;
+		}
+		catch (IOException ex)
+		{
+			message(title, "Couldn't keep the invisible barriers in " + file.getName() + ": " + ex.getMessage());
+			return false;
+		}
+	}
+
+	/** The barrier import matched the sides again: the 2D view shows the invisible barriers it added, where it's showing barriers. */
+	public void invisibleBarriersMatched()
+	{
+		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
+			showOsmBarriers(true);
+	}
+
 	public void osmDownloaded()
 	{
 		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())

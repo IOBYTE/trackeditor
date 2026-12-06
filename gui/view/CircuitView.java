@@ -328,7 +328,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** input events management */
 	public void mouseClicked(MouseEvent e)
 	{
-		if (editorFrame.getTrackData() == null)
+		if (editorFrame.getTrackData() == null || invisibleConsumed)
 			return;
 
 		if (e.getButton() == MouseEvent.BUTTON1)
@@ -691,6 +691,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		
 		origin = e.getPoint();
 
+		// the invisible barriers drawn with OpenStreetMap's: drawing one, a point dragged, a menu
+		invisibleConsumed = invisiblePressed(e);
+		if (invisibleConsumed)
+			return;
+
 		// editing the track's edges: a handle pressed is dragged (or, right-clicked, a menu)
 		if (editorFrame.getEditTrackEdges() && edgePressed(e))
 			return;
@@ -925,6 +930,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			edgeReleased();
 			return;
 		}
+		if (invisibleDrag != null)
+		{
+			invisibleReleased();
+			return;
+		}
+		if (invisibleConsumed)
+			return;
 
 		if (e.getButton() == MouseEvent.BUTTON1)
 		{
@@ -1068,6 +1080,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			edgeDragged(e);
 			return;
 		}
+		if (invisibleDrag != null)
+		{
+			invisibleDragged(e);
+			return;
+		}
+		if (invisibleConsumed)
+			return;
 
 		if (SwingUtilities.isRightMouseButton(e)) // right button, with or without a modifier key
 		{
@@ -1191,6 +1210,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 		screenToReal(e, mousePoint);
 		showCameraTip(e);
+		if (invisibleDrawing != null)
+		{
+			invisibleMouse = e.getPoint();
+			repaint();
+		}
 
 		if (editorFrame.getEditTrackEdges())
 		{
@@ -2004,6 +2028,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
+
+			if (osmBarriers != null && (invisibleLines != null || invisibleDrawing != null))
+				drawInvisibleBarriers((Graphics2D) g);
 
 			if (showObjects)
 			{
@@ -3230,6 +3257,437 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
+	/** An invisible barrier drawn with OpenStreetMap's barriers (utils.geo.InvisibleBarriers): its points in the track's frame, m */
+	public static final class Invisible
+	{
+		/** whether it's yours (drawn or changed here), not one the barrier import added */
+		public final boolean		yours;
+		public final List<double[]>	points;
+
+		public Invisible(boolean yours, List<double[]> points)
+		{
+			this.yours = yours;
+			this.points = points;
+		}
+	}
+
+	/** the invisible barriers shown with OpenStreetMap's barriers; null for none */
+	private List<Invisible>	invisibleLines;
+	/** the one being drawn (its points so far), or null; and the one it goes on from (Draw on from here), put back if it's stopped */
+	private Invisible		invisibleDrawing, invisibleContinued;
+	/** where the mouse is while one's drawn, on the screen */
+	private Point			invisibleMouse;
+	/** the one whose point is being dragged, its point, and the ends it had (an editor's, made yours when it's moved) */
+	private Invisible		invisibleDrag;
+	private int				invisibleDragPoint;
+	private double[][]		invisibleDragEnds;
+	private boolean			invisibleMoved;
+	/** whether the last press was the invisible barriers' (its click and release are theirs too) */
+	private boolean			invisibleConsumed;
+
+	private static final Color	INVISIBLE_YOURS		= new Color(0x1E, 0x5B, 0xFF);
+	private static final Color	INVISIBLE_EDITORS	= new Color(0x00, 0xB4, 0xD8);
+	/** how near a point or a line has to be to be picked, pixels */
+	private static final int	INVISIBLE_PICK		= 6;
+
+	/** Shows the invisible barriers (with OpenStreetMap's barriers), or none (null). */
+	public void setInvisibleBarriers(List<Invisible> lines)
+	{
+		invisibleLines = lines == null ? null : new ArrayList<Invisible>(lines);
+		invisibleDrag = null;
+		repaint();
+	}
+
+	/**
+	 * Starts drawing an invisible barrier: each left click a point (on the end of a
+	 * barrier, there; it ends there once it has two points), a right-click,
+	 * double-click or Enter ends it, Escape stops.
+	 *
+	 * @param from its first point, or null for the first click's
+	 */
+	public void startInvisibleBarrier(double[] from)
+	{
+		if (osmBarriers == null)
+			return;
+		if (invisibleLines == null)
+			invisibleLines = new ArrayList<Invisible>();
+		invisibleDrawing = new Invisible(true, new ArrayList<double[]>());
+		if (from != null)
+			invisibleDrawing.points.add(from.clone());
+		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.CROSSHAIR_CURSOR));
+		javax.swing.InputMap keys = getInputMap(WHEN_IN_FOCUSED_WINDOW);
+		keys.put(javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "invisibleStop");
+		keys.put(javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "invisibleEnd");
+		getActionMap().put("invisibleStop", new AbstractAction()
+		{
+			@Override
+			public void actionPerformed(ActionEvent e)
+			{
+				stopInvisibleBarrier(false);
+			}
+		});
+		getActionMap().put("invisibleEnd", new AbstractAction()
+		{
+			@Override
+			public void actionPerformed(ActionEvent e)
+			{
+				stopInvisibleBarrier(true);
+			}
+		});
+		requestFocusInWindow();
+		repaint();
+	}
+
+	/** Ends drawing: kept (with two points or more) or not. */
+	private void stopInvisibleBarrier(boolean keep)
+	{
+		Invisible drawn = invisibleDrawing;
+		invisibleDrawing = null;
+		invisibleMouse = null;
+		setCursor(null);
+		javax.swing.InputMap keys = getInputMap(WHEN_IN_FOCUSED_WINDOW);
+		keys.remove(javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0));
+		keys.remove(javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+		Invisible continued = invisibleContinued;
+		invisibleContinued = null;
+		if (keep && drawn != null && drawn.points.size() >= 2)
+		{
+			invisibleLines.add(drawn);
+			saveInvisible(new ArrayList<double[][]>());
+		}
+		else if (continued != null)
+			invisibleLines.add(continued);
+		repaint();
+	}
+
+	private void saveInvisible(List<double[][]> removed)
+	{
+		editorFrame.saveInvisibleBarriers(invisibleLines, removed);
+	}
+
+	/** @return the place a click at (x, y) on the screen puts a point: a barrier's end or another invisible barrier's point there, else where it is; and whether it's a barrier's end */
+	private double[] invisibleSnap(int x, int y, boolean[] onBarrierEnd)
+	{
+		double[] end = osmBarrierEndAt(x, y);
+		if (end != null)
+		{
+			if (onBarrierEnd != null)
+				onBarrierEnd[0] = true;
+			return end.clone();
+		}
+		if (invisibleLines != null)
+			for (Invisible line : invisibleLines)
+				for (int i = 0; i < line.points.size(); i++)
+				{
+					if (line == invisibleDrag && i == invisibleDragPoint)
+						continue;
+					double[] p = line.points.get(i);
+					Point2D s = affineTransform.transform(new Point2D.Double(p[0], p[1]), null);
+					if (Math.hypot(s.getX() - x, s.getY() - y) <= INVISIBLE_PICK)
+						return p.clone();
+				}
+		Point2D.Double real = new Point2D.Double(x, y);
+		inverseAffineTransform.transform(real, real);
+		// zoomed in, a barrier's end a little further than the pixels: within INVISIBLE_SNAP on the ground
+		double[] near = osmBarrierEndNear(real.x, real.y, INVISIBLE_SNAP);
+		if (near != null)
+		{
+			if (onBarrierEnd != null)
+				onBarrierEnd[0] = true;
+			return near.clone();
+		}
+		return new double[] { real.x, real.y };
+	}
+
+	/** how near a barrier's end a point snaps to it, whatever the zoom, m */
+	private static final double	INVISIBLE_SNAP	= 2;
+
+	/** @return the nearest end of one of OpenStreetMap's barriers (shown) within that many meters of (x, y) in the track's frame, or null */
+	private double[] osmBarrierEndNear(double x, double y, double meters)
+	{
+		if (osmBarriers == null)
+			return null;
+		double[] best = null;
+		double bestDistance = meters;
+		for (double[][] line : osmBarriers)
+		{
+			if (line.length < 2)
+				continue;
+			for (double[] end : new double[][] { line[0], line[line.length - 1] })
+			{
+				double d = Math.hypot(end[0] - x, end[1] - y);
+				if (d <= bestDistance)
+				{
+					bestDistance = d;
+					best = end;
+				}
+			}
+		}
+		return best;
+	}
+
+	/** @return the invisible barrier with a point at (x, y) on the screen, and the point's index; null for none */
+	private Object[] invisiblePointAt(int x, int y)
+	{
+		if (invisibleLines == null)
+			return null;
+		Object[] best = null;
+		double bestDistance = INVISIBLE_PICK;
+		for (Invisible line : invisibleLines)
+			for (int i = 0; i < line.points.size(); i++)
+			{
+				double[] p = line.points.get(i);
+				Point2D s = affineTransform.transform(new Point2D.Double(p[0], p[1]), null);
+				double d = Math.hypot(s.getX() - x, s.getY() - y);
+				if (d <= bestDistance)
+				{
+					bestDistance = d;
+					best = new Object[] { line, i };
+				}
+			}
+		return best;
+	}
+
+	/** @return the invisible barrier with a piece at (x, y) on the screen, and the piece's first point's index; null for none */
+	private Object[] invisiblePieceAt(int x, int y)
+	{
+		if (invisibleLines == null)
+			return null;
+		Object[] best = null;
+		double bestDistance = INVISIBLE_PICK;
+		for (Invisible line : invisibleLines)
+			for (int i = 0; i + 1 < line.points.size(); i++)
+			{
+				Point2D a = affineTransform.transform(new Point2D.Double(line.points.get(i)[0], line.points.get(i)[1]), null);
+				Point2D b = affineTransform.transform(new Point2D.Double(line.points.get(i + 1)[0], line.points.get(i + 1)[1]), null);
+				double d = java.awt.geom.Line2D.ptSegDist(a.getX(), a.getY(), b.getX(), b.getY(), x, y);
+				if (d <= bestDistance)
+				{
+					bestDistance = d;
+					best = new Object[] { line, i };
+				}
+			}
+		return best;
+	}
+
+	/** @return the ends an editor's invisible barrier has, to remove it when it's changed */
+	private static double[][] ends(Invisible line)
+	{
+		return new double[][] { line.points.get(0).clone(), line.points.get(line.points.size() - 1).clone() };
+	}
+
+	/** @return yours in its place: an editor's made yours (the editor's removed), else itself */
+	private Invisible makeYours(Invisible line, List<double[][]> removed)
+	{
+		if (line.yours)
+			return line;
+		removed.add(ends(line));
+		Invisible yours = new Invisible(true, line.points);
+		invisibleLines.set(invisibleLines.indexOf(line), yours);
+		return yours;
+	}
+
+	/**
+	 * A press for the invisible barriers: drawing, a point dragged, or (right-click)
+	 * a menu for one.
+	 *
+	 * @return whether it was theirs
+	 */
+	private boolean invisiblePressed(MouseEvent e)
+	{
+		if (invisibleDrawing != null)
+		{
+			requestFocusInWindow();
+			if (e.getButton() == MouseEvent.BUTTON1 && e.getClickCount() < 2)
+			{
+				boolean[] onEnd = { false };
+				invisibleDrawing.points.add(invisibleSnap(e.getX(), e.getY(), onEnd));
+				// to another barrier's end: joined, done
+				if (onEnd[0] && invisibleDrawing.points.size() >= 2)
+					stopInvisibleBarrier(true);
+				else
+					repaint();
+			}
+			else
+				stopInvisibleBarrier(true);
+			return true;
+		}
+		if (osmBarriers == null || invisibleLines == null)
+			return false;
+		final Object[] point = invisiblePointAt(e.getX(), e.getY());
+		if (e.getButton() == MouseEvent.BUTTON1 && point != null)
+		{
+			invisibleDrag = (Invisible) point[0];
+			invisibleDragPoint = (Integer) point[1];
+			invisibleDragEnds = ends(invisibleDrag);
+			invisibleMoved = false;
+			return true;
+		}
+		if (e.getButton() != MouseEvent.BUTTON3)
+			return false;
+		final Object[] piece = point != null ? null : invisiblePieceAt(e.getX(), e.getY());
+		if (point == null && piece == null)
+			return false;
+		final Invisible line = (Invisible) (point != null ? point[0] : piece[0]);
+		JPopupMenu menu = new JPopupMenu();
+		// on a barrier's end too: its items first
+		double[] barrierEnd = osmBarrierEndAt(e.getX(), e.getY());
+		if (barrierEnd != null)
+		{
+			barrierEndItems(menu, barrierEnd);
+			menu.addSeparator();
+		}
+		String whose = line.yours ? "your invisible barrier" : "the invisible barrier the barrier import added";
+		if (point != null)
+		{
+			final int i = (Integer) point[1];
+			if (line.points.size() > 2)
+			{
+				JMenuItem drop = new JMenuItem("Delete this point");
+				drop.addActionListener(a -> {
+					List<double[][]> removed = new ArrayList<double[][]>();
+					Invisible yours = makeYours(line, removed);
+					yours.points.remove(i);
+					saveInvisible(removed);
+					repaint();
+				});
+				menu.add(drop);
+			}
+			if (i == 0 || i == line.points.size() - 1)
+			{
+				JMenuItem on = new JMenuItem("Draw on from here");
+				on.setToolTipText("More points after this end");
+				on.addActionListener(a -> {
+					List<double[][]> removed = new ArrayList<double[][]>();
+					Invisible yours = makeYours(line, removed);
+					if (!removed.isEmpty())
+						saveInvisible(removed);
+					invisibleLines.remove(yours);
+					startInvisibleBarrier(null);
+					List<double[]> points = new ArrayList<double[]>(yours.points);
+					if (i == 0)
+						java.util.Collections.reverse(points);
+					invisibleDrawing.points.addAll(points);
+					invisibleContinued = yours;
+				});
+				menu.add(on);
+			}
+		}
+		else
+		{
+			final int i = (Integer) piece[1];
+			JMenuItem add = new JMenuItem("Add a point here");
+			add.addActionListener(a -> {
+				List<double[][]> removed = new ArrayList<double[][]>();
+				Invisible yours = makeYours(line, removed);
+				Point2D.Double real = new Point2D.Double(e.getX(), e.getY());
+				inverseAffineTransform.transform(real, real);
+				yours.points.add(i + 1, new double[] { real.x, real.y });
+				saveInvisible(removed);
+				repaint();
+			});
+			menu.add(add);
+		}
+		JMenuItem delete = new JMenuItem("Delete " + whose);
+		delete.setToolTipText(line.yours ? "Gone" : "The barrier import doesn't add it again (it's kept as removed)");
+		delete.addActionListener(a -> {
+			List<double[][]> removed = new ArrayList<double[][]>();
+			if (!line.yours)
+				removed.add(ends(line));
+			invisibleLines.remove(line);
+			saveInvisible(removed);
+			repaint();
+		});
+		menu.add(delete);
+		menu.show(this, e.getX(), e.getY());
+		return true;
+	}
+
+	/** A point of an invisible barrier dragged (snapping to barriers' ends and the others' points). */
+	private void invisibleDragged(MouseEvent e)
+	{
+		invisibleDrag.points.set(invisibleDragPoint, invisibleSnap(e.getX(), e.getY(), null));
+		invisibleMoved = true;
+		repaint();
+	}
+
+	/** The drag ends: kept, an editor's made yours. */
+	private void invisibleReleased()
+	{
+		Invisible line = invisibleDrag;
+		invisibleDrag = null;
+		if (!invisibleMoved)
+			return;
+		List<double[][]> removed = new ArrayList<double[][]>();
+		if (!line.yours)
+		{
+			removed.add(invisibleDragEnds);
+			invisibleLines.set(invisibleLines.indexOf(line), new Invisible(true, line.points));
+		}
+		saveInvisible(removed);
+		repaint();
+	}
+
+	/** Draws the invisible barriers: yours solid, the editor's dashed; and the one being drawn, to the mouse. */
+	private void drawInvisibleBarriers(Graphics2D g)
+	{
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		List<Invisible> all = new ArrayList<Invisible>(invisibleLines == null ? new ArrayList<Invisible>() : invisibleLines);
+		if (invisibleDrawing != null)
+			all.add(invisibleDrawing);
+		for (Invisible line : all)
+		{
+			g.setColor(line.yours ? INVISIBLE_YOURS : INVISIBLE_EDITORS);
+			g.setStroke(line.yours ? new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+				: new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 6, 4 }, 0));
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int i = 0; i < line.points.size(); i++)
+			{
+				Point2D.Double p = new Point2D.Double(line.points.get(i)[0], line.points.get(i)[1]);
+				affineTransform.transform(p, p);
+				if (i == 0)
+					path.moveTo(p.x, p.y);
+				else
+					path.lineTo(p.x, p.y);
+			}
+			if (line == invisibleDrawing && invisibleMouse != null && !line.points.isEmpty())
+				path.lineTo(invisibleMouse.x, invisibleMouse.y);
+			g.draw(path);
+			g.setStroke(new BasicStroke(1.5f));
+			for (double[] point : line.points)
+			{
+				Point2D.Double p = new Point2D.Double(point[0], point[1]);
+				affineTransform.transform(p, p);
+				if (line.yours)
+					g.fillRect((int) Math.round(p.x) - 3, (int) Math.round(p.y) - 3, 6, 6);
+				else
+					g.drawOval((int) Math.round(p.x) - 3, (int) Math.round(p.y) - 3, 6, 6);
+			}
+		}
+		if (invisibleDrawing != null)
+		{
+			// what to do, at the view's top left
+			String[] hint = { "Drawing an invisible barrier: click its points (on a barrier's end it snaps, and ends there once it has two).",
+				"Right-click, double-click or Enter ends it; Escape stops." };
+			java.awt.FontMetrics fm = g.getFontMetrics();
+			int w = 0;
+			for (String h : hint)
+				w = Math.max(w, fm.stringWidth(h));
+			Rectangle view = getVisibleRect();
+			int x = view.x + 8, y = view.y + 8;
+			g.setColor(new Color(255, 255, 255, 220));
+			g.fillRoundRect(x, y, w + 12, hint.length * fm.getHeight() + 8, 6, 6);
+			g.setColor(INVISIBLE_YOURS);
+			for (int i = 0; i < hint.length; i++)
+				g.drawString(hint[i], x + 6, y + 4 + fm.getAscent() + i * fm.getHeight());
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
 	/** @return the end of one of OpenStreetMap's barriers (shown) at (x, y) on the screen, or null */
 	private double[] osmBarrierEndAt(int x, int y)
 	{
@@ -3316,16 +3774,27 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		final double[] end = osmBarrierEndAt(e.getX(), e.getY());
 		if (end == null)
 			return false;
-		Segment beside = segmentAcross(end[0], end[1]);
-		if (beside == null)
-			return false;
 		JPopupMenu menu = new JPopupMenu();
-		JMenuItem split = new JMenuItem("Split " + beside.getName() + " level with this barrier end");
-		split.setToolTipText("The segment ends where the track is level with the barrier's end (not on a step: its corners move to its new steps)");
-		split.addActionListener(a -> splitAtBarrierEnd(end));
-		menu.add(split);
+		barrierEndItems(menu, end);
 		menu.show(this, e.getX(), e.getY());
 		return true;
+	}
+
+	/** Adds a barrier end's items to a menu: split the segment beside it level with it, draw an invisible barrier from it. */
+	private void barrierEndItems(JPopupMenu menu, final double[] end)
+	{
+		Segment beside = segmentAcross(end[0], end[1]);
+		if (beside != null)
+		{
+			JMenuItem split = new JMenuItem("Split " + beside.getName() + " level with this barrier end");
+			split.setToolTipText("The segment ends where the track is level with the barrier's end (not on a step: its corners move to its new steps)");
+			split.addActionListener(a -> splitAtBarrierEnd(end));
+			menu.add(split);
+		}
+		JMenuItem invisible = new JMenuItem("Draw an invisible barrier from here");
+		invisible.setToolTipText("Click its points; on another barrier's end it ends there. The barrier import matches the sides to it.");
+		invisible.addActionListener(a -> startInvisibleBarrier(end));
+		menu.add(invisible);
 	}
 
 	/** the track's center line, dashed, over the segments */

@@ -152,6 +152,12 @@ public final class Zipper
 		final List<java.util.Set<Long>>		openings	= new ArrayList<java.util.Set<Long>>();
 		/** each zipper's mouth: the hand, and how far along its two lines are, m */
 		final List<double[]>				mouths		= new ArrayList<double[]>();
+		/**
+		 * for each hand, the lines of a clipped stretch with no barrier that were grown
+		 * out to the seam (target), by how far along they are (to a mm): a side with no
+		 * barrier between two of them gets their widths, filling the infield (no hole)
+		 */
+		final List<java.util.Set<Long>>		grown		= new ArrayList<java.util.Set<Long>>();
 		/** how many zippers need no cuts: their widths are here */
 		public int							ready;
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
@@ -167,6 +173,8 @@ public final class Zipper
 			walled.add(new HashMap<Double, Boolean>());
 			openings.add(new java.util.HashSet<Long>());
 			openings.add(new java.util.HashSet<Long>());
+			grown.add(new java.util.HashSet<Long>());
+			grown.add(new java.util.HashSet<Long>());
 		}
 	}
 
@@ -313,7 +321,11 @@ public final class Zipper
 					start = c.startWidth;
 				if (keepEnd)
 					end = c.endWidth;
-				if ((!inside || c != null && c.gap) && !follows(c))
+				// (a side with no barrier with an end whose line was grown out to the seam: the
+				// zipper's widths, so the infield is filled; its other end's at most its barrier)
+				java.util.Set<Long> grown = result.grown.get(hand);
+				boolean filled = inside && (grown.contains(Math.round(plan.alongStart[s] * 1000)) || grown.contains(Math.round(plan.alongStart[s + 1] * 1000)));
+				if ((!inside || c != null && c.gap) && !follows(c) && !filled)
 				{
 					GameSides.State own = GameSides.of(segment, hand == 1, trackContext);
 					double ownStart = c != null ? c.startWidth : own.sideStartWidth, ownEnd = c != null ? c.endWidth : own.sideEndWidth;
@@ -738,9 +750,20 @@ public final class Zipper
 	{
 		List<ZLine> run = new ArrayList<ZLine>(all.subList(i, j + 1));
 		int n = run.size();
+		// how far out each line goes: target, but a line with no barrier and no seam of its
+		// own between lines at the seam (at an apex, pointing at the curve's centre: the
+		// other leg isn't straight out) as far as it goes before it meets another side
+		double[] targets = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			targets[k] = target(run.get(k));
+			ZLine l = run.get(k);
+			if (Double.isNaN(l.rail) && !l.atSeam && seamWithin(run, k, -1) && seamWithin(run, k, 1))
+				targets[k] = REACH;
+		}
 		double[] w = new double[n];
 		for (int k = 0; k < n; k++)
-			w[k] = target(run.get(k));
+			w[k] = Math.min(targets[k], target(run.get(k)));
 		for (int grow = 0; grow < GROW_ROUNDS; grow++)
 		{
 			cap(run, w);
@@ -749,7 +772,7 @@ public final class Zipper
 			boolean grew = false;
 			for (int m = 0; m < n; m++)
 			{
-				double target = target(run.get(m));
+				double target = targets[m];
 				if (target <= w[m] + GROWN)
 					continue;
 				double t = Math.min(target, hit(run, w, m, target));
@@ -788,6 +811,8 @@ public final class Zipper
 			// straight across to the nearest barrier: a line running along the barrier is far
 			// from where it meets it, but its corner can be beside it
 			result.walled.get(hand).put(l.along, !Double.isNaN(l.rail) && nearest(corner(l, w[k]), barriers) <= ON_BARRIER);
+			if (Double.isNaN(l.rail) && (l.atSeam || targets[k] == REACH) && w[k] > (Double.isNaN(l.planned) ? 0 : l.planned) + GROWN)
+				result.grown.get(hand).add(Math.round(l.along * 1000));
 		}
 		outside(all, new Object[] { run.get(0), w[0] }, false, result.outer.get(hand));
 		outside(all, new Object[] { run.get(n - 1), w[n - 1] }, true, result.outer.get(hand));
@@ -800,11 +825,29 @@ public final class Zipper
 	/** what a line crossing a side's outer edge costs over two lines crossing: those come first */
 	private static final double	EDGE_LAST	= 1e6;
 	/** @return how far out a clipped line may go: out to its barrier's face, else as the plan has it */
+	/** @return whether a line at the seam with no barrier is a few lines (RUN_GAP) before or after the kth, that way (-1 or 1) */
+	private static boolean seamWithin(List<ZLine> run, int k, int way)
+	{
+		for (int d = 1; d <= RUN_GAP; d++)
+		{
+			int m = k + way * d;
+			if (m < 0 || m >= run.size())
+				return false;
+			if (run.get(m).atSeam && Double.isNaN(run.get(m).rail))
+				return true;
+		}
+		return false;
+	}
+
 	private static double target(ZLine l)
 	{
 		if (!Double.isNaN(l.rail))
 			return limit(l);
-		return Double.isNaN(l.planned) ? 0 : Math.max(0, l.planned);
+		double planned = Double.isNaN(l.planned) ? 0 : Math.max(0, l.planned);
+		// no barrier out to the seam with another part of the track (an infield the track
+		// goes round): out to the seam, where it meets that part's side, so no hole is left
+		// between them; else as planned
+		return l.atSeam ? Math.max(planned, l.seam) : planned;
 	}
 
 	/** how many times the lines are grown back and clipped again */
