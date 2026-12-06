@@ -43,6 +43,12 @@ public class BarrierSides
 		public final double[][]	points;
 		/** for a bridge across a short gap between two barriers' ends (see bridges): the barriers either side; null for a barrier */
 		final Line				bridgeFrom, bridgeTo;
+		/**
+		 * for a bridge: whether it's an invisible barrier of its own (a gap wider than
+		 * BRIDGE, or ends that don't go on towards each other, see bridges), not the
+		 * barrier at its nearer end
+		 */
+		final boolean			invisible;
 
 		public Line(String style, String kind, double height, double[][] points)
 		{
@@ -58,18 +64,20 @@ public class BarrierSides
 			this.points = points;
 			this.bridgeFrom = null;
 			this.bridgeTo = null;
+			this.invisible = false;
 		}
 
-		/** a bridge from a's end to b's */
-		private Line(Line a, double[] from, Line b, double[] to)
+		/** a bridge from a's end to b's: the barrier at its nearer end, or with invisible one of its own (INVISIBLE_KIND) */
+		private Line(Line a, double[] from, Line b, double[] to, boolean invisible)
 		{
 			this.style = b.style;
-			this.kind = b.kind;
-			this.height = b.height;
-			this.width = b.width;
+			this.kind = invisible ? INVISIBLE_KIND : b.kind;
+			this.height = invisible ? Double.NaN : b.height;
+			this.width = invisible ? 0 : b.width;
 			this.points = new double[][] { from, to };
 			this.bridgeFrom = a;
 			this.bridgeTo = b;
+			this.invisible = invisible;
 		}
 	}
 
@@ -94,6 +102,14 @@ public class BarrierSides
 		public boolean				foreign;
 		/** a gap's side carried out to another part of the track (see gaps) */
 		public boolean				reaches;
+		/**
+		 * a short hole in a barrier filled (see gaps): no barrier of its own (gap), its
+		 * width from the side before's to the side after's, those two sides, and how far
+		 * along the hole (0 to 1) its start and end are
+		 */
+		public boolean				filled;
+		Change						fillBefore, fillAfter;
+		double						fillFrom, fillTo;
 		/**
 		 * CSR, experimental: whether its width follows the curve its slopes at its
 		 * start and end set (edge mode spline), and those slopes, % (NaN when it's
@@ -164,6 +180,9 @@ public class BarrierSides
 		/** for each hand: the segments with no barrier beside them (gaps), and how much side, m */
 		public final int[]			gaps		= new int[2];
 		public final double[]		gapLength	= new double[2];
+		/** for each hand: the segments in a short hole in a barrier, filled (see gaps), and how much side, m */
+		public final int[]			filled		= new int[2];
+		public final double[]		filledLength	= new double[2];
 		/** the pit lane's side, left as it is, or null */
 		public String				pitSide;
 		/** how many side heights sideHeights set (CSR, experimental) */
@@ -262,9 +281,9 @@ public class BarrierSides
 		// the gaps between two barriers' ends, any way they go: a side carried out to
 		// another part of the track stops at one (gapAcross)
 		List<double[][]> endGaps = endGaps(lines);
-		lines = bridges(lines);
 		double[] alongStart = new double[segments.size() + 1];
 		double[][] road = roadEdges(segments, alongStart);
+		lines = bridges(lines, none != null ? road : null);
 		double lapLength = alongStart[segments.size()];
 		plan.alongStart = alongStart;
 		for (int hand = 0; hand < 2; hand++)
@@ -384,6 +403,12 @@ public class BarrierSides
 				change.found = found / length;
 				if (styles.isEmpty())
 					change.style = state.barrierStyle;
+				else if (INVISIBLE_KIND.equals(most(change.kinds)))
+				{
+					// mostly across a gap between two barriers' ends (see bridges): an invisible barrier
+					change.style = none;
+					change.barrierWidth = 0;
+				}
 				else
 				{
 					// the barrier as OpenStreetMap's kind of it is built: its style, surface,
@@ -460,6 +485,7 @@ public class BarrierSides
 			}
 		}
 		joinRuns(plan, segments);
+		fillHoles(plan);
 		// CSR, experimental: the sides that curve with their barriers
 		if (trackContext.getVariableBorderWidth())
 			tangents(plan, segments);
@@ -1052,6 +1078,34 @@ public class BarrierSides
 					from = sample;
 				to = sample;
 			}
+			// a short hole in a barrier, between two sides that follow their own: an
+			// invisible barrier across it, from the one's width to the other's, rather
+			// than out to another part's barrier far beyond (OpenStreetMap's barrier has
+			// a hole wider than bridges closes, and that part's side is out to the same
+			// barrier: the two would overlap, and trackgen can't build the terrain)
+			if (from != null && foreignWeight >= MATCHED * weight && first != null && last != null && before != s && after != s
+				&& stretch <= FILL_HOLE)
+			{
+				double out = Math.max(from.foreignDistance - face(from.foreignLine), to.foreignDistance - face(to.foreignLine));
+				if (out > Math.max(first.endWidth, last.startWidth) + FILL_WIDER)
+				{
+					double at = 0;
+					for (int k = (before + 1) % n; k != s; k = (k + 1) % n)
+						at += segments.get(k).getLength();
+					change.filled = true;
+					change.fillBefore = first;
+					change.fillAfter = last;
+					change.fillFrom = stretch > 0 ? at / stretch : 0;
+					change.fillTo = stretch > 0 ? (at + segment.getLength()) / stretch : 1;
+					fill(change);
+					for (Sample sample : samples)
+						plan.filledLength[hand] += sample.weight;
+					plan.gapLength[hand] -= weight;
+					plan.filled[hand]++;
+					plan.changes.add(change);
+					continue;
+				}
+			}
 			if (from != null && foreignWeight >= MATCHED * weight)
 			{
 				change.gap = false;
@@ -1085,6 +1139,28 @@ public class BarrierSides
 
 	/** a side's width where there's no barrier, when the Main Track's side has none, m */
 	private static final double	GAP_WIDTH	= 4;
+
+	/** the longest hole in a barrier, along the track, that's filled (see gaps), m */
+	static final double			FILL_HOLE	= 30;
+
+	/** how much further out than the sides either side of a hole another part's barrier has to be for the hole to be filled (as far as bridges reach), m */
+	static final double			FILL_WIDER	= 8;
+
+	/** @return the filled side's widths, from the side before's end to the side after's start (see gaps) */
+	private static void fill(Change c)
+	{
+		double a = c.fillBefore.endWidth, b = c.fillAfter.startWidth;
+		c.startWidth = Math.max(0, a + (b - a) * c.fillFrom);
+		c.endWidth = Math.max(0, a + (b - a) * c.fillTo);
+	}
+
+	/** the filled holes' widths again, once the sides either side have their widths at the ends (steps, joinRuns) */
+	private static void fillHoles(Plan plan)
+	{
+		for (Change c : plan.changes)
+			if (c.filled)
+				fill(c);
+	}
 
 	/** @return the "no barrier" style the game has for a segment, or null when it has none (TORCS builds any but a fence as a wall) */
 	public static String noBarrierStyle(TrackContext trackContext)
@@ -1364,7 +1440,7 @@ public class BarrierSides
 					continue;
 				double wx = a[0] - end.at[0], wy = a[1] - end.at[1];
 				double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-				if (u >= 0 && u <= 1 && t >= (line.bridgeFrom != null ? BRIDGE_FROM : NEAREST) && t < across)
+				if (u >= 0 && u <= 1 && t >= (line.bridgeFrom != null && !line.invisible ? BRIDGE_FROM : NEAREST) && t < across)
 					across = t;
 			}
 		return across < Double.POSITIVE_INFINITY ? across : found.distance;
@@ -1381,7 +1457,7 @@ public class BarrierSides
 	{
 		Line p = followed(a), q = followed(b);
 		if (p == null || q == null || p == q || a.distance < BRIDGE_FROM || b.distance < BRIDGE_FROM
-			|| Math.abs(a.distance - b.distance) <= BRIDGE)
+			|| Math.abs(a.distance - b.distance) <= WIDE_BRIDGE)
 			return false;
 		for (Line bridge : lines)
 			if (bridge.bridgeFrom == p && bridge.bridgeTo == q || bridge.bridgeFrom == q && bridge.bridgeTo == p)
@@ -1389,8 +1465,18 @@ public class BarrierSides
 		return false;
 	}
 
-	/** the widest gap between two barriers' ends that's bridged (see bridges), m */
+	/** the widest gap between two barriers' ends that's bridged with the barrier itself (see bridges), m */
 	private static final double	BRIDGE		= 8;
+
+	/**
+	 * the widest gap between two barriers' ends that's bridged with an invisible
+	 * barrier (see bridges), m: wider than BRIDGE, or ends that don't go on towards
+	 * each other
+	 */
+	static final double			WIDE_BRIDGE	= 15;
+
+	/** the kind (see Line.kind) of an invisible bridge across a gap between two barriers' ends */
+	public static final String	INVISIBLE_KIND	= "invisible, across a gap";
 	/**
 	 * @return the barriers, and a line across each gap of up to BRIDGE between two
 	 *         barriers' ends however they go (see endGaps), as the first's: what
@@ -1470,15 +1556,18 @@ public class BarrierSides
 	static final double			BRIDGE_FROM	= 20;
 
 	/**
-	 * @return the barriers, with a bridge across each gap of up to BRIDGE between
-	 *         two barriers' ends, one end to end with the other: one of them goes on
-	 *         across the gap (not pieces side by side, one further out). OpenStreetMap draws a run-off's barrier in pieces
-	 *         that don't always meet: looking out from the outside of a tight corner,
-	 *         nearly along them, a side would find another barrier far behind,
-	 *         through the gap, and reach past the nearer ones. Looked out at from
-	 *         BRIDGE_FROM or further, a bridge is the barrier at its nearer end.
+	 * @param road the road's edges (see roadEdges), for the invisible bridges; null
+	 *        for none (a game with no invisible barrier)
+	 * @return the barriers, with a bridge across each gap between two barriers' ends:
+	 *         up to BRIDGE, where one goes on towards the other, the barrier itself
+	 *         (one barrier in pieces); else, up to WIDE_BRIDGE, an invisible barrier,
+	 *         as long as it doesn't cross the road or another barrier (a gap a side
+	 *         would otherwise reach through, to another part of the track's barrier).
+	 *         Seen from BRIDGE_FROM or further, a bridge is the barrier at its nearer
+	 *         end; an invisible one is seen from any distance (it closes the gap the
+	 *         side would reach through, near the track or not).
 	 */
-	private static List<Line> bridges(List<Line> lines)
+	private static List<Line> bridges(List<Line> lines, double[][] road)
 	{
 		List<Line> all = new ArrayList<Line>(lines);
 		for (int i = 0; i < lines.size(); i++)
@@ -1496,19 +1585,47 @@ public class BarrierSides
 					{
 						double[] a = ea == 0 ? p[0] : p[p.length - 1], b = eb == 0 ? q[0] : q[q.length - 1];
 						double gx = b[0] - a[0], gy = b[1] - a[1], gap = Math.hypot(gx, gy);
-						if (gap <= 1e-6 || gap > BRIDGE)
+						if (gap <= 1e-6 || gap > (road != null ? WIDE_BRIDGE : BRIDGE))
 							continue;
 						// the way each goes on out of its end
 						double[] pa = ea == 0 ? p[1] : p[p.length - 2], qb = eb == 0 ? q[1] : q[q.length - 2];
 						double la = Math.hypot(a[0] - pa[0], a[1] - pa[1]), lb = Math.hypot(b[0] - qb[0], b[1] - qb[1]);
 						boolean onA = la > 1e-9 && ((a[0] - pa[0]) * gx + (a[1] - pa[1]) * gy) / (la * gap) > END_TO_END;
 						boolean onB = lb > 1e-9 && -((b[0] - qb[0]) * gx + (b[1] - qb[1]) * gy) / (lb * gap) > END_TO_END;
-						if (onA || onB)
-							all.add(new Line(lines.get(i), a, lines.get(j), b));
+						if (gap <= BRIDGE && (onA || onB))
+							all.add(new Line(lines.get(i), a, lines.get(j), b, false));
+						else if (road != null && !crosses(a, b, road, lines))
+							all.add(new Line(lines.get(i), a, lines.get(j), b, true));
 					}
 			}
 		}
 		return all;
+	}
+
+	/** @return whether the line a-b crosses the road's edge or a barrier (touching one at its ends doesn't count) */
+	private static boolean crosses(double[] a, double[] b, double[][] road, List<Line> lines)
+	{
+		for (double[] edge : road)
+			if (properlyCross(a, b, new double[] { edge[0], edge[1] }, new double[] { edge[2], edge[3] }))
+				return true;
+		for (Line line : lines)
+			for (int i = 0; i + 1 < line.points.length; i++)
+				if (properlyCross(a, b, line.points[i], line.points[i + 1]))
+					return true;
+		return false;
+	}
+
+	/** @return whether p-q and r-s cross, inside both (not at or near an end of either: 1 cm) */
+	private static boolean properlyCross(double[] p, double[] q, double[] r, double[] s)
+	{
+		double dx = q[0] - p[0], dy = q[1] - p[1], ex = s[0] - r[0], ey = s[1] - r[1];
+		double den = dx * ey - dy * ex;
+		if (Math.abs(den) < 1e-12)
+			return false;
+		double t = ((r[0] - p[0]) * ey - (r[1] - p[1]) * ex) / den, u = ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx) / den;
+		double lp = Math.hypot(dx, dy), lr = Math.hypot(ex, ey);
+		double et = lp > 0 ? 0.01 / lp : 1, eu = lr > 0 ? 0.01 / lr : 1;
+		return t > et && t < 1 - et && u > eu && u < 1 - eu;
 	}
 
 	/** @return whether a barrier is straight out from the sample, within maxDistance: the nearest is kept */
@@ -1528,12 +1645,12 @@ public class BarrierSides
 					continue;
 				double wx = q[i][0] - ox, wy = q[i][1] - oy;
 				double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-				if (u < 0 || u > 1 || t < NEAREST || t > best || line.bridgeFrom != null && t < BRIDGE_FROM)
+				if (u < 0 || u > 1 || t < NEAREST || t > best || line.bridgeFrom != null && !line.invisible && t < BRIDGE_FROM)
 					continue;
 				best = t;
 				sample.hit = new double[] { ox + nx * t, oy + ny * t };
 				sample.distance = t;
-				sample.line = line.bridgeFrom == null ? line : u < 0.5 ? line.bridgeFrom : line.bridgeTo;
+				sample.line = line.bridgeFrom == null || line.invisible ? line : u < 0.5 ? line.bridgeFrom : line.bridgeTo;
 			}
 		}
 		return sample.hit != null;
@@ -2782,6 +2899,9 @@ public class BarrierSides
 			s.append(".\n");
 			if (plan.gaps[hand] > 0)
 				s.append(String.format(Locale.US, "  %d segments, %.0f m, have none beside them: no barrier there.\n", plan.gaps[hand], plan.gapLength[hand]));
+			if (plan.filled[hand] > 0)
+				s.append(String.format(Locale.US, "  %d segments, %.0f m, are a short hole in a barrier: an invisible barrier across it, not out to another part of the track's.\n",
+					plan.filled[hand], plan.filledLength[hand]));
 			if (plan.beyond[hand] >= 20)
 				s.append(String.format(Locale.US, "  %.0f m of it has a barrier a little further out than %.0f m: raise \"Barriers up to\" to follow it.\n",
 					plan.beyond[hand], plan.maxDistance));

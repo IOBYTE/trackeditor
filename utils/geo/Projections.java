@@ -25,6 +25,36 @@ public final class Projections
 		return new double[] { R * Math.toRadians(lon), R * Math.log(Math.tan(Math.PI / 4 + phi / 2)) };
 	};
 
+	/**
+	 * ETRS89 Lambert azimuthal equal-area for Europe (EPSG:3035), as Snyder has it on
+	 * the ellipsoid (GRS80, centered at 52 N 10 E, false easting 4321000, northing
+	 * 3210000): x is easting, y northing, m. ETRS89 and WGS84 differ by well under a
+	 * meter's worth here, so latitude and longitude are taken as either.
+	 */
+	public static final Projection	LAEA_EUROPE	= laea(52, 10, 4321000, 3210000);
+
+	private static Projection laea(double lat0deg, double lon0deg, final double falseEast, final double falseNorth)
+	{
+		final double a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), e = Math.sqrt(e2);
+		final double lat0 = Math.toRadians(lat0deg), lon0 = Math.toRadians(lon0deg);
+		final double qp = q(Math.PI / 2, e, e2), rq = a * Math.sqrt(qp / 2);
+		final double beta0 = Math.asin(q(lat0, e, e2) / qp);
+		final double d = a * (Math.cos(lat0) / Math.sqrt(1 - e2 * Math.sin(lat0) * Math.sin(lat0))) / (rq * Math.cos(beta0));
+		return (lat, lon) -> {
+			double beta = Math.asin(q(Math.toRadians(lat), e, e2) / qp), dl = Math.toRadians(lon) - lon0;
+			double b = rq * Math.sqrt(2 / (1 + Math.sin(beta0) * Math.sin(beta) + Math.cos(beta0) * Math.cos(beta) * Math.cos(dl)));
+			return new double[] { falseEast + b * d * Math.cos(beta) * Math.sin(dl),
+				falseNorth + (b / d) * (Math.cos(beta0) * Math.sin(beta) - Math.sin(beta0) * Math.cos(beta) * Math.cos(dl)) };
+		};
+	}
+
+	/** Snyder's q for the authalic latitude */
+	private static double q(double phi, double e, double e2)
+	{
+		double s = Math.sin(phi);
+		return (1 - e2) * (s / (1 - e2 * s * s) - 1 / (2 * e) * Math.log((1 - e * s) / (1 + e * s)));
+	}
+
 	/** @return UTM (WGS84) in a zone, north or south, as Snyder has Transverse Mercator */
 	public static Projection utm(int zone, boolean south)
 	{

@@ -71,6 +71,13 @@ public  class Properties
 	private Boolean			barrierRunoffs	= null;
 	private Boolean			barrierMarshalPosts	= null;
 	private Boolean			barrierBuildings	= null;
+	private Boolean			barrierTrees		= null;
+	private double			forestSpacing		= Double.NaN;
+	/** how far apart a wood's trees are, by default, m (see utils.geo.Trees.fillWoods): about a hundred a hectare.
+	 *  Kept here, not in Trees, so the track checker, which reads Properties, needs none of Trees' imagery code */
+	public static final double	DEFAULT_FOREST_SPACING	= 10;
+	/** the closest a wood's trees can be, m: closer, there'd be too many */
+	public static final double	CLOSEST_FOREST_SPACING	= 4;
 	/** the background image's position and scale can't be changed (see isImageLocked) */
 	private boolean			imageLocked			= false;
 	/** the barrier import's "m off the ground" the sides' edges may be before a segment is split, m; NaN when not set */
@@ -761,10 +768,40 @@ public  class Properties
 		return barrierBuildings;
 	}
 
-	/** @param barrierBuildings the barrier import's option: download OpenStreetMap's buildings too; null for the dialog's default (off) */
+	/** @param barrierBuildings the barrier import's option: download OpenStreetMap's buildings too; null for the dialog's default (on) */
 	public void setBarrierBuildings(Boolean barrierBuildings)
 	{
 		this.barrierBuildings = barrierBuildings;
+	}
+
+	/** @return the barrier import's option: download OpenStreetMap's trees too; null when not set */
+	public Boolean getBarrierTrees()
+	{
+		return barrierTrees;
+	}
+
+	/** @param barrierTrees the barrier import's option: download OpenStreetMap's trees too; null for the dialog's default (on) */
+	public void setBarrierTrees(Boolean barrierTrees)
+	{
+		this.barrierTrees = barrierTrees;
+	}
+
+	/** @return how far apart the trees in OpenStreetMap's woods are (see utils.geo.Trees.fillWoods), m; NaN when not set */
+	public double getForestSpacing()
+	{
+		return forestSpacing;
+	}
+
+	/** @param forestSpacing how far apart the trees in OpenStreetMap's woods are, m; NaN (or 0) for the default */
+	public void setForestSpacing(double forestSpacing)
+	{
+		this.forestSpacing = forestSpacing > 0 ? forestSpacing : Double.NaN;
+	}
+
+	/** @return how far apart the woods' trees are: the project's, else the default, m */
+	public double forestSpacingOrDefault()
+	{
+		return Double.isNaN(forestSpacing) ? DEFAULT_FOREST_SPACING : Math.max(CLOSEST_FOREST_SPACING, forestSpacing);
 	}
 
 	/** @return how far off the ground a side's edge may be before the barrier import splits its segment, m; NaN when not set */

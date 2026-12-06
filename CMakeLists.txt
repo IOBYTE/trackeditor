@@ -13,6 +13,7 @@ set(_JAVA_SRC
       gui/AlignImageDialog.java
       gui/BackgroundImageDialog.java
       gui/BarrierDialog.java
+      gui/BorderTapering.java
       gui/CheckDialog.java
       gui/DefaultObjectsDialog.java
       gui/DefaultSurfacesDialog.java
@@ -64,6 +65,8 @@ set(_JAVA_SRC
       gui/view/CircuitViewSelectionEvent.java
       gui/view/CircuitViewSelectionListener.java
       gui/view/SegmentSplitter.java
+      gui/view3d/Buildings3D.java
+      gui/view3d/Trees3D.java
       gui/view3d/CameraPlayer.java
       gui/view3d/OrbitCamera.java
       gui/view3d/RaceLine.java
@@ -117,6 +120,8 @@ set(_JAVA_SRC
       utils/TrackFitter.java
       utils/geo/BarrierHeights.java
       utils/geo/Barriers.java
+      utils/geo/Trees.java
+      utils/geo/BuildingPads.java
       utils/geo/DataCredits.java
       utils/geo/EdgeHeights.java
       utils/geo/ElevationMap.java
@@ -130,6 +135,7 @@ set(_JAVA_SRC
       utils/geo/Projections.java
       utils/geo/BritishGrid.java
       utils/geo/RdNew.java
+      utils/geo/RemoteTiff.java
       utils/geo/Raceways.java
       utils/geo/RoadBridges.java
       utils/geo/RoadEdges.java
@@ -146,6 +152,8 @@ set(_JAVA_SRC
       utils/circuit/Curve.java
       utils/circuit/EnvironmentMapping.java
       utils/circuit/GameSides.java
+      utils/circuit/Forests.java
+      utils/circuit/BuildingReliefs.java
       utils/circuit/GameTrack.java
       utils/circuit/Georeference.java
       utils/circuit/Graphic.java

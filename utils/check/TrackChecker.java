@@ -141,6 +141,7 @@ public class TrackChecker
 		check(null, this::checkTaperedCurbs);
 		check(null, this::checkRunoffCurbs);
 		check(null, this::checkCrossings);
+		check(null, this::checkTerrainEdges);
 		check(null, this::checkProfile);
 		check(properties("General"), this::checkHeader);
 		check(properties("Georeference"), this::checkGeoreference);
@@ -562,7 +563,7 @@ public class TrackChecker
 			besideFolded.add(pair(segments.get((i + segments.size() - 1) % segments.size()).getName(),
 				segments.get((i + 1) % segments.size()).getName()));
 		}
-		java.util.Set<String> reported = new java.util.HashSet<String>();
+		java.util.Set<String> reported = crossingPairs;
 		for (utils.circuit.TrackCrossing.Overlap overlap : overlaps)
 		{
 			String first = overlap.firstSegment, second = overlap.secondSegment;
@@ -791,6 +792,134 @@ public class TrackChecker
 				return segment.name;
 		}
 		return String.valueOf(id);
+	}
+
+	/** the pairs of segments checkCrossings reported (see pair), so checkTerrainEdges doesn't again */
+	private final java.util.Set<String>	crossingPairs	= new java.util.HashSet<String>();
+
+	/**
+	 * Where a side of the terrain's edge crosses itself, as trackgen makes it (CSR's
+	 * and Speed Dreams' easymesh): the outer edges of the track's right sides, step by
+	 * step around the lap, are one edge, the left sides' the other, leaving out a side
+	 * with "no barrier" (trackgen joins its neighbours across it). Two stretches whose
+	 * sides reach each other, such as borders widened from both sides to the same
+	 * barrier, cross there whatever their heights, and trackgen stops ("EasyMesh
+	 * cannot recover the boundary side"). Pairs checkCrossings reported are left out,
+	 * and so are crossings of a side folded over past a curve's center (checkSide
+	 * reports it, and the crossing is the fold's), and those of two parts of the
+	 * track whose roads cross (a crossing: checkCrossings says whether it's a bridge
+	 * or the road passing through itself). A track the game can't build (points
+	 * that can't be worked out) isn't checked: its segments' messages say why.
+	 */
+	private void checkTerrainEdges()
+	{
+		if (trackContext.getGameType() == GameType.TORCS)
+			return;
+		utils.circuit.GameTrack track;
+		java.util.List<utils.circuit.TrackCrossing.Overlap> overlaps;
+		try
+		{
+			track = utils.circuit.GameTrack.build(trackContext);
+			// every overlap, whatever the heights: where the roads cross, it's a crossing
+			overlaps = track == null ? null : utils.circuit.TrackCrossing.findOverlaps(track, Double.POSITIVE_INFINITY);
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		if (track == null || track.segs.size() < 3)
+			return;
+		for (utils.circuit.GameTrack.Seg main : track.segs)
+			for (float[] v : main.vertex)
+				if (v != null && !(Float.isFinite(v[0]) && Float.isFinite(v[1])))
+					return;
+		float[] origin = track.gameOrigin();
+		java.util.Set<String> reported = new java.util.HashSet<String>(crossingPairs);
+		for (utils.circuit.TrackCrossing.Overlap overlap : overlaps)
+			if (overlap.roadsOverlap())
+				reported.add(pair(overlap.firstSegment, overlap.secondSegment));
+		for (int side = 0; side < 2; side++)
+		{
+			// the segments whose side folds over past the curve's center (side 0 is the right)
+			java.util.Set<String> folded = new java.util.HashSet<String>();
+			Segment previous = null;
+			for (Segment segment : trackContext.getTrackData().getSegments())
+			{
+				for (GameSides.Problem problem : GameSides.problems(segment, previous, side == 0, trackContext))
+					if (problem.folds)
+						folded.add(segment.getName());
+				previous = segment;
+			}
+			// the edge's points, in order round the lap, and the segment each line of it is from
+			java.util.List<double[]> points = new java.util.ArrayList<double[]>();
+			java.util.List<String> owners = new java.util.ArrayList<String>();
+			for (utils.circuit.GameTrack.Seg main : track.segs)
+			{
+				if (main.barrier[side] != null && main.barrier[side].style == utils.circuit.GameTrack.TR_NO_BARRIER)
+					continue;
+				utils.circuit.GameTrack.Seg outer = main;
+				while (outer.side(side) != null)
+					outer = outer.side(side);
+				float[] start = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL];
+				float[] end = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL];
+				points.add(new double[] { start[0], start[1] });
+				owners.add(String.valueOf(main.name));
+				points.add(new double[] { end[0], end[1] });
+				owners.add(String.valueOf(main.name));
+			}
+			int n = points.size();
+			if (n < 4)
+				continue;
+			// line k runs from point k to the next; sorted across x to compare only those whose boxes meet
+			Integer[] lines = new Integer[n];
+			for (int k = 0; k < n; k++)
+				lines[k] = k;
+			java.util.Arrays.sort(lines, (a, c) -> Double.compare(Math.min(points.get(a)[0], points.get((a + 1) % n)[0]),
+				Math.min(points.get(c)[0], points.get((c + 1) % n)[0])));
+			for (int i = 0; i < n; i++)
+			{
+				int a = lines[i];
+				double[] p = points.get(a), q = points.get((a + 1) % n);
+				double maxX = Math.max(p[0], q[0]);
+				for (int j = i + 1; j < n; j++)
+				{
+					int c = lines[j];
+					double[] r = points.get(c), s = points.get((c + 1) % n);
+					if (Math.min(r[0], s[0]) > maxX)
+						break;
+					// lines next to each other share a point
+					if (Math.abs(a - c) <= 1 || Math.abs(a - c) >= n - 1)
+						continue;
+					if (Math.max(r[1], s[1]) < Math.min(p[1], q[1]) || Math.min(r[1], s[1]) > Math.max(p[1], q[1]))
+						continue;
+					double[] at = crossing(p, q, r, s);
+					if (at == null)
+						continue;
+					String first = owners.get(a), second = owners.get(c);
+					if (first.equals(second) || folded.contains(first) || folded.contains(second) || !reported.add(pair(first, second)))
+						continue;
+					String which = side == 0 ? "right" : "left";
+					report.append("The terrain's " + which + " edge crosses itself around (" + format(at[0]) + ", " + format(at[1])
+						+ "), trackgen's (" + format(at[0] - origin[0]) + ", " + format(at[1] - origin[1]) + "): " + first + "'s and " + second
+						+ "'s " + which + " sides reach past each other, so trackgen can't build the terrain (\"EasyMesh cannot recover the"
+						+ " boundary side\"). Narrow one of those sides or its border so they don't meet\n", segment(second));
+				}
+			}
+		}
+	}
+
+	/** @return where line p-q crosses line r-s (not just touching at an end), or null */
+	private static double[] crossing(double[] p, double[] q, double[] r, double[] s)
+	{
+		double dx = q[0] - p[0], dy = q[1] - p[1], ex = s[0] - r[0], ey = s[1] - r[1];
+		double den = dx * ey - dy * ex;
+		if (Math.abs(den) < 1e-12)
+			return null;
+		double t = ((r[0] - p[0]) * ey - (r[1] - p[1]) * ex) / den, u = ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx) / den;
+		final double inside = 1e-9;
+		if (t <= inside || t >= 1 - inside || u <= inside || u >= 1 - inside)
+			return null;
+		return new double[] { p[0] + t * dx, p[1] + t * dy };
 	}
 
 	/** @return the two segments' names, the same either way round */

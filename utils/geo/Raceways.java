@@ -131,6 +131,8 @@ public final class Raceways
 		public final double		width;
 		/** OpenStreetMap's way id, 0 when it isn't known */
 		public long				id;
+		/** whether its tags or name make it a pit lane (see pitLane): it isn't part of the lap */
+		public boolean			pitLane;
 		/**
 		 * its width:start and width:end tags, m, NaN for none: a width that changes
 		 * linearly from its first point to its last (a taper), where they're the
@@ -388,13 +390,15 @@ public final class Raceways
 					startLon = Json.number(member, "lon");
 					startKind = kind;
 				}
-				// the lap's ways: not the pit lane's
+				// the lap's ways: not the pit lane's (by its role, or its own tags: see pitLane)
 				if (!"way".equals(type) || role.contains("pit"))
 					continue;
 				long ref = (long) Json.number(member, "ref");
 				if (!seen.add(ref))
 					continue;
 				Way known = byId.get(ref);
+				if (known != null && known.pitLane)
+					continue;
 				if (known != null)
 				{
 					ways.add(known);
@@ -462,9 +466,29 @@ public final class Raceways
 			Way way = new Way(Json.string(tags, "name"), Json.string(tags, "sport"), lat, lon, oneway(Json.string(tags, "oneway")),
 				width(Json.string(tags, "width")), width(Json.string(tags, "width:start")), width(Json.string(tags, "width:end")));
 			way.id = (long) Json.number(element, "id");
+			way.pitLane = pitLane(tags);
 			ways.add(way);
 		}
 		return ways;
+	}
+
+	/** names a pit lane goes by, in a few languages (a regular expression, case ignored) */
+	private static final Pattern	PIT_LANE_NAME	= Pattern.compile("pit[ _-]?lane|pit[ _-]?road|pit[ _-]?straße|boxen(straße|strasse|gasse)|"
+		+ "voie des stands|corsia (dei )?box|carril de boxes|calle de boxes|pitstraat|boxgata|pitkaista|varikkotie", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * @return whether a raceway's tags make it a pit lane: service=pit_lane,
+	 *         pit=yes, pitlane=yes, raceway=pit_lane, or a pit lane's name (see
+	 *         PIT_LANE_NAME)
+	 */
+	static boolean pitLane(Map<String, Object> tags)
+	{
+		String service = Json.string(tags, "service"), raceway = Json.string(tags, "raceway"), name = Json.string(tags, "name");
+		return service != null && service.toLowerCase(Locale.ROOT).replace(' ', '_').matches("pit_?lane")
+			|| "yes".equals(Json.string(tags, "pit")) || "yes".equals(Json.string(tags, "pitlane")) || "yes".equals(Json.string(tags, "pit_lane"))
+			|| raceway != null && raceway.toLowerCase(Locale.ROOT).replace(' ', '_').matches("pit_?lane")
+			|| name != null && PIT_LANE_NAME.matcher(name).find()
+			|| Json.string(tags, "name:en") != null && PIT_LANE_NAME.matcher(Json.string(tags, "name:en")).find();
 	}
 
 	/** @return the lines of the track surface's outlines in an Overpass answer (out geom): see Outline */
@@ -547,7 +571,7 @@ public final class Raceways
 		Pattern rx = exclude == null || exclude.trim().isEmpty() ? null : Pattern.compile(exclude, Pattern.CASE_INSENSITIVE);
 		List<Way> ways = new ArrayList<Way>();
 		for (Way w : all)
-			if (motorRacing(w.sport) && !(rx != null && w.name != null && rx.matcher(w.name).find()))
+			if (motorRacing(w.sport) && !w.pitLane && !(rx != null && w.name != null && rx.matcher(w.name).find()))
 				ways.add(w);
 		return ways;
 	}

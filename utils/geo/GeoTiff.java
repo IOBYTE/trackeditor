@@ -252,7 +252,8 @@ public final class GeoTiff
 		return v == null || v.length == 0 ? otherwise : v[0];
 	}
 
-	private static int typeSize(int type)
+	/** (RemoteTiff reads cloud-optimised GeoTIFFs a part at a time with these) */
+	static int typeSize(int type)
 	{
 		switch (type)
 		{
@@ -276,7 +277,7 @@ public final class GeoTiff
 		}
 	}
 
-	private static double sample(ByteBuffer b, int p, int bytes, int format)
+	static double sample(ByteBuffer b, int p, int bytes, int format)
 	{
 		switch (bytes)
 		{
@@ -291,7 +292,7 @@ public final class GeoTiff
 		}
 	}
 
-	private static byte[] decompress(byte[] raw, int compression, int expected) throws IOException
+	static byte[] decompress(byte[] raw, int compression, int expected) throws IOException
 	{
 		switch (compression)
 		{
@@ -417,7 +418,7 @@ public final class GeoTiff
 	}
 
 	/** undoes horizontal differencing (2) or floating point differencing (3) */
-	private static void undoPredictor(byte[] block, int predictor, int w, int rows, int bytesPer, ByteOrder order)
+	static void undoPredictor(byte[] block, int predictor, int w, int rows, int bytesPer, ByteOrder order)
 	{
 		if (predictor == 2)
 		{

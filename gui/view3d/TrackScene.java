@@ -68,6 +68,11 @@ public abstract class TrackScene
 		public boolean		backToBack;
 		/** the texture doesn't repeat: its edges stretch past it, as on the game's pit doors */
 		public boolean		clamp;
+		/**
+		 * it lies on another face, a building's window or door on its wall: drawn
+		 * with a depth offset so the depth buffer always puts it in front, at any distance
+		 */
+		public boolean		decal;
 		/** the material's color of an object without a texture, or null */
 		public float[]		color;
 		/** what the strip is part of: the road, a border, a side or a barrier */
@@ -148,6 +153,12 @@ public abstract class TrackScene
 			count++;
 		}
 
+		/** Makes it an object made of triangles: the points of each, in threes. */
+		void setTriangles(int[] triangles)
+		{
+			triangleList = triangles;
+		}
+
 		/** @return the points of each triangle, as trackgen turns the strip into triangles */
 		public int[] triangles()
 		{
@@ -179,7 +190,7 @@ public abstract class TrackScene
 		}
 	}
 
-	public enum Part { ROAD, BORDER, SIDE, BARRIER, TURN_MARK, START_BRIDGE, PIT_BUILDING, PIT_DOOR, CROSSING, TRACK_LIGHT, TERRAIN, OBJECT };
+	public enum Part { ROAD, BORDER, SIDE, BARRIER, TURN_MARK, START_BRIDGE, PIT_BUILDING, PIT_DOOR, CROSSING, TRACK_LIGHT, TERRAIN, OBJECT, BUILDING, TREE };
 
 	/** the strips in the order trackgen makes them; empty ones are left out */
 	public final List<Strip>	strips	= new ArrayList<Strip>();
@@ -193,6 +204,13 @@ public abstract class TrackScene
 	public boolean				loading;
 	/** the terrain or object files that are there but couldn't be read, and why */
 	public final Map<File, String>	unreadableFiles	= new java.util.LinkedHashMap<File, String>();
+	/**
+	 * the OpenStreetMap buildings shown (see Buildings3D): how many and where their ground
+	 * is from, or why there are none; null when they weren't asked for
+	 */
+	public String				buildingsNote;
+	/** the OpenStreetMap trees shown (see Trees3D): how many and where their ground is from; null when not shown */
+	public String				treesNote;
 
 	protected final GameTrack	track;
 	protected final EditorFrame	editorFrame;
@@ -244,6 +262,21 @@ public abstract class TrackScene
 	 */
 	public static TrackScene build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects)
 	{
+		return build(editorFrame, raceline, terrain, objects, false);
+	}
+
+	/**
+	 * @param buildings with OpenStreetMap's buildings around the track, as boxes (see Buildings3D)
+	 * @return the open track's scene as its game's trackgen makes it, or null when there's no track
+	 */
+	public static TrackScene build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean buildings)
+	{
+		return build(editorFrame, raceline, terrain, objects, buildings, false);
+	}
+
+	/** @param trees with OpenStreetMap's trees around the track (see Trees3D) */
+	public static TrackScene build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean buildings, boolean trees)
+	{
 		GameTrack track = GameTrack.build(editorFrame);
 		if (track == null)
 			return null;
@@ -255,6 +288,18 @@ public abstract class TrackScene
 			scene.terrain();
 		if (objects)
 			scene.objects();
+		if (buildings)
+		{
+			Buildings3D.Result shown = Buildings3D.build(editorFrame, track);
+			scene.strips.addAll(shown.strips);
+			scene.buildingsNote = shown.note;
+		}
+		if (trees)
+		{
+			Trees3D.Result shown = Trees3D.build(editorFrame, track);
+			scene.strips.addAll(shown.strips);
+			scene.treesNote = shown.note;
+		}
 		// trackgen skips objects that aren't triangles
 		scene.strips.removeIf(s -> s.size() < 3);
 		return scene;

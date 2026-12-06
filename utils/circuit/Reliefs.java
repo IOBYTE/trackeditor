@@ -17,6 +17,11 @@ public class Reliefs
 	private String					fileName	= null;
 	private Vector<Ac3dMaterial>	materials	= new Vector<Ac3dMaterial>();
 	private Vector<ObjShapeRelief>	reliefs		= new Vector<ObjShapeRelief>();
+	/**
+	 * the lines around buildings (see BuildingReliefs), made with the elevation map:
+	 * kept apart from the reliefs drawn and edited, so making them again replaces them
+	 */
+	private Vector<ObjShapeRelief>	buildingReliefs	= new Vector<ObjShapeRelief>();
 	// what the file holds besides relief lines, written back unchanged
 	private Vector<Ac3dObject>		other		= new Vector<Ac3dObject>();
 	private Boolean					changed		= false;
@@ -81,7 +86,39 @@ public class Reliefs
 	 */
 	public boolean hasOtherContent()
 	{
-		return unreadable || !other.isEmpty();
+		return unreadable || !other.isEmpty() || !buildingReliefs.isEmpty();
+	}
+
+	/**
+	 * the start of a line around a building's name (see BuildingReliefs): the lines
+	 * that start so are the editor's to make again. Kept here, not in BuildingReliefs,
+	 * so the track checker, which reads reliefs, needs none of its imagery code
+	 */
+	public static final String	BUILDING_PREFIX	= "osm-building-";
+
+	/** @return whether a relief is a line around a building (see BuildingReliefs) */
+	public static boolean isBuildingLine(ObjShapeRelief relief)
+	{
+		return relief.getReliefName() != null && relief.getReliefName().startsWith(BUILDING_PREFIX);
+	}
+
+	/** @return the lines around buildings (see BuildingReliefs) */
+	public Vector<ObjShapeRelief> getBuildingReliefs()
+	{
+		return buildingReliefs;
+	}
+
+	/** Replaces the lines around buildings (see BuildingReliefs): written with the reliefs on the next save. */
+	public void setBuildingReliefs(java.util.List<ObjShapeRelief> lines)
+	{
+		buildingReliefs = new Vector<ObjShapeRelief>(lines);
+		changed = true;
+	}
+
+	/** @return whether there's anything to write: reliefs or lines around buildings */
+	public boolean hasLines()
+	{
+		return !reliefs.isEmpty() || !buildingReliefs.isEmpty();
 	}
 
 	/**
@@ -193,6 +230,7 @@ public class Reliefs
 
 		Vector<ObjShapeRelief>	newReliefs = new Vector<ObjShapeRelief>();
 		Vector<Ac3dObject>		newOther = new Vector<Ac3dObject>();
+		Vector<ObjShapeRelief>	newBuildings = new Vector<ObjShapeRelief>();
 
 		if (root != null)
 		{
@@ -205,10 +243,22 @@ public class Reliefs
 			}
 		}
 
+		// the lines around buildings go apart (see BuildingReliefs)
+		for (java.util.Iterator<ObjShapeRelief> i = newReliefs.iterator(); i.hasNext();)
+		{
+			ObjShapeRelief relief = i.next();
+			if (isBuildingLine(relief))
+			{
+				newBuildings.add(relief);
+				i.remove();
+			}
+		}
+
 		// only replace what we have once the whole file was read
 		materials = ac3dFile.getMaterials();
 		reliefs.clear();
 		reliefs.addAll(newReliefs);
+		buildingReliefs = newBuildings;
 		other = newOther;
 		changed = false;
 		unreadable = false;
@@ -319,9 +369,11 @@ public class Reliefs
 		else
 			ac3dFile.setMaterials(materials);
 
-		for (int i = 0; i < reliefs.size(); i++)
+		Vector<ObjShapeRelief> lines = new Vector<ObjShapeRelief>(reliefs);
+		lines.addAll(buildingReliefs);
+		for (int i = 0; i < lines.size(); i++)
 		{
-			ObjShapeRelief relief = reliefs.get(i);
+			ObjShapeRelief relief = lines.get(i);
 			Ac3dObject kid = new Ac3dObject("poly", 0);
 
 			kid.setName(relief.getReliefName());

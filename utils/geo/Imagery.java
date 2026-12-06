@@ -290,13 +290,7 @@ public final class Imagery
 				{
 					int pw = Math.min(piece, w - i * piece), ph = Math.min(piece, h - j * piece);
 					double xmin = sw[0] + i * piece * px, ymax = ne[1] - j * piece * px;
-					String u = String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=3857&imageSR=3857&size=%d,%d&format=jpg"
-						+ "&interpolation=RSP_BilinearInterpolation&f=image", url, xmin, ymax - ph * px, xmin + pw * px, ymax, pw, ph);
-					byte[] bytes = Web.get(u, progress == null ? null : progress::received);
-					BufferedImage part = ImageIO.read(new ByteArrayInputStream(bytes));
-					if (part == null)
-						throw new IOException(name + ": " + Web.text(bytes).replaceAll("\\s+", " ").trim());
-					g.drawImage(part, i * piece, j * piece, pw, ph, null);
+					piece(g, i * piece, j * piece, pw, ph, xmin, ymax, px, progress);
 					done++;
 					if (progress != null && !progress.done(done, across * down))
 						throw new IOException("cancelled");
@@ -304,7 +298,56 @@ public final class Imagery
 			g.dispose();
 			return new Picture(mosaic, WEB_MERCATOR, new double[] { px, 0, 0, -px, sw[0] + px / 2, ne[1] - px / 2 });
 		}
+
+		/**
+		 * Draws a piece of the image at (x, y) in the mosaic, pw by ph pixels from xmin,
+		 * ymax (Web Mercator m). When the server is too slow or busy to make it (HTTP
+		 * 502, 503 or 504, or no answer in time), it's asked for in four quarters
+		 * instead, as a smaller image is quicker to make: at once, as asking again for
+		 * the same can take as long again; down to SMALLEST_PIECE pixels across, which
+		 * gets Web.get's tries.
+		 */
+		private void piece(Graphics2D g, int x, int y, int pw, int ph, double xmin, double ymax, double px, Progress progress) throws IOException
+		{
+			String u = String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=3857&imageSR=3857&size=%d,%d&format=jpg"
+				+ "&interpolation=RSP_BilinearInterpolation&f=image", url, xmin, ymax - ph * px, xmin + pw * px, ymax, pw, ph);
+			byte[] bytes;
+			try
+			{
+				bytes = Math.max(pw, ph) > SMALLEST_PIECE ? Web.getOnce(u, progress == null ? null : progress::received)
+					: Web.get(u, progress == null ? null : progress::received);
+			}
+			catch (IOException e)
+			{
+				if (!tooSlow(e) || Math.max(pw, ph) <= SMALLEST_PIECE)
+					throw e;
+				int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
+				piece(g, x, y, hw, hh, xmin, ymax, px, progress);
+				if (pw > hw)
+					piece(g, x + hw, y, pw - hw, hh, xmin + hw * px, ymax, px, progress);
+				if (ph > hh)
+					piece(g, x, y + hh, hw, ph - hh, xmin, ymax - hh * px, px, progress);
+				if (pw > hw && ph > hh)
+					piece(g, x + hw, y + hh, pw - hw, ph - hh, xmin + hw * px, ymax - hh * px, px, progress);
+				return;
+			}
+			BufferedImage part = ImageIO.read(new ByteArrayInputStream(bytes));
+			if (part == null)
+				throw new IOException(name + ": " + Web.text(bytes).replaceAll("\\s+", " ").trim());
+			g.drawImage(part, x, y, pw, ph, null);
+		}
+
+		/** @return whether a request failed because the server was too slow or busy for it, not because it was wrong */
+		static boolean tooSlow(IOException e)
+		{
+			String m = e.getMessage() == null ? "" : e.getMessage();
+			return m.startsWith("HTTP 502") || m.startsWith("HTTP 503") || m.startsWith("HTTP 504") || e instanceof java.net.SocketTimeoutException
+				|| m.toLowerCase(Locale.ROOT).contains("timed out");
+		}
 	}
+
+	/** the smallest piece of an image server's export that's split when the server is too slow for it, pixels across */
+	static final int	SMALLEST_PIECE	= 250;
 
 	/** the addresses used (a test can point them elsewhere) */
 	public static String	usgsNaip	= "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
@@ -313,6 +356,8 @@ public final class Imagery
 	public static String	pnoaTiles	= "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage"
 		+ "&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}";
 	public static String	eoxTiles	= "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg";
+	/** basemap.at's orthophoto of Austria (Web Mercator tiles, CC BY 4.0) */
+	public static String	basemapAtTiles	= "https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg";
 
 	/** the sources, best first where they overlap */
 	public static List<Source> sources()
@@ -324,6 +369,8 @@ public final class Imagery
 			(lat, lon) -> lat >= 50.74 && lat <= 53.56 && lon >= 3.35 && lon <= 7.23));
 		list.add(new Tiles("IGN PNOA aerial photo, 25 cm (Spain)", "PNOA CC BY 4.0 scne.es", 0.25, pnoaTiles, 19,
 			(lat, lon) -> ElevationSource.SPAIN.covers(lat, lon)));
+		list.add(new Tiles("basemap.at orthophoto, 30 cm (Austria)", "Datenquelle: basemap.at (CC BY 4.0)", 0.3, basemapAtTiles, 19,
+			(lat, lon) -> ElevationSource.BEV.covers(lat, lon)));
 		list.add(new Tiles("Sentinel-2 cloudless 2016, 10 m (world)",
 			"Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)", 10, eoxTiles, 15,
 			(lat, lon) -> Math.abs(lat) <= 85));

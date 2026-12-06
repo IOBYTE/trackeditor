@@ -141,7 +141,19 @@ public class RoadMesh
 	 */
 	public static RoadMesh build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects)
 	{
-		TrackScene scene = TrackScene.build(editorFrame, raceline, terrain, objects);
+		return build(editorFrame, raceline, terrain, objects, false);
+	}
+
+	/** @param buildings with OpenStreetMap's buildings around the track (see Buildings3D) */
+	public static RoadMesh build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean buildings)
+	{
+		return build(editorFrame, raceline, terrain, objects, buildings, false);
+	}
+
+	/** @param trees with OpenStreetMap's trees around the track (see Trees3D) */
+	public static RoadMesh build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean buildings, boolean trees)
+	{
+		TrackScene scene = TrackScene.build(editorFrame, raceline, terrain, objects, buildings, trees);
 		int segments = editorFrame.getTrackData() == null || editorFrame.getTrackData().getSegments() == null ? 0 : editorFrame.getTrackData().getSegments().size();
 		return new RoadMesh(scene, segments, editorFrame);
 	}

@@ -150,6 +150,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private ObjShapeRelief		reliefShape						= null;
 	private int					reliefPointIndex				= 0;
 	private boolean				showReliefs						= false;
+	/** the lines along buildings' (see utils.circuit.BuildingReliefs) color */
+	private static final Color	BUILDING_LINE					= new Color(0xc0, 0x60, 0x10);
 	private boolean				reliefDragging					= false;
 	// the undo step of a right-button drag, added when the drag first moves something
 	private utils.undo.UndoInterface	pendingDragUndo				= null;
@@ -1991,6 +1993,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowOsmServiceWays())
 				drawOsmServiceWays((Graphics2D) g);
 			
+			if (osmWoods != null)
+				drawOsmWoods((Graphics2D) g);
+
+			if (osmTrees != null)
+				drawOsmTrees((Graphics2D) g);
+
 			if (osmBuildings != null)
 				drawOsmBuildings((Graphics2D) g);
 
@@ -2051,6 +2059,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 					relief.draw(g, affineTransform);
 				}
+				// the lines along the buildings, in their own color: made with the elevation map, not edited here
+				g.setColor(BUILDING_LINE);
+				for (ObjShapeRelief line : reliefs.getBuildingReliefs())
+					line.draw(g, affineTransform);
 			}
 		}
 		// over the track, so it can be read
@@ -2395,6 +2407,31 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			relief.calcShape(boundingRectangle);
 	 	}
+		// the lines along the buildings, made with the elevation map: shown, not edited
+		for (ObjShapeRelief line : reliefs.getBuildingReliefs())
+			line.calcShape(boundingRectangle);
+	}
+
+	/**
+	 * @return the game's bounds (GameTrack.gameBounds) as a rectangle in the editor's
+	 *         frame, or null when the track can't be built
+	 */
+	private Rectangle2D.Double gameBoundsRectangle()
+	{
+		try
+		{
+			utils.circuit.GameTrack track = utils.circuit.GameTrack.build(editorFrame);
+			if (track == null || track.segs.isEmpty())
+				return null;
+			float[] b = track.gameBounds();
+			if (!(b[3] > b[0] && b[4] > b[1]))
+				return null;
+			return new Rectangle2D.Double(b[0], b[1], b[3] - b[0], b[4] - b[1]);
+		}
+		catch (RuntimeException e)
+		{
+			return null;
+		}
 	}
 
 	/**
@@ -2438,7 +2475,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void setShowReliefs(boolean showReliefs)
 	{
 		this.showReliefs = showReliefs;
-		if (showReliefs && editorFrame.getReliefs().getReliefs().size() > 0)
+		if (showReliefs && editorFrame.getReliefs().hasLines())
 		{
 			setReliefs(editorFrame.getReliefs());
 		}
@@ -2847,11 +2884,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			area = Math.max(0, a);
 		}
 
-		/** @return its label: its name or what it is, and its height (L for one from levels), or "?" for none */
+		/** @return its label: its name or what it is, and its height (L for one from levels, D for its kind's default) */
 		String label()
 		{
 			String what = name != null ? name : "yes".equals(kind) ? (part ? "part" : "building") : kind;
-			String high = Double.isNaN(height) ? "?" : String.format(java.util.Locale.US, "%.0f m%s", height, "levels".equals(heightFrom) ? " (L)" : "");
+			String high = Double.isNaN(height) ? "?" : String.format(java.util.Locale.US, "%.0f m%s", height, "levels".equals(heightFrom) ? " (L)" : "default".equals(heightFrom) ? " (D)" : "");
 			if (minHeight > 0)
 				high += String.format(java.util.Locale.US, " from %.0f m", minHeight);
 			return what + " " + high;
@@ -2951,9 +2988,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		List<String> lines = new ArrayList<String>();
 		lines.add(String.format(java.util.Locale.US, "%d building%s, and %d part%s", whole, whole == 1 ? "" : "s", parts, parts == 1 ? "" : "s"));
 		lines.add(String.format(java.util.Locale.US, "Footprint: %,.0f m\u00b2 (parts %,.0f m\u00b2)", area, partsArea));
-		int none = whole + parts - byHeight - byLevels;
-		lines.add(String.format(java.util.Locale.US, "Heights: %d tagged, %d from levels (L, %.0f m each), %d none", byHeight, byLevels,
-			utils.geo.Barriers.LEVEL, none));
+		int byDefault = whole + parts - byHeight - byLevels;
+		lines.add(String.format(java.util.Locale.US, "Heights: %d tagged, %d from levels (L, %.1f m each), %d default for their kind (D)", byHeight,
+			byLevels, utils.geo.Barriers.LEVEL, byDefault));
 		if (raised > 0)
 			lines.add(String.format(java.util.Locale.US, "Raised off the ground (min_height): %d", raised));
 		if (tallest != null)
@@ -2994,6 +3031,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return osmBuildingsInside(osmBuildings);
 	}
 
+	/**
+	 * @return the terrain's border, the area trackgen builds terrain on (see
+	 *         objectMapArea), track m; null when the track has no bounds yet
+	 */
+	public Rectangle2D.Double terrainBorder()
+	{
+		if (boundingRectangle == null || boundingRectangle.getWidth() <= 0 || boundingRectangle.getHeight() <= 0)
+			return null;
+		return objectMapArea();
+	}
+
 	/** @return those of the buildings wholly within the terrain's border (see osmBuildingsInside()) */
 	public List<OsmBuilding> osmBuildingsInside(List<OsmBuilding> buildings)
 	{
@@ -3019,6 +3067,121 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				inside.add(b);
 		}
 		return inside;
+	}
+
+	/** OpenStreetMap's trees, in the track's frame: drawn as green circles their crowns' width; null for none */
+	private List<utils.geo.Trees.Placed>	osmTrees	= null;
+
+	/** Shows OpenStreetMap's trees (the Show OpenStreetMap trees button), or none (null). */
+	public void setOsmTrees(List<utils.geo.Trees.Placed> trees)
+	{
+		osmTrees = trees;
+		if (trees == null)
+			osmWoods = null;
+		repaint();
+	}
+
+	/** OpenStreetMap's woods, in the track's frame: drawn shaded green under the trees, within the terrain border; null for none */
+	private List<utils.geo.Trees.Area>	osmWoods	= null;
+
+	/** Shows OpenStreetMap's woods (with its trees: see setOsmTrees, which clears them), or none (null). */
+	public void setOsmWoods(List<utils.geo.Trees.Area> woods)
+	{
+		osmWoods = woods;
+		repaint();
+	}
+
+	/** Draws the woods: shaded green, within the terrain border, their holes left out. */
+	private void drawOsmWoods(Graphics2D g)
+	{
+		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double(java.awt.geom.Path2D.WIND_EVEN_ODD);
+		for (utils.geo.Trees.Area area : osmWoods)
+		{
+			for (double[][] ring : area.outer)
+				addRing(path, ring);
+			for (double[][] ring : area.inner)
+				addRing(path, ring);
+		}
+		java.awt.Shape shape = affineTransform.createTransformedShape(path);
+		Rectangle2D.Double border = terrainBorder();
+		java.awt.Shape clip = g.getClip();
+		if (border != null)
+			g.clip(affineTransform.createTransformedShape(border));
+		g.setColor(new Color(0x4E, 0x8F, 0x3E, 45));
+		g.fill(shape);
+		g.setColor(new Color(0x3A, 0x6E, 0x2C, 120));
+		g.draw(shape);
+		g.setClip(clip);
+	}
+
+	private static void addRing(java.awt.geom.Path2D.Double path, double[][] ring)
+	{
+		for (int i = 0; i < ring.length; i++)
+			if (i == 0)
+				path.moveTo(ring[i][0], ring[i][1]);
+			else
+				path.lineTo(ring[i][0], ring[i][1]);
+		path.closePath();
+	}
+
+	/** @return how many trees the 2D view shows (0 when it shows none) */
+	public int osmTreeCount()
+	{
+		return osmTrees == null ? 0 : osmTreesInside(osmTrees).size();
+	}
+
+	/** @return those of the trees standing within the terrain's border (all when the track has no bounds yet) */
+	public List<utils.geo.Trees.Placed> osmTreesInside(List<utils.geo.Trees.Placed> trees)
+	{
+		Rectangle2D.Double area = terrainBorder();
+		if (area == null)
+			return trees;
+		List<utils.geo.Trees.Placed> inside = new ArrayList<utils.geo.Trees.Placed>();
+		for (utils.geo.Trees.Placed tree : trees)
+			if (area.contains(tree.x, tree.y))
+				inside.add(tree);
+		return inside;
+	}
+
+	/**
+	 * Draws OpenStreetMap's trees, under the buildings: each a circle its crown's
+	 * width (at least a few pixels), filled lightly, the conifers darker, with a
+	 * dot for the trunk.
+	 */
+	private void drawOsmTrees(Graphics2D g)
+	{
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		java.awt.Stroke stroke = g.getStroke();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setStroke(new java.awt.BasicStroke(1f));
+		Color broadFill = new Color(0x5C, 0xA0, 0x48, 90), broadLine = new Color(0x3A, 0x6E, 0x2C);
+		Color needleFill = new Color(0x2E, 0x6B, 0x45, 110), needleLine = new Color(0x1C, 0x48, 0x2C);
+		double scale = Math.hypot(affineTransform.getScaleX(), affineTransform.getShearY());
+		java.awt.Rectangle seen = g.getClipBounds() != null ? g.getClipBounds() : new java.awt.Rectangle(0, 0, getWidth(), getHeight());
+		for (utils.geo.Trees.Placed tree : osmTreesInside(osmTrees))
+		{
+			// a wood's trees only when they're big enough to see one by one (the wood's shaded)
+			if (tree.wood != null && tree.crown * scale / 2 < 3)
+				continue;
+			Point2D.Double p = new Point2D.Double(tree.x, tree.y);
+			affineTransform.transform(p, p);
+			double r = Math.max(2.5, tree.crown * scale / 2);
+			if (p.x + r < seen.x || p.y + r < seen.y || p.x - r > seen.x + seen.width || p.y - r > seen.y + seen.height)
+				continue;
+			java.awt.geom.Ellipse2D.Double crown = new java.awt.geom.Ellipse2D.Double(p.x - r, p.y - r, 2 * r, 2 * r);
+			g.setColor(tree.conifer ? needleFill : broadFill);
+			g.fill(crown);
+			g.setColor(tree.conifer ? needleLine : broadLine);
+			g.draw(crown);
+			if (r >= 6)
+			{
+				double d = Math.max(1.5, tree.trunk * scale / 2);
+				g.fill(new java.awt.geom.Ellipse2D.Double(p.x - d, p.y - d, 2 * d, 2 * d));
+			}
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
 	/** OpenStreetMap's barriers, in the track's frame, m: drawn as red lines; null for none */
@@ -4406,6 +4569,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			else
 				boundingRectangle.add(r);
 		}
+		// the game's bounds, as its track loader finds them: they're the frame trackgen
+		// and the game put the reliefs, the terrain's border and the object maps in
+		// (the drawn shapes' can be metres off, where a curve's side or border changes
+		// width: the loader takes it at its widest all along)
+		Rectangle2D.Double game = gameBoundsRectangle();
+		if (game != null)
+			boundingRectangle = game;
 
 		if (showObjects)
 		{

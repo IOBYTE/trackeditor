@@ -1451,6 +1451,278 @@ public final class RoadSurface
 		return step.finish();
 	}
 
+	/*
+	 * CSR, experimental: tapered border ends. Where a curb, a plan border or a wall ends with a
+	 * width and the next segment's side has no border (or one starts after a side with
+	 * none), the side's inner edge jumps from the border's outer edge to the road's
+	 * edge: a curb's or a raised border's height, and the slope across it, leave a
+	 * vertical gap there. A short piece of the bare side is split off and given the
+	 * border tapering to nothing (a curb's height going with its width, a plan border's
+	 * heights and the curb inside it down to none, a wall narrowing to nothing at its
+	 * own height, ending in an edge as seen from above), so the edge comes down smoothly.
+	 */
+
+	/** the shortest and longest a tapered border end is, m (twice the border's width between) */
+	public static final double	TAPER_SHORTEST	= 1.5, TAPER_LONGEST = 10;
+
+	/** @return how long a border's tapered end is for a border that wide: twice its width, TAPER_SHORTEST to TAPER_LONGEST */
+	public static double borderTaperLength(double width)
+	{
+		return Math.max(TAPER_SHORTEST, Math.min(TAPER_LONGEST, 2 * width));
+	}
+
+	/** a bare side next to a border's end: the border before it (its start) and after it (its end), null where there's none */
+	private static final class Bare
+	{
+		final Segment			segment;
+		final boolean			right;
+		final double			length;
+		GameSides.State			before, after;
+
+		Bare(Segment segment, boolean right, double length)
+		{
+			this.segment = segment;
+			this.right = right;
+			this.length = length;
+		}
+
+		double startTaper()
+		{
+			return before == null ? 0 : borderTaperLength(before.borderEndWidth);
+		}
+
+		double endTaper()
+		{
+			return after == null ? 0 : borderTaperLength(after.borderStartWidth);
+		}
+
+		/** whether one border tapers across all of it, from the one before to the one after: both of the same style */
+		boolean fills()
+		{
+			return before != null && after != null && before.borderStyle.equals(after.borderStyle);
+		}
+	}
+
+	/** @return whether a border can taper: a curb, a plan border or a wall */
+	private static boolean tapers(GameSides.State s)
+	{
+		return "curb".equals(s.borderStyle) || "plan".equals(s.borderStyle) || "wall".equals(s.borderStyle);
+	}
+
+	/** @return the sides with no border next to a curb's, a plan border's or a wall's end with a width (CSR, experimental) */
+	private static List<Bare> bareSides(TrackContext trackContext)
+	{
+		List<Bare> found = new ArrayList<Bare>();
+		if (!trackContext.getVariableBorderWidth())
+			return found;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		int n = segments.size();
+		if (n < 3)
+			return found;
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State[] states = new GameSides.State[n];
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (int s = 0; s < n; s++)
+				states[s] = state = GameSides.next(state, segments.get(s), right, trackContext);
+			for (int s = 0; s < n; s++)
+			{
+				GameSides.State here = states[s], before = states[(s + n - 1) % n], after = states[(s + 1) % n];
+				if (here.borderStartWidth > 0 || here.borderEndWidth > 0)
+					continue;
+				Bare bare = new Bare(segments.get(s), right, here.length);
+				if (tapers(before) && before.borderEndWidth > 0)
+					bare.before = before;
+				if (tapers(after) && after.borderStartWidth > 0)
+					bare.after = after;
+				if (bare.before != null || bare.after != null)
+					found.add(bare);
+			}
+		}
+		return found;
+	}
+
+	/** how much longer than its taper a bare side may be and still taper all along (it isn't split) */
+	private static final double	TAPER_SLACK	= 1.5;
+
+	/**
+	 * @return where to split segments for tapered border ends: for each segment, the
+	 *         distances from its start (m, from the game's lengths) where its pieces
+	 *         start, largest first; none for a side short enough to taper all along
+	 */
+	public static Map<Segment, List<Double>> borderTaperCuts(TrackContext trackContext)
+	{
+		Map<Segment, List<Double>> cuts = new IdentityHashMap<Segment, List<Double>>();
+		for (Bare bare : bareSides(trackContext))
+		{
+			double first = bare.startTaper(), last = bare.endTaper();
+			if (bare.length <= TAPER_SLACK * (first + last))
+				continue;
+			List<Double> at = cuts.get(bare.segment);
+			if (at == null)
+				cuts.put(bare.segment, at = new ArrayList<Double>());
+			if (first > 0)
+				at.add(first);
+			if (last > 0)
+				at.add(bare.length - last);
+		}
+		for (List<Double> at : cuts.values())
+		{
+			java.util.Collections.sort(at, java.util.Collections.reverseOrder());
+			// cuts for the two hands close together are one
+			for (int i = at.size() - 1; i > 0; i--)
+				if (at.get(i - 1) - at.get(i) < SAME_TAPER_CUT)
+					at.remove(i);
+		}
+		return cuts;
+	}
+
+	/** how near two cuts for tapers can be and be one, m */
+	private static final double	SAME_TAPER_CUT	= 0.5;
+
+	/**
+	 * Tapers the borders' ends into the bare sides next to them that are short enough
+	 * (split off by borderTaperCuts): the border carried on from its end to nothing,
+	 * or from nothing to its start, or across from one to the other (both the same
+	 * style). A curb keeps its surface and its height, which goes with its width; a
+	 * plan border keeps its surface, its height and the curb inside it go down to none;
+	 * a wall keeps its surface and its height, narrowing to nothing.
+	 *
+	 * @param count set to how many sides were tapered
+	 * @return the undo step, null when nothing changed
+	 */
+	public static UndoInterface applyBorderTapers(TrackContext trackContext, int[] count)
+	{
+		count[0] = 0;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		List<Bare> bares = new ArrayList<Bare>();
+		for (Bare bare : bareSides(trackContext))
+		{
+			if (bare.before != null && bare.after != null && !bare.fills())
+			{
+				// two different borders: only one, if it's short enough for it
+				if (bare.length <= TAPER_SLACK * bare.startTaper())
+					bare.after = null;
+				else if (bare.length <= TAPER_SLACK * bare.endTaper())
+					bare.before = null;
+				else
+					continue;
+			}
+			if (bare.length <= TAPER_SLACK * (bare.startTaper() + bare.endTaper()))
+				bares.add(bare);
+		}
+		if (bares.isEmpty())
+			return null;
+		Step step = new Step(segments, "tapering the borders' ends");
+		Map<SegmentSide, GameSides.State> before = new IdentityHashMap<SegmentSide, GameSides.State>();
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				state = GameSides.next(state, segment, right, trackContext);
+				before.put(right ? segment.getRight() : segment.getLeft(), state);
+			}
+		}
+		Map<SegmentSide, Bare> changed = new IdentityHashMap<SegmentSide, Bare>();
+		for (Bare bare : bares)
+		{
+			SegmentSide side = bare.right ? bare.segment.getRight() : bare.segment.getLeft();
+			changed.put(side, bare);
+			step.before(bare.segment);
+			GameSides.State from = bare.before != null ? bare.before : bare.after;
+			double startWidth = bare.before != null ? bare.before.borderEndWidth : 0;
+			double endWidth = bare.after != null ? bare.after.borderStartWidth : 0;
+			side.setBorderStyle(from.borderStyle);
+			side.setBorderSurface(from.borderSurface);
+			side.setBorderWidth(Double.NaN);
+			side.setBorderStartWidth(startWidth);
+			side.setBorderEndWidth(endWidth);
+			if ("curb".equals(from.borderStyle))
+			{
+				// the wide end's height, the other end's going with its width
+				GameSides.State wide = bare.after != null && (bare.before == null || endWidth > startWidth) ? bare.after : bare.before;
+				double height = wide == bare.before ? wide.borderEndHeight : wide.borderStartHeight;
+				side.setBorderHeight(height > 0 ? height : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
+				side.setBorderStartHeight(Double.NaN);
+				side.setBorderEndHeight(Double.NaN);
+			}
+			else if ("wall".equals(from.borderStyle))
+			{
+				// its own height all along (a wall doesn't ramp down): from one wall's to the other's across a gap between two
+				double startHeight = bare.before != null ? bare.before.borderEndHeight : bare.after.borderStartHeight;
+				double endHeight = bare.after != null ? bare.after.borderStartHeight : bare.before.borderEndHeight;
+				side.setBorderHeight(startHeight == endHeight ? startHeight : Double.NaN);
+				side.setBorderStartHeight(startHeight == endHeight ? Double.NaN : startHeight);
+				side.setBorderEndHeight(startHeight == endHeight ? Double.NaN : endHeight);
+			}
+			else
+			{
+				double startHeight = bare.before != null ? bare.before.borderEndHeight : 0;
+				double endHeight = bare.after != null ? bare.after.borderStartHeight : 0;
+				side.setBorderHeight(Double.NaN);
+				side.setBorderStartHeight(Math.max(0, startHeight));
+				side.setBorderEndHeight(Math.max(0, endHeight));
+				// the curb inside it, down to none (or up from none), and none where neither has one
+				double curbStart = bare.before != null ? bare.before.runoffCurbEndWidth() : 0;
+				double curbEnd = bare.after != null ? bare.after.runoffCurbStartWidth() : 0;
+				side.setCurbStartWidth(curbStart);
+				side.setCurbEndWidth(curbEnd);
+				side.setCurbStartHeight(curbStart > 0 ? bare.before.curbEndHeight : 0);
+				side.setCurbEndHeight(curbEnd > 0 ? bare.after.curbStartHeight : 0);
+				GameSides.State withCurb = curbStart > 0 ? bare.before : curbEnd > 0 ? bare.after : null;
+				if (withCurb != null)
+					side.setCurbSurface(withCurb.curbSurface);
+			}
+			count[0]++;
+		}
+		// the others' borders as they were (the next ones would carry these on)
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State previous = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				GameSides.State state = GameSides.next(previous, segment, right, trackContext);
+				GameSides.State was = before.get(side);
+				if (!changed.containsKey(side) && (!sameBorder(state, was) || state.curbStartWidth != was.curbStartWidth
+					|| state.curbEndWidth != was.curbEndWidth || state.curbStartHeight != was.curbStartHeight
+					|| state.curbEndHeight != was.curbEndHeight))
+				{
+					step.before(segment);
+					side.setBorderStyle(was.borderStyle);
+					side.setBorderSurface(was.borderSurface);
+					side.setBorderHeight(Double.NaN);
+					side.setBorderStartHeight(was.borderStartHeight);
+					side.setBorderEndHeight(was.borderEndHeight);
+					side.setBorderWidth(Double.NaN);
+					side.setBorderStartWidth(was.borderStartWidth);
+					side.setBorderEndWidth(was.borderEndWidth);
+					if (was.borderStartWidth == was.borderEndWidth)
+					{
+						side.setBorderStartWidth(Double.NaN);
+						side.setBorderEndWidth(Double.NaN);
+						side.setBorderWidth(was.borderStartWidth);
+					}
+					if (was.borderStartHeight == was.borderEndHeight)
+					{
+						side.setBorderStartHeight(Double.NaN);
+						side.setBorderEndHeight(Double.NaN);
+						side.setBorderHeight(was.borderStartHeight);
+					}
+					side.setCurbStartWidth(was.curbStartWidth);
+					side.setCurbEndWidth(was.curbEndWidth);
+					side.setCurbStartHeight(was.curbStartHeight);
+					side.setCurbEndHeight(was.curbEndHeight);
+					side.setCurbSurface(was.curbSurface);
+					state = GameSides.next(previous, segment, right, trackContext);
+				}
+				previous = state;
+			}
+		}
+		return step.finish();
+	}
+
 	/**
 	 * @return which of the run-offs give the road a run-off somewhere: the ones nearest its
 	 *         edge, either side, as Import barriers finds them

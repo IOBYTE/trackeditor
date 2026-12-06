@@ -308,7 +308,17 @@ public class Track3DRenderer implements GLEventListener
 						if (translucent.contains(batch.runTextures.get(r)))
 							continue;
 						bind(gl, batch.runTextures.get(r), batch.runRacelines.get(r), batch.runs.get(r)[2]);
+						boolean decal = batch.runs.get(r)[3] != 0;
+						if (decal)
+						{
+							// pulled towards the camera by a few of the depth buffer's steps, so a
+							// window doesn't flicker against its wall when seen from far off
+							gl.glEnable(GL.GL_POLYGON_OFFSET_FILL);
+							gl.glPolygonOffset(-1, -4);
+						}
 						gl.glDrawArrays(GL.GL_TRIANGLES, batch.runs.get(r)[0], batch.runs.get(r)[1]);
+						if (decal)
+							gl.glDisable(GL.GL_POLYGON_OFFSET_FILL);
 					}
 				}
 				// then the strips with textures that can be seen through, blended as the games do
@@ -517,7 +527,8 @@ public class Track3DRenderer implements GLEventListener
 
 		List<TrackScene.Strip> track = new ArrayList<TrackScene.Strip>(), scenery = new ArrayList<TrackScene.Strip>();
 		for (TrackScene.Strip strip : strips)
-			(strip.part == TrackScene.Part.TERRAIN || strip.part == TrackScene.Part.OBJECT ? scenery : track).add(strip);
+			(strip.part == TrackScene.Part.TERRAIN || strip.part == TrackScene.Part.OBJECT || strip.part == TrackScene.Part.BUILDING
+			|| strip.part == TrackScene.Part.TREE ? scenery : track).add(strip);
 		fillBatch(trackBatch, track, stripTextures, mesh);
 		if (sceneryChanged(scenery, stripTextures, mesh))
 			fillBatch(sceneryBatch, scenery, stripTextures, mesh);
@@ -563,6 +574,8 @@ public class Track3DRenderer implements GLEventListener
 				!a.texture.equals(b.texture) ? a.texture.compareTo(b.texture) : String.valueOf(a.racelineTexture).compareTo(String.valueOf(b.racelineTexture)));
 		else
 			sorted.sort((a, b) -> Integer.compare(faces(a), faces(b)));
+		// the decals (windows, doors) after what they lie on, in runs of their own
+		sorted.sort((a, b) -> Boolean.compare(a.decal, b.decal));
 		// the start lights last, out of the runs, as their textures change
 		sorted.sort((a, b) -> Boolean.compare(a.part == TrackScene.Part.TRACK_LIGHT, b.part == TrackScene.Part.TRACK_LIGHT));
 
@@ -599,9 +612,10 @@ public class Track3DRenderer implements GLEventListener
 			else
 			{
 				int last = batch.runs.size() - 1;
-				if (batch.runs.isEmpty() || batch.runTextures.get(last) != texture || batch.runRacelines.get(last) != layer || batch.runs.get(last)[2] != faces(strip))
+				if (batch.runs.isEmpty() || batch.runTextures.get(last) != texture || batch.runRacelines.get(last) != layer || batch.runs.get(last)[2] != faces(strip)
+					|| batch.runs.get(last)[3] != (strip.decal ? 1 : 0))
 				{
-					batch.runs.add(new int[] { tri * 3, 0, faces(strip) });
+					batch.runs.add(new int[] { tri * 3, 0, faces(strip), strip.decal ? 1 : 0 });
 					batch.runTextures.add(texture);
 					batch.runRacelines.add(layer);
 				}
@@ -886,6 +900,10 @@ public class Track3DRenderer implements GLEventListener
 			return new float[] { 0.42f, 0.52f, 0.36f };
 		case OBJECT:
 			return new float[] { 0.66f, 0.56f, 0.46f };
+		case BUILDING:
+			return new float[] { 0.8f, 0.76f, 0.7f };
+		case TREE:
+			return new float[] { 0.36f, 0.56f, 0.27f };
 		default:
 			return new float[] { 0.6f, 0.64f, 0.63f };
 		}

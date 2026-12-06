@@ -201,6 +201,9 @@ public class EditorFrame extends JFrame implements TrackContext
 	private String				osmBarriersShown					= null;
 	/** shows OpenStreetMap's buildings (downloaded with the barriers) on the 2D view */
 	private JToggleButton		toggleButtonOsmBuildings			= null;
+	private JToggleButton		toggleButtonOsmTrees				= null;
+	/** what the 2D view's trees are from (the download, its date and the georeference), or null when it shows none */
+	private String				osmTreesShown						= null;
 	/** the barriers file whose buildings are shown, and when it was changed */
 	private String				osmBuildingsShown					= null;
 	JButton						undoButton							= null;
@@ -335,6 +338,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	private final static String	SHOW_OSM_SERVICE_WAYS				= "ShowOsmServiceWays";
 	/** View > Show OpenStreetMap buildings: the same as the tool bar's button */
 	private JCheckBoxMenuItem	showOsmBuildingsItem;
+	private JCheckBoxMenuItem	showOsmTreesItem;
 	/** View > Show OpenStreetMap barriers: the same as the tool bar's button */
 	private JCheckBoxMenuItem	showOsmBarriersItem;
 	private JCheckBoxMenuItem	editTrackEdgesItem;
@@ -1271,6 +1275,24 @@ public class EditorFrame extends JFrame implements TrackContext
 			showOsmBuildingsItem.setEnabled(placed);
 			tick(showOsmBuildingsItem, toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected());
 		}
+		if (toggleButtonOsmTrees != null)
+		{
+			placedOnly(toggleButtonOsmTrees, placed);
+			if ((!barriersShown() || !placed) && toggleButtonOsmTrees.isSelected())
+			{
+				toggleButtonOsmTrees.setSelected(false);
+				osmTreesShown = null;
+				if (view != null)
+					view.setOsmTrees(null);
+			}
+			show(toggleButtonOsmTrees, barriersShown());
+		}
+		if (showOsmTreesItem != null)
+		{
+			showOsmTreesItem.setVisible(barriersShown());
+			showOsmTreesItem.setEnabled(placed);
+			tick(showOsmTreesItem, toggleButtonOsmTrees != null && toggleButtonOsmTrees.isSelected());
+		}
 
 	}
 
@@ -1999,10 +2021,13 @@ public class EditorFrame extends JFrame implements TrackContext
 		double margin = terrain.getBorderMargin();
 		if (Double.isNaN(margin) || margin < 0)
 			margin = TerrainGeneration.DEFAULT_BORDER_MARGIN;
-		new ElevationMapDialog(this, this, margin, (fileName, minimum, maximum) -> {
+		new ElevationMapDialog(this, this, margin, (fileName, minimum, maximum, buildingLines) -> {
 			terrain.setElevationMap(fileName);
 			terrain.setMinimumAltitude(minimum);
 			terrain.setMaximumAltitude(maximum);
+			// the lines along the buildings go with the map that's flat under them
+			if (!buildingLines.isEmpty() || !getReliefs().getBuildingReliefs().isEmpty())
+				getReliefs().setBuildingReliefs(buildingLines);
 			documentIsModified = true;
 		}).setVisible(true);
 	}
@@ -2564,6 +2589,12 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ " in the track's folder.</html>");
 		showOsmBuildingsItem.addActionListener(e -> setOsmBuildingsShown(showOsmBuildingsItem.isSelected()));
 		viewMenu.add(showOsmBuildingsItem);
+		showOsmTreesItem = new JCheckBoxMenuItem("Show OpenStreetMap trees", false);
+		showOsmTreesItem.setToolTipText("<html>The trees OpenStreetMap has, as green circles their crowns' width (single trees, and a tree every "
+			+ (int) utils.geo.Trees.ROW_SPACING + " m along a row;<br>conifers darker); the same as the tool bar's tree button. From Import barriers' download "
+			+ "with its Trees option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+		showOsmTreesItem.addActionListener(e -> setOsmTreesShown(showOsmTreesItem.isSelected()));
+		viewMenu.add(showOsmTreesItem);
 		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
 		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
 			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
@@ -2826,6 +2857,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			segmentMenu.add(getMoveMenuItem());
 			segmentMenu.add(getDeleteMenuItem());
 			segmentMenu.add(getSubdivideMenuItem());
+			segmentMenu.add(getTaperBorderEndsMenuItem());
 			segmentMenu.addSeparator();
 			segmentMenu.add(getDumpTextMenuItem());
 			segmentMenu.add(getDumpAC3DMenuItem());
@@ -2936,6 +2968,54 @@ public class EditorFrame extends JFrame implements TrackContext
 			subdivideMenuItem.setIcon(null);
 		}
 		return subdivideMenuItem;
+	}
+
+	private JMenuItem	taperBorderEndsMenuItem;
+
+	/**
+	 * Segment &gt; Taper border ends (CSR, experimental): where a curb or a plan border
+	 * ends next to a side with no border, a short piece of that side tapers the border
+	 * to nothing, so there's no vertical gap where it ends (see BorderTapering).
+	 */
+	private JMenuItem getTaperBorderEndsMenuItem()
+	{
+		if (taperBorderEndsMenuItem == null)
+		{
+			taperBorderEndsMenuItem = new JMenuItem("Taper border ends");
+			taperBorderEndsMenuItem.setToolTipText("<html>CSR, experimental (variable widths): where a curb, a plan border or a wall ends with a width next to a side with no border,<br>"
+				+ "split a short piece off that side (twice the border's width long, " + utils.circuit.RoadSurface.TAPER_SHORTEST + " to "
+				+ (int) utils.circuit.RoadSurface.TAPER_LONGEST + " m) and taper the border to nothing along it,<br>"
+				+ "so the side's edge comes down smoothly instead of leaving a vertical gap (a wall keeps its height and narrows to an edge).<br>A short bare side between two of the same kind is filled.</html>");
+			taperBorderEndsMenuItem.addActionListener(e -> taperBorderEnds());
+		}
+		return taperBorderEndsMenuItem;
+	}
+
+	private void taperBorderEnds()
+	{
+		String title = "Taper border ends";
+		if (trackData == null)
+		{
+			message(title, "There's no track.");
+			return;
+		}
+		if (!getVariableBorderWidth())
+		{
+			message(title, "Tapered border ends need CSR's version 4 track with the experimental variable widths preference on (borders with start and end widths).");
+			return;
+		}
+		utils.undo.UndoGroup undo = new utils.undo.UndoGroup();
+		int[] done = BorderTapering.apply(this, undo);
+		if (undo.isEmpty())
+		{
+			message(title, "Nothing to taper: no curb, plan border or wall ends with a width next to a side with no border.");
+			return;
+		}
+		utils.undo.Undo.add(undo, "tapering the borders' ends" + (done[0] > 0 ? " and splitting " + done[0] + " segment" + (done[0] == 1 ? "" : "s") : ""));
+		documentIsModified = true;
+		refresh();
+		message(title, done[1] + " side" + (done[1] == 1 ? " tapers" : "s taper") + " a border's end into a side with none"
+			+ (done[0] > 0 ? ", " + done[0] + " piece" + (done[0] == 1 ? "" : "s") + " split off for it" : "") + ".");
 	}
 
 	/**
@@ -4361,6 +4441,8 @@ public class EditorFrame extends JFrame implements TrackContext
 			showOsmBarriers(true);
 		if (toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected())
 			showOsmBuildings(true);
+		if (toggleButtonOsmTrees != null && toggleButtonOsmTrees.isSelected())
+			showOsmTrees(true);
 	}
 
 	/**
@@ -4464,6 +4546,122 @@ public class EditorFrame extends JFrame implements TrackContext
 				message(title, "Couldn't read " + file.getName() + ": " + ex.getMessage());
 			return false;
 		}
+	}
+
+	/**
+	 * The Show OpenStreetMap trees button: the 2D view draws the trees the barrier
+	 * import downloaded with the barriers (its Trees option, kept in
+	 * osm_barriers.json), where they are on the earth by the track's georeference.
+	 */
+	private JToggleButton getToggleButtonOsmTrees()
+	{
+		if (toggleButtonOsmTrees == null)
+		{
+			toggleButtonOsmTrees = new JToggleButton(osmTreesIcon());
+			toggleButtonOsmTrees.setToolTipText("<html>Show OpenStreetMap's trees: the ones Barriers from OpenStreetMap downloaded<br>"
+				+ "for the track with its Trees option (File &gt; Import), where they are by its georeference</html>");
+			toggleButtonOsmTrees.addActionListener(e -> setOsmTreesShown(toggleButtonOsmTrees.isSelected()));
+			updateExperimentalTools();
+		}
+		return toggleButtonOsmTrees;
+	}
+
+	/** Shows OpenStreetMap's trees, or stops: the tool bar's button and the View menu's item, kept the same. */
+	private void setOsmTreesShown(boolean on)
+	{
+		boolean shown = on && showOsmTrees(false);
+		if (!shown)
+		{
+			osmTreesShown = null;
+			if (view != null)
+				view.setOsmTrees(null);
+		}
+		if (toggleButtonOsmTrees != null)
+			toggleButtonOsmTrees.setSelected(shown);
+		tick(showOsmTreesItem, shown);
+	}
+
+	/**
+	 * Reads the trees in the track's OpenStreetMap barriers download and has the 2D
+	 * view draw them, unless they're the ones it already shows.
+	 *
+	 * @param quiet whether to say nothing when there are none (on a refresh)
+	 * @return whether there are some to show
+	 */
+	private boolean showOsmTrees(boolean quiet)
+	{
+		String title = "Show OpenStreetMap trees";
+		String path = Properties.getInstance().getPath();
+		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
+		if (trackData == null || geo == null || file == null || !file.isFile())
+		{
+			osmTreesShown = null;
+			view.setOsmTrees(null);
+			if (!quiet)
+				message(title, trackData == null ? "There's no track."
+					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its trees can't be found."
+						: "There's nothing downloaded for this track: File > Import > Barriers from OpenStreetMap, with its Trees option, downloads them.");
+			return false;
+		}
+		java.awt.geom.Rectangle2D.Double border = view.terrainBorder();
+		double spacing = Properties.getInstance().forestSpacingOrDefault();
+		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading()
+			+ "|" + border + "|" + spacing + "|" + trackData.getSegments().size();
+		if (key.equals(osmTreesShown))
+			return true;
+		try
+		{
+			String json = new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			List<utils.geo.Trees.Placed> trees = utils.geo.Trees.place(utils.geo.Trees.parseTrees(json), utils.geo.Trees.parseRows(json), frame);
+			// and the woods, filled with trees within the terrain border, off the track and buildings
+			List<utils.geo.Trees.Area> woods = utils.geo.Trees.areas(utils.geo.Trees.parseWoods(json), frame);
+			double[] within = border == null ? null : new double[] { border.x, border.y, border.x + border.width, border.y + border.height };
+			trees.addAll(utils.circuit.Forests.fill(this, json, woods, frame, within, spacing, OSM_FOREST_TREES_2D));
+			view.setOsmWoods(woods.isEmpty() ? null : woods);
+			if (trees.isEmpty() && woods.isEmpty())
+			{
+				osmTreesShown = null;
+				view.setOsmTrees(null);
+				if (!quiet)
+					message(title, "The download for this track has no trees: File > Import > Barriers from OpenStreetMap, turn its Trees option on, "
+						+ "and Download again.");
+				return false;
+			}
+			osmTreesShown = key;
+			view.setOsmTrees(trees);
+			return true;
+		}
+		catch (Exception ex)
+		{
+			osmTreesShown = null;
+			view.setOsmTrees(null);
+			if (!quiet)
+				message(title, "Couldn't read " + file.getName() + ": " + ex.getMessage());
+			return false;
+		}
+	}
+
+	/** the most trees in woods the 2D view draws (see showOsmTrees) */
+	private static final int	OSM_FOREST_TREES_2D	= 200000;
+
+	/** @return the Show OpenStreetMap trees button's picture: a round green crown on a trunk */
+	private static javax.swing.Icon osmTreesIcon()
+	{
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		java.awt.Graphics2D g = image.createGraphics();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setColor(new java.awt.Color(0x6B, 0x4A, 0x2E));
+		g.fillRect(11, 13, 3, 9);
+		java.awt.geom.Ellipse2D.Double crown = new java.awt.geom.Ellipse2D.Double(4, 2, 16, 15);
+		g.setColor(new java.awt.Color(0x5C, 0xA0, 0x48));
+		g.fill(crown);
+		g.setColor(new java.awt.Color(0x3A, 0x6E, 0x2C));
+		g.setStroke(new java.awt.BasicStroke(1.5f));
+		g.draw(crown);
+		g.dispose();
+		return new ImageIcon(image);
 	}
 
 	/** @return the Show OpenStreetMap buildings button's picture: a house's outline */
@@ -4649,6 +4847,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			jToolBar.add(getToggleButtonSubdivide());
 			jToolBar.add(getToggleButtonOsmBarriers());
 			jToolBar.add(getToggleButtonOsmBuildings());
+			jToolBar.add(getToggleButtonOsmTrees());
 			jToolBar.add(getButtonZoomPlus());
 			jToolBar.add(getButtonZoomOne());
 			jToolBar.add(getButtonZoomMinus());
@@ -6350,6 +6549,8 @@ public class EditorFrame extends JFrame implements TrackContext
 			showOsmBarriers(true);
 		if (toggleButtonOsmBuildings != null && toggleButtonOsmBuildings.isSelected())
 			showOsmBuildings(true);
+		if (toggleButtonOsmTrees != null && toggleButtonOsmTrees.isSelected())
+			showOsmTrees(true);
 		view.redrawCircuit();
 		this.validate();
 		this.repaint();

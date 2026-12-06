@@ -773,28 +773,72 @@ public class GameTrack
 						min[i] = Math.min(min[i], v[i]);
 						max[i] = Math.max(max[i], v[i]);
 					}
-				if (seg.type == TR_LFT || seg.type == TR_RGT)
-				{
-					float sign = seg.type == TR_LFT ? 1 : -1;
-					for (int edge : new int[] { TR_SL, TR_SR })
-					{
-						float[] v = seg.vertex[edge];
-						double r = Math.hypot(v[0] - seg.centerX, v[1] - seg.centerY);
-						double a0 = Math.atan2(v[1] - seg.centerY, v[0] - seg.centerX);
-						for (int j = 1; j <= 36; j++)
-						{
-							double a = a0 + sign * seg.arc * j / 36;
-							double x = seg.centerX + r * Math.cos(a), y = seg.centerY + r * Math.sin(a);
-							min[0] = (float) Math.min(min[0], x);
-							min[1] = (float) Math.min(min[1], y);
-							max[0] = (float) Math.max(max[0], x);
-							max[1] = (float) Math.max(max[1], y);
-						}
-					}
-				}
 			}
+			if (main.type == TR_LFT || main.type == TR_RGT)
+				arcBounds(main, min, max);
 		}
 		return new float[] { min[0], min[1], min[2], max[0], max[1], max[2] };
+	}
+
+	/**
+	 * Adds a curve's points along its arcs to the bounds, as the loader (track4.cpp)
+	 * finds them, 36 along each from its start: the road's edges at radii going from
+	 * their start's to their end's; a border's or side's outer edge at its widest all
+	 * along (the loader's innerR plus or minus maxWidth or bmax), the further out of
+	 * its start's and end's radius. A radius is signed, as the loader's: an edge
+	 * past the curve's center has a negative one, and its points are across the center.
+	 */
+	private static void arcBounds(Seg main, float[] min, float[] max)
+	{
+		double cx = main.centerX, cy = main.centerY;
+		float sign = main.type == TR_LFT ? 1 : -1;
+		// the road's middle's way from the center, at the start and the end: a radius is along it
+		double[] us = unit((main.vertex[TR_SL][0] + main.vertex[TR_SR][0]) / 2 - cx, (main.vertex[TR_SL][1] + main.vertex[TR_SR][1]) / 2 - cy);
+		double[] ue = unit((main.vertex[TR_EL][0] + main.vertex[TR_ER][0]) / 2 - cx, (main.vertex[TR_EL][1] + main.vertex[TR_ER][1]) / 2 - cy);
+		if (us == null || ue == null)
+			return;
+		double a0 = Math.atan2(us[1], us[0]);
+		// the road's edges
+		for (int[] edge : new int[][] { { TR_SL, TR_EL }, { TR_SR, TR_ER } })
+		{
+			double rs = radius(main.vertex[edge[0]], cx, cy, us), re = radius(main.vertex[edge[1]], cx, cy, ue);
+			for (int j = 1; j <= 36; j++)
+				arcPoint(cx, cy, rs + (re - rs) * j / 36.0, a0 + sign * main.arc * j / 36.0, min, max);
+		}
+		// each side's borders and sides: their outer edge at its widest
+		for (int side = 0; side < 2; side++)
+		{
+			int outerStart = side == 0 ? TR_SR : TR_SL, outerEnd = side == 0 ? TR_ER : TR_EL, innerStart = side == 0 ? TR_SL : TR_SR;
+			for (Seg piece = main.side(side); piece != null; piece = piece.side(side))
+			{
+				double rs = radius(piece.vertex[outerStart], cx, cy, us), re = radius(piece.vertex[outerEnd], cx, cy, ue);
+				double in = radius(piece.vertex[innerStart], cx, cy, us);
+				double r = rs >= in ? Math.max(rs, re) : Math.min(rs, re);
+				for (int j = 1; j <= 36; j++)
+					arcPoint(cx, cy, r, a0 + sign * main.arc * j / 36.0, min, max);
+			}
+		}
+	}
+
+	/** @return a corner's signed radius: how far it is from the center along way (the road's middle's way from it) */
+	private static double radius(float[] v, double cx, double cy, double[] way)
+	{
+		return (v[0] - cx) * way[0] + (v[1] - cy) * way[1];
+	}
+
+	private static double[] unit(double x, double y)
+	{
+		double l = Math.hypot(x, y);
+		return l > 1e-9 ? new double[] { x / l, y / l } : null;
+	}
+
+	private static void arcPoint(double cx, double cy, double r, double a, float[] min, float[] max)
+	{
+		double x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+		min[0] = (float) Math.min(min[0], x);
+		min[1] = (float) Math.min(min[1], y);
+		max[0] = (float) Math.max(max[0], x);
+		max[1] = (float) Math.max(max[1], y);
 	}
 
 	public float length()

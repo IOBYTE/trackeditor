@@ -1246,7 +1246,7 @@ public class XmlWriter
 		addContent(element, "elevation map", trackContext.getTerrainGeneration().getElevationMap());
 		// Add Relief names the file; reliefs left without one (the name was
 		// cleared) still go to <track folder>-relief.ac
-		if (!trackContext.getReliefs().getReliefs().isEmpty() &&
+		if (trackContext.getReliefs().hasLines() &&
 			(trackContext.getTerrainGeneration().getReliefFile() == null || trackContext.getTerrainGeneration().getReliefFile().isEmpty()))
 		{
 			String fileName = Reliefs.newFileName();

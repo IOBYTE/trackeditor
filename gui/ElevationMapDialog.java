@@ -35,10 +35,14 @@ public class ElevationMapDialog extends JDialog
 {
 	private static final String	TITLE	= "Generate Elevation Map";
 
-	/** told the map's file name (in the track's folder) and its minimum and maximum altitude once it is saved */
+	/**
+	 * told the map's file name (in the track's folder) and its minimum and maximum
+	 * altitude once it is saved, and the relief lines around the buildings with flat
+	 * ground under them (see utils.circuit.BuildingReliefs), none without
+	 */
 	public interface Done
 	{
-		void saved(String fileName, double minimum, double maximum);
+		void saved(String fileName, double minimum, double maximum, java.util.List<utils.circuit.ObjShapeRelief> buildingLines);
 	}
 
 	private final EditorFrame							editorFrame;
@@ -48,6 +52,11 @@ public class ElevationMapDialog extends JDialog
 	private final JLabel								areaLabel	= new JLabel(" ");
 	private final JLabel								status		= new JLabel(" ");
 	private final JButton								generateButton	= new JButton("Generate");
+	/** whether the ground is flat under the buildings, with relief lines around them */
+	private final javax.swing.JCheckBox					buildingsBox	= new javax.swing.JCheckBox(
+		"Flat ground under the buildings, sloped around them, and relief lines along them");
+	/** the barrier import's buildings (osm_barriers.json), or null when there are none */
+	private final java.io.File							buildingsFile;
 	private final JButton								closeButton	= new JButton("Close");
 	private SwingWorker<ElevationMap.Result, Void>		worker;
 
@@ -78,6 +87,13 @@ public class ElevationMapDialog extends JDialog
 		if (problem == null && (path == null || !new File(path).isDirectory()))
 			problem = "The track has no folder yet: save it first.";
 		area = track == null ? null : ElevationMap.area(track, margin);
+		java.io.File saved = path == null ? null : utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		buildingsFile = saved != null && saved.isFile() ? saved : null;
+		buildingsBox.setSelected(buildingsFile != null);
+		buildingsBox.setEnabled(buildingsFile != null);
+		buildingsBox.setToolTipText(buildingsFile != null
+			? "So the buildings stand on the terrain trackgen makes: the map is flat under each at its lowest ground, and a relief line along it puts the terrain's points there"
+			: "No buildings downloaded: File > Import > Barriers from OpenStreetMap, with Buildings");
 
 		JPanel content = new JPanel(new BorderLayout(0, 8));
 		content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -103,6 +119,8 @@ public class ElevationMapDialog extends JDialog
 		c.gridwidth = 2;
 		options.add(areaLabel, c);
 		c.gridy = 2;
+		options.add(buildingsBox, c);
+		c.gridy = 3;
 		options.add(status, c);
 		content.add(options, BorderLayout.CENTER);
 
@@ -152,8 +170,8 @@ public class ElevationMapDialog extends JDialog
 		ElevationSource source = (ElevationSource) sourceCombo.getSelectedItem();
 		if (source.sendsAreas())
 		{
-			areaLabel.setText(String.format(Locale.US, "%.0f by %.0f m (the track and %.0f m around it): from a GeoTIFF, %.0f m a pixel, into a map of %.0f m pixels",
-				area.width(), area.height(), margin, Math.min(ElevationMap.PIXEL, source.resolution), ElevationMap.PIXEL));
+			areaLabel.setText(String.format(Locale.US, "%.0f by %.0f m (the track and %.0f m around it): from a GeoTIFF, into a map of %.2g m pixels",
+				area.width(), area.height(), margin, ElevationMap.pixelSize(area, source)));
 			return;
 		}
 		double spacing = ElevationMap.spacing(area, source);
@@ -174,8 +192,12 @@ public class ElevationMapDialog extends JDialog
 		final ElevationSource source = (ElevationSource) sourceCombo.getSelectedItem();
 		final ElevationMap.Road road = ElevationMap.road(track);
 		final File file = mapFile();
+		final boolean flatten = buildingsBox.isSelected() && buildingsFile != null;
+		final java.awt.geom.Rectangle2D border = editorFrame.getCircuitView() == null ? null : editorFrame.getCircuitView().terrainBorder();
+		final utils.circuit.BuildingReliefs.Result[] lines = { null };
 		generateButton.setEnabled(false);
 		sourceCombo.setEnabled(false);
+		buildingsBox.setEnabled(false);
 		closeButton.setText("Cancel");
 		status.setText("Getting the ground's heights from " + source.name + "...");
 		worker = new SwingWorker<ElevationMap.Result, Void>()
@@ -183,13 +205,24 @@ public class ElevationMapDialog extends JDialog
 			@Override
 			protected ElevationMap.Result doInBackground() throws Exception
 			{
+				java.util.List<utils.geo.BuildingPads.Pad> pads = null;
+				if (flatten)
+				{
+					java.util.List<utils.geo.Barriers.Building> buildings = utils.geo.Barriers.parseBuildings(
+						new String(java.nio.file.Files.readAllBytes(buildingsFile.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+					pads = utils.geo.BuildingPads.pads(buildings, frame, border);
+				}
 				ElevationMap.Result result = ElevationMap.make(area, road, frame, source, (count, of) -> {
 					SwingUtilities.invokeLater(() -> {
 						if (worker != null)
 							status.setText(String.format(Locale.US, "Getting the ground's heights from %s... %d of %d", source.name, count, of));
 					});
 					return !isCancelled();
-				});
+				}, pads);
+				if (pads != null)
+					lines[0] = utils.circuit.BuildingReliefs.make(pads, track, area);
+				// for TORCS, a format its trackgen reads (it turns gray down)
+				result.image = ElevationMap.forGame(result.image, editorFrame.getGameType());
 				ElevationMap.write(result.image, file, ElevationMap.creditOf(source));
 				return result;
 			}
@@ -200,6 +233,7 @@ public class ElevationMapDialog extends JDialog
 				worker = null;
 				generateButton.setEnabled(true);
 				sourceCombo.setEnabled(true);
+				buildingsBox.setEnabled(buildingsFile != null);
 				closeButton.setText("Close");
 				if (isCancelled())
 				{
@@ -209,15 +243,21 @@ public class ElevationMapDialog extends JDialog
 				try
 				{
 					ElevationMap.Result r = get();
-					done.saved(file.getName(), r.minimum, r.maximum);
+					utils.circuit.BuildingReliefs.Result b = lines[0];
+					done.saved(file.getName(), r.minimum, r.maximum, b == null ? new java.util.ArrayList<utils.circuit.ObjShapeRelief>() : b.lines);
+					String pads = b == null ? "" : String.format(Locale.US, "; flat ground under %d building%s, relief lines along %d", r.pads,
+						r.pads == 1 ? "" : "s", b.buildings)
+						+ (b.nearTrack + b.nearEdge + b.crowded + b.small == 0 ? "" : String.format(Locale.US,
+							" (none along %d too near the track, %d near the terrain's edge, %d near another building, %d too small)", b.nearTrack,
+							b.nearEdge, b.crowded, b.small));
 					String moved = r.roadPoints == 0 ? "not moved to the track's heights (no heights where the road is)"
 						: String.format(Locale.US, "moved %+.2f m to the track's heights (%d road points)", r.offset, r.roadPoints);
 					String missing = r.missing == 0 ? "" : String.format(Locale.US, "; %d of %d heights missing, filled from around them", r.missing, r.samples);
 					String from = r.fromArea ? "from a GeoTIFF of the area"
 						: String.format(Locale.US, "from %d heights %.0f m apart", r.samples, r.spacing)
 							+ (r.fallback == null ? "" : " (" + source.name + " couldn't send it as a GeoTIFF: " + r.fallback + ")");
-					status.setText(String.format(Locale.US, "<html><body style='width:420px'>Saved %s, %d by %d pixels, %.1f to %.1f m, %s, %s%s.</body></html>",
-						file.getName(), r.image.getWidth(), r.image.getHeight(), r.minimum, r.maximum, from, moved, missing));
+					status.setText(String.format(Locale.US, "<html><body style='width:420px'>Saved %s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</body></html>",
+						file.getName(), r.image.getWidth(), r.image.getHeight(), r.pixel, r.minimum, r.maximum, from, moved, missing, pads));
 					pack();
 				}
 				catch (InterruptedException | ExecutionException e)

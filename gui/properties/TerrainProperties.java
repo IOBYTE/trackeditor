@@ -472,8 +472,15 @@ public class TerrainProperties extends PropertyPanel
 		double margin = getDouble(numberText(borderMarginTextField));
 		if (Double.isNaN(margin))
 			margin = TerrainGeneration.DEFAULT_BORDER_MARGIN;
-		new gui.ElevationMapDialog(SwingUtilities.getWindowAncestor(this), getEditorFrame(), margin, (fileName, minimum, maximum) -> {
+		new gui.ElevationMapDialog(SwingUtilities.getWindowAncestor(this), getEditorFrame(), margin, (fileName, minimum, maximum, buildingLines) -> {
 			elevationMapTextField.setText(fileName);
+			// the map's file is saved already, so the lines along its buildings are kept
+			// now too (they aren't on the Relief tab, so OK there doesn't replace them)
+			if (!buildingLines.isEmpty() || !getEditorFrame().getReliefs().getBuildingReliefs().isEmpty())
+			{
+				getEditorFrame().getReliefs().setBuildingReliefs(buildingLines);
+				getEditorFrame().documentIsModified = true;
+			}
 			setTextField(minimumAltitudeTextField, minimum);
 			setTextField(maximumAltitudeTextField, maximum);
 		}).setVisible(true);

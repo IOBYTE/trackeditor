@@ -1183,7 +1183,15 @@ public class OsmImportDialog extends JDialog
 		double[] keep = loop != null ? new double[] { loop.x[loopStart], loop.y[loopStart] } : null;
 		loopWidth = trackWidth();
 		loopStraighten = straighten();
-		loop = mainWays.isEmpty() ? null : RacewayLoop.build(mainWays, loopWidth, loopStraighten);
+		// the start-finish lines OpenStreetMap marks: the lap goes through one (at a fork, not into a pit lane)
+		List<double[]> lines = new ArrayList<double[]>();
+		Raceways.Layout chosen = chosenLayout();
+		if (chosen != null && !Double.isNaN(chosen.startLat))
+			lines.add(new double[] { chosen.startLat, chosen.startLon });
+		if (starts != null)
+			for (double[] s : starts)
+				lines.add(new double[] { s[0], s[1] });
+		loop = mainWays.isEmpty() ? null : RacewayLoop.build(mainWays, loopWidth, loopStraighten, lines);
 		if (loop != null)
 			loop.setOutlines(outlines);
 		heights = null;

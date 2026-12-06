@@ -1199,6 +1199,182 @@ public abstract class ElevationSource
 		{ 47.55, 7.80 }, { 47.65, 7.55 }, { 47.85, 7.55 }, { 48.05, 7.60 }, { 48.30, 7.55 },
 		{ 48.55, 7.55 }, { 48.80, 7.60 }, { 49.05, 7.55 }, { 49.30, 7.55 }, { 49.55, 7.55 } };
 
+	/** BEV's downloads of the ALS terrain model (cloud-optimised GeoTIFF tiles, see BEV) */
+	public static String	bevDownload		= "https://data.bev.gv.at/download/ALS/DTM";
+
+	/**
+	 * Austria's airborne laser scan terrain model (BEV ALS DTM, 1 m, CC BY 4.0): 50
+	 * km tiles in ETRS89 LAEA (EPSG:3035), cloud-optimised GeoTIFFs a place's pixels
+	 * are read from a part at a time (RemoteTiff), at full resolution or the overview
+	 * as fine as asked for. The newest edition there is used; a tile is named by its
+	 * corner (N northing E easting, in m).
+	 */
+	public static final ElevationSource			BEV			= new ElevationSource("BEV ALS DTM, 1 m (Austria)",
+		"ALS DTM (BEV, CC BY 4.0)", 1, 2)
+	{
+		/** the editions to look for, newest first, and how their tiles are named */
+		private final String[][] editions = { { "20240915", "ALS_DTM_" }, { "20230915", "ALS_DTM_" }, { "20220915", "ALS_DTM_" },
+			{ "20190915", "" } };
+		private static final int TILE = 50000;
+		/** the tiles opened (null for one that isn't there), by their corner's name */
+		private final java.util.Map<String, RemoteTiff> opened = new java.util.HashMap<String, RemoteTiff>();
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, AUSTRIA);
+		}
+
+		@Override
+		public boolean sendsAreas()
+		{
+			return true;
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[] x = new double[lat.length], y = new double[lat.length];
+			java.util.Map<RemoteTiff, List<Integer>> byTile = new java.util.LinkedHashMap<RemoteTiff, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				x[i] = Double.NaN;
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				double[] xy = Projections.LAEA_EUROPE.project(lat[i], lon[i]);
+				RemoteTiff tiff = tileAt(xy[0], xy[1]);
+				if (tiff == null)
+					continue;
+				x[i] = xy[0];
+				y[i] = xy[1];
+				List<Integer> points = byTile.get(tiff);
+				if (points == null)
+					byTile.put(tiff, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			for (java.util.Map.Entry<RemoteTiff, List<Integer>> e : byTile.entrySet())
+			{
+				RemoteTiff tiff = e.getKey();
+				double[] px = new double[e.getValue().size()], py = new double[px.length];
+				for (int k = 0; k < px.length; k++)
+				{
+					px[k] = x[e.getValue().get(k)];
+					py[k] = y[e.getValue().get(k)];
+				}
+				tiff.loadPoints(0, px, py, progress);
+				for (int i : e.getValue())
+					z[i] = tiff.at(0, x[i], y[i]);
+			}
+			return z;
+		}
+
+		@Override
+		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress)
+			throws IOException
+		{
+			// the area's extent in the tiles' grid: its edges projected (LAEA's lines of latitude curve)
+			double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
+			for (int i = 0; i <= 8; i++)
+				for (int j = 0; j <= 8; j++)
+				{
+					if (i != 0 && i != 8 && j != 0 && j != 8)
+						continue;
+					double[] xy = Projections.LAEA_EUROPE.project(south + (north - south) * i / 8, west + (east - west) * j / 8);
+					x0 = Math.min(x0, xy[0]);
+					x1 = Math.max(x1, xy[0]);
+					y0 = Math.min(y0, xy[1]);
+					y1 = Math.max(y1, xy[1]);
+				}
+			final List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
+			final List<Integer> levels = new ArrayList<Integer>();
+			for (long ty = (long) Math.floor(y0 / TILE); ty <= (long) Math.floor(y1 / TILE); ty++)
+				for (long tx = (long) Math.floor(x0 / TILE); tx <= (long) Math.floor(x1 / TILE); tx++)
+				{
+					// a point well inside this square of the grid finds its tile, however they're named
+					RemoteTiff tiff = tileAt(Math.max(x0, Math.min(x1, tx * TILE + TILE / 2.0)), Math.max(y0, Math.min(y1, ty * TILE + TILE / 2.0)));
+					if (tiff == null || tiles.contains(tiff))
+						continue;
+					int level = tiff.levelFor(Math.max(resolution, 1e-3));
+					tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress);
+					tiles.add(tiff);
+					levels.add(level);
+				}
+			if (tiles.isEmpty())
+				throw new IOException("BEV ALS DTM: no tile there");
+			return (lat, lon) -> {
+				double[] xy = Projections.LAEA_EUROPE.project(lat, lon);
+				for (int k = 0; k < tiles.size(); k++)
+					if (tiles.get(k).contains(xy[0], xy[1]))
+						return tiles.get(k).at(levels.get(k), xy[0], xy[1]);
+				return Double.NaN;
+			};
+		}
+
+		/**
+		 * @return the tile with a point (EPSG:3035 m), the newest edition there, or null
+		 *         where there's none; a tile's name is taken as its lower left corner, else
+		 *         its upper left one
+		 */
+		private RemoteTiff tileAt(double x, double y) throws IOException
+		{
+			long e = (long) Math.floor(x / TILE) * TILE, n = (long) Math.floor(y / TILE) * TILE;
+			for (long corner : new long[] { n, n + TILE })
+			{
+				RemoteTiff tiff = tile(e, corner);
+				if (tiff != null && tiff.contains(x, y))
+					return tiff;
+			}
+			return null;
+		}
+
+		private RemoteTiff tile(long e, long n) throws IOException
+		{
+			String key = "N" + n + "E" + e;
+			synchronized (opened)
+			{
+				if (opened.containsKey(key))
+					return opened.get(key);
+			}
+			RemoteTiff found = null;
+			IOException failed = null;
+			for (String[] edition : editions)
+			{
+				String url = bevDownload + "/" + edition[0] + "/" + edition[1] + "CRS3035RES50000m" + key + ".tif";
+				try
+				{
+					found = RemoteTiff.open(url);
+					break;
+				}
+				catch (IOException ex)
+				{
+					if ("cancelled".equals(ex.getMessage()))
+						throw ex;
+					// not there (404): an older edition, or no tile; anything else is a problem
+					if (ex.getMessage() == null || !ex.getMessage().startsWith("HTTP 404"))
+						failed = ex;
+				}
+			}
+			if (found == null && failed != null)
+				throw failed;
+			synchronized (opened)
+			{
+				opened.put(key, found);
+			}
+			return found;
+		}
+	};
+
+	/** Austria, roughly (latitude, longitude, degrees): a little generous along its borders */
+	private static final double[][]	AUSTRIA	= { { 47.27, 9.50 }, { 47.60, 9.53 }, { 47.56, 9.97 }, { 47.60, 10.45 }, { 47.45, 10.47 },
+		{ 47.58, 10.90 }, { 47.50, 11.40 }, { 47.73, 12.10 }, { 47.65, 12.60 }, { 47.72, 13.02 }, { 47.98, 12.88 }, { 48.27, 13.02 },
+		{ 48.58, 13.45 }, { 48.80, 13.82 }, { 48.64, 14.05 }, { 48.62, 14.70 }, { 49.04, 15.00 }, { 48.98, 15.30 }, { 48.88, 16.00 },
+		{ 48.78, 16.56 }, { 48.62, 16.97 }, { 48.16, 17.12 }, { 47.85, 17.18 }, { 47.70, 17.03 }, { 47.44, 16.68 }, { 46.98, 16.52 },
+		{ 46.84, 16.15 }, { 46.73, 16.00 }, { 46.59, 15.70 }, { 46.60, 15.10 }, { 46.40, 14.60 }, { 46.40, 14.20 }, { 46.53, 13.70 },
+		{ 46.53, 13.10 }, { 46.66, 12.50 }, { 46.76, 12.20 }, { 46.94, 11.60 }, { 46.78, 11.00 }, { 46.83, 10.45 }, { 46.86, 10.13 },
+		{ 46.98, 9.85 }, { 47.03, 9.58 } };
+
 	public static final ElevationSource			EU_DEM		= new OpenTopoData("EU-DEM, 25 m (Europe)",
 		"Copernicus EU-DEM v1.1 via Open Topo Data", "eudem25m", 25, 8)
 	{
@@ -1263,7 +1439,7 @@ public abstract class ElevationSource
 
 	/** the sources, best first where they overlap */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, BW_DGM1, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, BW_DGM1, BEV, EU_DEM, SRTM, COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)

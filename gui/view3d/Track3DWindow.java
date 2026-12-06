@@ -88,6 +88,8 @@ public class Track3DWindow extends JFrame
 	private final JToggleButton		racelineButton	= new JToggleButton("Raceline");
 	private final JToggleButton		terrainButton	= new JToggleButton("Terrain");
 	private final JToggleButton		objectsButton	= new JToggleButton("Objects");
+	private final JToggleButton		buildingsButton	= new JToggleButton("Buildings");
+	private final JToggleButton		treesButton		= new JToggleButton("Trees");
 	private final JButton			camerasButton	= new JButton("Cameras ▾");
 	private final JToggleButton		showCamerasButton	= new JToggleButton("Show cameras");
 	private final JToggleButton		playButton		= new JToggleButton("Play cameras");
@@ -322,6 +324,16 @@ public class Track3DWindow extends JFrame
 		objectsButton.setToolTipText("<html>Show the objects trackgen placed last (the track's -obj-N.ac files) (O).<br>" +
 			"They are read from the files, so they don't follow your edits until you export the track again.</html>");
 		objectsButton.addActionListener(e -> setTerrain());
+		buildingsButton.setToolTipText("<html>Show OpenStreetMap's buildings around the track as boxes with flat roofs, in their colors (B).<br>"
+			+ "They're from the barrier import's download (its Buildings option) and stand on the elevation map's ground.<br>"
+			+ "They're only shown here: trackgen doesn't build them, so the game doesn't have them.</html>");
+		buildingsButton.addActionListener(e -> setTerrain());
+		treesButton.setToolTipText("<html>Show OpenStreetMap's trees around the track (E): its single trees, and a tree every "
+			+ (int) utils.geo.Trees.ROW_SPACING + " m along its rows of trees,<br>"
+			+ "a cone for a conifer, a ball for the others, as tall and wide as OpenStreetMap says (else " + (int) utils.geo.Trees.DEFAULT_HEIGHT + " m high).<br>"
+			+ "They're from the barrier import's download (its Trees option) and stand on the elevation map's ground.<br>"
+			+ "They're only shown here: trackgen doesn't build them, so the game doesn't have them.</html>");
+		treesButton.addActionListener(e -> setTerrain());
 		JButton refresh = new JButton("Refresh");
 		refresh.setToolTipText("<html>Build the view again from the track as it is now (F5): for changes it doesn't follow by itself,<br>" +
 			"such as the Properties (Terrain Generation's road surface, surfaces and textures).</html>");
@@ -368,6 +380,8 @@ public class Track3DWindow extends JFrame
 		toolBar.add(racelineButton);
 		toolBar.add(terrainButton);
 		toolBar.add(objectsButton);
+		toolBar.add(buildingsButton);
+		toolBar.add(treesButton);
 		toolBar.add(refresh);
 		toolBar.addSeparator();
 		toolBar.add(fit);
@@ -490,6 +504,14 @@ public class Track3DWindow extends JFrame
 					objectsButton.setSelected(!objectsButton.isSelected());
 					setTerrain();
 					break;
+				case KeyEvent.VK_B:
+					buildingsButton.setSelected(!buildingsButton.isSelected());
+					setTerrain();
+					break;
+				case KeyEvent.VK_E:
+					treesButton.setSelected(!treesButton.isSelected());
+					setTerrain();
+					break;
 				case KeyEvent.VK_N:
 					nextCamera();
 					break;
@@ -606,6 +628,8 @@ public class Track3DWindow extends JFrame
 		showCamerasButton.setSelected(preferences.getBoolean("View3DShowCameras", false));
 		terrainButton.setSelected(preferences.getBoolean("View3DTerrain", false));
 		objectsButton.setSelected(preferences.getBoolean("View3DObjects", false));
+		buildingsButton.setSelected(preferences.getBoolean("View3DBuildings", false));
+		treesButton.setSelected(preferences.getBoolean("View3DTrees", false));
 		renderer.setShowCameras(showCamerasButton.isSelected());
 		renderer.setWireframe(wireframeButton.isSelected());
 		renderer.setLighting(lightingButton.isSelected());
@@ -628,6 +652,8 @@ public class Track3DWindow extends JFrame
 		preferences.putBoolean("View3DShowCameras", showCamerasButton.isSelected());
 		preferences.putBoolean("View3DTerrain", terrainButton.isSelected());
 		preferences.putBoolean("View3DObjects", objectsButton.isSelected());
+		preferences.putBoolean("View3DBuildings", buildingsButton.isSelected());
+		preferences.putBoolean("View3DTrees", treesButton.isSelected());
 		preferences.putInt("View3DColor", colorBox.getSelectedIndex());
 		preferences.put("View3DHeightScale", (String) heightBox.getSelectedItem());
 	}
@@ -833,7 +859,8 @@ public class Track3DWindow extends JFrame
 			racelineButton.setSelected(saved != null ? saved[6] != 0 : TrackScene.namesRaceline(editorFrame));
 			renderer.setRaceline(racelineButton.isSelected());
 		}
-		RoadMesh mesh = RoadMesh.build(editorFrame, racelineButton.isSelected(), terrainButton.isSelected(), objectsButton.isSelected());
+		RoadMesh mesh = RoadMesh.build(editorFrame, racelineButton.isSelected(), terrainButton.isSelected(), objectsButton.isSelected(),
+			buildingsButton.isSelected(), treesButton.isSelected());
 		renderer.setMesh(mesh);
 
 		// from where it was last shown, else all of it in view
@@ -897,6 +924,10 @@ public class Track3DWindow extends JFrame
 		int old = mesh.scene.oldObjectFiles.size();
 		if (old > 0)
 			note += (note.isEmpty() ? " — " : ", ") + old + " object file" + (old == 1 ? "" : "s") + " from an earlier export left out";
+		if (mesh.scene.buildingsNote != null)
+			note += (note.isEmpty() ? " — " : ", ") + mesh.scene.buildingsNote;
+		if (mesh.scene.treesNote != null)
+			note += (note.isEmpty() ? " — " : ", ") + mesh.scene.treesNote;
 		return note;
 	}
 

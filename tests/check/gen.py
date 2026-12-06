@@ -106,6 +106,12 @@ def figure_eight(climb=0):
     return [straight('front', extra=heights(0, 0)), curve('turn 1', arc=270, kind='lft', extra=heights(0, climb)),
         straight('back', extra=heights(climb, climb)), curve('turn 2', arc=270, extra=heights(climb, 0))]
 
+def raised_oval(front_right=None, back_right=None, rise=5):
+    """an oval whose back is rise m higher than its front, turn 1 climbing to it and turn 2 coming down again"""
+    heights = lambda start, end: [num('z start', start, 'm'), num('z end', end, 'm')]
+    return oval(front=straight('front', extra=heights(0, 0), right=front_right), turn1=curve('turn 1', extra=heights(0, rise)),
+        back=straight('back', extra=heights(rise, rise), right=back_right), turn2=curve('turn 2', extra=heights(rise, 0)))
+
 def hill(grade, linear=False):
     """an oval whose front climbs the grade (%) on average over its 100 m and whose back comes down again. The
     game's spline profile is steepest halfway, at one and a half times the average; a linear one keeps the grade
@@ -252,6 +258,15 @@ CASES = [
         front=straight('front', right=side('Right', barrier=[num('height', 1, 'm'), text('surface', 'wall'), text('style', 'fence')])),
         turn1=curve('turn 1', right=side('Right', barrier=[num('height', 1, 'm'), text('surface', 'wall'), text('style', 'wall')]))))),
     ('side-reaches-curve-center', SD, track('oval', oval(turn1=curve('turn 1', radius=8, right=side('Right', start=10, end=10))))),
+    # the terrain's edge crossing itself (CSR's and Speed Dreams' trackgen can't build it): the straights' right
+    # sides, on the inside of the oval, reach past each other (the straights are 100 m apart): front's is 48 m wide,
+    # back's widens from 30 to 65 m, so their outer edges cross. Back is 5 m higher, so the crossing check (sides less
+    # than 2.5 m apart in height) doesn't report them
+    ('terrain-edge-crosses-csr', '--game csr oval/oval.xml', track('oval', raised_oval(front_right=side('Right', start=48, end=48),
+        back_right=side('Right', start=30, end=65)))),
+    # the same, with no barrier on front's right side: trackgen leaves that side out of the terrain's edge
+    ('terrain-edge-no-barrier-csr', '--game csr oval/oval.xml', track('oval', raised_oval(
+        front_right=side('Right', start=48, end=48, barrier=[text('style', 'no barrier')]), back_right=side('Right', start=30, end=65)))),
     # grip: a barrier with no grip isn't reported, a road with none is
     ('surface-no-grip', SD, track('oval', surfaces=[grip('road', 'road.png', friction=0), surface('grass', 'grass.png'),
         surface('curb', 'curb.png'), grip('wall', 'wall.png', friction=0)])),
@@ -316,6 +331,10 @@ CASES = [
         surface('curb', 'curb.png'), surface('wall', 'wall.png')])),
     ('3d-description-missing', SD, track('oval'), {'ac': False}),
     ('relief-file-missing', SD, track('oval', terrain=text('relief file', 'oval-relief.ac'))),
+    # accc's group distances (Export ACC): they have to rise from group 1 to group 3, each more than 0
+    ('acc-group-distances-not-rising', SD, track('oval', terrain='\n'.join([num('acc group 1 distance', 500, 'm'),
+        num('acc group 2 distance', 300, 'm'), num('acc group 3 distance', 1000, 'm')]))),
+    ('acc-group-distance-zero', SD, track('oval', terrain=num('acc group 1 distance', 0, 'm'))),
     ('object-map-missing', SD, track('oval', terrain=section('Object Maps', section('map 1', text('object map', 'object-map1.png'))))),
     ('object-model-missing', SD, track('oval', objects=section('tree', text('object', 'tree.ac'), num('color', '0x00FF00'), text('orientation type', 'random')))),
     ('object-color-twice', SD, track('oval', objects=section('tree', text('object', 'tree.ac'), num('color', '0x00FF00')) + '\n'

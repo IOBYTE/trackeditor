@@ -380,6 +380,17 @@ public final class RacewayLoop
 	 */
 	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten)
 	{
+		return build(ways, defaultWidth, straighten, null);
+	}
+
+	/**
+	 * @param starts the start-finish lines OpenStreetMap marks (latitude,
+	 *            longitude): a lap that goes the straightest way at each fork but
+	 *            misses them all is tried again the other ways at its forks, for one
+	 *            through one of them; null or empty for none
+	 */
+	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten, List<double[]> starts)
+	{
 		// pieces from junction to junction, without the spurs: OpenStreetMap's ways
 		// often join another part way along it, where the lap turns off it
 		ways = pieces(ways);
@@ -407,12 +418,131 @@ public final class RacewayLoop
 			for (int i = 0; i < w.lat.length; i++)
 				p[k][i] = new double[] { (w.lon[i] - lon0) * kx, (w.lat[i] - lat0) * ky };
 		}
-		// the loop: from the first way's start, along it, then on from each end
+		int longest = longest(p);
+		RacewayLoop first = chain(ways, p, lat0, lon0, defaultWidth, straighten, longest, java.util.Collections.<Integer, Integer> emptyMap());
+		if (starts == null || starts.isEmpty() || first != null && passes(first, starts))
+			return first;
+		// it misses the start-finish line: it went the wrong way at a fork (into a pit
+		// lane, a penalty loop, another layout), or began on a piece that isn't the
+		// lap's. From the longest piece, then from the piece at the start line, try
+		// the other ways at one fork, then at two (the straightest first). Of the laps
+		// through the line with the fewest changes, the longest: a short cut across
+		// can go through it too
+		int[] from = { longest, nearest(p, starts, lat0, lon0) };
+		int tries = 0;
+		RacewayLoop best = null;
+		for (int changes = 0; changes <= 2 && best == null; changes++)
+			for (int s = 0; s < from.length; s++)
+			{
+				if (from[s] < 0 || s > 0 && from[s] == longest)
+					continue;
+				RacewayLoop plain = s == 0 ? first
+					: chain(ways, p, lat0, lon0, defaultWidth, straighten, from[s], java.util.Collections.<Integer, Integer> emptyMap());
+				int forks = plain != null ? plain.forks : MAX_FORKS;
+				List<java.util.Map<Integer, Integer>> choices = new ArrayList<java.util.Map<Integer, Integer>>();
+				if (changes == 0)
+					choices.add(java.util.Collections.<Integer, Integer> emptyMap());
+				else
+					for (int f = 0; f < forks; f++)
+						for (int rf = 1; rf < MAX_RANK; rf++)
+							if (changes == 1)
+								choices.add(java.util.Collections.singletonMap(f, rf));
+							else
+								for (int g = f + 1; g < forks; g++)
+									for (int rg = 1; rg < MAX_RANK; rg++)
+									{
+										java.util.Map<Integer, Integer> choice = new java.util.HashMap<Integer, Integer>();
+										choice.put(f, rf);
+										choice.put(g, rg);
+										choices.add(choice);
+									}
+				for (java.util.Map<Integer, Integer> choice : choices)
+				{
+					if (tries++ >= MAX_TRIES)
+						break;
+					RacewayLoop loop = choice.isEmpty() && plain != null ? plain
+						: chain(ways, p, lat0, lon0, defaultWidth, straighten, from[s], choice);
+					if (loop != null && passes(loop, starts) && (best == null || length(loop) > length(best)))
+						best = loop;
+				}
+			}
+		return best != null ? best : first;
+	}
+
+	/** @return how long a lap is, m */
+	private static double length(RacewayLoop loop)
+	{
+		double l = 0;
+		for (int i = 0; i < loop.x.length; i++)
+		{
+			int j = (i + 1) % loop.x.length;
+			l += Math.hypot(loop.x[j] - loop.x[i], loop.y[j] - loop.y[i]);
+		}
+		return l;
+	}
+
+	/** @return the piece nearest any of the starts (latitude, longitude), within START_NEAR; -1 for none */
+	private static int nearest(double[][][] p, List<double[]> starts, double lat0, double lon0)
+	{
+		double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(lat0));
+		int best = -1;
+		double bestD = START_NEAR;
+		for (double[] s : starts)
+		{
+			double sx = (s[1] - lon0) * kx, sy = (s[0] - lat0) * ky;
+			for (int k = 0; k < p.length; k++)
+				for (int i = 0; i + 1 < p[k].length; i++)
+				{
+					double[] a = p[k][i], b = p[k][i + 1];
+					double dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+					double u = l > 0 ? Math.max(0, Math.min(1, ((sx - a[0]) * dx + (sy - a[1]) * dy) / l)) : 0;
+					double d = Math.hypot(a[0] + u * dx - sx, a[1] + u * dy - sy);
+					if (d < bestD)
+					{
+						bestD = d;
+						best = k;
+					}
+				}
+		}
+		return best;
+	}
+
+	/** how near the start-finish line a lap must go, m (see build): it's a node of the lap's way, and a pit lane alongside is further (14 m at the Red Bull Ring) */
+	static final double	START_NEAR	= 8;
+	/** at a fork, how many of its ways are tried (the straightest first), how many laps at the most, and how many forks when no lap was made */
+	private static final int	MAX_RANK	= 4, MAX_TRIES = 400, MAX_FORKS = 12;
+
+	/** @return whether the lap goes within START_NEAR of one of the starts (latitude, longitude) */
+	private static boolean passes(RacewayLoop loop, List<double[]> starts)
+	{
+		for (double[] s : starts)
+		{
+			double[] xy = loop.xy(s[0], s[1]);
+			int i = loop.nearest(xy[0], xy[1]);
+			if (Math.hypot(loop.x[i] - xy[0], loop.y[i] - xy[1]) <= START_NEAR)
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Chains the pieces into a closed loop, from the start one: at each junction on
+	 * along the way that goes on straightest, or at a fork listed in choice (the
+	 * forks counted from 0 as they're met, ways from 0, the straightest), the one
+	 * that many places down.
+	 *
+	 * @return the loop (its forks: how many it met), or null when they don't make one
+	 */
+	private static RacewayLoop chain(List<Raceways.Way> ways, double[][][] p, double lat0, double lon0, double defaultWidth, double straighten,
+		int start, java.util.Map<Integer, Integer> choice)
+	{
+		int m = ways.size();
+		int forks = 0;
 		List<double[]> line = new ArrayList<double[]>();
 		List<Integer> wayOf = new ArrayList<Integer>();
 		List<Boolean> forward = new ArrayList<Boolean>();
 		boolean[] used = new boolean[m];
-		int current = longest(p);
+		int current = start;
 		boolean along = true;
 		// where each piece was joined: the lap can close at a junction it went through
 		List<Integer> joins = new ArrayList<Integer>();
@@ -446,14 +576,14 @@ public final class RacewayLoop
 				RacewayLoop loop = loop(ways, p, line, wayOf, forward, lat0, lon0, defaultWidth);
 				if (loop != null && straighten > 0)
 					loop.straights = straighten(loop.x, loop.y, straighten);
+				if (loop != null)
+					loop.forks = forks;
 				return loop;
 			}
 			// the ways that go on from here, the straightest first
 			double[] before = line.get(Math.max(0, line.size() - 2));
 			double heading = Math.atan2(end[1] - before[1], end[0] - before[0]);
-			int next = -1;
-			boolean nextAlong = true;
-			double bestTurn = Double.MAX_VALUE;
+			List<double[]> candidates = new ArrayList<double[]>();
 			for (int k = 0; k < m; k++)
 			{
 				if (used[k])
@@ -465,14 +595,21 @@ public final class RacewayLoop
 					if (distance(a, end) > JOIN)
 						continue;
 					double turn = Math.abs(Math.IEEEremainder(Math.atan2(b[1] - a[1], b[0] - a[0]) - heading, 2 * Math.PI));
-					if (turn < bestTurn)
-					{
-						bestTurn = turn;
-						next = k;
-						nextAlong = e == 0;
-					}
+					candidates.add(new double[] { turn, k, e });
 				}
 			}
+			candidates.sort((x, y) -> Double.compare(x[0], y[0]));
+			int rank = 0;
+			if (candidates.size() > 1)
+			{
+				Integer chosen = choice.get(forks);
+				rank = chosen == null ? 0 : chosen;
+				forks++;
+			}
+			if (rank >= candidates.size())
+				return null;
+			int next = (int) candidates.get(rank)[1];
+			boolean nextAlong = candidates.get(rank)[2] == 0;
 			if (next < 0 || used[next])
 				return null;
 			current = next;
@@ -544,6 +681,8 @@ public final class RacewayLoop
 
 	/** how many straights were made straight, and how long they are in all, m */
 	public int		straights;
+	/** how many forks chaining the ways met (where more than one way went on: see build) */
+	int				forks;
 
 	/**
 	 * Makes the loop straight where it keeps within tolerance of a line for

@@ -35,10 +35,80 @@ public final class Web
 		return request(url, null, 3, received);
 	}
 
+	/** @return the answer, trying only once, telling received how much has arrived */
+	public static byte[] getOnce(String url, Received received) throws IOException
+	{
+		return request(url, null, 1, received);
+	}
+
 	/** @return the answer, trying only once (for map tiles: the map asks again as it's moved) */
 	public static byte[] getOnce(String url) throws IOException
 	{
 		return request(url, null, 1);
+	}
+
+	/**
+	 * @return bytes first to last (inclusive) of a file, as an HTTP range request
+	 *         gets them (a cloud-optimised GeoTIFF read a part at a time, see RemoteTiff)
+	 * @throws IOException when the server doesn't send parts of files: it would send the whole
+	 */
+	public static byte[] getRange(String url, long first, long last) throws IOException
+	{
+		IOException failed = null;
+		for (int attempt = 0; attempt < 3; attempt++)
+		{
+			if (Thread.currentThread().isInterrupted())
+				throw new IOException("cancelled");
+			try
+			{
+				return range(url, first, last);
+			}
+			catch (IOException e)
+			{
+				failed = e;
+				if (e.getMessage() != null && e.getMessage().startsWith("HTTP 4") && !e.getMessage().startsWith("HTTP 429"))
+					throw e;
+				try
+				{
+					Thread.sleep(2000L * (attempt + 1));
+				}
+				catch (InterruptedException ie)
+				{
+					Thread.currentThread().interrupt();
+					throw new IOException("cancelled");
+				}
+			}
+		}
+		throw failed;
+	}
+
+	private static byte[] range(String url, long first, long last) throws IOException
+	{
+		HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+		c.setConnectTimeout(20000);
+		c.setReadTimeout(READ);
+		c.setRequestProperty("User-Agent", userAgent());
+		c.setRequestProperty("Range", "bytes=" + first + "-" + last);
+		int code = c.getResponseCode();
+		if (code != 206)
+		{
+			c.disconnect();
+			throw new IOException(code == 200 ? new URL(url).getHost() + " doesn't send parts of files" : "HTTP " + code + " from " + new URL(url).getHost());
+		}
+		InputStream in = c.getInputStream();
+		try
+		{
+			ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(Integer.MAX_VALUE, last - first + 1));
+			byte[] buffer = new byte[65536];
+			int n;
+			while ((n = in.read(buffer)) > 0)
+				bytes.write(buffer, 0, n);
+			return bytes.toByteArray();
+		}
+		finally
+		{
+			in.close();
+		}
 	}
 
 	/** told how much of an answer has arrived */

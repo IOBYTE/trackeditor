@@ -271,6 +271,16 @@ public final class Barriers
 	 */
 	public static String query(double latitude, double longitude, double radius, boolean buildings)
 	{
+		return query(latitude, longitude, radius, buildings, false);
+	}
+
+	/**
+	 * @param trees whether the trees come too: single ones and rows (natural=tree,
+	 *        natural=tree_row; see Trees), and the woods (natural=wood, landuse=forest: see Trees.parseWoods)
+	 * @return the Overpass query: see query(double, double, double, boolean)
+	 */
+	public static String query(double latitude, double longitude, double radius, boolean buildings, boolean trees)
+	{
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
 		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
 			+ ";way[\"raceway\"~\"^(kerb|curb)$\"]" + around + ";way[\"motorsport\"~\"^(kerb|curb)$\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
@@ -289,6 +299,10 @@ public final class Barriers
 			+ ";way[\"stroke\"=\"chequered\"]" + around
 			// the buildings, when asked for
 			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around : "")
+			// the trees, when asked for: single ones and rows (see Trees)
+			+ (trees ? ";node[\"natural\"=\"tree\"]" + around + ";way[\"natural\"=\"tree_row\"]" + around
+				// and the woods (see Trees.parseWoods)
+				+ ";way[\"natural\"=\"wood\"]" + around + ";way[\"landuse\"=\"forest\"]" + around : "")
 			+ ";);out meta geom;(relation[\"area:highway\"=\"raceway\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around
 			+ ";relation[\"type\"=\"multipolygon\"][\"natural\"~\"^(" + NATURAL + ")$\"]" + around
@@ -296,7 +310,10 @@ public final class Barriers
 			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around
 			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
 			+ ";relation[\"motorsport\"][\"colour\"]" + around + ";relation[\"stroke\"=\"chequered\"]" + around
-			+ (buildings ? ";relation[\"building\"]" + around + ";relation[\"building:part\"]" + around : "")
+			+ (buildings ? ";relation[\"building\"]" + around + ";relation[\"building:part\"]" + around
+				// which parts make up which building (Simple 3D Buildings): its outline and parts as members
+				+ ";relation[\"type\"=\"building\"]" + around : "")
+			+ (trees ? ";relation[\"natural\"=\"wood\"]" + around + ";relation[\"landuse\"=\"forest\"]" + around : "")
 			+ ";);out meta geom;";
 	}
 
@@ -313,7 +330,14 @@ public final class Barriers
 	public static String download(double latitude, double longitude, double radius, boolean buildings, Web.Received received)
 		throws IOException
 	{
-		return Raceways.overpass(query(latitude, longitude, radius, buildings), received);
+		return download(latitude, longitude, radius, buildings, false, received);
+	}
+
+	/** @param trees whether the trees come too (see query) */
+	public static String download(double latitude, double longitude, double radius, boolean buildings, boolean trees, Web.Received received)
+		throws IOException
+	{
+		return Raceways.overpass(query(latitude, longitude, radius, buildings, trees), received);
 	}
 
 	/**
@@ -323,6 +347,21 @@ public final class Barriers
 	public static final class Building
 	{
 		public final long			id;
+		/** what it is in OpenStreetMap: "way" or "relation" (a multipolygon) */
+		public final String			type;
+		/**
+		 * for a part, the building it's part of: its type=building relation's outline, or
+		 * else the smallest building whose outline holds it; null when there's none
+		 */
+		public Building				building;
+		/** for a whole building, its parts (as building is for them), none when it has none */
+		public final List<Building>	parts	= new ArrayList<Building>();
+		/**
+		 * whether its parts stand in for it, as Simple 3D Buildings has it: they cover
+		 * 90% or more of its outline (and it isn't tagged building:part too), so in 3D
+		 * only they would be built, its outline only being its footprint
+		 */
+		public boolean				replacedByParts;
 		/** whether it's a part of a building (building:part=*), not a whole one */
 		public final boolean		part;
 		/** what it is (building=*, or building:part=*'s value: yes, grandstand, garage...) */
@@ -330,21 +369,81 @@ public final class Barriers
 		/** its name, or null */
 		public final String			name;
 		/**
-		 * its height, m (height=*, or building:levels=* at LEVEL each), NaN when
-		 * OpenStreetMap says neither; and where its walls start above the ground, m
-		 * (min_height=*, or building:min_level=*), 0 when it doesn't say
+		 * its height to the top of its roof, m: height=*, or else its levels (building:levels=*,
+		 * or its kind's default number) at its kind's level height, and its roof's height
+		 * on top, as OSM2World works them out (see Heights); and where its walls start
+		 * above the ground, m (min_height=*, or building:min_level=*), 0 when it doesn't say
 		 */
 		public final double			height, minHeight;
-		/** where its height is from: "height" (height=*), "levels" (building:levels=*), or null for neither */
+		/** where its walls end and its roof starts, m above the ground (height less its roof's height) */
+		public final double			wallHeight;
+		/**
+		 * where its height is from: "height" (height=*), "levels" (building:levels=*), or
+		 * "default" (neither: its kind's default levels)
+		 */
 		public final String			heightFrom;
-		/** its outlines' lines, latitude and longitude in degrees: [line][point][0 lat, 1 lon] */
+		/**
+		 * its outlines' lines, latitude and longitude in degrees: [line][point][0 lat, 1 lon].
+		 * A multipolygon's ways are joined into closed rings (first point repeated at the
+		 * end); a ring that couldn't be closed (a way missing) stays an open line.
+		 */
 		public final List<double[][]>	outlines;
 		/** for each of its outlines' lines, whether it's an inner one (a courtyard: role=inner) */
 		public final boolean[]		inner;
 
-		Building(long id, boolean part, String kind, String name, double height, double minHeight, String heightFrom, List<double[][]> outlines,
-			boolean[] inner)
+		/*
+		 * Its roof and look, as Simple 3D Buildings tags them, null or NaN when it doesn't
+		 * say; a part's from its own tags, and its building's where it has none (tags).
+		 */
+		/** its number of levels above the ground (building:levels=*), not counting the roof's; NaN when it doesn't say */
+		public final double			levels;
+		/** its roof's shape (roof:shape=*, or building:roof:shape=*): flat, gabled, hipped, skillion, dome... */
+		public final String			roofShape;
+		/** its roof's height, m (roof:height=*), NaN when it doesn't say */
+		public final double			roofHeight;
+		/** its roof's levels (roof:levels=*), NaN when it doesn't say */
+		public final double			roofLevels;
+		/** its roof's slope, degrees (roof:angle=*), NaN when it doesn't say */
+		public final double			roofAngle;
+		/**
+		 * the way its roof slopes down, degrees clockwise from north (roof:direction=*, in
+		 * degrees or as N, NNE, NE...: for a skillion roof, the way it falls), NaN when it doesn't say
+		 */
+		public final double			roofDirection;
+		/** whether its roof's ridge runs along the building's longest side or across it (roof:orientation=along or across) */
+		public final String			roofOrientation;
+		/** its walls' and roof's colours (building:colour=*, roof:colour=*), as OpenStreetMap has them: #rrggbb or a name */
+		public final String			colour, roofColour;
+		/** its walls' and roof's materials (building:material=*, roof:material=*): brick, concrete, glass, metal, tiles... */
+		public final String			material, roofMaterial;
+		/**
+		 * its tags as OpenStreetMap has them (ownTags), and for a part, its building's
+		 * where it has none of its own, as OSM2World takes them (tags)
+		 */
+		public final Map<String, String>	tags, ownTags;
+
+		Building(String type, long id, boolean part, String kind, String name, Heights heights, List<double[][]> outlines, boolean[] inner,
+			Map<String, String> tags, Map<String, String> ownTags)
 		{
+			this.type = type;
+			this.ownTags = java.util.Collections.unmodifiableMap(ownTags);
+			double height = heights.height, minHeight = heights.minHeight;
+			String heightFrom = heights.from;
+			this.wallHeight = heights.wallHeight;
+			this.tags = java.util.Collections.unmodifiableMap(tags);
+			this.levels = Barriers.levels(tags.get("building:levels"));
+			String shape = tags.get("roof:shape");
+			this.roofShape = shape != null ? shape.trim() : tags.get("building:roof:shape") != null ? tags.get("building:roof:shape").trim() : null;
+			this.roofHeight = buildingMeters(tags.get("roof:height"));
+			this.roofLevels = Barriers.levels(tags.get("roof:levels"));
+			this.roofAngle = degrees(tags.get("roof:angle"), 90);
+			this.roofDirection = direction(tags.get("roof:direction"));
+			String orientation = tags.get("roof:orientation");
+			this.roofOrientation = "along".equals(orientation) || "across".equals(orientation) ? orientation : null;
+			this.colour = trimmed(tags.get("building:colour"));
+			this.roofColour = trimmed(tags.get("roof:colour"));
+			this.material = trimmed(tags.get("building:material"));
+			this.roofMaterial = trimmed(tags.get("roof:material"));
 			this.heightFrom = heightFrom;
 			this.inner = inner;
 			this.id = id;
@@ -357,20 +456,187 @@ public final class Barriers
 		}
 	}
 
-	/** how high a building's level is taken to be, m (building:levels) */
-	public static final double	LEVEL	= 3;
+	/** how high a building's level is taken to be, m (building:levels), unless its kind has its own (OSM2World's) */
+	public static final double	LEVEL	= 2.5;
 
-	/** @return the buildings and their parts in an Overpass answer (out geom): ways, and relations' members */
+	/** a pitched roof's height when OpenStreetMap doesn't say it, m (OSM2World's) */
+	public static final double	ROOF_HEIGHT	= 5;
+
+	/**
+	 * A building's heights as OSM2World works them out from Simple 3D Buildings tags
+	 * (its LevelAndHeightData and BuildingDefaults): a building without height=* or
+	 * building:levels=* gets its kind's default levels, 3 at 2.5 m each for most,
+	 * 1 for a garage, shed, hut, cabin, greenhouse, carport or roof, 5 for a multi-storey car park
+	 * (parking=multi-storey) and 1 of 10 m for a chimney; its roof adds its height on
+	 * top of its levels: none for a flat roof (the default) or a chimney, roof:height=*, or else
+	 * roof:levels=* levels, half its width for a dome, 1 m on a one-level building,
+	 * and 5 m otherwise.
+	 */
+	static final class Heights
+	{
+		final double	height, minHeight, wallHeight;
+		final String	from;
+
+		Heights(String kind, Map<String, String> tags, List<double[][]> outlines)
+		{
+			/* the kind's defaults */
+			int defaultLevels = 3;
+			double levelHeight = LEVEL;
+			boolean walls = true;
+			String defaultShape = "flat";
+			switch (kind == null ? "" : kind)
+			{
+			case "greenhouse":
+			case "garage":
+			case "garages":
+			case "hut":
+			case "shed":
+			case "cabin":
+				defaultLevels = 1;
+				break;
+			case "carport":
+			case "roof":
+				defaultLevels = 1;
+				walls = false;
+				break;
+			default:
+				break;
+			}
+			if ("multi-storey".equals(tags.get("parking")))
+				defaultLevels = 5;
+			if ("chimney".equals(tags.get("man_made")) || "chimney".equals(kind))
+			{
+				defaultLevels = 1;
+				levelHeight = 10;
+				defaultShape = "chimney";
+			}
+
+			/* its levels: building:levels=*, or worked out from height=* and roof:height=*, or the default */
+			double taggedHeight = buildingMeters(tags.get("height"));
+			double taggedRoof = buildingMeters(tags.get("roof:height"));
+			double minLevel = Barriers.levels(tags.get("building:min_level"));
+			double taggedLevels = Barriers.levels(tags.get("building:levels"));
+			int levels;
+			if (!Double.isNaN(taggedLevels))
+				levels = (int) Math.ceil(taggedLevels);
+			else if (!Double.isNaN(taggedHeight) && !Double.isNaN(taggedRoof) && taggedHeight <= taggedRoof)
+				levels = 0;
+			else if (!Double.isNaN(taggedRoof) && !Double.isNaN(taggedHeight) && taggedHeight - taggedRoof > 0)
+				levels = Math.max(Double.isNaN(minLevel) ? 1 : (int) minLevel + 1, Math.max(1, (int) ((taggedHeight - taggedRoof) / levelHeight)));
+			else if (!Double.isNaN(minLevel) && minLevel > 0)
+				levels = (int) minLevel + 1;
+			else
+				levels = defaultLevels;
+
+			/* its roof's height */
+			String shape = tags.get("roof:shape") != null ? tags.get("roof:shape").trim()
+				: tags.get("building:roof:shape") != null ? tags.get("building:roof:shape").trim() : defaultShape;
+			double roof;
+			if ("flat".equals(shape) || "chimney".equals(shape))
+				roof = 0; // a chimney's "roof" is its open top
+			else if (!Double.isNaN(taggedRoof))
+				roof = taggedRoof;
+			else if (levels == 0 && !Double.isNaN(taggedHeight) && taggedHeight > 0)
+				roof = taggedHeight; // a building that's all roof
+			else if (!Double.isNaN(Barriers.levels(tags.get("roof:levels"))))
+				roof = levelHeight * Barriers.levels(tags.get("roof:levels"));
+			else if ("dome".equals(shape))
+				roof = width(outlines) / 2;
+			else if (levels == 1)
+				roof = 1;
+			else
+				roof = ROOF_HEIGHT;
+
+			/* its height, and where its walls end and start */
+			from = !Double.isNaN(taggedHeight) ? "height" : !Double.isNaN(taggedLevels) ? "levels" : "default";
+			height = Math.max(0.01, !Double.isNaN(taggedHeight) ? taggedHeight : levels * levelHeight + roof);
+			wallHeight = Math.max(0, Math.round((height - roof) * 1e4) / 1e4);
+			double min = buildingMeters(tags.get("min_height"));
+			if (Double.isNaN(min))
+			{
+				if (!Double.isNaN(minLevel) && minLevel > 0 && levels > 0)
+					min = wallHeight / levels * minLevel;
+				else if (!walls)
+					min = Math.max(0, wallHeight - 0.3); // a roof on posts: only its roof is drawn
+				else
+					min = 0;
+			}
+			minHeight = Math.min(min, wallHeight);
+		}
+
+		/** @return the outer outlines' width, m: their largest extent north to south or east to west */
+		private static double width(List<double[][]> outlines)
+		{
+			double minLat = Double.POSITIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY, minLon = Double.POSITIVE_INFINITY, maxLon = Double.NEGATIVE_INFINITY;
+			for (double[][] line : outlines)
+				for (double[] p : line)
+				{
+					minLat = Math.min(minLat, p[0]);
+					maxLat = Math.max(maxLat, p[0]);
+					minLon = Math.min(minLon, p[1]);
+					maxLon = Math.max(maxLon, p[1]);
+				}
+			if (minLat > maxLat)
+				return 0;
+			double metersPerDegree = 111320;
+			return Math.max((maxLat - minLat) * metersPerDegree, (maxLon - minLon) * metersPerDegree * Math.cos(Math.toRadians((minLat + maxLat) / 2)));
+		}
+	}
+
+	/** a building or part as an Overpass answer has it, before its parts and building are matched up */
+	private static final class Mapped
+	{
+		final String				type;
+		final long					id;
+		final Map<String, String>	tags;
+		final List<double[][]>		outlines;
+		final boolean[]				inner;
+		final boolean				whole;
+		/** the whole building it's part of, or null */
+		Mapped						of;
+		/** whether a type=building relation names it as a part (so it's never matched by its place) */
+		boolean						named;
+
+		Mapped(String type, long id, Map<String, String> tags, List<double[][]> outlines, boolean[] inner)
+		{
+			this.type = type;
+			this.id = id;
+			this.tags = tags;
+			this.outlines = outlines;
+			this.inner = inner;
+			this.whole = tags.get("building") != null;
+		}
+
+		String key()
+		{
+			return type + "/" + id;
+		}
+	}
+
+	/**
+	 * @return the buildings and their parts in an Overpass answer (out geom): ways, and
+	 *         relations' members; each part matched to the building it's part of, as
+	 *         OSM2World does: by the type=building relation naming them (its outline and
+	 *         parts), or else to the smallest building whose outline holds it; a part
+	 *         takes its building's tags where it has none of its own
+	 */
 	public static List<Building> parseBuildings(String json) throws IOException
 	{
 		Object root = Json.parse(json);
-		List<Building> buildings = new ArrayList<Building>();
+		List<Mapped> mapped = new ArrayList<Mapped>();
+		Map<String, Mapped> byKey = new java.util.HashMap<String, Mapped>();
+		List<Object> relations = new ArrayList<Object>();
 		for (Object element : Json.array(root, "elements"))
 		{
 			String type = Json.string(element, "type");
 			Map<String, Object> tags = Json.object(element, "tags");
 			if (tags == null || !("way".equals(type) || "relation".equals(type)))
 				continue;
+			if ("relation".equals(type) && "building".equals(Json.string(tags, "type")))
+			{
+				relations.add(element);
+				continue;
+			}
 			String whole = Json.string(tags, "building"), part = Json.string(tags, "building:part");
 			if (whole == null && part == null)
 				continue;
@@ -382,28 +648,314 @@ public final class Barriers
 					inners.add(false);
 			}
 			else
+			{
+				// a multipolygon's outer and inner outlines are often drawn as several ways
+				// each: join each role's ways into closed rings where their ends meet
+				List<double[][]> outer = new ArrayList<double[][]>(), inside = new ArrayList<double[][]>();
 				for (Object member : Json.array(element, "members"))
-					if (addLine(outlines, Json.array(member, "geometry")))
-						inners.add("inner".equals(Json.string(member, "role")));
+					addLine("inner".equals(Json.string(member, "role")) ? inside : outer, Json.array(member, "geometry"));
+				for (double[][] ring : joinRings(outer))
+				{
+					outlines.add(ring);
+					inners.add(false);
+				}
+				for (double[][] ring : joinRings(inside))
+				{
+					outlines.add(ring);
+					inners.add(true);
+				}
+			}
 			if (outlines.isEmpty())
 				continue;
 			boolean[] inner = new boolean[inners.size()];
 			for (int i = 0; i < inner.length; i++)
 				inner[i] = inners.get(i);
-			String heightFrom = "height";
-			double height = buildingMeters(Json.string(tags, "height"));
-			if (Double.isNaN(height))
+			Map<String, String> tagText = new java.util.LinkedHashMap<String, String>();
+			for (Map.Entry<String, Object> tag : tags.entrySet())
+				if (tag.getValue() != null)
+					tagText.put(tag.getKey(), String.valueOf(tag.getValue()));
+			Mapped m = new Mapped(type, (long) Json.number(element, "id"), tagText, outlines, inner);
+			mapped.add(m);
+			byKey.put(m.key(), m);
+		}
+
+		/* the parts each type=building relation names, for its outline */
+		for (Object relation : relations)
+		{
+			Mapped outline = null;
+			List<Mapped> parts = new ArrayList<Mapped>();
+			for (Object member : Json.array(relation, "members"))
 			{
-				height = LEVEL * levels(Json.string(tags, "building:levels"));
-				heightFrom = Double.isNaN(height) ? null : "levels";
+				Mapped m = byKey.get(Json.string(member, "type") + "/" + (long) Json.number(member, "ref"));
+				if (m == null)
+					continue;
+				String role = Json.string(member, "role");
+				if ("outline".equals(role) && m.whole)
+					outline = m;
+				else if ("part".equals(role))
+					parts.add(m);
 			}
-			double minHeight = buildingMeters(Json.string(tags, "min_height"));
-			if (Double.isNaN(minHeight))
-				minHeight = LEVEL * levels(Json.string(tags, "building:min_level"));
-			buildings.add(new Building((long) Json.number(element, "id"), whole == null, whole != null ? whole : part, Json.string(tags, "name"),
-				height, Double.isNaN(minHeight) ? 0 : minHeight, heightFrom, outlines, inner));
+			for (Mapped part : parts)
+			{
+				part.named = true;
+				if (outline != null && part != outline)
+					part.of = outline;
+			}
+		}
+
+		/* the other parts: the smallest building whose outline holds them */
+		for (Mapped part : mapped)
+		{
+			if (part.whole || part.named)
+				continue;
+			double smallest = Double.POSITIVE_INFINITY;
+			for (Mapped whole : mapped)
+				if (whole.whole && whole != part && holds(whole, part))
+				{
+					double area = area(whole);
+					if (area < smallest)
+					{
+						smallest = area;
+						part.of = whole;
+					}
+				}
+		}
+
+		/* the buildings, then the parts, with their building's tags where they have none */
+		List<Building> buildings = new ArrayList<Building>();
+		Map<Mapped, Building> made = new java.util.HashMap<Mapped, Building>();
+		for (boolean wholes : new boolean[] { true, false })
+			for (Mapped m : mapped)
+			{
+				if (m.whole != wholes)
+					continue;
+				Map<String, String> tags = new java.util.LinkedHashMap<String, String>(m.tags);
+				if (m.of != null)
+					for (Map.Entry<String, String> tag : m.of.tags.entrySet())
+						if (!tags.containsKey(tag.getKey()))
+							tags.put(tag.getKey(), tag.getValue());
+				String whole = m.tags.get("building"), part = m.tags.get("building:part");
+				// its kind for its defaults: its building:part=* value, or its building's kind when it's just "yes"
+				String defaultsKind = part != null && !"yes".equals(part) ? part : tags.get("building") != null ? tags.get("building") : part;
+				Building b = new Building(m.type, m.id, whole == null, whole != null ? whole : part, m.tags.get("name"), new Heights(defaultsKind, tags,
+					m.outlines), m.outlines, m.inner, tags, m.tags);
+				made.put(m, b);
+				buildings.add(b);
+			}
+		for (Mapped m : mapped)
+			if (m.of != null)
+			{
+				Building b = made.get(m), of = made.get(m.of);
+				b.building = of;
+				of.parts.add(b);
+			}
+
+		/* the buildings their parts stand in for: covering 90% of their outlines or more */
+		for (Mapped m : mapped)
+		{
+			Building b = made.get(m);
+			if (!b.parts.isEmpty() && m.tags.get("building:part") == null)
+				b.replacedByParts = covered(m, b.parts) >= 0.9;
 		}
 		return buildings;
+	}
+
+	/** @return the area inside an outline's closed outer rings, less its inner ones, m² */
+	private static double area(Mapped m)
+	{
+		double area = 0;
+		for (int i = 0; i < m.outlines.size(); i++)
+		{
+			double[][] ring = m.outlines.get(i);
+			if (!closed(ring))
+				continue;
+			double sum = 0, mid = Math.toRadians(ring[0][0]), east = METERS_PER_DEGREE * Math.cos(mid);
+			for (int k = 0; k + 1 < ring.length; k++)
+				sum += (ring[k][1] * east) * (ring[k + 1][0] * METERS_PER_DEGREE) - (ring[k + 1][1] * east) * (ring[k][0] * METERS_PER_DEGREE);
+			area += (m.inner[i] ? -1 : 1) * Math.abs(sum) / 2;
+		}
+		return Math.max(0, area);
+	}
+
+	/** about how many meters a degree of latitude is */
+	private static final double	METERS_PER_DEGREE	= 111320;
+
+	/** @return whether a ring is closed (its first point repeated at its end) */
+	private static boolean closed(double[][] ring)
+	{
+		return ring.length >= 4 && samePoint(ring[0], ring[ring.length - 1]);
+	}
+
+	/** @return whether a point (lat, lon) is inside an outline: in a closed outer ring and no inner one */
+	private static boolean inside(Mapped m, double[] point)
+	{
+		boolean in = false;
+		for (int i = 0; i < m.outlines.size(); i++)
+		{
+			double[][] ring = m.outlines.get(i);
+			if (!closed(ring) || !inRing(ring, point))
+				continue;
+			if (m.inner[i])
+				return false;
+			in = true;
+		}
+		return in;
+	}
+
+	/** @return whether a point (lat, lon) is inside a closed ring (even-odd) */
+	private static boolean inRing(double[][] ring, double[] point)
+	{
+		boolean in = false;
+		for (int k = 0, j = ring.length - 2; k + 1 < ring.length; j = k++)
+			if ((ring[k][0] > point[0]) != (ring[j][0] > point[0])
+				&& point[1] < (ring[j][1] - ring[k][1]) * (point[0] - ring[k][0]) / (ring[j][0] - ring[k][0]) + ring[k][1])
+				in = !in;
+		return in;
+	}
+
+	/** how far outside a building's outline a part's point may be and still be held by it, m (as drawn by hand) */
+	private static final double	HOLD_SLACK	= 1;
+
+	/**
+	 * @return whether a building's outline holds a part (roughly, as OSM2World has it):
+	 *         90% or more of the part's outer points inside it, or within HOLD_SLACK of its edge
+	 */
+	private static boolean holds(Mapped whole, Mapped part)
+	{
+		int points = 0, in = 0;
+		for (int i = 0; i < part.outlines.size(); i++)
+		{
+			if (part.inner[i])
+				continue;
+			double[][] ring = part.outlines.get(i);
+			for (int k = 0; k < ring.length - (closed(ring) ? 1 : 0); k++)
+			{
+				points++;
+				if (inside(whole, ring[k]) || nearEdge(whole, ring[k], HOLD_SLACK))
+					in++;
+			}
+		}
+		return points > 0 && in >= 0.9 * points;
+	}
+
+	/** @return whether a point (lat, lon) is within a distance of an outline's lines, m */
+	private static boolean nearEdge(Mapped m, double[] point, double meters)
+	{
+		double east = METERS_PER_DEGREE * Math.cos(Math.toRadians(point[0]));
+		for (double[][] ring : m.outlines)
+			for (int k = 0; k + 1 < ring.length; k++)
+			{
+				double ax = (ring[k][1] - point[1]) * east, ay = (ring[k][0] - point[0]) * METERS_PER_DEGREE;
+				double bx = (ring[k + 1][1] - point[1]) * east, by = (ring[k + 1][0] - point[0]) * METERS_PER_DEGREE;
+				double dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+				double s = length2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length2)) : 0;
+				double x = ax + s * dx, y = ay + s * dy;
+				if (x * x + y * y <= meters * meters)
+					return true;
+			}
+		return false;
+	}
+
+	/** how many points across a building its parts' cover is sampled at, each way */
+	private static final int	COVER_SAMPLES	= 24;
+
+	/**
+	 * @return how much of a building's outline its parts cover, 0..1: the share of points
+	 *         on a grid over it, inside it, that are inside one of its parts or more
+	 *         (parts stacked over each other count once)
+	 */
+	private static double covered(Mapped whole, List<Building> parts)
+	{
+		double minLat = Double.POSITIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY, minLon = Double.POSITIVE_INFINITY, maxLon = Double.NEGATIVE_INFINITY;
+		for (double[][] ring : whole.outlines)
+			for (double[] p : ring)
+			{
+				minLat = Math.min(minLat, p[0]);
+				maxLat = Math.max(maxLat, p[0]);
+				minLon = Math.min(minLon, p[1]);
+				maxLon = Math.max(maxLon, p[1]);
+			}
+		List<Mapped> partShapes = new ArrayList<Mapped>();
+		for (Building part : parts)
+			partShapes.add(new Mapped(part.type, part.id, part.ownTags, part.outlines, part.inner));
+		int in = 0, covered = 0;
+		for (int i = 0; i < COVER_SAMPLES; i++)
+			for (int j = 0; j < COVER_SAMPLES; j++)
+			{
+				double[] p = { minLat + (maxLat - minLat) * (i + 0.5) / COVER_SAMPLES, minLon + (maxLon - minLon) * (j + 0.5) / COVER_SAMPLES };
+				if (!inside(whole, p))
+					continue;
+				in++;
+				for (Mapped part : partShapes)
+					if (inside(part, p) || nearEdge(part, p, HOLD_SLACK))
+					{
+						covered++;
+						break;
+					}
+			}
+		return in == 0 ? 0 : (double) covered / in;
+	}
+
+	/** how close two lines' ends must be to be the same point, degrees (about 1 cm) */
+	private static final double	SAME_POINT	= 1e-7;
+
+	/**
+	 * Joins lines whose ends meet into rings, as a multipolygon's ways make its
+	 * outlines: each line is added to a chain at whichever of the chain's ends it meets,
+	 * turned round when it has to be, until the chain closes or nothing more meets it.
+	 *
+	 * @param lines [line][point][0 lat, 1 lon], in any order and direction
+	 * @return the rings, closed (first point repeated at the end), and any chains that
+	 *         couldn't be closed, as lines, in the order they were started
+	 */
+	static List<double[][]> joinRings(List<double[][]> lines)
+	{
+		List<double[][]> left = new ArrayList<double[][]>(lines);
+		List<double[][]> rings = new ArrayList<double[][]>();
+		while (!left.isEmpty())
+		{
+			List<double[]> chain = new ArrayList<double[]>(java.util.Arrays.asList(left.remove(0)));
+			boolean grew = true;
+			while (grew && !samePoint(chain.get(0), chain.get(chain.size() - 1)))
+			{
+				grew = false;
+				for (int i = 0; i < left.size() && !grew; i++)
+				{
+					double[][] line = left.get(i);
+					double[] first = line[0], last = line[line.length - 1];
+					double[] start = chain.get(0), end = chain.get(chain.size() - 1);
+					List<double[]> points = java.util.Arrays.asList(line);
+					if (samePoint(end, first))
+						chain.addAll(points.subList(1, points.size()));
+					else if (samePoint(end, last))
+					{
+						List<double[]> turned = new ArrayList<double[]>(points);
+						java.util.Collections.reverse(turned);
+						chain.addAll(turned.subList(1, turned.size()));
+					}
+					else if (samePoint(start, last))
+						chain.addAll(0, points.subList(0, points.size() - 1));
+					else if (samePoint(start, first))
+					{
+						List<double[]> turned = new ArrayList<double[]>(points);
+						java.util.Collections.reverse(turned);
+						chain.addAll(0, turned.subList(0, turned.size() - 1));
+					}
+					else
+						continue;
+					left.remove(i);
+					grew = true;
+				}
+			}
+			rings.add(chain.toArray(new double[0][]));
+		}
+		return rings;
+	}
+
+	/** @return whether two points (lat, lon) are the same, within SAME_POINT */
+	private static boolean samePoint(double[] a, double[] b)
+	{
+		return Math.abs(a[0] - b[0]) <= SAME_POINT && Math.abs(a[1] - b[1]) <= SAME_POINT;
 	}
 
 	/**
@@ -412,7 +964,7 @@ public final class Barriers
 	 *
 	 * @return whether it was added
 	 */
-	private static boolean addLine(List<double[][]> outlines, List<Object> geometry)
+	static boolean addLine(List<double[][]> outlines, List<Object> geometry)
 	{
 		List<double[]> points = new ArrayList<double[]>();
 		for (Object point : geometry)
@@ -439,6 +991,45 @@ public final class Barriers
 		if ("ft".equals(m.group(2)) || "'".equals(m.group(2)) || "feet".equals(m.group(2)))
 			v *= 0.3048;
 		return v >= 0 && v < 1000 ? v : Double.NaN;
+	}
+
+	/** @return a tag's text without spaces around it, null when there's none or it's empty */
+	private static String trimmed(String tag)
+	{
+		return tag == null || tag.trim().isEmpty() ? null : tag.trim();
+	}
+
+	/** @return an angle tag in degrees (a number, maybe with a degree sign or "deg"), NaN when there's none or it's beyond 0..most */
+	static double degrees(String tag, double most)
+	{
+		if (tag == null)
+			return Double.NaN;
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*(-?[0-9]+(?:[.,][0-9]+)?)\\s*(\u00b0|deg)?\\s*$").matcher(tag.toLowerCase(Locale.ROOT));
+		if (!m.find())
+			return Double.NaN;
+		double v = Double.parseDouble(m.group(1).replace(',', '.'));
+		return v >= 0 && v <= most ? v : Double.NaN;
+	}
+
+	/** the compass points, from north clockwise, each 22.5 degrees on from the one before */
+	private static final String[]	COMPASS	= { "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW" };
+
+	/** @return a direction tag (degrees, or a compass point: N, NNE...) in degrees clockwise from north, 0..360; NaN when there's none or it isn't one */
+	static double direction(String tag)
+	{
+		if (tag == null)
+			return Double.NaN;
+		String text = tag.trim().toUpperCase(Locale.ROOT);
+		for (int i = 0; i < COMPASS.length; i++)
+			if (COMPASS[i].equals(text))
+				return i * 22.5;
+		double v = degrees(tag, Double.MAX_VALUE);
+		if (Double.isNaN(v) && tag.trim().startsWith("-"))
+			v = -degrees(tag.trim().substring(1), Double.MAX_VALUE);
+		if (Double.isNaN(v) || Double.isInfinite(v))
+			return Double.NaN;
+		v %= 360;
+		return v < 0 ? v + 360 : v;
 	}
 
 	/** @return a number of levels, NaN when there's none, or it isn't one */

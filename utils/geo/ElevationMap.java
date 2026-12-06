@@ -27,9 +27,21 @@ import utils.circuit.GameTrack;
  *
  * As trackgen's LoadElevation reads it, the picture covers the game's bounds and
  * the border margin around them: its left edge is the lowest x, its top edge the
- * highest y; a pixel's gray (8 bits, no gamma) is its height in a straight line
- * from the minimum to the maximum altitude, and trackgen takes the pixel a point
- * falls in (columns and rows spread over the width less one: see sampleX).
+ * highest y; a pixel's gray (no gamma) is its height in a straight line from the
+ * minimum to the maximum altitude, and trackgen takes the pixel a point falls in
+ * (columns and rows spread over the width less one: see sampleX).
+ *
+ * The map is 16 bit gray: steps of a 65535th of the altitudes' range, as CSR's
+ * trackgen reads it (elevation.cpp's ReadGray16, see heightOf16). CSR's trackgen
+ * blends a 16 bit map's four pixels around a point (GetElevation), each pixel the
+ * ground at the point sampleX and sampleY give it, instead of taking the one it falls in. An older
+ * trackgen reads a picture with its PNG loader (GfTexReadImageFromPNG), which
+ * keeps only the top 8 bits, so it reads the same map in steps of a 255th (see heightOf).
+ *
+ * TORCS's trackgen can't read gray at all: its loader (GfImgReadPng) needs 4 bytes
+ * a pixel once a picture is converted, and only fills 8 bit RGB out to that, so it
+ * turns a gray map down ("bad byte count") and the terrain gets no heights. For a
+ * TORCS track the map is written as 8 bit RGB (see forGame), as TORCS's own maps are.
  *
  * The ground's heights come from an elevation source: the whole area at once (a
  * GeoTIFF, from a source that sends one), each pixel blended from it, or else
@@ -42,10 +54,13 @@ public final class ElevationMap
 {
 	/** the most points asked of the elevation source, for a map in a sensible time */
 	public static final int		MAX_SAMPLES		= 8000;
-	/** the pixel size aimed for, m: finer than the terrain trackgen makes */
+	/**
+	 * the pixel size aimed for, m, from a source that sends heights as points, or
+	 * one coarser than this: finer than the terrain trackgen makes (see pixelSize)
+	 */
 	public static final double	PIXEL			= 2;
-	/** the most pixels across or down */
-	public static final int		MAX_PIXELS		= 2048;
+	/** the most pixels across or down (trackgen reads a map of any size: this keeps the download and the memory sensible) */
+	public static final int		MAX_PIXELS		= 4096;
 	/** how many points around the lap the ground is compared with the road at */
 	public static final int		ROAD_POINTS		= 60;
 
@@ -93,7 +108,7 @@ public final class ElevationMap
 	/** What was made. */
 	public static final class Result
 	{
-		/** the picture: 8 bit gray, its top row the highest y */
+		/** the picture: 16 bit gray, its top row the highest y */
 		public BufferedImage	image;
 		/** its black's and white's heights, game m: Terrain Generation's minimum and maximum altitude */
 		public double			minimum, maximum;
@@ -103,6 +118,10 @@ public final class ElevationMap
 		/** the grid's spacing, m, its points, and how many had no height (filled from their neighbors) */
 		public double			spacing;
 		public int				samples, missing;
+		/** how many buildings have flat ground under them */
+		public int				pads;
+		/** the map's pixel size, m (the larger of across and down) */
+		public double			pixel;
 		/** whether the source sent the area whole (a GeoTIFF), its pixels then the samples */
 		public boolean			fromArea;
 		/** why the source couldn't send the area whole when it can, and points were asked for instead; null otherwise */
@@ -155,10 +174,25 @@ public final class ElevationMap
 		return Math.max(2, (int) Math.ceil(length / spacing) + 1);
 	}
 
-	/** @return how many pixels across a length: PIXEL m each, at least 2 and at most MAX_PIXELS */
-	static int pixelCount(double length)
+	/**
+	 * @return the map's pixel size, m: from a source that sends the area whole (a
+	 *         GeoTIFF) and is finer than PIXEL, its own resolution when the map fits
+	 *         in MAX_PIXELS that way, else as fine as fits (PIXEL at the most); else
+	 *         PIXEL. Past MAX_PIXELS at PIXEL, pixelCount makes the pixels coarser
+	 */
+	public static double pixelSize(Area area, ElevationSource source)
 	{
-		return Math.max(2, Math.min(MAX_PIXELS, (int) Math.ceil(length / PIXEL) + 1));
+		if (source == null || !source.sendsAreas() || !(source.resolution < PIXEL))
+			return PIXEL;
+		// pixelCount's pixels across a length L are ceil(L / size) + 1
+		double fits = Math.max(area.width(), area.height()) / (MAX_PIXELS - 1);
+		return Math.min(PIXEL, Math.max(source.resolution, fits));
+	}
+
+	/** @return how many pixels across a length: pixel m each, at least 2 and at most MAX_PIXELS */
+	static int pixelCount(double length, double pixel)
+	{
+		return Math.max(2, Math.min(MAX_PIXELS, (int) Math.ceil(length / pixel - 1e-9) + 1));
 	}
 
 	/**
@@ -193,11 +227,21 @@ public final class ElevationMap
 	public static Result make(Area area, Road road, Imagery.Frame frame, ElevationSource source, EdgeHeights.Progress progress)
 		throws IOException
 	{
+		return make(area, road, frame, source, progress, null);
+	}
+
+	/**
+	 * Makes the map as make above, with flat ground under buildings, sloped around
+	 * them (see BuildingPads.flatten): each pad's base and gameBase are set.
+	 *
+	 * @param pads the buildings' footprints, or null for none
+	 */
+	public static Result make(Area area, Road road, Imagery.Frame frame, ElevationSource source, EdgeHeights.Progress progress,
+		List<BuildingPads.Pad> pads) throws IOException
+	{
 		Result result = new Result();
-		int columns = pixelCount(area.width()), rows = pixelCount(area.height());
+		double pixel = pixelSize(area, source);
 		int roadCount = road == null ? 0 : road.x.length;
-		// the ground's heights at the pixels (rows from the top) and at the road's points, as the source has them
-		double[] ground = new double[columns * rows];
 		double[] roadGround = new double[roadCount];
 
 		// the whole area at once, from a source that sends it (a GeoTIFF), else points on a grid
@@ -205,9 +249,10 @@ public final class ElevationMap
 		try
 		{
 			double[] b = latLonBounds(area, frame, 2 * PIXEL);
-			// at the source's own resolution when it's finer than the map's pixels: the same
-			// pixels the track's and the barriers' heights are read from (see ElevationSource.USGS)
-			whole = source.area(b[0], b[1], b[2], b[3], Math.min(PIXEL, source.resolution), progress);
+			// at the map's pixel size: the source's own resolution when the map fits in
+			// MAX_PIXELS at it, the same pixels the track's and the barriers' heights are
+			// read from (see ElevationSource.USGS); coarser only for a large track
+			whole = source.area(b[0], b[1], b[2], b[3], Math.min(pixel, PIXEL), progress);
 		}
 		catch (IOException e)
 		{
@@ -215,10 +260,17 @@ public final class ElevationMap
 				throw e;
 			result.fallback = e.getMessage() == null ? e.toString() : e.getMessage();
 		}
+		// heights asked for as points are spread over PIXEL m pixels: finer ones would add nothing
+		if (whole == null)
+			pixel = PIXEL;
+		int columns = pixelCount(area.width(), pixel), rows = pixelCount(area.height(), pixel);
+		// the ground's heights at the pixels (rows from the top), as the source has them
+		double[] ground = new double[columns * rows];
+		result.pixel = Math.max(area.width() / (columns - 1), area.height() / (rows - 1));
 		if (whole != null)
 		{
 			result.fromArea = true;
-			result.spacing = PIXEL;
+			result.spacing = result.pixel;
 			result.samples = ground.length;
 			for (int row = 0; row < rows; row++)
 			{
@@ -277,6 +329,9 @@ public final class ElevationMap
 		if (result.missing == result.samples)
 			throw new IOException(source.name + " has no heights here");
 
+		// flat under the buildings, sloped around them
+		BuildingPads.flatten(ground, columns, rows, area, pads);
+
 		// the ground moved to the track's heights: the median difference at the road
 		List<Double> differences = new ArrayList<Double>();
 		for (int i = 0; i < roadCount; i++)
@@ -284,9 +339,16 @@ public final class ElevationMap
 				differences.add(road.z[i] - roadGround[i]);
 		result.offset = median(differences);
 		result.roadPoints = differences.size();
+		if (pads != null)
+			for (BuildingPads.Pad pad : pads)
+			{
+				pad.gameBase = pad.base + result.offset - area.originZ;
+				if (!Double.isNaN(pad.base))
+					result.pads++;
+			}
 
-		// the pixels' heights in the game's frame
-		double[] heights = new double[columns * rows];
+		// the pixels' heights in the game's frame (in place: a large map's arrays are big)
+		double[] heights = ground;
 		double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
 		for (int i = 0; i < heights.length; i++)
 		{
@@ -299,14 +361,14 @@ public final class ElevationMap
 		// black and white: the lowest and highest, a little apart at least, at 0.1 m
 		result.minimum = Math.floor(low * 10) / 10;
 		result.maximum = Math.max(Math.ceil(high * 10) / 10, result.minimum + 1);
-		result.image = new BufferedImage(columns, rows, BufferedImage.TYPE_BYTE_GRAY);
+		result.image = new BufferedImage(columns, rows, BufferedImage.TYPE_USHORT_GRAY);
 		WritableRaster raster = result.image.getRaster();
-		double scale = 255 / (result.maximum - result.minimum);
+		double scale = MAX_GRAY / (result.maximum - result.minimum);
 		for (int row = 0; row < rows; row++)
 			for (int col = 0; col < columns; col++)
 			{
 				int gray = (int) Math.round((heights[row * columns + col] - result.minimum) * scale);
-				raster.setSample(col, row, 0, Math.max(0, Math.min(255, gray)));
+				raster.setSample(col, row, 0, Math.max(0, Math.min(MAX_GRAY, gray)));
 			}
 		return result;
 	}
@@ -330,7 +392,46 @@ public final class ElevationMap
 		return new double[] { south - pad / ky, west - pad / kx, north + pad / ky, east + pad / kx };
 	}
 
-	/** @return the height trackgen reads from a gray: the minimum altitude and the steps of 255 to the maximum */
+	/**
+	 * @return the map as the game's trackgen can read it: for TORCS, 8 bit RGB, its
+	 *         gray rounded to a 255th (each channel the same, as trackgen reads the
+	 *         first); else as it is, 16 bit gray
+	 */
+	public static BufferedImage forGame(BufferedImage image, utils.GameType game)
+	{
+		if (game != utils.GameType.TORCS)
+			return image;
+		int w = image.getWidth(), h = image.getHeight();
+		BufferedImage rgb = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
+		java.awt.image.Raster from = image.getRaster();
+		WritableRaster to = rgb.getRaster();
+		int bits = from.getSampleModel().getSampleSize(0), max = (1 << bits) - 1;
+		int[] row = new int[w];
+		for (int y = 0; y < h; y++)
+		{
+			from.getSamples(0, y, w, 1, 0, row);
+			for (int x = 0; x < w; x++)
+				row[x] = (int) Math.round(row[x] * 255.0 / max);
+			for (int band = 0; band < 3; band++)
+				to.setSamples(0, y, w, 1, band, row);
+		}
+		return rgb;
+	}
+
+	/** the map's white: its grays are 16 bit */
+	public static final int		MAX_GRAY		= 65535;
+
+	/** @return the height trackgen reads from a 16 bit gray map's gray: the minimum altitude and the steps of 65535 to the maximum */
+	public static double heightOf16(int gray, double minimum, double maximum)
+	{
+		return minimum + gray * (maximum - minimum) / MAX_GRAY;
+	}
+
+	/**
+	 * @return the height trackgen reads from an 8 bit gray (a 16 bit map's top 8
+	 *         bits, as its PNG loader keeps them): the minimum altitude and the steps
+	 *         of 255 to the maximum
+	 */
 	public static double heightOf(int gray, double minimum, double maximum)
 	{
 		return minimum + gray * (maximum - minimum) / 255;

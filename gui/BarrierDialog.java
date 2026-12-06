@@ -73,7 +73,9 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
 	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
 	/** OpenStreetMap's buildings downloaded too (off unless asked: they're many), for the Show OpenStreetMap buildings button */
-	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings", false);
+	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings", true);
+	private final JCheckBox			treesCheck			= new JCheckBox("Trees", true);
+	private final JTextField		forestField			= new JTextField(format(utils.Properties.DEFAULT_FOREST_SPACING).replaceFirst("\\.0$", ""), 3);
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
 	private List<Barriers.SurfaceArea>	grounds			= new ArrayList<Barriers.SurfaceArea>();
 	private List<Barriers.Runoff>		runoffs			= new ArrayList<Barriers.Runoff>();
@@ -115,6 +117,10 @@ public class BarrierDialog extends JDialog
 	private List<Barriers.Barrier>	barriers;
 	/** the download's buildings in the track's frame (none when it was downloaded without them) */
 	private List<gui.view.CircuitView.OsmBuilding>	buildings	= new ArrayList<gui.view.CircuitView.OsmBuilding>();
+	/** the download's trees, where they stand in the track's frame (see readBuildings) */
+	private List<utils.geo.Trees.Placed>			trees		= new ArrayList<utils.geo.Trees.Placed>();
+	/** the download's woods (see readBuildings) */
+	private List<utils.geo.Trees.Wood>				woods		= new ArrayList<utils.geo.Trees.Wood>();
 	private BarrierSides.Plan		plan;
 	private SwingWorker<String, Void>	worker;
 	/**
@@ -322,8 +328,28 @@ public class BarrierDialog extends JDialog
 		options.add(buildingsCheck, c);
 		buildingsCheck.setToolTipText("<html>The download has OpenStreetMap's buildings too, and the parts they're mapped in (building=*, building:part=*),<br>"
 			+ "kept with the barriers. The summary below sums up the ones within the terrain border: how many, their footprint,<br>"
-			+ "where their heights are from, the tallest and their kinds; the Show OpenStreetMap buildings button draws them in the 2D view.<br>"
-			+ "Nothing is built from them yet. Downloads from before need downloading again.</html>");
+			+ "where their heights are from, the tallest and their kinds. The Show OpenStreetMap buildings button draws them in the 2D view,<br>"
+			+ "and the 3D view's Buildings button shows them. Downloads from before need downloading again.</html>");
+		treesCheck.addActionListener(e -> {
+			forestField.setEnabled(treesCheck.isSelected());
+			match();
+		});
+		c.gridy = 13;
+		// no gap before the check box, so it lines up with the ones above it
+		JPanel treesRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+		treesRow.add(treesCheck);
+		treesRow.add(javax.swing.Box.createHorizontalStrut(8));
+		treesRow.add(new JLabel("woods: a tree every "));
+		treesRow.add(forestField);
+		treesRow.add(new JLabel(" m"));
+		options.add(treesRow, c);
+		treesCheck.setToolTipText("<html>The download has OpenStreetMap's trees too: single ones (natural=tree), rows of them (natural=tree_row;<br>"
+			+ "a tree every " + (int) utils.geo.Trees.ROW_SPACING + " m along a row) and woods (natural=wood, landuse=forest), filled with trees this far apart<br>"
+			+ "(" + format(utils.Properties.CLOSEST_FOREST_SPACING).replaceFirst("\\.0$", "") + " m at the closest; 10 m is about a hundred a hectare), "
+			+ "kept off the track and buildings, their heights made up (" + "15 to 25 m).<br>They're kept with the barriers; the summary below counts the ones "
+			+ "within the terrain border.<br>The Show OpenStreetMap trees button draws them in the 2D view, and the 3D view's Trees button shows them.<br>"
+			+ "Downloads from before need downloading again.</html>");
+		forestField.setToolTipText(treesCheck.getToolTipText());
 		// one width all round (not CSR's experimental mode): the sides keep their widths
 		// and their barriers unless asked, as there are no zippers to fit sides that
 		// reach far out (see defaultOn)
@@ -332,12 +358,12 @@ public class BarrierDialog extends JDialog
 		loadOptions();
 		fitEnabled.run();
 		c.gridx = 0;
-		c.gridy = 13;
+		c.gridy = 14;
 		c.gridwidth = 2;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 14;
+		c.gridy = 15;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -446,6 +472,10 @@ public class BarrierDialog extends JDialog
 		load(surfacesCheck, p.getBarrierSideSurfaces());
 		load(runoffsCheck, p.getBarrierRunoffs());
 		load(buildingsCheck, p.getBarrierBuildings());
+		load(treesCheck, p.getBarrierTrees());
+		if (!Double.isNaN(p.getForestSpacing()))
+			forestField.setText(format(p.getForestSpacing()).replaceFirst("\\.0$", ""));
+		forestField.setEnabled(treesCheck.isSelected());
 	}
 
 	private void load(JCheckBox check, Boolean saved)
@@ -498,15 +528,31 @@ public class BarrierDialog extends JDialog
 		changed |= save(surfacesCheck, p.getBarrierSideSurfaces(), p::setBarrierSideSurfaces);
 		changed |= save(runoffsCheck, p.getBarrierRunoffs(), p::setBarrierRunoffs);
 		changed |= save(marshalCheck, p.getBarrierMarshalPosts(), p::setBarrierMarshalPosts);
-		// off unless asked: kept only when it's on, or was
-		if (p.getBarrierBuildings() != null ? p.getBarrierBuildings() != buildingsCheck.isSelected() : buildingsCheck.isSelected())
+		changed |= save(buildingsCheck, p.getBarrierBuildings(), p::setBarrierBuildings);
+		changed |= save(treesCheck, p.getBarrierTrees(), p::setBarrierTrees);
+		double spacing = forestSpacing();
+		if (spacing != p.forestSpacingOrDefault())
 		{
-			p.setBarrierBuildings(buildingsCheck.isSelected());
+			p.setForestSpacing(spacing == utils.Properties.DEFAULT_FOREST_SPACING ? Double.NaN : spacing);
 			changed = true;
 		}
 		distance();
 		if (changed)
 			editorFrame.documentIsModified = true;
+	}
+
+	/** @return how far apart the woods' trees are: the field's, CLOSEST_FOREST_SPACING at the least (the default when it isn't a number), m */
+	private double forestSpacing()
+	{
+		try
+		{
+			double d = Double.parseDouble(forestField.getText().trim());
+			return d > 0 ? Math.max(utils.Properties.CLOSEST_FOREST_SPACING, d) : utils.Properties.DEFAULT_FOREST_SPACING;
+		}
+		catch (NumberFormatException e)
+		{
+			return utils.Properties.DEFAULT_FOREST_SPACING;
+		}
 	}
 
 	/** @return whether it changed what's kept: not for a check box the track can't have */
@@ -662,7 +708,7 @@ public class BarrierDialog extends JDialog
 		if (worker != null)
 			return;
 		final double[] area = searchArea(Math.max(distance(), 100));
-		final boolean withBuildings = buildingsCheck.isSelected();
+		final boolean withBuildings = buildingsCheck.isSelected(), withTrees = treesCheck.isSelected();
 		// the Overpass server searches first, then answers: while it searches
 		// there's only the time to show, then what has arrived
 		final long started = System.currentTimeMillis();
@@ -683,7 +729,7 @@ public class BarrierDialog extends JDialog
 			@Override
 			protected String doInBackground() throws Exception
 			{
-				return Barriers.download(area[0], area[1], area[2], withBuildings, (bytes, attempt) -> {
+				return Barriers.download(area[0], area[1], area[2], withBuildings, withTrees, (bytes, attempt) -> {
 					if (attempt != arrived[1])
 						arrived[0] = -1;
 					arrived[1] = attempt;
@@ -721,8 +767,8 @@ public class BarrierDialog extends JDialog
 					}
 					downloadButton.setText("Download again");
 					String osmTime = utils.geo.Raceways.osmTimestamp(json);
-					String withThem = withBuildings
-						? String.format(Locale.US, " and %d building%s", buildings.size(), buildings.size() == 1 ? "" : "s") : "";
+					String withThem = (withBuildings ? String.format(Locale.US, ", %d building%s", buildings.size(), buildings.size() == 1 ? "" : "s") : "")
+						+ (withTrees ? String.format(Locale.US, ", %d tree%s", trees.size(), trees.size() == 1 ? "" : "s") : "");
 					status.setText(String.format(Locale.US, "%d barrier lines%s within %.0f m of the track's middle%s.", barriers.size(), withThem, area[2],
 						osmTime != null ? " (OpenStreetMap as of " + osmTime + ")" : ""));
 					// the 2D view draws what was downloaded, when it's showing them
@@ -741,10 +787,21 @@ public class BarrierDialog extends JDialog
 	}
 
 	/** Keeps the download's kerbs and the outline of the track's surface (CSR, experimental). */
-	/** Reads the buildings in a download, in the track's frame (none when it has none, or can't be read). */
+	/** Reads the buildings and trees in a download, in the track's frame (none when it has none, or can't be read). */
 	private void readBuildings(String json)
 	{
 		buildings = new ArrayList<gui.view.CircuitView.OsmBuilding>();
+		trees = new ArrayList<utils.geo.Trees.Placed>();
+		woods = new ArrayList<utils.geo.Trees.Wood>();
+		try
+		{
+			trees = utils.geo.Trees.place(utils.geo.Trees.parseTrees(json), utils.geo.Trees.parseRows(json), frame);
+			woods = utils.geo.Trees.parseWoods(json);
+		}
+		catch (IOException e)
+		{
+			// none
+		}
 		try
 		{
 			for (Barriers.Building b : Barriers.parseBuildings(json))
@@ -772,6 +829,48 @@ public class BarrierDialog extends JDialog
 	 *         builds terrain); empty when there are none and Buildings is off
 	 */
 	private String buildingStats()
+	{
+		return buildingsOnly() + treeStats();
+	}
+
+	/**
+	 * @return the trees' stats for the summary: how many within the terrain border,
+	 *         single and in rows, conifers, and how many heights are tagged
+	 */
+	private String treeStats()
+	{
+		String woodStats = woods.isEmpty() ? "" : String.format(Locale.US, "\n  %d wood%s, filled with a tree every %s m (made up: 15 to 25 m high)",
+			woods.size(), woods.size() == 1 ? "" : "s", format(forestSpacing()).replaceFirst("\\.0$", ""));
+		if (trees.isEmpty())
+			return !woods.isEmpty() ? "\n\nTrees:" + woodStats
+				: treesCheck.isSelected() ? "\n\nTrees: the download has none. One from before the Trees option has none: Download again." : "";
+		gui.view.CircuitView view = editorFrame.getCircuitView();
+		List<utils.geo.Trees.Placed> inside = view != null ? view.osmTreesInside(trees) : trees;
+		int rows = 0, conifers = 0, tagged = 0;
+		double tallest = 0;
+		java.util.Set<utils.geo.Trees.Row> rowSet = new java.util.HashSet<utils.geo.Trees.Row>();
+		for (utils.geo.Trees.Placed t : inside)
+		{
+			if (t.row != null)
+			{
+				rows++;
+				rowSet.add(t.row);
+			}
+			if (t.conifer)
+				conifers++;
+			if (t.tagged)
+			{
+				tagged++;
+				tallest = Math.max(tallest, t.height);
+			}
+		}
+		return String.format(Locale.US, "\n\nTrees within the terrain border (%d more in the download are outside it):\n  %d single trees, %d in %d row%s "
+			+ "(one every %.0f m)\n  %d conifers\n  Heights: %d tagged%s, the others %.0f m", trees.size() - inside.size(), inside.size() - rows, rows,
+			rowSet.size(), rowSet.size() == 1 ? "" : "s", utils.geo.Trees.ROW_SPACING, conifers, tagged,
+			tagged > 0 ? String.format(Locale.US, " (tallest %.0f m)", tallest) : "", utils.geo.Trees.DEFAULT_HEIGHT) + woodStats;
+	}
+
+	private String buildingsOnly()
 	{
 		if (buildings.isEmpty())
 			return buildingsCheck.isSelected()
@@ -1031,7 +1130,10 @@ public class BarrierDialog extends JDialog
 			text.append("\n\nSegments:");
 			for (BarrierSides.Change ch : plan.changes)
 			{
-				if (ch.gap)
+				if (ch.filled)
+					text.append(String.format(Locale.US, "\n  %s %s: a hole in the barrier, %s across it, %s to %s m out", ch.segment.getName(),
+						ch.right ? "right" : "left", ch.style == null ? "no barrier" : ch.style, format(ch.startWidth), format(ch.endWidth)));
+				else if (ch.gap)
 					text.append(String.format(Locale.US, "\n  %s %s: %s", ch.segment.getName(), ch.right ? "right" : "left",
 						ch.style == null ? "no barrier" : ch.style));
 				else if (ch.foreign)
@@ -1869,6 +1971,15 @@ public class BarrierDialog extends JDialog
 				surfaced = sides.size();
 			}
 		}
+		// CSR, experimental: a curb's or a plan border's end next to a side with none
+		// tapers into it, so the side's edge doesn't drop there (a vertical gap)
+		int[] tapered = { 0, 0 };
+		if (editorFrame.getVariableBorderWidth() && (curbsCheck.isSelected() || runoffsCheck.isSelected()))
+		{
+			editorFrame.refresh();
+			progress("Tapering the curbs' and borders' ends...");
+			tapered = BorderTapering.apply(editorFrame, undo);
+		}
 		// the paved run-offs don't give the sides a surface (they only split segments)
 		// the marshal posts, as objects
 		int marshals = 0;
@@ -1895,7 +2006,7 @@ public class BarrierDialog extends JDialog
 				JOptionPane.INFORMATION_MESSAGE);
 			return false;
 		}
-		int allSplits = splits + fitted;
+		int allSplits = splits + fitted + tapered[0];
 		utils.undo.Undo.add(undo, "adding the barriers from OpenStreetMap" + (allSplits > 0 ? " and splitting " + allSplits + " segment" + (allSplits == 1 ? "" : "s") : ""));
 		editorFrame.documentIsModified = true;
 		progress("Drawing the track...");
@@ -1927,6 +2038,9 @@ public class BarrierDialog extends JDialog
 			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
 		if (curbed > 0)
 			results.add(curbed + " segment side" + (curbed == 1 ? " has a curb" : "s have curbs") + " from the kerbs.");
+		if (tapered[1] > 0)
+			results.add(tapered[1] + " segment side" + (tapered[1] == 1 ? " tapers" : "s taper") + " a curb's or a border's end into a side with none"
+				+ (tapered[0] > 0 ? " (" + tapered[0] + " split off for it)" : "") + ".");
 		if (runoffBordered > 0)
 			results.add(runoffBordered + " segment side" + (runoffBordered == 1 ? "'s border is" : "s' borders are") + " a narrow run-off.");
 		if (runoffNote != null && !runoffNote.trim().isEmpty())
