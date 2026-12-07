@@ -4628,18 +4628,20 @@ public class EditorFrame extends JFrame implements TrackContext
 			return true;
 		try
 		{
-			List<utils.geo.Barriers.Building> buildings = utils.geo.Barriers.parseBuildings(new String(Files.readAllBytes(file.toPath()),
-				java.nio.charset.StandardCharsets.UTF_8));
-			if (buildings.isEmpty())
+			String json = new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+			List<utils.geo.Barriers.Building> buildings = utils.geo.Barriers.parseBuildings(json);
+			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			// and the towers and poles, which come with them
+			utils.geo.Poles.Found poles = utils.geo.Poles.read(json, frame);
+			if (buildings.isEmpty() && poles.isEmpty())
 			{
 				osmBuildingsShown = null;
 				view.setOsmBuildings(null);
 				if (!quiet)
-					message(title, "The download for this track has no buildings: File > Import > Barriers from OpenStreetMap, turn its Buildings option on, "
-						+ "and Download again.");
+					message(title, "The download for this track has no buildings, towers or poles: File > Import > Barriers from OpenStreetMap, "
+						+ "turn its Buildings option on, and Download again.");
 				return false;
 			}
-			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
 			List<gui.view.CircuitView.OsmBuilding> shown = new ArrayList<gui.view.CircuitView.OsmBuilding>();
 			for (utils.geo.Barriers.Building b : buildings)
 			{
@@ -4655,6 +4657,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 			osmBuildingsShown = key;
 			view.setOsmBuildings(shown);
+			view.setOsmPoles(poles);
 			return true;
 		}
 		catch (Exception ex)

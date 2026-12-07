@@ -298,7 +298,17 @@ public final class Barriers
 			+ ";way[\"motorsport\"][\"colour\"]" + around + ";way[\"highway\"=\"raceway\"][\"area\"=\"yes\"][\"motorsport\"]" + around
 			+ ";way[\"stroke\"=\"chequered\"]" + around
 			// the buildings, when asked for
-			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around : "")
+			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around
+				// open grandstands, and bridges near the raceways: made as buildings (see parseBuildings)
+				+ ";way[\"leisure\"=\"bleachers\"]" + around + ";way[\"man_made\"=\"bridge\"](around.rw:" + SERVICE_REACH + ")"
+				// advertising (billboards, boards along the track, columns) and gantries over the track (see Poles)
+				+ ";node[\"advertising\"~\"^(" + ADVERTISING + ")$\"]" + around + ";way[\"advertising\"~\"^(" + ADVERTISING + ")$\"]" + around
+				+ ";way[\"man_made\"=\"gantry\"]" + around
+				// and the towers and poles: floodlights, flagpoles, lamps near the raceways, pylons and their lines (see Poles)
+				// (written out here: the track checker uses Barriers, and Poles uses the map's frame)
+				+ ";node[\"man_made\"~\"^(tower|mast|flagpole)$\"]" + around + ";way[\"man_made\"~\"^(tower|mast)$\"][!\"building\"]" + around
+				+ ";node[\"highway\"=\"street_lamp\"](around.rw:" + SERVICE_REACH + ")"
+				+ ";node[\"power\"~\"^(tower|pole)$\"]" + around + ";way[\"power\"~\"^(line|minor_line)$\"]" + around : "")
 			// the trees, when asked for: single ones and rows (see Trees)
 			+ (trees ? ";node[\"natural\"=\"tree\"]" + around + ";way[\"natural\"=\"tree_row\"]" + around
 				// and the woods (see Trees.parseWoods)
@@ -311,6 +321,7 @@ public final class Barriers
 			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
 			+ ";relation[\"motorsport\"][\"colour\"]" + around + ";relation[\"stroke\"=\"chequered\"]" + around
 			+ (buildings ? ";relation[\"building\"]" + around + ";relation[\"building:part\"]" + around
+				+ ";relation[\"leisure\"=\"bleachers\"]" + around
 				// which parts make up which building (Simple 3D Buildings): its outline and parts as members
 				+ ";relation[\"type\"=\"building\"]" + around : "")
 			+ (trees ? ";relation[\"natural\"=\"wood\"]" + around + ";relation[\"landuse\"=\"forest\"]" + around : "")
@@ -459,6 +470,11 @@ public final class Barriers
 	/** how high a building's level is taken to be, m (building:levels), unless its kind has its own (OSM2World's) */
 	public static final double	LEVEL	= 2.5;
 
+	/** an open grandstand's height (leisure=bleachers) when OpenStreetMap doesn't say it, m */
+	public static final double	BLEACHERS_HEIGHT	= 4;
+	/** a bridge's (man_made=bridge) clearance under it and its deck's thickness when OpenStreetMap doesn't say them, m */
+	public static final double	BRIDGE_CLEARANCE	= 5.5, BRIDGE_DECK = 1.2;
+
 	/** a pitched roof's height when OpenStreetMap doesn't say it, m (OSM2World's) */
 	public static final double	ROOF_HEIGHT	= 5;
 
@@ -482,10 +498,20 @@ public final class Barriers
 			/* the kind's defaults */
 			int defaultLevels = 3;
 			double levelHeight = LEVEL;
-			boolean walls = true;
+			boolean walls = true, bridge = false;
 			String defaultShape = "flat";
 			switch (kind == null ? "" : kind)
 			{
+			case "bleachers":
+				defaultLevels = 1;
+				levelHeight = BLEACHERS_HEIGHT;
+				break;
+			case "bridge":
+				// only its deck, over the road
+				defaultLevels = 1;
+				levelHeight = BRIDGE_CLEARANCE + BRIDGE_DECK;
+				bridge = true;
+				break;
 			case "greenhouse":
 			case "garage":
 			case "garages":
@@ -556,6 +582,8 @@ public final class Barriers
 			{
 				if (!Double.isNaN(minLevel) && minLevel > 0 && levels > 0)
 					min = wallHeight / levels * minLevel;
+				else if (bridge)
+					min = Math.max(0, wallHeight - BRIDGE_DECK);
 				else if (!walls)
 					min = Math.max(0, wallHeight - 0.3); // a roof on posts: only its roof is drawn
 				else
@@ -639,7 +667,14 @@ public final class Barriers
 			}
 			String whole = Json.string(tags, "building"), part = Json.string(tags, "building:part");
 			if (whole == null && part == null)
-				continue;
+			{
+				// open grandstands and bridges: made as buildings of their own kinds (see Heights)
+				String kind = "bleachers".equals(Json.string(tags, "leisure")) ? "bleachers" : "bridge".equals(Json.string(tags, "man_made")) ? "bridge" : null;
+				if (kind == null)
+					continue;
+				tags = new java.util.LinkedHashMap<String, Object>(tags);
+				tags.put("building", kind);
+			}
 			List<double[][]> outlines = new ArrayList<double[][]>();
 			List<Boolean> inners = new ArrayList<Boolean>();
 			if ("way".equals(type))
@@ -1276,6 +1311,8 @@ public final class Barriers
 	static final String	SERVICE_WAYS	= "service|track|footway|path|cycleway|bridleway|pedestrian|steps";
 	/** how far from the raceways' center lines they're downloaded, m */
 	static final int	SERVICE_REACH	= 200;
+	/** the kinds of advertising downloaded with the buildings (see Poles) */
+	static final String	ADVERTISING		= "billboard|board|column|poster_box|screen";
 
 	/** a service road or path: what it is (highway=) and its points; only shown, not part of the track */
 	public static final class ServiceWay

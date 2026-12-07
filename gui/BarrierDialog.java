@@ -73,7 +73,7 @@ public class BarrierDialog extends JDialog
 	private final JCheckBox			marshalCheck		= new JCheckBox("Marshal posts as objects", true);
 	private static final String		MARSHAL_PREF		= "BarrierDialogMarshalPosts";
 	/** OpenStreetMap's buildings downloaded too (off unless asked: they're many), for the Show OpenStreetMap buildings button */
-	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings", true);
+	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings, towers, poles and advertising", true);
 	private final JCheckBox			treesCheck			= new JCheckBox("Trees", true);
 	private final JTextField		forestField			= new JTextField(format(utils.Properties.DEFAULT_FOREST_SPACING).replaceFirst("\\.0$", ""), 3);
 	/** the areas of ground with a surface in the download (grass, sand, gravel) */
@@ -119,6 +119,8 @@ public class BarrierDialog extends JDialog
 	private List<gui.view.CircuitView.OsmBuilding>	buildings	= new ArrayList<gui.view.CircuitView.OsmBuilding>();
 	/** the download's trees, where they stand in the track's frame (see readBuildings) */
 	private List<utils.geo.Trees.Placed>			trees		= new ArrayList<utils.geo.Trees.Placed>();
+	/** the download's towers, poles and power lines (see readBuildings) */
+	private utils.geo.Poles.Found					poles		= new utils.geo.Poles.Found();
 	/** the download's woods (see readBuildings) */
 	private List<utils.geo.Trees.Wood>				woods		= new ArrayList<utils.geo.Trees.Wood>();
 	private BarrierSides.Plan		plan;
@@ -329,7 +331,13 @@ public class BarrierDialog extends JDialog
 		buildingsCheck.setToolTipText("<html>The download has OpenStreetMap's buildings too, and the parts they're mapped in (building=*, building:part=*),<br>"
 			+ "kept with the barriers. The summary below sums up the ones within the terrain border: how many, their footprint,<br>"
 			+ "where their heights are from, the tallest and their kinds. The Show OpenStreetMap buildings button draws them in the 2D view,<br>"
-			+ "and the 3D view's Buildings button shows them. Downloads from before need downloading again.</html>");
+			+ "and the 3D view's Buildings button shows them. Downloads from before need downloading again.<br>"
+			+ "Towers and poles come with them: floodlight towers and masts, timing, camera and other towers (man_made=tower or mast, not mapped as buildings),<br>"
+			+ "communication masts, flagpoles, street lamps within 200 m of the raceways, power pylons and poles and their power lines.<br>"
+			+ "Advertising comes too: billboards and screens (facing the way OpenStreetMap says, else the nearest track), boards along the track,<br>"
+			+ "advertising columns, and the gantries over the track; and open grandstands (leisure=bleachers, " + (int) Barriers.BLEACHERS_HEIGHT + " m unless OpenStreetMap says)<br>"
+			+ "and the bridges near the track (man_made=bridge, a deck " + Barriers.BRIDGE_CLEARANCE + " m up unless OpenStreetMap says), made as buildings.<br>"
+			+ "They're drawn and shown with the buildings, as tall as OpenStreetMap says, else their kind's usual height.</html>");
 		treesCheck.addActionListener(e -> {
 			forestField.setEnabled(treesCheck.isSelected());
 			match();
@@ -767,7 +775,8 @@ public class BarrierDialog extends JDialog
 					}
 					downloadButton.setText("Download again");
 					String osmTime = utils.geo.Raceways.osmTimestamp(json);
-					String withThem = (withBuildings ? String.format(Locale.US, ", %d building%s", buildings.size(), buildings.size() == 1 ? "" : "s") : "")
+					String withThem = (withBuildings ? String.format(Locale.US, ", %d building%s, %d tower%s and pole%s", buildings.size(), buildings.size() == 1 ? "" : "s",
+						poles.poles.size(), poles.poles.size() == 1 ? "" : "s", poles.poles.size() == 1 ? "" : "s") : "")
 						+ (withTrees ? String.format(Locale.US, ", %d tree%s", trees.size(), trees.size() == 1 ? "" : "s") : "");
 					status.setText(String.format(Locale.US, "%d barrier lines%s within %.0f m of the track's middle%s.", barriers.size(), withThem, area[2],
 						osmTime != null ? " (OpenStreetMap as of " + osmTime + ")" : ""));
@@ -792,6 +801,15 @@ public class BarrierDialog extends JDialog
 	{
 		buildings = new ArrayList<gui.view.CircuitView.OsmBuilding>();
 		trees = new ArrayList<utils.geo.Trees.Placed>();
+		poles = new utils.geo.Poles.Found();
+		try
+		{
+			poles = utils.geo.Poles.read(json, frame);
+		}
+		catch (IOException e)
+		{
+			// none
+		}
 		woods = new ArrayList<utils.geo.Trees.Wood>();
 		try
 		{
@@ -830,7 +848,61 @@ public class BarrierDialog extends JDialog
 	 */
 	private String buildingStats()
 	{
-		return buildingsOnly() + treeStats();
+		return buildingsOnly() + poleStats() + treeStats();
+	}
+
+	/** @return the towers and poles for the summary: how many of each kind, the tallest and the power lines; empty for none */
+	private String poleStats()
+	{
+		// the ones within the terrain's border, as the buildings
+		gui.view.CircuitView view = editorFrame.getCircuitView();
+		utils.geo.Poles.Found poles = view != null ? this.poles.within(view.terrainBorder()) : this.poles;
+		int outside = this.poles.poles.size() + this.poles.boards.size() - poles.poles.size() - poles.boards.size();
+		if (poles.poles.isEmpty() && poles.boards.isEmpty())
+			return this.poles.poles.isEmpty() && this.poles.boards.isEmpty() ? ""
+				: String.format(Locale.US, "\n\nTowers, poles and advertising: none within the terrain border (%d in the download are outside it)", outside);
+		java.util.Map<utils.geo.Poles.Kind, Integer> kinds = new java.util.EnumMap<utils.geo.Poles.Kind, Integer>(utils.geo.Poles.Kind.class);
+		utils.geo.Poles.Placed tallest = null;
+		int tagged = 0;
+		for (utils.geo.Poles.Placed p : poles.poles)
+		{
+			kinds.merge(p.kind, 1, Integer::sum);
+			if (!p.defaultHeight)
+			{
+				tagged++;
+				if (tallest == null || p.height > tallest.height)
+					tallest = p;
+			}
+		}
+		StringBuilder text = new StringBuilder(String.format(Locale.US, "\n\nTowers and poles within the terrain border (%d more towers, poles and boards "
+			+ "in the download are outside it): %d", outside, poles.poles.size()));
+		String sep = " (";
+		for (java.util.Map.Entry<utils.geo.Poles.Kind, Integer> k : kinds.entrySet())
+		{
+			text.append(sep).append(k.getValue()).append(' ').append(k.getKey().label).append(k.getValue() == 1 ? "" : "s");
+			sep = ", ";
+		}
+		if (!kinds.isEmpty())
+			text.append(')');
+		text.append(String.format(Locale.US, ", %d with OpenStreetMap's height%s", tagged, tallest != null ? " (tallest: " + tallest.label() + ")" : ""));
+		if (!poles.lines.isEmpty())
+			text.append(String.format(Locale.US, "; %d power line%s", poles.lines.size(), poles.lines.size() == 1 ? "" : "s"));
+		if (!poles.boards.isEmpty())
+		{
+			java.util.Map<utils.geo.Poles.BoardKind, Integer> boards = new java.util.EnumMap<utils.geo.Poles.BoardKind, Integer>(utils.geo.Poles.BoardKind.class);
+			for (utils.geo.Poles.Board b : poles.boards)
+				boards.merge(b.kind, 1, Integer::sum);
+			text.append("\nAdvertising and gantries:");
+			String between = " ";
+			for (java.util.Map.Entry<utils.geo.Poles.BoardKind, Integer> k : boards.entrySet())
+			{
+				String label = k.getKey().label;
+				text.append(between).append(k.getValue()).append(' ')
+					.append(k.getValue() == 1 ? label : k.getKey() == utils.geo.Poles.BoardKind.GANTRY ? "gantries" : label + "s");
+				between = ", ";
+			}
+		}
+		return text.toString();
 	}
 
 	/**

@@ -2158,6 +2158,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (osmBuildings != null)
 				drawOsmBuildings((Graphics2D) g);
 
+			if (osmPoles != null)
+				drawOsmPoles((Graphics2D) g);
+
 			if (osmBarriers != null)
 				drawOsmBarriers((Graphics2D) g);
 
@@ -2781,8 +2784,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					found = marker.getKey();
 		if (found == null)
 		{
-			if (getToolTipText() != null)
-				setToolTipText(null);
+			// else OpenStreetMap's tower or pole there: what it is and how tall
+			String tip = osmPoleLabelAt(e.getPoint());
+			if (!java.util.Objects.equals(tip, getToolTipText()))
+				setToolTipText(tip);
 			return;
 		}
 		// the unit as the game reads it: without one, meters on a straight and radians on a curve
@@ -3061,7 +3066,163 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void setOsmBuildings(List<OsmBuilding> buildings)
 	{
 		osmBuildings = buildings;
+		if (buildings == null)
+			osmPoles = null;
 		repaint();
+	}
+
+	/** OpenStreetMap's towers and poles and its power lines, shown with the buildings; null for none */
+	private utils.geo.Poles.Found	osmPoles	= null;
+
+	/** @return OpenStreetMap's towers, poles, power lines, boards and gantries shown, within the terrain's border (see Poles.Found.within); null for none */
+	private utils.geo.Poles.Found osmPolesInside()
+	{
+		return osmPoles == null ? null : osmPoles.within(terrainBorder());
+	}
+
+	/** Shows OpenStreetMap's towers, poles and power lines with its buildings, or none (null). */
+	public void setOsmPoles(utils.geo.Poles.Found poles)
+	{
+		osmPoles = poles;
+		repaint();
+	}
+
+	/** the smallest a tower or pole is drawn, pixels across, so it shows when zoomed out */
+	private static final double	POLE_SMALLEST	= 5;
+
+	/**
+	 * Draws OpenStreetMap's power lines, thin and grey, its advertising boards as thick
+	 * orange lines (screens dark), its gantries as thick purple ones, and its towers
+	 * and poles as dots their width (at least POLE_SMALLEST), colored by kind:
+	 * floodlights yellow, lamps pale yellow, towers brown, masts grey, flagpoles red,
+	 * advertising columns orange, pylons and power poles dark grey.
+	 */
+	private void drawOsmPoles(Graphics2D g)
+	{
+		// only the ones within the terrain's border, as the buildings
+		utils.geo.Poles.Found osmPoles = osmPolesInside();
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setStroke(new java.awt.BasicStroke(1f));
+		g.setColor(new Color(0x5A, 0x5A, 0x6E));
+		for (double[][] line : osmPoles.lines)
+		{
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int i = 0; i < line.length; i++)
+			{
+				Point2D.Double p = new Point2D.Double(line[i][0], line[i][1]);
+				affineTransform.transform(p, p);
+				if (i == 0)
+					path.moveTo(p.x, p.y);
+				else
+					path.lineTo(p.x, p.y);
+			}
+			g.draw(path);
+		}
+		double scale = Math.abs(affineTransform.getScaleX());
+		for (utils.geo.Poles.Board board : osmPoles.boards)
+		{
+			g.setStroke(new java.awt.BasicStroke((float) Math.max(3, board.kind.thickness * scale), java.awt.BasicStroke.CAP_BUTT,
+				java.awt.BasicStroke.JOIN_ROUND));
+			g.setColor(board.kind == utils.geo.Poles.BoardKind.GANTRY ? new Color(0x7A, 0x4A, 0xA8)
+				: board.kind == utils.geo.Poles.BoardKind.SCREEN ? new Color(0x30, 0x30, 0x38) : new Color(0xE8, 0x80, 0x20));
+			g.draw(boardPath(board));
+		}
+		g.setStroke(new java.awt.BasicStroke(1f));
+		for (utils.geo.Poles.Placed pole : osmPoles.poles)
+		{
+			Point2D.Double p = new Point2D.Double(pole.x, pole.y);
+			affineTransform.transform(p, p);
+			double d = Math.max(POLE_SMALLEST, pole.width * scale);
+			java.awt.geom.Ellipse2D.Double dot = new java.awt.geom.Ellipse2D.Double(p.x - d / 2, p.y - d / 2, d, d);
+			g.setColor(poleColor(pole.kind));
+			g.fill(dot);
+			g.setColor(Color.DARK_GRAY);
+			g.draw(dot);
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** @return the 2D view's color for a kind of tower or pole */
+	private static Color poleColor(utils.geo.Poles.Kind kind)
+	{
+		switch (kind)
+		{
+		case FLOODLIGHT:
+			return new Color(0xF0, 0xC0, 0x20);
+		case LAMP:
+			return new Color(0xF5, 0xE6, 0x96);
+		case TOWER:
+			return new Color(0x9A, 0x64, 0x3C);
+		case COMMUNICATION:
+		case MAST:
+			return new Color(0xA0, 0xA0, 0xAA);
+		case FLAGPOLE:
+			return new Color(0xD0, 0x30, 0x30);
+		case AD_COLUMN:
+			return new Color(0xE8, 0x80, 0x20);
+		default:
+			return new Color(0x50, 0x50, 0x5A);
+		}
+	}
+
+	/** @return a board's line in the view */
+	private java.awt.geom.Path2D.Double boardPath(utils.geo.Poles.Board board)
+	{
+		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+		for (int i = 0; i < board.points.length; i++)
+		{
+			Point2D.Double p = new Point2D.Double(board.points[i][0], board.points[i][1]);
+			affineTransform.transform(p, p);
+			if (i == 0)
+				path.moveTo(p.x, p.y);
+			else
+				path.lineTo(p.x, p.y);
+		}
+		return path;
+	}
+
+	/** @return the label of the tower, pole, board or gantry within a few pixels of a point in the view, or null */
+	private String osmPoleLabelAt(Point screen)
+	{
+		utils.geo.Poles.Placed pole = osmPoleAt(screen);
+		utils.geo.Poles.Found osmPoles = osmPolesInside();
+		if (pole != null || osmPoles == null)
+			return pole == null ? null : pole.label();
+		double scale = Math.abs(affineTransform.getScaleX());
+		for (utils.geo.Poles.Board board : osmPoles.boards)
+		{
+			java.awt.Shape near = new java.awt.BasicStroke((float) Math.max(3, board.kind.thickness * scale) + 4).createStrokedShape(boardPath(board));
+			if (near.contains(screen))
+				return board.label();
+		}
+		return null;
+	}
+
+	/** @return the tower or pole within a few pixels of a point in the view, or null */
+	public utils.geo.Poles.Placed osmPoleAt(Point screen)
+	{
+		utils.geo.Poles.Found osmPoles = osmPolesInside();
+		if (osmPoles == null)
+			return null;
+		double scale = Math.abs(affineTransform.getScaleX());
+		utils.geo.Poles.Placed best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (utils.geo.Poles.Placed pole : osmPoles.poles)
+		{
+			Point2D.Double p = new Point2D.Double(pole.x, pole.y);
+			affineTransform.transform(p, p);
+			double d = p.distance(screen.x, screen.y), reach = Math.max(POLE_SMALLEST, pole.width * scale) / 2 + 2;
+			if (d <= reach && d < bestDistance)
+			{
+				best = pole;
+				bestDistance = d;
+			}
+		}
+		return best;
 	}
 
 	/**

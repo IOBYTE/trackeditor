@@ -68,6 +68,7 @@ set(_JAVA_SRC
       gui/view/SegmentSplitter.java
       gui/view3d/Buildings3D.java
       gui/view3d/Trees3D.java
+      gui/view3d/Poles3D.java
       gui/view3d/CameraPlayer.java
       gui/view3d/OrbitCamera.java
       gui/view3d/RaceLine.java
@@ -122,6 +123,7 @@ set(_JAVA_SRC
       utils/geo/BarrierHeights.java
       utils/geo/Barriers.java
       utils/geo/Trees.java
+      utils/geo/Poles.java
       utils/geo/BuildingPads.java
       utils/geo/DataCredits.java
       utils/geo/EdgeHeights.java

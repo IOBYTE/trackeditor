@@ -153,14 +153,19 @@ final class Buildings3D
 	{
 		try
 		{
-			List<Barriers.Building> buildings = Barriers.parseBuildings(new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+			String json = new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+			List<Barriers.Building> buildings = Barriers.parseBuildings(json);
 			Ground ground = map != null ? Ground.fromMap(map, track, margin, minimum, maximum) : null;
 			String groundFrom = ground != null ? "ground from " + map.getName() : "no elevation map: on the nearest road's height";
 			if (ground == null)
 				ground = Ground.fromRoad(track);
 			if (border != null)
 				buildings.removeIf(b -> !within(b, frame, border));
-			return make(buildings, frame, ground, groundFrom + (border != null ? ", within the terrain border" : ""));
+			Result made = make(buildings, frame, ground, groundFrom + (border != null ? ", within the terrain border" : ""));
+			// and the towers, poles, power lines, advertising and gantries, which come with them (within the border too)
+			utils.geo.Poles.Found poles = utils.geo.Poles.read(json, frame);
+			poles = poles.within(border);
+			return Poles3D.add(made, poles, ground);
 		}
 		catch (Exception e)
 		{
@@ -396,7 +401,7 @@ final class Buildings3D
 	private static final java.util.Set<String>	NO_OPENINGS			= new java.util.HashSet<String>(java.util.Arrays.asList("roof", "carport",
 		"grandstand", "stadium", "chimney", "greenhouse", "ruins", "bunker", "storage_tank", "silo", "tank", "transformer_tower", "water_tower", "tower",
 		"bridge", "construction", "shed", "hut", "cabin", "cowshed", "barn", "stable", "sty", "toilets", "kiosk", "tent", "container", "digester",
-		"service"));
+		"service", "bleachers"));
 	/** how far apart windows are along a wall, their size and how high off the floor, m */
 	private static final double					WINDOW_EVERY		= 3, WINDOW_WIDTH = 1.2, WINDOW_HEIGHT = 1.4, SILL = 0.9;
 	/** a door's size, m */
