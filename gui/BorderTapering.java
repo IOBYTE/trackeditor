@@ -26,6 +26,21 @@ public final class BorderTapering
 	 */
 	public static int[] apply(EditorFrame editorFrame, UndoGroup undo)
 	{
+		int splits = split(editorFrame, undo);
+		int[] count = new int[1];
+		undo.add(RoadSurface.applyBorderTapers(editorFrame, count));
+		return new int[] { splits, count[0] };
+	}
+
+	/**
+	 * Only the splits for the tapers (the barrier import splits them off before it
+	 * measures the track's widths and sides, so the new ends get theirs too).
+	 *
+	 * @param undo gets an undo step for each split
+	 * @return how many sides were split
+	 */
+	public static int split(EditorFrame editorFrame, UndoGroup undo)
+	{
 		int splits = 0;
 		Map<Segment, List<Double>> cuts = RoadSurface.borderTaperCuts(editorFrame);
 		if (!cuts.isEmpty())
@@ -50,10 +65,12 @@ public final class BorderTapering
 					splits++;
 				}
 			}
+			// the pieces as the file will have them (their arcs and lengths floats), so
+			// what's measured on them is what importing again measures
+			if (splits > 0)
+				plugin.torcs.RoundTrip.normalize(editorFrame);
 			editorFrame.refresh();
 		}
-		int[] count = new int[1];
-		undo.add(RoadSurface.applyBorderTapers(editorFrame, count));
-		return new int[] { splits, count[0] };
+		return splits;
 	}
 }

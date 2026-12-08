@@ -331,7 +331,7 @@ public final class RoadSurface
 			widths(trackContext, segments, kerbOutline, plan);
 		if (plan.hasKerbs)
 			for (int hand = 0; hand < 2; hand++)
-				curbs(segments, hand == 1, kerbs, plan, !trackContext.getVariableBorderWidth());
+				curbs(trackContext, segments, hand == 1, kerbs, plan, !trackContext.getVariableBorderWidth());
 		plan.hasRunoffs = runoffs != null && !runoffs.isEmpty();
 		if (plan.hasRunoffs)
 		{
@@ -421,7 +421,8 @@ public final class RoadSurface
 						kerbAt[s][j < 0 ? 0 : 1] = kerb;
 						continue;
 					}
-					samples.add(new double[] { along + middle * f, Double.isNaN(out) ? 0 : 1, out });
+					// along, whether it's there, its reach, and where on the edge and which way out
+					samples.add(new double[] { along + middle * f, Double.isNaN(out) ? 0 : 1, out, ex, ey, ox / ol, oy / ol });
 					surfaces.add(surface[0]);
 					segmentOf.add(s);
 					kerbOf.add(kerb);
@@ -455,9 +456,19 @@ public final class RoadSurface
 				plan.runoffTooShort += length;
 			}
 		}
+		// where a stretch starts or ends: where the run-off's outline meets the edge
+		java.util.function.Predicate<double[]> narrow = q -> {
+			double kerb = kerbs != null && !kerbs.isEmpty() ? width(q[0], q[1], q[2], q[3], kerbs, null, false) : 0;
+			return !Double.isNaN(narrowRunoff(q[0], q[1], q[2], q[3], runoffs, new String[1], kerb, new double[2]));
+		};
+		double[] edgeAt = new double[n];
+		for (int i = 0; i + 1 < n; i++)
+			edgeAt[i] = has[i] != has[i + 1] ? crossing(samples.get(i), samples.get(i + 1), 3, narrow) : Double.NaN;
 		for (int i = 0; i < n; i++)
 			if (has[i] != has[(i + 1) % n] && (i + 1 < n))
-				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+				plan.ends.add(edgeAt[i]);
+		// where a stretch ends square (along the track, and the run-off's width there)
+		List<double[]> squareEnds = new ArrayList<double[]>();
 		// a short piece at each end of a stretch, split off, where the border tapers from
 		// its neighbour's width (see the ends below): the border and side strips meet
 		// there, with no step across (a crack where their heights differ)
@@ -468,11 +479,24 @@ public final class RoadSurface
 			int j = i;
 			while (j + 1 < n && has[j + 1])
 				j++;
-			double start = (samples.get(i - 1)[0] + samples.get(i)[0]) / 2;
+			double start = edgeAt[i - 1];
 			boolean ends = j + 1 < n;
-			double end = ends ? (samples.get(j)[0] + samples.get(j + 1)[0]) / 2 : samples.get(j)[0] + SAMPLE / 2;
+			double end = ends ? edgeAt[j] : samples.get(j)[0] + SAMPLE / 2;
 			double length = end - start;
 			double in = taper(samples, i, j, true), out = ends ? taper(samples, i, j, false) : 0;
+			// a run-off whose outline ends square across (still about as wide at its
+			// last bit as near its end): its border as wide right to the end, no
+			// tapered piece (that's for a run-off that narrows to its end)
+			if (square(samples, i, j, true))
+			{
+				in = 0;
+				squareEnds.add(new double[] { start, samples.get(i)[2] });
+			}
+			if (ends && square(samples, i, j, false))
+			{
+				out = 0;
+				squareEnds.add(new double[] { end, samples.get(j)[2] });
+			}
 			// at most half the stretch
 			if (in + out > length / 2)
 			{
@@ -480,8 +504,9 @@ public final class RoadSurface
 				in *= k;
 				out *= k;
 			}
-			plan.ends.add(start + in);
-			if (ends)
+			if (in > 0)
+				plan.ends.add(start + in);
+			if (ends && out > 0)
 				plan.ends.add(end - out);
 		}
 		List<RunoffBorder> found = new ArrayList<RunoffBorder>();
@@ -524,8 +549,12 @@ public final class RoadSurface
 			double curbStart = 0, curbEnd = 0;
 			if (kerbed * 2 >= with)
 			{
-				curbStart = kerbAt[s][0] > 0 ? kerbAt[s][0] : widestKerb;
-				curbEnd = kerbAt[s][1] > 0 ? kerbAt[s][1] : widestKerb;
+				// (no kerb at one end, but at the other: the kerb starts or stops there, or
+				// tapers to a point there, and the curb tapers from nothing at that end;
+				// none at either, the kerb is inside the segment: its widest)
+				boolean atStart = kerbAt[s][0] > 0, atEnd = kerbAt[s][1] > 0;
+				curbStart = atStart ? kerbAt[s][0] : atEnd ? 0 : widestKerb;
+				curbEnd = atEnd ? kerbAt[s][1] : atStart ? 0 : widestKerb;
 			}
 			String surface = gameSurface(best);
 			found.add(new RunoffBorder(segments.get(s), right, round(Math.max(start, curbStart)), round(Math.max(end, curbEnd)),
@@ -542,19 +571,156 @@ public final class RoadSurface
 			int s = segments.indexOf(r.segment);
 			Segment previous = segments.get((s - 1 + count) % count), next = segments.get((s + 1) % count);
 			double startWidth = r.startWidth, endWidth = r.endWidth, curbStart = r.curbStartWidth, curbEnd = r.curbEndWidth;
+			double[] squareStart = squareEnd(squareEnds, plan.alongStart[s]);
+			double[] squareEnd = s + 1 < count ? squareEnd(squareEnds, plan.alongStart[s + 1]) : null;
 			if (!bordered.contains(previous))
 			{
-				startWidth = neighbourWidth(trackContext, previous, right, false);
+				// (a square end: as wide as the run-off there)
+				startWidth = squareStart != null ? round(squareStart[1]) : neighbourWidth(trackContext, previous, right, false);
 				curbStart = Math.min(curbStart, startWidth);
 			}
 			if (!bordered.contains(next))
 			{
-				endWidth = neighbourWidth(trackContext, next, right, true);
+				endWidth = squareEnd != null ? round(squareEnd[1]) : neighbourWidth(trackContext, next, right, true);
 				curbEnd = Math.min(curbEnd, endWidth);
 			}
+			// on the inside of a curve, short of its centre (the road's apex wide for its
+			// radius): past it the game folds the border over, and the side's inner edge
+			// with it, which nothing then can be built out from
+			double startMost = insideRoom(trackContext, segments, s, right), endMost = insideRoom(trackContext, segments, (s + 1) % count, right);
+			startWidth = Math.min(startWidth, startMost);
+			endWidth = Math.min(endWidth, endMost);
+			curbStart = Math.min(curbStart, startWidth);
+			curbEnd = Math.min(curbEnd, endWidth);
 			plan.runoffBorders.add(new RunoffBorder(r.segment, right, startWidth, endWidth, r.surface, curbStart, curbEnd));
 		}
 	}
+
+	/**
+	 * @return how wide a border (a run-off's or a curb) can be at the segment end (the start of segment s,
+	 *         the end of the one before it) on that hand, m: on the inside of a curve
+	 *         either side of it, its radius there less the road's half width and
+	 *         CENTRE_GAP (rounded down to the centimetre); else no limit
+	 */
+	private static double insideRoom(TrackContext trackContext, SegmentVector segments, int s, boolean right)
+	{
+		int count = segments.size();
+		double room = Double.POSITIVE_INFINITY;
+		for (int k = 0; k < 2; k++)
+		{
+			// the segment starting there (k 0), and the one ending there (k 1)
+			Segment segment = segments.get(k == 0 ? s : (s - 1 + count) % count);
+			if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
+				continue;
+			Curve curve = (Curve) segment;
+			double[] widths = segment.getValidMainWidths(trackContext);
+			double half = k == 0 ? widths[right ? 1 : 0] : widths[right ? 3 : 2];
+			double radius = k == 0 ? curve.getRadiusStart() : curve.getValidRadiusEnd();
+			room = Math.min(room, Math.max(0, Math.floor((radius - half - CENTRE_GAP) * 100) / 100));
+		}
+		return room;
+	}
+
+	/** how far short of a curve's centre a border on its inside ends, m */
+	private static final double	CENTRE_GAP	= 0.1;
+
+	/**
+	 * Sides on the inside of a curve made no wider than to reach CENTRE_GAP short of
+	 * its centre (with the border inside them and the barrier's width): past it the
+	 * game folds the side and its barrier over. At an end two segments share, the
+	 * least room of both, so the corner stays one. The last step of the barrier
+	 * import, whatever made the side that wide (a barrier beyond the centre, a
+	 * zipper's lines meeting past it).
+	 *
+	 * @param count set to how many sides were narrowed
+	 * @return the undo step, null when nothing changed
+	 */
+	public static UndoInterface capSidesAtCentres(TrackContext trackContext, int[] count)
+	{
+		count[0] = 0;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		int n = segments.size();
+		Step step = new Step(segments, "narrowing the sides that reach past their curves' centres");
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State[] states = new GameSides.State[n];
+			GameSides.State state = GameSides.first(right, trackContext);
+			for (int s = 0; s < n; s++)
+				states[s] = state = GameSides.next(state, segments.get(s), right, trackContext);
+			// the room at each segment's start (the end of the one before)
+			double[] room = new double[n];
+			for (int c = 0; c < n; c++)
+			{
+				room[c] = Double.POSITIVE_INFINITY;
+				for (int k = 0; k < 2; k++)
+				{
+					int s = k == 0 ? c : (c - 1 + n) % n;
+					Segment segment = segments.get(s);
+					if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
+						continue;
+					Curve curve = (Curve) segment;
+					double[] widths = segment.getValidMainWidths(trackContext);
+					GameSides.State st = states[s];
+					double half = k == 0 ? widths[right ? 1 : 0] : widths[right ? 3 : 2];
+					double radius = k == 0 ? curve.getRadiusStart() : curve.getValidRadiusEnd();
+					double border = k == 0 ? st.borderStartWidth : st.borderEndWidth;
+					double barrier = Double.isNaN(st.barrierWidth) ? 0 : st.barrierWidth;
+					double r = radius - half - (Double.isNaN(border) ? 0 : border) - barrier - CENTRE_GAP;
+					room[c] = Math.min(room[c], Math.max(0, Math.floor(r * 100) / 100));
+				}
+			}
+			for (int s = 0; s < n; s++)
+			{
+				GameSides.State st = states[s];
+				double start = st.sideStartWidth, end = st.sideEndWidth;
+				double capStart = room[s], capEnd = room[(s + 1) % n];
+				if (!(start > capStart) && !(end > capEnd))
+					continue;
+				Segment segment = segments.get(s);
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				step.before(segment);
+				side.setSideStartWidth(Math.min(start, capStart));
+				side.setSideEndWidth(Math.min(end, capEnd));
+				count[0]++;
+			}
+		}
+		return step.finish();
+	}
+
+	/**
+	 * @return whether a stretch of run-off ends square at its start (else its end):
+	 *         its reach at the stretch's end-most bit SQUARE_END or more of its widest
+	 *         near there (within TAPER_MIN * 3)
+	 */
+	private static boolean square(List<double[]> samples, int first, int last, boolean atStart)
+	{
+		double[] end = samples.get(atStart ? first : last);
+		if (end.length <= 2 || Double.isNaN(end[2]))
+			return false;
+		double widest = 0;
+		for (int i = first; i <= last; i++)
+		{
+			double[] sample = samples.get(i);
+			if (Math.abs(sample[0] - end[0]) <= TAPER_MIN * 3 && !Double.isNaN(sample[2]))
+				widest = Math.max(widest, sample[2]);
+		}
+		return widest > 0 && end[2] >= SQUARE_END * widest;
+	}
+
+	/** how wide a run-off still is at its end-most bit, of its widest near there, to end square */
+	private static final double	SQUARE_END	= 0.7;
+
+	/** @return the square stretch end at a segment end there (within SQUARE_NEAR), null for none */
+	private static double[] squareEnd(List<double[]> squareEnds, double along)
+	{
+		for (double[] end : squareEnds)
+			if (Math.abs(end[0] - along) <= SQUARE_NEAR)
+				return end;
+		return null;
+	}
+
+	/** how far a segment end can be from where a run-off ends square and be that end, m (a cut no nearer an end than the import's KEEP_END isn't made) */
+	private static final double	SQUARE_NEAR	= 2.5;
 
 	/** how long a run-off border's tapered end is at least, m */
 	public static final double	TAPER_MIN	= 3;
@@ -648,6 +814,8 @@ public final class RoadSurface
 		double qx = ox + ux * reach, qy = oy + uy * reach;
 		double x0 = Math.min(ox, qx), x1 = Math.max(ox, qx), y0 = Math.min(oy, qy), y1 = Math.max(oy, qy);
 		double nearest = Double.POSITIVE_INFINITY, out = Double.NaN;
+		// every stretch of the ray inside a run-off (enter, leave)
+		List<double[]> spans = new ArrayList<double[]>();
 		for (Runoff runoff : runoffs)
 		{
 			// any surface: a narrow one at the road's edge is part of the track's side
@@ -658,18 +826,38 @@ public final class RoadSurface
 			for (double[][] q : runoff.ways)
 			{
 				double[] ts = new double[q.length];
+				// (and how much each edge it crosses runs out along the line: |cos|)
+				double[][] crossed = new double[q.length][];
 				int hits = 0;
 				for (int i = 0; i + 1 < q.length; i++)
 				{
 					double t = hit(ox, oy, ux, uy, q[i], q[i + 1]);
 					if (!Double.isNaN(t) && t <= reach)
+					{
+						double ex2 = q[i + 1][0] - q[i][0], ey2 = q[i + 1][1] - q[i][1], el = Math.hypot(ex2, ey2);
+						crossed[hits] = new double[] { t, el < 1e-9 ? 0 : Math.abs(ex2 * ux + ey2 * uy) / el };
 						ts[hits++] = t;
+					}
 				}
 				if (hits == 0)
 					continue;
 				Arrays.sort(ts, 0, hits);
+				Arrays.sort(crossed, 0, hits, (u, v) -> Double.compare(u[0], v[0]));
 				boolean inside = inside(ox, oy, q);
 				double enter = inside ? 0 : Double.NaN;
+				boolean inFirst = inside;
+				double first = enter, firstAlong = 1;
+				for (int i = 0; i < hits; i++)
+				{
+					if (!inFirst)
+					{
+						first = ts[i];
+						firstAlong = crossed[i][1];
+					}
+					else
+						spans.add(new double[] { first, ts[i], firstAlong, crossed[i][1] });
+					inFirst = !inFirst;
+				}
 				for (int i = 0; i < hits; i++)
 				{
 					if (!inside)
@@ -696,7 +884,38 @@ public final class RoadSurface
 				}
 			}
 		}
+		// on into a run-off beside it: two areas mapped side by side along the road,
+		// with an edge between them that runs out across the run-off, are one run-off
+		// (out to the shared edge, where the line out crosses it near the road, the
+		// border would narrow to a notch there). Not over an edge along the road: a wider
+		// run-off mapped beyond a narrow one is the side's
+		if (!Double.isNaN(out))
+			for (boolean longer = true; longer;)
+			{
+				longer = false;
+				for (double[] span : spans)
+					if (Math.abs(span[0] - (out + INSIDE)) <= RUNOFF_JOIN && span[2] >= RUNOFF_ACROSS && span[1] - INSIDE > out + 1e-9
+						&& leftAcross(spans, out + INSIDE))
+					{
+						out = span[1] - INSIDE;
+						longer = true;
+					}
+			}
 		return out - kerb <= NARROW_RUNOFF ? out : Double.NaN;
+	}
+
+	/** how near a run-off can start to where the one before it ends along a line out from the road, and go on from it, m */
+	private static final double	RUNOFF_JOIN	= 0.05;
+	/** how much an edge between two run-offs runs out along the line out, at least (|cos|, 45 degrees), for one to go on from the other */
+	private static final double	RUNOFF_ACROSS	= 0.7;
+
+	/** @return whether a run-off the line out leaves at t is left over an edge that runs out across the run-off */
+	private static boolean leftAcross(List<double[]> spans, double t)
+	{
+		for (double[] span : spans)
+			if (Math.abs(span[1] - t) <= 1e-9)
+				return span[3] >= RUNOFF_ACROSS;
+		return false;
 	}
 
 	private static void runoffs(SegmentVector segments, boolean right, List<Runoff> runoffs, Plan plan)
@@ -740,7 +959,8 @@ public final class RoadSurface
 							found = r.surface;
 							break;
 						}
-					samples.add(new double[] { along + middle * f, found != null ? 1 : 0 });
+					// along, whether it's there, and where it's looked for
+					samples.add(new double[] { along + middle * f, found != null ? 1 : 0, sx, sy });
 					surfaces.add(found);
 					segmentOf.add(s);
 				}
@@ -755,9 +975,16 @@ public final class RoadSurface
 			has[i] = samples.get(i)[1] > 0;
 		settle(has, samples, true);
 		settle(has, samples, false);
+		// where the run-off's outline is, between the two samples
+		java.util.function.Predicate<double[]> inside = q -> {
+			for (Runoff r : runoffs)
+				if (r.contains(q[0], q[1]))
+					return true;
+			return false;
+		};
 		for (int i = 0; i + 1 < n; i++)
 			if (has[i] != has[i + 1])
-				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+				plan.ends.add(crossing(samples.get(i), samples.get(i + 1), 2, inside));
 		for (int s = 0; s < count; s++)
 		{
 			int with = 0, all = 0;
@@ -943,7 +1170,7 @@ public final class RoadSurface
 	}
 
 	/** The curbs on one hand's sides, and where the kerbs along them start and end. */
-	private static void curbs(SegmentVector segments, boolean right, List<Kerb> kerbs, Plan plan, boolean fixed)
+	private static void curbs(TrackContext trackContext, SegmentVector segments, boolean right, List<Kerb> kerbs, Plan plan, boolean fixed)
 	{
 		int count = segments.size();
 		// along the road's edge, the kerb's width out from it at each place (0 for none)
@@ -975,7 +1202,10 @@ public final class RoadSurface
 					double ox = ex - (oa.x + (ob.x - oa.x) * f), oy = ey - (oa.y + (ob.y - oa.y) * f), ol = Math.hypot(ox, oy);
 					if (ol < 1e-9)
 						continue;
-					samples.add(new double[] { along + middle * f, width(ex, ey, ox / ol, oy / ol, kerbs, null, fixed) });
+					int[] chosen = new int[1];
+					double w = width(ex, ey, ox / ol, oy / ol, kerbs, chosen, fixed);
+					// along, the kerb's width, where on the edge, and which kerb
+					samples.add(new double[] { along + middle * f, w, ex, ey, chosen[0] });
 					segmentOf.add(s);
 				}
 				along += middle;
@@ -993,7 +1223,7 @@ public final class RoadSurface
 		// (where the lap starts is a segment end already)
 		for (int i = 0; i + 1 < n; i++)
 			if (kerb[i] != kerb[i + 1])
-				plan.ends.add((samples.get(i)[0] + samples.get(i + 1)[0]) / 2);
+				plan.ends.add(kerbEnd(samples, kerb, i, kerbs));
 		// each segment's side: a curb where most of it has a kerb, as wide as the kerbs nearest its ends
 		double[][] widths = new double[count][];
 		double[] found = new double[count];
@@ -1031,8 +1261,97 @@ public final class RoadSurface
 		}
 		for (int s = 0; s < count; s++)
 			if (widths[s] != null)
-				plan.curbs.add(new Curb(segments.get(s), right, widths[s][0], widths[s][1], found[s]));
+			{
+				// on the inside of a curve, short of its centre, as a run-off's border
+				// (insideRoom: the same at an end two segments share)
+				double start = Math.min(widths[s][0], insideRoom(trackContext, segments, s, right));
+				double end = Math.min(widths[s][1], insideRoom(trackContext, segments, (s + 1) % count, right));
+				plan.curbs.add(new Curb(segments.get(s), right, start, end, found[s]));
+			}
 	}
+
+	/**
+	 * @return how far along the track the kerb starts or ends between samples i and
+	 *         i + 1 (one has a kerb, the other none): where the line across the track
+	 *         through OpenStreetMap's kerb's end is, so it's the same place however the
+	 *         segments (and so the samples) fall; halfway between them when the kerb
+	 *         there is an area, or none of its ends is near
+	 */
+	private static double kerbEnd(List<double[]> samples, boolean[] kerb, int i, List<Kerb> kerbs)
+	{
+		double[] a = samples.get(i), b = samples.get(i + 1);
+		double halfway = (a[0] + b[0]) / 2;
+		// the kerb: the one found at the sample with it, else the nearest found that way
+		int with = kerb[i] ? i : i + 1, way = kerb[i] ? -1 : 1;
+		int index = -1;
+		for (int k = with, m = 0; k >= 0 && k < samples.size() && m <= KERB_END_SAMPLES && index < 0; k += way, m++)
+			if (kerb[k] && samples.get(k)[4] >= 0)
+				index = (int) samples.get(k)[4];
+		if (index < 0 || kerbs.get(index).area)
+			return halfway;
+		double ex = b[2] - a[2], ey = b[3] - a[3], lg = ex * ex + ey * ey;
+		if (lg < 1e-12)
+			return halfway;
+		double[][] q = kerbs.get(index).points;
+		double best = Double.NaN, score = Double.POSITIVE_INFINITY;
+		for (double[] end : new double[][] { q[0], q[q.length - 1] })
+		{
+			double f = ((end[0] - a[2]) * ex + (end[1] - a[3]) * ey) / lg;
+			if (f < -KERB_END_SAMPLES || f > 1 + KERB_END_SAMPLES || Math.abs(f - 0.5) >= score)
+				continue;
+			score = Math.abs(f - 0.5);
+			best = a[0] + f * (b[0] - a[0]);
+		}
+		return Double.isNaN(best) ? halfway : best;
+	}
+
+	/**
+	 * @return how far along the track a run-off starts or ends between two samples
+	 *         (along first, then the place, from index at: x, y, and for a narrow
+	 *         run-off the way out), where the test of whether it's there changes: found
+	 *         by halving, so it's where its outline is, however the segments (and the
+	 *         samples) fall; halfway when the test is the same at both (a stretch
+	 *         settle joined up or left out)
+	 */
+	private static double crossing(double[] a, double[] b, int at, java.util.function.Predicate<double[]> there)
+	{
+		double halfway = (a[0] + b[0]) / 2;
+		int k = b.length - at;
+		java.util.function.DoubleFunction<double[]> place = f -> {
+			double[] q = new double[k];
+			for (int m = 0; m < k; m++)
+				q[m] = a[at + m] + (b[at + m] - a[at + m]) * f;
+			if (k >= 4)
+			{
+				double l = Math.hypot(q[2], q[3]);
+				if (l > 1e-9)
+				{
+					q[2] /= l;
+					q[3] /= l;
+				}
+			}
+			return q;
+		};
+		boolean from = there.test(place.apply(0));
+		if (from == there.test(place.apply(1)))
+			return halfway;
+		double lo = 0, hi = 1;
+		for (int m = 0; m < CROSSING_STEPS; m++)
+		{
+			double mid = (lo + hi) / 2;
+			if (there.test(place.apply(mid)) == from)
+				lo = mid;
+			else
+				hi = mid;
+		}
+		return a[0] + (lo + hi) / 2 * (b[0] - a[0]);
+	}
+
+	/** how many times crossing halves the gap between two samples (a metre to a millimetre) */
+	private static final int	CROSSING_STEPS	= 10;
+
+	/** how many samples from where the kerb is found to change its end may be (kerbEnd) */
+	private static final int	KERB_END_SAMPLES	= 2;
 
 	/** @return the kerb's width at the sample, the middle one of it and the next two the way given that have one */
 	private static double nearWidth(List<double[]> samples, boolean[] kerb, int from, int way)
@@ -1274,7 +1593,11 @@ public final class RoadSurface
 			// pointed end is low (GameSides)
 			side.setBorderStartHeight(Double.NaN);
 			side.setBorderEndHeight(Double.NaN);
-			side.setBorderHeight(curb && was.borderHeight > 0 ? was.borderHeight : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
+			// the curb's own height: its wide end's (a curb that narrows is lower at its
+			// narrow end, its height going with its width; that end's height, taken as the
+			// curb's, would be scaled down again each time, the curb lower each import)
+			double high = Math.max(was.borderStartHeight, was.borderEndHeight);
+			side.setBorderHeight(curb && high > 0 ? high : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
 			if (c.startWidth == c.endWidth || !variable)
 			{
 				side.setBorderStartWidth(Double.NaN);
@@ -1452,7 +1775,7 @@ public final class RoadSurface
 	}
 
 	/*
-	 * CSR, experimental: tapered border ends. Where a curb, a plan border or a wall ends with a
+	 * CSR, experimental: tapered border ends. Where a curb or a wall ends with a
 	 * width and the next segment's side has no border (or one starts after a side with
 	 * none), the side's inner edge jumps from the border's outer edge to the road's
 	 * edge: a curb's or a raised border's height, and the slope across it, leave a
@@ -1503,10 +1826,15 @@ public final class RoadSurface
 		}
 	}
 
-	/** @return whether a border can taper: a curb, a plan border or a wall */
+	/**
+	 * @return whether a border can taper into a bare side: a curb or a wall. Not a
+	 *         plan border (a run-off's): it ends as its run-off does, narrowing along
+	 *         its own end where the run-off narrows to it (RoadSurface.runoffBorders),
+	 *         square where it ends square
+	 */
 	private static boolean tapers(GameSides.State s)
 	{
-		return "curb".equals(s.borderStyle) || "plan".equals(s.borderStyle) || "wall".equals(s.borderStyle);
+		return "curb".equals(s.borderStyle) || "wall".equals(s.borderStyle);
 	}
 
 	/** @return the sides with no border next to a curb's, a plan border's or a wall's end with a width (CSR, experimental) */
@@ -1965,6 +2293,94 @@ public final class RoadSurface
 		return java.util.Objects.equals(a.borderStyle, b.borderStyle) && java.util.Objects.equals(a.borderSurface, b.borderSurface)
 			&& Math.abs(a.borderStartWidth - b.borderStartWidth) < 1e-6 && Math.abs(a.borderEndWidth - b.borderEndWidth) < 1e-6
 			&& Math.abs(a.borderStartHeight - b.borderStartHeight) < 1e-6 && Math.abs(a.borderEndHeight - b.borderEndHeight) < 1e-6;
+	}
+
+	/**
+	 * CSR, experimental: leaves out a border's or its curb's start width or height
+	 * that only says what the segment before ends with, where the border carries on
+	 * (the same style and surface): a start not set is the end before it (GameSides),
+	 * so the track is the same, with no discontinuity to set. Each is left out only
+	 * where the side's values come out the same without it.
+	 *
+	 * @param count set to how many start values were left out
+	 * @return the undo step, null when nothing changed
+	 */
+	public static UndoInterface tidyStarts(TrackContext trackContext, int[] count)
+	{
+		count[0] = 0;
+		if (!trackContext.getVariableBorderWidth())
+			return null;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Step step = new Step(segments, "leaving out the borders' start values that carry on from the segment before");
+		boolean any = false;
+		for (boolean right : new boolean[] { false, true })
+		{
+			GameSides.State previous = GameSides.first(right, trackContext);
+			for (Segment segment : segments)
+			{
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				GameSides.State now = GameSides.next(previous, segment, right, trackContext);
+				if (same(previous.borderStyle, now.borderStyle) && same(previous.borderSurface, now.borderSurface))
+				{
+					boolean curbOn = same(previous.curbSurface, now.curbSurface);
+					double[] was = { side.getBorderStartWidth(), side.getBorderStartHeight(), side.getCurbStartWidth(), side.getCurbStartHeight() };
+					double[] before = { previous.borderEndWidth, previous.borderEndHeight, previous.curbEndWidth, previous.curbEndHeight };
+					boolean[] drop = new boolean[4];
+					boolean dropping = false;
+					for (int i = 0; i < 4; i++)
+					{
+						drop[i] = !Double.isNaN(was[i]) && (i < 2 || curbOn) && Math.abs(was[i] - before[i]) < CARRIES_ON;
+						dropping |= drop[i];
+					}
+					if (dropping)
+					{
+						SegmentSide kept = (SegmentSide) side.clone();
+						step.before(segment);
+						if (drop[0])
+							side.setBorderStartWidth(Double.NaN);
+						if (drop[1])
+							side.setBorderStartHeight(Double.NaN);
+						if (drop[2])
+							side.setCurbStartWidth(Double.NaN);
+						if (drop[3])
+							side.setCurbStartHeight(Double.NaN);
+						// only where it changes nothing
+						if (sameState(now, GameSides.next(previous, segment, right, trackContext)))
+						{
+							for (boolean d : drop)
+								if (d)
+									count[0]++;
+							any = true;
+						}
+						else
+							side.set(kept);
+					}
+				}
+				previous = now;
+			}
+		}
+		return any ? step.finish() : null;
+	}
+
+	/** how near a start value is to the end before it to be that end, m */
+	private static final double	CARRIES_ON	= 0.0005;
+
+	private static boolean same(String a, String b)
+	{
+		return a == null ? b == null : a.equals(b);
+	}
+
+	/** @return whether two sides' states are the same where a start value left out could change them */
+	private static boolean sameState(GameSides.State a, GameSides.State b)
+	{
+		double[] x = { a.borderStartWidth, a.borderEndWidth, a.borderStartHeight, a.borderEndHeight, a.curbStartWidth, a.curbEndWidth, a.curbStartHeight,
+			a.curbEndHeight, a.sideStartWidth, a.sideEndWidth };
+		double[] y = { b.borderStartWidth, b.borderEndWidth, b.borderStartHeight, b.borderEndHeight, b.curbStartWidth, b.curbEndWidth, b.curbStartHeight,
+			b.curbEndHeight, b.sideStartWidth, b.sideEndWidth };
+		for (int i = 0; i < x.length; i++)
+			if (!(Math.abs(x[i] - y[i]) < 1e-9 || Double.isNaN(x[i]) && Double.isNaN(y[i])))
+				return false;
+		return a.borderHeightsFromWidths == b.borderHeightsFromWidths;
 	}
 
 	/**

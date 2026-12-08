@@ -67,6 +67,9 @@ public final class Barriers
 		}
 	}
 
+	/** a guard rail with a catch fence on it (the barrier import's option: OpenStreetMap maps the rail), built as the fence */
+	public static final String	GUARD_RAIL_FENCE	= "guard rail with fence";
+
 	/** @return how the track builds the kind of barrier (kind's words; a wall for one it doesn't know) */
 	public static Profile profile(String kind)
 	{
@@ -83,6 +86,7 @@ public final class Barriers
 		case "cable barrier":
 			return new Profile(FENCE, "barrier-grille", 0, 0.8);
 		case "fence":
+		case GUARD_RAIL_FENCE:
 			return new Profile(FENCE, "barrier-grille", 0, 3);
 		case "panel fence":
 			return new Profile(FENCE, "barrier-grille", 0, 2);

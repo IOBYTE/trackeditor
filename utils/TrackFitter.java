@@ -308,7 +308,10 @@ public final class TrackFitter
 			double heading = (xAxis - Math.toDegrees(result.startHeading)) % 360;
 			if (heading < 0)
 				heading += 360;
-			georeference.setHeading(Math.round(heading * 100) / 100.0);
+			// as fitted, not rounded: the track was fitted in this frame, and OpenStreetMap's
+			// barriers, kerbs and outline are placed on it by it (a hundredth of a degree
+			// off turns them round the start, 9 cm off a kilometre away)
+			georeference.setHeading(heading);
 		}
 		if (result.hasHeights && !result.segments.isEmpty())
 		{

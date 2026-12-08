@@ -60,6 +60,7 @@ public  class Properties
 	// the barrier import's options (BarrierDialog), each null when not set: the dialog's default
 	private Boolean			barrierWalls	= null;
 	private Boolean			barrierFences	= null;
+	private Boolean			barrierGuardRailFence	= null;
 	private Boolean			barrierGaps	= null;
 	private Boolean			barrierEnds	= null;
 	private Boolean			barrierSideWidths	= null;
@@ -628,6 +629,18 @@ public  class Properties
 	public void setBarrierWalls(Boolean barrierWalls)
 	{
 		this.barrierWalls = barrierWalls;
+	}
+
+	/** @return the barrier import's option: guard rails have a fence on them; null when not set */
+	public Boolean getBarrierGuardRailFence()
+	{
+		return barrierGuardRailFence;
+	}
+
+	/** @param barrierGuardRailFence the barrier import's option: guard rails have a fence on them, built as it; null for the dialog's default */
+	public void setBarrierGuardRailFence(Boolean barrierGuardRailFence)
+	{
+		this.barrierGuardRailFence = barrierGuardRailFence;
 	}
 
 	/** @return the barrier import's option: fences; null when not set */

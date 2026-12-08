@@ -275,7 +275,8 @@ public class ElevationMapDialog extends JDialog
 					String from = r.fromArea ? "from a GeoTIFF of the area"
 						: String.format(Locale.US, "from %d heights %.0f m apart", r.samples, r.spacing)
 							+ (r.fallback == null ? "" : " (" + source.name + " couldn't send it as a GeoTIFF: " + r.fallback + ")");
-					status.setText(String.format(Locale.US, "<html><body style='width:420px'>Saved %s in %d s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</body></html>",
+					// green: the map is made (in red, an error)
+					status.setText(String.format(Locale.US, "<html><body style='width:420px'><span style='color:#3b6d11'>Saved %s in %d s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</span></body></html>",
 						file.getName(), took, r.image.getWidth(), r.image.getHeight(), r.pixel, r.minimum, r.maximum, from, moved, missing, pads));
 					pack();
 				}

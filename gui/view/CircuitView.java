@@ -3646,16 +3646,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (keep && drawn != null && drawn.points.size() >= 2)
 		{
 			invisibleLines.add(drawn);
-			saveInvisible(new ArrayList<double[][]>());
+			saveInvisible(new ArrayList<double[][]>(), continued != null ? "drawing on from an invisible barrier's end" : "drawing an invisible barrier");
 		}
 		else if (continued != null)
 			invisibleLines.add(continued);
 		repaint();
 	}
 
-	private void saveInvisible(List<double[][]> removed)
+	/** keeps the invisible barriers as they are now, the edit (what) on Edit > Undo */
+	private void saveInvisible(List<double[][]> removed, String what)
 	{
-		editorFrame.saveInvisibleBarriers(invisibleLines, removed);
+		editorFrame.saveInvisibleBarriers(invisibleLines, removed, what);
 	}
 
 	/** @return the place a click at (x, y) on the screen puts a point: a barrier's end or another invisible barrier's point there, else where it is; and whether it's a barrier's end */
@@ -3841,7 +3842,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					List<double[][]> removed = new ArrayList<double[][]>();
 					Invisible yours = makeYours(line, removed);
 					yours.points.remove(i);
-					saveInvisible(removed);
+					saveInvisible(removed, "deleting an invisible barrier's point");
 					repaint();
 				});
 				menu.add(drop);
@@ -3854,7 +3855,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					List<double[][]> removed = new ArrayList<double[][]>();
 					Invisible yours = makeYours(line, removed);
 					if (!removed.isEmpty())
-						saveInvisible(removed);
+						saveInvisible(removed, "making the editor's invisible barrier yours");
 					invisibleLines.remove(yours);
 					startInvisibleBarrier(null);
 					List<double[]> points = new ArrayList<double[]>(yours.points);
@@ -3876,7 +3877,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				Point2D.Double real = new Point2D.Double(e.getX(), e.getY());
 				inverseAffineTransform.transform(real, real);
 				yours.points.add(i + 1, new double[] { real.x, real.y });
-				saveInvisible(removed);
+				saveInvisible(removed, "adding a point to an invisible barrier");
 				repaint();
 			});
 			menu.add(add);
@@ -3888,7 +3889,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (!line.yours)
 				removed.add(ends(line));
 			invisibleLines.remove(line);
-			saveInvisible(removed);
+			saveInvisible(removed, "deleting an invisible barrier");
 			repaint();
 		});
 		menu.add(delete);
@@ -3917,7 +3918,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			removed.add(invisibleDragEnds);
 			invisibleLines.set(invisibleLines.indexOf(line), new Invisible(true, line.points));
 		}
-		saveInvisible(removed);
+		saveInvisible(removed, "moving an invisible barrier's point");
 		repaint();
 	}
 

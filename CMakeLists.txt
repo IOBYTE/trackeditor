@@ -66,6 +66,7 @@ set(_JAVA_SRC
       gui/view/CircuitViewSelectionEvent.java
       gui/view/CircuitViewSelectionListener.java
       gui/view/SegmentSplitter.java
+      gui/view3d/Grandstands3D.java
       gui/view3d/Buildings3D.java
       gui/view3d/Trees3D.java
       gui/view3d/Poles3D.java
@@ -82,6 +83,7 @@ set(_JAVA_SRC
       miscel/TCPopupEventQueue.java
       plugin/torcs/GfParmNumbers.java
       plugin/torcs/NoOpEntityResolver.java
+      plugin/torcs/RoundTrip.java
       plugin/torcs/XmlReader.java
       plugin/torcs/XmlWriter.java
       utils/AppName.java
@@ -223,6 +225,7 @@ set(_JAVA_SRC
       utils/undo/UndoSegmentChange.java
       utils/undo/UndoReplaceSegment.java
       utils/undo/UndoImageOffset.java
+      utils/undo/UndoInvisibleBarriers.java
       utils/undo/UndoGroup.java
       utils/undo/UndoSideWidths.java
       utils/undo/UndoSplitSegment.java

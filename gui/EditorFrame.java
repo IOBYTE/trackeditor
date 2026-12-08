@@ -1194,7 +1194,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	/**
 	 * Shows the OpenStreetMap tools, for every game (their experimental parts, such
 	 * as variable widths and side heights, only for CSR with the experimental
-	 * preference on), and the experimental tools only with it: View > Edit track
+	 * preference on), and the experimental tools only with it: Edit > Edit track
 	 * edges, and View's OpenStreetMap run-offs, surface areas, pit lanes and roads,
 	 * and service roads and paths. The OpenStreetMap tools are usable where the
 	 * track has a Georeference to place things by.
@@ -2606,21 +2606,6 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "with its Trees option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
 		showOsmTreesItem.addActionListener(e -> setOsmTreesShown(showOsmTreesItem.isSelected()));
 		viewMenu.add(showOsmTreesItem);
-		editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
-		editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
-			+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
-			+ "the OpenStreetMap road edge. Needs variable track widths (CSR's version 4 file).</html>");
-		editTrackEdgesItem.addActionListener(e -> {
-			if (editTrackEdgesItem.isSelected() && !getVariableTrackWidth())
-			{
-				editTrackEdgesItem.setSelected(false);
-				JOptionPane.showMessageDialog(this, "The track's widths can change along it only with variable track widths (CSR's version 4 file).",
-					"Edit track edges", JOptionPane.INFORMATION_MESSAGE);
-				return;
-			}
-			setEditTrackEdges(editTrackEdgesItem.isSelected());
-		});
-		viewMenu.add(editTrackEdgesItem);
 		viewMenu.add(menuItemShoStartPoint);
 		viewMenu.add(menuItemAddBackground);
 		JMenuItem getBackground = new JMenuItem("Get background image...");
@@ -3341,6 +3326,22 @@ public class EditorFrame extends JFrame implements TrackContext
 			editMenu.add(getUndoMenuItem());
 			editMenu.add(getRedoMenuItem());
 			editMenu.addSeparator();
+			editTrackEdgesItem = new JCheckBoxMenuItem("Edit track edges", editTrackEdges);
+			editTrackEdgesItem.setToolTipText("<html>Handles on the track's edges where each segment starts: drag one along its line across the track to change<br>"
+				+ "the half width there (the end of the segment before and the start of the one after). Right-click one to snap it to<br>"
+				+ "the OpenStreetMap road edge. Needs variable track widths (CSR's version 4 file).</html>");
+			editTrackEdgesItem.addActionListener(e -> {
+				if (editTrackEdgesItem.isSelected() && !getVariableTrackWidth())
+				{
+					editTrackEdgesItem.setSelected(false);
+					JOptionPane.showMessageDialog(this, "The track's widths can change along it only with variable track widths (CSR's version 4 file).",
+						"Edit track edges", JOptionPane.INFORMATION_MESSAGE);
+					return;
+				}
+				setEditTrackEdges(editTrackEdgesItem.isSelected());
+			});
+			editMenu.insert(editTrackEdgesItem, 3);
+			editMenu.insertSeparator(4);
 			JMenuItem preferenceItem = new JMenuItem("Preferences");
 			preferenceItem.addActionListener(new ActionListener()
 			{
@@ -4363,7 +4364,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (step == null || trackData == null)
 			return;
 
-		documentIsModified = true;
+		// the invisible barriers are kept beside the track, not in it
+		if (!(step instanceof utils.undo.UndoInvisibleBarriers))
+			documentIsModified = true;
 		// the surfaces the segment dialog offers can have changed
 		if (step instanceof UndoProperties && view.segmentParamDialog != null)
 			view.segmentParamDialog.refresh();
@@ -4489,19 +4492,17 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * The barrier import downloaded OpenStreetMap again: the 2D view draws the new
-	 * barriers and buildings, where it's showing them.
-	 */
-	/**
 	 * Keeps the invisible barriers as the 2D view has them now (drawn, moved or
-	 * deleted there): in the track's source folder, InvisibleBarriers.SAVED.
+	 * deleted there): in the track's source folder, InvisibleBarriers.SAVED. The edit
+	 * goes on Edit > Undo (UndoInvisibleBarriers).
 	 *
 	 * @param lines all of them, yours and the editor's, in the track's frame
 	 * @param removed the ends of the editor's ones just deleted or changed (made
 	 *            yours): the barrier import doesn't add them again
+	 * @param what what undoing it undoes ("drawing an invisible barrier")
 	 * @return whether they were kept
 	 */
-	public boolean saveInvisibleBarriers(List<gui.view.CircuitView.Invisible> lines, List<double[][]> removed)
+	public boolean saveInvisibleBarriers(List<gui.view.CircuitView.Invisible> lines, List<double[][]> removed, String what)
 	{
 		String title = "Invisible barriers";
 		String path = Properties.getInstance().getPath();
@@ -4515,6 +4516,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
 		try
 		{
+			utils.geo.InvisibleBarriers before = utils.geo.InvisibleBarriers.read(file);
 			utils.geo.InvisibleBarriers kept = utils.geo.InvisibleBarriers.read(file);
 			kept.lines.clear();
 			for (gui.view.CircuitView.Invisible line : lines)
@@ -4538,6 +4540,9 @@ public class EditorFrame extends JFrame implements TrackContext
 			// shown as kept (not read again: the view has them)
 			if (osmBarriersShown != null)
 				osmBarriersShown = osmBarriersShown.substring(0, osmBarriersShown.lastIndexOf('|') + 1) + file.lastModified();
+			// as written (the file's rounding), for undo
+			utils.geo.InvisibleBarriers after = utils.geo.InvisibleBarriers.read(file);
+			utils.undo.Undo.add(new utils.undo.UndoInvisibleBarriers(file, before, after, what, this::invisibleBarriersUndone));
 			return true;
 		}
 		catch (IOException ex)
@@ -4547,6 +4552,15 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
+	/** An invisible barriers edit undone or redone: the 2D view reads them again, where it's showing barriers. */
+	private void invisibleBarriersUndone()
+	{
+		osmBarriersShown = null;
+		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
+			showOsmBarriers(true);
+		view.repaint();
+	}
+
 	/** The barrier import matched the sides again: the 2D view shows the invisible barriers it added, where it's showing barriers. */
 	public void invisibleBarriersMatched()
 	{
@@ -4554,6 +4568,10 @@ public class EditorFrame extends JFrame implements TrackContext
 			showOsmBarriers(true);
 	}
 
+	/**
+	 * The barrier import downloaded OpenStreetMap again: the 2D view draws the new
+	 * barriers and buildings, where it's showing them.
+	 */
 	public void osmDownloaded()
 	{
 		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())

@@ -415,7 +415,8 @@ public class XmlWriter
 	 * @param shape
 	 * @return
 	 */
-	private synchronized Element getSegment(Segment shape)
+	/** (also RoundTrip: a segment as saving writes it) */
+	synchronized Element getSegment(Segment shape)
 	{
 		Attribute name = null;
 		Comment com = null;
@@ -911,11 +912,14 @@ public class XmlWriter
 		Georeference data = trackContext.getTrackData().getGeoreference();
 
 		// TORCS keeps them as floats (good to about a meter), but the file keeps every
-		// digit given, for other tools and for a game that reads them more precisely
+		// digit given, for other tools and for a game that reads them more precisely.
+		// The heading too: the editor places OpenStreetMap's barriers, kerbs and outline
+		// on the track by it, and importing them again after the track is saved and
+		// opened again should place them where they were
 		addPreciseContent(element, "latitude", "deg", data.getLatitude());
 		addPreciseContent(element, "longitude", "deg", data.getLongitude());
 		addContent(element, "altitude", "m", data.getAltitude());
-		addContent(element, "heading", "deg", data.getHeading());
+		addPreciseContent(element, "heading", "deg", data.getHeading());
 
 		return element;
 	}

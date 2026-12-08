@@ -41,7 +41,9 @@ import utils.geo.Imagery;
  * outline, as OSM2World places them: from the terrain's elevation map, as
  * trackgen reads it, or else at the height of the road nearest to it. Its walls
  * go from its min_height up to where its roof starts (Barriers.Building.wallHeight),
- * and its roof is flat there, whatever roof:shape says. A building whose parts
+ * and its roof is flat there, whatever roof:shape says (an open grandstand,
+ * building=grandstand, is stepped seating facing the track instead: see
+ * Grandstands3D). A building whose parts
  * stand in for it isn't drawn, its parts are. As in the 2D view, only those wholly
  * within the terrain's border are drawn: the area trackgen builds terrain on, where
  * they could stand in the game.
@@ -161,7 +163,7 @@ final class Buildings3D
 				ground = Ground.fromRoad(track);
 			if (border != null)
 				buildings.removeIf(b -> !within(b, frame, border));
-			Result made = make(buildings, frame, ground, groundFrom + (border != null ? ", within the terrain border" : ""));
+			Result made = make(buildings, frame, ground, groundFrom + (border != null ? ", within the terrain border" : ""), track);
 			// and the towers, poles, power lines, advertising and gantries, which come with them (within the border too)
 			utils.geo.Poles.Found poles = utils.geo.Poles.read(json, frame);
 			poles = poles.within(border);
@@ -179,8 +181,20 @@ final class Buildings3D
 	}
 
 	/** @return the buildings' strips: each building's walls, roof and (raised off the ground) underside */
-	private static Result make(List<Barriers.Building> buildings, Imagery.Frame frame, Ground ground, String groundFrom)
+	private static Result make(List<Barriers.Building> buildings, Imagery.Frame frame, Ground ground, String groundFrom, GameTrack track)
 	{
+		// the track's middle, for the grandstands to face
+		List<double[]> middles = new ArrayList<double[]>();
+		for (GameTrack.Seg m : track.segs)
+		{
+			float[] l = m.vertex[GameTrack.TR_SL], r = m.vertex[GameTrack.TR_SR];
+			middles.add(new double[] { (l[0] + r[0]) / 2, (l[1] + r[1]) / 2 });
+		}
+		// the grandstands' steps, seats and railings, in a strip each for them all
+		Grandstands3D.Mesh standConcrete = new Grandstands3D.Mesh(strip("grandstand-concrete", Grandstands3D.CONCRETE));
+		Grandstands3D.Mesh standSteel = new Grandstands3D.Mesh(strip("grandstand-railing", Grandstands3D.STEEL));
+		Map<String, Grandstands3D.Mesh> standSeats = new java.util.LinkedHashMap<String, Grandstands3D.Mesh>();
+		int stands = 0;
 		List<TrackScene.Strip> strips = new ArrayList<TrackScene.Strip>();
 		// all the buildings' windows and doors, in a strip each (there are many)
 		Openings openings = new Openings();
@@ -213,6 +227,24 @@ final class Buildings3D
 			double bottom = z + b.minHeight, top = z + b.wallHeight;
 			if (top - bottom < MIN_THICKNESS)
 				top = bottom + MIN_THICKNESS;
+			// a grandstand: stepped seating, facing the track, on the rectangle around its outline
+			if (Grandstands3D.is(b) && b.minHeight == 0 && rings.size() == 1)
+			{
+				Grandstands3D.Place place = Grandstands3D.place(rings.get(0), middles);
+				if (place != null)
+				{
+					float[] seat = color(b.colour, null, null);
+					String key = seat == null ? "" : java.util.Arrays.toString(seat);
+					Grandstands3D.Mesh seats = standSeats.get(key);
+					if (seats == null)
+						standSeats.put(key, seats = new Grandstands3D.Mesh(strip("grandstand-seats" + (key.isEmpty() ? "" : "-" + standSeats.size()),
+							seat != null ? seat : Grandstands3D.SEATS)));
+					Grandstands3D.add(place, bottom, top - bottom, standConcrete, seats, standSteel);
+					stands++;
+					count++;
+					continue;
+				}
+			}
 			float[] wall = color(b.colour, b.material, WALL);
 			float[] roof = color(b.roofColour, b.roofMaterial, "flat".equals(b.roofShape) || b.roofShape == null ? FLAT_ROOF : ROOF);
 
@@ -248,6 +280,18 @@ final class Buildings3D
 			count++;
 		}
 		strips.addAll(openings.strips());
+		if (stands > 0)
+		{
+			for (Grandstands3D.Mesh m : standSeats.values())
+			{
+				m.finish();
+				strips.add(m.strip);
+			}
+			standConcrete.finish();
+			standSteel.finish();
+			strips.add(standConcrete.strip);
+			strips.add(standSteel.strip);
+		}
 		return new Result(strips, count, String.format(Locale.US, "%,d building%s (%s)", count, count == 1 ? "" : "s", groundFrom));
 	}
 

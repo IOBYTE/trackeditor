@@ -1329,7 +1329,8 @@ public class XmlReader
         }
     }
 
-    private Segment setSegment(Element seg, Segment shape,
+    /** (also RoundTrip: a segment as reading reads it) */
+    Segment setSegment(Element seg, Segment shape,
             Segment prev)
     {
         SegmentSide left = shape.getLeft();
