@@ -23,7 +23,7 @@ public final class DataCredits
 	public static final String	OSM			= "Contains information from OpenStreetMap, which is made available at openstreetmap.org "
 		+ "under the Open Database License (ODbL): https://www.openstreetmap.org/copyright";
 
-	/** OpenStreetMap downloads kept in the source folder (gui.OsmImportDialog's and gui.BarrierDialog's) */
+	/** OpenStreetMap downloads kept in the source folder (gui.OsmImportDialog's and gui.OsmFeaturesDialog's) */
 	static final String[]		OSM_FILES	= { "osm_raceways.json", "osm_roads.json", "osm_barriers.json" };
 	/** the import's edge heights (gui.OsmImportDialog.HEIGHTS_SAVED) */
 	static final String			EDGE_HEIGHTS	= "edge_heights.csv";

@@ -1012,8 +1012,8 @@ public final class Zipper
 	 * Closes a clipped stretch's mouth: two lines out to their barriers, one on each
 	 * leg, whose neighbours inside the stretch share a corner, but that meet a little
 	 * past their barriers (the seam reaching the barrier at its tip, a corner of it):
-	 * both end where they meet, a corner they share too, so the two sides between
-	 * them and their neighbours leave no notch between them and the barrier.
+	 * both end where they meet (just short of it), so the two sides between them and
+	 * their neighbours leave no notch between them and the barrier.
 	 *
 	 * @return which lines were
 	 */
@@ -1032,13 +1032,18 @@ public final class Zipper
 				double[] x = meet(la, lb);
 				if (x == null || x[2] <= w[a] + GROWN || x[3] <= w[b] + GROWN || x[2] > w[a] + MOUTH_PAST || x[3] > w[b] + MOUTH_PAST)
 					continue;
-				w[a] = x[2];
-				w[b] = x[3];
+				// (MOUTH_SHORT short of it: two barriers' sides with one corner, worked
+				// out from two lines, are a hair apart in floats, and their edges cross
+				// there, which trackgen's terrain can't be built round)
+				w[a] = x[2] - MOUTH_SHORT;
+				w[b] = x[3] - MOUTH_SHORT;
 				closed[a] = closed[b] = true;
 			}
 		return closed;
 	}
 
+	/** how far short of where they meet a mouth's lines end, m */
+	private static final double	MOUTH_SHORT	= 0.05;
 	/** how far a clipped stretch's mouth lines may go past their barriers to meet, m */
 	private static final double	MOUTH_PAST	= 1;
 	/** how near two corners are to be one, m */

@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-import gui.BarrierDialog;
+import gui.OsmFeaturesDialog;
 import gui.EditorFrame;
 import utils.Properties;
 import utils.SourceFolder;
@@ -65,12 +65,12 @@ final class Trees3D
 	static synchronized Result build(EditorFrame editorFrame, GameTrack track)
 	{
 		String path = Properties.getInstance().getPath();
-		File file = SourceFolder.file(path, BarrierDialog.SAVED);
+		File file = SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
 		if (geo == null)
 			return none("no georeference, so no trees");
 		if (file == null || !file.isFile())
-			return none("no trees downloaded (File > Import > Barriers from OpenStreetMap, with Trees)");
+			return none("no trees downloaded (File > Import > Features from OpenStreetMap, with Trees)");
 		java.awt.geom.Rectangle2D.Double border = editorFrame.getCircuitView() == null ? null : editorFrame.getCircuitView().terrainBorder();
 		double spacing = Properties.getInstance().forestSpacingOrDefault();
 		String key = border + "|" + file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + ","

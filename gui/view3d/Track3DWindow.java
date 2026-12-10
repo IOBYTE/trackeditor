@@ -729,7 +729,7 @@ public class Track3DWindow extends JFrame
 
 	/**
 	 * Starts or stops looking around from where the eye is, as in Street View; it
-	 * stops playing the cameras or driving.
+	 * stops playing the cameras or driving, the eye staying where they had it.
 	 */
 	private void setLookAround(boolean on)
 	{
@@ -738,7 +738,7 @@ public class Track3DWindow extends JFrame
 		{
 			playButton.setSelected(false);
 			driveButton.setSelected(false);
-			player.setActive(false);
+			player.setActive(false, true);
 		}
 		canvas.requestFocusInWindow();
 		requestRedraw();

@@ -404,6 +404,15 @@ class CameraPlayer
 	/** Starts playing from the start line, or stops and puts the view back as it was. */
 	void setActive(boolean on)
 	{
+		setActive(on, false);
+	}
+
+	/**
+	 * @param keepView stopping, leave the view where the player has it (looking
+	 *        around from there), rather than putting back the one from before it started
+	 */
+	void setActive(boolean on, boolean keepView)
+	{
 		if (on == active)
 			return;
 		RoadMesh mesh = renderer.getMesh();
@@ -432,7 +441,7 @@ class CameraPlayer
 			playing = false;
 			bar.setVisible(false);
 			editPanel.setVisible(false);
-			if (savedView != null && mesh != null && !mesh.isEmpty())
+			if (!keepView && savedView != null && mesh != null && !mesh.isEmpty())
 				renderer.camera.setState(savedView, mesh, renderer.getHeightScale());
 			savedView = null;
 			window.requestRedraw();

@@ -96,6 +96,12 @@ def write(case, args, xml, name='oval', files=('road.png', 'grass.png', 'curb.pn
     with open(os.path.join(out, case, 'args.txt'), 'w', newline='\n') as f:
         f.write(args + '\n')
 
+def crack_side(border=None, width=4, rise=1):
+    """a left side reaching width m out from its border, its outer edge rise m up all along"""
+    return [section('Left Side', num('width', width, 'm'), num('start height', rise, 'm'), num('end height', rise, 'm'), text('surface', 'grass')),
+        section('Left Border', *(border or [num('width', 0.5, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')])),
+        section('Left Barrier', num('width', 0.25, 'm'), num('height', 1, 'm'), text('surface', 'wall'), text('style', 'wall'))]
+
 def oval(front=None, turn1=None, back=None, turn2=None):
     return [front or straight('front'), turn1 or curve('turn 1'), back or straight('back'), turn2 or curve('turn 2')]
 
@@ -220,6 +226,22 @@ CASES = [
     ('border-height-and-start-end-csr', '--game csr --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 0.5, 'm'), num('height', 0.05, 'm'), num('start height', 0.02, 'm'), num('end height', 0.1, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # the right border of the right turn widens to 12 m, so at the turn's end its side reaches past the curve's center
+    # CSR: where a run-off ends square beside a curb, the side beyond starts further in where the curb is, its ground
+    # sloping out to the same outer edge from a different place: the sides' surfaces don't meet, a crack the sky
+    # shows through. Front's left border is a 3 m run-off, the curbs either side 0.5 m; every left side reaches 4.5 m
+    # out, 1 m up at its outer edge
+    ('side-crack-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(
+        front=straight('front', left=crack_side(border=[num('width', 3, 'm'), text('surface', 'road'), text('style', 'plan')], width=1.5)),
+        turn1=curve('turn 1', left=crack_side()), back=straight('back', left=crack_side()), turn2=curve('turn 2', left=crack_side())))),
+    # the same with the sides flat: they meet, no crack
+    ('side-crack-flat-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(
+        front=straight('front', left=crack_side(border=[num('width', 3, 'm'), text('surface', 'road'), text('style', 'plan')], width=1.5, rise=0)),
+        turn1=curve('turn 1', left=crack_side(rise=0)), back=straight('back', left=crack_side(rise=0)), turn2=curve('turn 2', left=crack_side(rise=0))))),
+    # CSR: front's left side is 3 mm wider than the sides either side of it, so the terrain's left edge steps 3 mm
+    # at front's ends: trackgen's easymesh can fail on a step that small ("cannot recover the boundary side")
+    ('side-step-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.003, end=4.003))))),
+    # a step of 2 cm is meant (a side meeting a barrier, say): not reported
+    ('side-step-large-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.02, end=4.02))))),
     ('border-variable-width-past-curve-center-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(turn1=curve('turn 1', radius=20,
         right=side('Right', border=[num('start width', 0.5, 'm'), num('end width', 12, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')])),
         turn2=curve('turn 2', radius=20)))),

@@ -46,7 +46,6 @@ import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 
 import utils.Properties;
-import utils.EditorPoint;
 import utils.MutableDouble;
 import utils.SegmentVector;
 import utils.circuit.Curve;
@@ -118,7 +117,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** width of zone outside circuit terrain, shown on screen */
 	double						outZoneWidth					= 100;									// meters
 	/** height of zone outside circuit terrain, shown on screen */
-	double						outZoneHeight					= 100;									// meters
+	double						outZoneHeight					= 100;
+	/**
+	 * the room around the track's bounds the view can be moved and zoomed into, beyond
+	 * half the window (outZoneWidth, outZoneHeight), m: as a map, any place shown can
+	 * be zoomed in on where the mouse is (see viewPad)
+	 */
+	double						pad								= 0;									// meters
 	/** situation on circuit terrain of the screen center */
 	Point2D.Double				screenCenter					= new Point2D.Double(0, 0);			// meters
 
@@ -159,6 +164,25 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/** mouse presses point */
 	private Point 				origin							= new Point();
+	/**
+	 * the view dragged like a map (OpenStreetMap): the press on the screen, where the
+	 * last drag was, whether it has moved far enough to be a drag (PAN_START), and
+	 * whether the last press was one (no click then)
+	 */
+	private Point				panStart						= null;
+	private Point				panLast							= null;
+	private boolean				panning							= false;
+	private boolean				panned							= false;
+	/** the left button's press, done when it's released without dragging the view (see leftPressed) */
+	private MouseEvent			leftPress						= null;
+	/** how far the mouse moves with a button down before it drags the view, pixels */
+	private static final int	PAN_START						= 3;
+	/** how much one notch of the mouse wheel zooms */
+	private static final double	WHEEL_ZOOM						= 1.2;
+	/** the most the view zooms in, pixels a meter */
+	private static final double	MAX_ZOOM						= 200;
+	/** the least the track's bounds are across, zoomed out, pixels */
+	private static final double	MIN_TRACK_PIXELS				= 100;
 
 	/** how near one of OpenStreetMap's barriers' ends the pointer must be to pick it, pixels */
 	private static final int					BARRIER_END_PICK	= 7;
@@ -215,8 +239,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	//private double				imgCo							= 1.0; //3.4;
 	//private Point2D.Double		imgOffset						= new Point2D.Double(0, 0);
-	private EditorPoint			imgOffsetPrev					= new EditorPoint();
-	private EditorPoint			imgOffsetStart					= new EditorPoint();
 	/** background image */
 	ImageIcon					backgroundImg					= null;
 	/** background image position, in meters */
@@ -328,8 +350,16 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** input events management */
 	public void mouseClicked(MouseEvent e)
 	{
-		if (editorFrame.getTrackData() == null || invisibleConsumed)
+		if (editorFrame.getTrackData() == null || invisibleConsumed || panned)
 			return;
+
+		// a double-click on the ground, nothing under it: zoomed in there (as a map)
+		if (e.getButton() == MouseEvent.BUTTON1 && e.getClickCount() == 2 && currentState == STATE_NONE && selectedShape == null
+			&& !showObjects && !editorFrame.getEditTrackEdges())
+		{
+			zoomAt(e.getPoint(), 2);
+			return;
+		}
 
 		if (e.getButton() == MouseEvent.BUTTON1)
 		{
@@ -690,6 +720,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			return;
 		
 		origin = e.getPoint();
+		panStart = e.getLocationOnScreen();
+		panLast = panStart;
+		panning = false;
+		panned = false;
+		leftPress = null;
 
 		// the invisible barriers drawn with OpenStreetMap's: drawing one, a point dragged, a menu
 		invisibleConsumed = invisiblePressed(e);
@@ -748,19 +783,19 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				Point2D.Double point = reliefShape.getPoint2D(real);
 				reliefOffset.setLocation(point.x - real.x, point.y - real.y);
 			}
-			// (not while editing the track's edges: the photo is what they're fitted to;
-			// nor while its position is locked, Properties > Image)
-			else if (!editorFrame.getEditTrackEdges() && !Properties.getInstance().isImageLocked())
-			{
-				Point2D.Double tmp = new Point2D.Double(imgOffsetStart.getX(),imgOffsetStart.getY());
-				screenToReal(e, tmp);
-				imgOffsetStart.setLocation(tmp.getX(),tmp.getY());
-				imgOffsetPrev.setLocation(Properties.getInstance().getImgOffset());
-				// moving it is undone like any other edit: the step goes on when it first moves
-				pendingDragUndo = new utils.undo.UndoImageOffset(Properties.getInstance().getImgOffset());
-			}
 		}
+		// the left button: done when it's released, unless the view is dragged (see leftPressed)
 		if (e.getButton() == MouseEvent.BUTTON1)
+			leftPress = e;
+	}
+
+	/**
+	 * The left button's press: selects what's under it (a segment's dialog, an object,
+	 * a relief). Done when the button's released without the view being dragged, so
+	 * dragging across the track to move the view (as a map) selects nothing.
+	 */
+	private void leftPressed(MouseEvent e)
+	{
 		{
 			if (editorFrame.getTrackData() == null)
 				return;
@@ -938,6 +973,20 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (invisibleConsumed)
 			return;
 
+		// the view dragged: nothing else (no click); else the left button's press now
+		boolean wasPanning = panning;
+		panning = false;
+		panned = wasPanning;
+		if (e.getButton() == MouseEvent.BUTTON1)
+		{
+			MouseEvent press = leftPress;
+			leftPress = null;
+			if (wasPanning)
+				return;
+			if (press != null)
+				leftPressed(press);
+		}
+
 		if (e.getButton() == MouseEvent.BUTTON1)
 		{
 			switch (currentState)
@@ -988,10 +1037,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		}
 		else if (e.getButton() == MouseEvent.BUTTON3)
 		{
-			// the background image: a press without a move isn't an edit
-			pendingDragUndo = null;
-			// a click, not a drag: a menu for the place (Street View there)
-			if (origin != null && origin.distance(e.getPoint()) <= 3)
+			// a click, not a drag of the view: a menu for the place (Street View there)
+			if (!wasPanning)
 				placeMenu(e);
 		}
 	}
@@ -1132,9 +1179,25 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** input events management */
 	public void mouseExited(MouseEvent e)
 	{
-		// the cursor coordinates are only shown while the cursor is over the view
-		if (editorFrame.getCursorCoordinates())
+		// the segment under the cursor isn't any more (going to the tool bar, say)
+		if (!dragging && clearHandled())
 			repaint();
+		// the cursor coordinates are only shown while the cursor is over the view
+		else if (editorFrame.getCursorCoordinates())
+			repaint();
+	}
+
+	/**
+	 * Clears the segment marked as under the cursor (yellow) and its handles.
+	 *
+	 * @return whether there was one
+	 */
+	private boolean clearHandled()
+	{
+		boolean had = handledShape != null || !handles.isEmpty();
+		handledShape = null;
+		handles.clear();
+		return had;
 	}
 
 	private void addPendingDragUndo()
@@ -1270,46 +1333,15 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				invalidate();
 				repaint();
 			}
-			// the background image, dragged (not while editing the track's edges, nor
-			// while its position is locked)
-			else if (!editorFrame.getEditTrackEdges() && !Properties.getInstance().isImageLocked())
-			{
-			    EditorPoint offset = Properties.getInstance().getImgOffset();
-				Point2D.Double tmp = new Point2D.Double(0, 0);
-				screenToReal(e, tmp);
-
-				int x = (int) (imgOffsetPrev.getX() + (tmp.getX() - imgOffsetStart.getX()));
-				int y = (int) (imgOffsetPrev.getY() + (tmp.getY() - imgOffsetStart.getY()));
-				 
-				if (offset.getX() != x || offset.getY() != y)
-				{
-					// saved with the project, like the offset in Properties > Image
-					editorFrame.documentIsModified = true;
-					addPendingDragUndo();
-				}
-				offset.setLocation(x, y);
-				Properties.getInstance().setImgOffset(offset);
-
-				revalidate();
-				invalidate();
-				repaint();
-			}	
+			// the ground: the view, dragged
+			else
+				pan(e);
 		}
 		else if (SwingUtilities.isMiddleMouseButton(e)) // middle button
-		{
-			JViewport viewPort = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
-			if (viewPort != null)
-			{
-				int deltaX = origin.x - e.getX();
-				int deltaY = origin.y - e.getY();
-
-				Rectangle view = viewPort.getViewRect();
-				view.x += deltaX;
-				view.y += deltaY;
-
-				scrollRectToVisible(view);
-			}
-		}
+			pan(e);
+		else if (leftPress != null || panning)
+			// the left button, pressed on nothing that's dragged: the view, dragged
+			pan(e);
 		else
 		{
 			screenToReal(e, mousePoint);
@@ -1475,23 +1507,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (editorFrame.getTrackData() == null)
 			return;
 
+		// zoomed in or out where the mouse is, as a map (OpenStreetMap): the place under
+		// it stays there (a touchpad's small steps zoom as smoothly)
+		zoomAt(e.getPoint(), Math.pow(WHEEL_ZOOM, -e.getPreciseWheelRotation()));
 		screenToReal(e, mousePoint);
-
-		if (e.isControlDown())
-		{
-			int n = e.getWheelRotation();
-			for ( int i = 0; i < Math.abs( n ); i++ )
-			{
-				if ( n < 0 )
-					incZoomFactor();
-				else
-					decZoomFactor();
-			}
-		}
-		else
-		{
-			getParent().dispatchEvent(e);
-		}
 
 		if (editorFrame.getCursorCoordinates())
 		{
@@ -1850,6 +1869,52 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	//	}
 	//
 	/**
+	 * Drags the view with the mouse, as a map: once it has moved PAN_START from the
+	 * press, the ground under it moves with it.
+	 */
+	private void pan(MouseEvent e)
+	{
+		Point now = e.getLocationOnScreen();
+		if (!panning)
+		{
+			if (panStart == null || now.distance(panStart) <= PAN_START)
+				return;
+			panning = true;
+		}
+		JViewport viewPort = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+		if (viewPort != null && panLast != null)
+		{
+			Point at = viewPort.getViewPosition();
+			int x = Math.max(0, Math.min(getWidth() - viewPort.getWidth(), at.x + panLast.x - now.x));
+			int y = Math.max(0, Math.min(getHeight() - viewPort.getHeight(), at.y + panLast.y - now.y));
+			viewPort.setViewPosition(new Point(x, y));
+			repaint();
+		}
+		panLast = now;
+	}
+
+	/**
+	 * Zooms by the factor with the place under the point (in the view's pixels) staying
+	 * under it, no further in than MAX_ZOOM nor out than the track's bounds
+	 * MIN_TRACK_PIXELS across.
+	 */
+	public void zoomAt(Point point, double factor)
+	{
+		if (boundingRectangle == null || !(factor > 0))
+			return;
+		Rectangle r = getVisibleRect();
+		double size = Math.max(boundingRectangle.getWidth(), boundingRectangle.getHeight());
+		double least = size > 0 ? MIN_TRACK_PIXELS / size : 0;
+		double zoom = Math.max(Math.min(zoomFactor * factor, MAX_ZOOM), Math.min(least, zoomFactor));
+		if (zoom == zoomFactor)
+			return;
+		// the visible center (see getVisibleCenter) and the point's way from it, in pixels
+		double dx = point.getX() - (r.getX() + r.getWidth() / 2), dy = point.getY() - (r.getY() + r.getHeight() / 2);
+		Point2D.Double c = getVisibleCenter();
+		showAt(zoom, new Point2D.Double(c.getX() + dx / zoomFactor - dx / zoom, c.getY() + dy / zoomFactor - dy / zoom));
+	}
+
+	/**
 	 * Augments zoom factor by multiplying it by 1.2
 	 */
 	public void incZoomFactor()
@@ -1884,19 +1949,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (boundingRectangle == null)
 			return null;
 		Rectangle r = getVisibleRect();
-		return new Point2D.Double(r.getX() / zoomFactor + boundingRectangle.getX(),
-			r.getY() / zoomFactor + boundingRectangle.getY());
+		return new Point2D.Double(r.getX() / zoomFactor + boundingRectangle.getX() - pad,
+			r.getY() / zoomFactor + boundingRectangle.getY() - pad);
 	}
 
-	/**
-	 * Zooms and scrolls to show all of the track, its terrain border and its reliefs,
-	 * centered in the window.
-	 */
-	public void fitToWindow()
+	/** @return the track, its terrain border and its reliefs: what fitToWindow shows, m */
+	private Rectangle2D.Double contentBounds()
 	{
-		if (boundingRectangle == null)
-			return;
-
 		// the terrain border is the track's bounds and the border margin around them
 		double border = editorFrame.getTrackData().getGraphic().getTerrainGeneration().getBorderMargin();
 		if (Double.isNaN(border))
@@ -1915,7 +1974,31 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					content.add(vertex[0] + boundingRectangle.getX(), -vertex[2] + boundingRectangle.getY());
 			}
 		}
+		return content;
+	}
 
+	/** how much room, beyond what's shown fitting the window, the view can be moved into, a share of the track's size */
+	private static final double	PAD_SHARE	= 0.25;
+
+	/** @return the room around the track's bounds the view can be moved and zoomed into (pad), m */
+	private double viewPad()
+	{
+		Rectangle2D.Double content = contentBounds();
+		double out = Math.max(Math.max(boundingRectangle.getX() - content.getX(), content.getMaxX() - boundingRectangle.getMaxX()),
+			Math.max(boundingRectangle.getY() - content.getY(), content.getMaxY() - boundingRectangle.getMaxY()));
+		return Math.max(0, out) + PAD_SHARE * Math.max(boundingRectangle.getWidth(), boundingRectangle.getHeight());
+	}
+
+	/**
+	 * Zooms and scrolls to show all of the track, its terrain border and its reliefs,
+	 * centered in the window.
+	 */
+	public void fitToWindow()
+	{
+		if (boundingRectangle == null)
+			return;
+
+		Rectangle2D.Double content = contentBounds();
 		Rectangle r = getVisibleRect();
 		if (r.getWidth() <= 0 || r.getHeight() <= 0 || content.getWidth() <= 0 || content.getHeight() <= 0)
 			return;
@@ -1950,13 +2033,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			// update internal zoom factor
 			zoomFactor = newZoomFactor;
+			pad = viewPad();
 
 			// new visible part of screen in pixels
 			Rectangle r = getVisibleRect();
 			
 			// out zone size in meters
-			outZoneWidth = (r.getWidth() / 2) / zoomFactor;
-			outZoneHeight = (r.getHeight() / 2) / zoomFactor;
+			outZoneWidth = (r.getWidth() / 2) / zoomFactor + pad;
+			outZoneHeight = (r.getHeight() / 2) / zoomFactor + pad;
 
 			// new visible part of screen in meters
 			Rectangle2D.Double visibleRect = new Rectangle2D.Double(r.getX() / zoomFactor + boundingRectangle.getX()
@@ -1965,8 +2049,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			// set new screen size in pixels
 			setMaximumSize(new Dimension(
-					(int) (newZoomFactor * (boundingRectangle.getWidth() + visibleRect.getWidth())),
-					(int) (newZoomFactor * (boundingRectangle.getHeight() + visibleRect.getHeight()))));
+					(int) (newZoomFactor * (boundingRectangle.getWidth() + visibleRect.getWidth() + 2 * pad)),
+					(int) (newZoomFactor * (boundingRectangle.getHeight() + visibleRect.getHeight() + 2 * pad))));
 			setMinimumSize(getMaximumSize());
 			setPreferredSize(getMaximumSize());
 			setSize(getMaximumSize());
@@ -1981,17 +2065,20 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					- boundingRectangle.getHeight() / 2);
 			inverseAffineTransform = affineTransform.createInverse();
 
-			// scroll to keep same screen center as previously
-			scrollRectToVisible(new Rectangle((int) (zoomFactor
-					* (screenCenter.getX() - boundingRectangle.getX() + outZoneWidth) - r.getWidth() / 2) + 1,
-					(int) (zoomFactor * (screenCenter.getY() - boundingRectangle.getY() + outZoneHeight) - r
-							.getHeight() / 2) + 1, (int) (r.getWidth()) - 2, (int) (r.getHeight()) - 2));
-			//			scrollRectToVisible( new Rectangle( (int)( zoomFactor * (
-			// screenCenter.getX() ) - r.getWidth() / 2 ) + 1,
-			//												(int)( zoomFactor * ( screenCenter.getY() ) - r.getHeight() / 2 )
-			// + 1,
-			//												(int)( r.getWidth() ) - 2,
-			//												(int)( r.getHeight() ) - 2 ) );
+			// scroll to keep same screen center as previously: set straight on the
+			// viewport, as scrolling to a rectangle is held inside the view's size from
+			// before (zooming in, it would stay where it was)
+			int x = (int) Math.round(zoomFactor * (screenCenter.getX() - boundingRectangle.getX() + outZoneWidth) - r.getWidth() / 2);
+			int y = (int) Math.round(zoomFactor * (screenCenter.getY() - boundingRectangle.getY() + outZoneHeight) - r.getHeight() / 2);
+			JViewport viewPort = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+			if (viewPort != null)
+			{
+				x = Math.max(0, Math.min(getWidth() - viewPort.getWidth(), x));
+				y = Math.max(0, Math.min(getHeight() - viewPort.getHeight(), y));
+				viewPort.setViewPosition(new Point(x, y));
+			}
+			else
+				scrollRectToVisible(new Rectangle(x, y, (int) r.getWidth(), (int) r.getHeight()));
 
 			// calculate and draw
 			revalidate();
@@ -2037,8 +2124,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			}
 			
 			// out zone size in meters
-			outZoneWidth = (r.getWidth() / 2) / zoomFactor;
-			outZoneHeight = (r.getHeight() / 2) / zoomFactor;
+			outZoneWidth = (r.getWidth() / 2) / zoomFactor + pad;
+			outZoneHeight = (r.getHeight() / 2) / zoomFactor + pad;
 
 			Rectangle2D.Double visibleRect = new Rectangle2D.Double(r.getX() / zoomFactor + boundingRectangle.getX()
 					- outZoneWidth, r.getY() / zoomFactor + boundingRectangle.getY() - outZoneHeight, r.getWidth()
@@ -2345,6 +2432,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	{
 		currentState = state;
 		setCursor(java.awt.Cursor.getDefaultCursor());
+		// no segment marked as under the cursor for the mode before (deleting's yellow)
+		clearHandled();
 		repaint();
 
 		boolean mustFire = (selectedShape != null);
@@ -3629,6 +3718,20 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		});
 		requestFocusInWindow();
 		repaint();
+		editorFrame.invisibleBarrierDrawing(true);
+	}
+
+	/** @return whether an invisible barrier is being drawn */
+	public boolean isDrawingInvisibleBarrier()
+	{
+		return invisibleDrawing != null;
+	}
+
+	/** Ends drawing the invisible barrier as Enter does: kept with two points or more. */
+	public void endInvisibleBarrier()
+	{
+		if (invisibleDrawing != null)
+			stopInvisibleBarrier(true);
 	}
 
 	/** Ends drawing: kept (with two points or more) or not. */
@@ -3651,6 +3754,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		else if (continued != null)
 			invisibleLines.add(continued);
 		repaint();
+		editorFrame.invisibleBarrierDrawing(false);
 	}
 
 	/** keeps the invisible barriers as they are now, the edit (what) on Edit > Undo */
@@ -3962,15 +4066,16 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		}
 		if (invisibleDrawing != null)
 		{
-			// what to do, at the view's top left
+			// what to do, at the view's top right (the top left has the cursor's
+			// coordinates and the name of what's under it)
 			String[] hint = { "Drawing an invisible barrier: click its points (on a barrier's end it snaps, and ends there once it has two).",
-				"Right-click, double-click or Enter ends it; Escape stops." };
+				"Right-click, double-click, Enter or its button again ends it; Escape stops." };
 			java.awt.FontMetrics fm = g.getFontMetrics();
 			int w = 0;
 			for (String h : hint)
 				w = Math.max(w, fm.stringWidth(h));
 			Rectangle view = getVisibleRect();
-			int x = view.x + 8, y = view.y + 8;
+			int x = Math.max(view.x + 8, view.x + view.width - (w + 12) - 8), y = view.y + 8;
 			g.setColor(new Color(255, 255, 255, 220));
 			g.fillRoundRect(x, y, w + 12, hint.length * fm.getHeight() + 8, 6, 6);
 			g.setColor(INVISIBLE_YOURS);
@@ -4137,18 +4242,18 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private String[]		marshalLabels;
 	private String			marshalKey;
 
-	/** @return how many marshal posts Import barriers' download has (0 for none, or no download) */
+	/** @return how many marshal posts Import features' download has (0 for none, or no download) */
 	public int marshalPostCount()
 	{
 		double[][] posts = marshalPosts();
 		return posts == null ? 0 : posts.length;
 	}
 
-	/** @return OpenStreetMap's marshal posts, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	/** @return OpenStreetMap's marshal posts, from Import features' download, loaded again when the file or the georeference changes; null for none */
 	private double[][] marshalPosts()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4217,18 +4322,18 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private boolean[]		osmKerbAreas;
 	private String			osmKerbsKey;
 
-	/** @return how many kerbs Import barriers' download has (0 for none, or no download) */
+	/** @return how many kerbs Import features' download has (0 for none, or no download) */
 	public int osmKerbCount()
 	{
 		double[][][] kerbs = osmKerbs();
 		return kerbs == null ? 0 : kerbs.length;
 	}
 
-	/** @return OpenStreetMap's kerbs, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	/** @return OpenStreetMap's kerbs, from Import features' download, loaded again when the file or the georeference changes; null for none */
 	private double[][][] osmKerbs()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4267,7 +4372,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/**
 	 * OpenStreetMap's kerbs: each one's outline (or line, when it's mapped as one) in
-	 * blue, those that give the road a curb (Import barriers' curbs): the one nearest
+	 * blue, those that give the road a curb (Import features' curbs): the one nearest
 	 * the road's edge, not one beyond it
 	 */
 	private void drawOsmKerbs(Graphics2D g)
@@ -4345,18 +4450,18 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private Color[]			osmRunoffColors;
 	private String			osmRunoffsKey;
 
-	/** @return how many runoffs Import barriers' download has (0 for none, or no download) */
+	/** @return how many runoffs Import features' download has (0 for none, or no download) */
 	public int osmRunoffCount()
 	{
 		double[][][] runoffs = osmRunoffs();
 		return runoffs == null ? 0 : runoffs.length;
 	}
 
-	/** @return OpenStreetMap's runoffs, from Import barriers' download, loaded again when the file or the georeference changes; null for none */
+	/** @return OpenStreetMap's runoffs, from Import features' download, loaded again when the file or the georeference changes; null for none */
 	private double[][][] osmRunoffs()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4489,7 +4594,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private String[]						osmSurfaceNames;
 	private String							osmSurfacesKey;
 
-	/** @return how many areas with a surface Import barriers' download has (0 for none, or no download) */
+	/** @return how many areas with a surface Import features' download has (0 for none, or no download) */
 	public int osmSurfaceCount()
 	{
 		java.awt.geom.Path2D.Double[] areas = osmSurfaces();
@@ -4497,14 +4602,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * @return OpenStreetMap's areas with a surface, from Import barriers' download,
+	 * @return OpenStreetMap's areas with a surface, from Import features' download,
 	 *         the largest first, loaded again when the file or the georeference
 	 *         changes; null for none
 	 */
 	private java.awt.geom.Path2D.Double[] osmSurfaces()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4647,7 +4752,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private boolean[]						osmPitLaneAreas;
 	private String							osmPitLanesKey;
 
-	/** @return how many pit lanes Import barriers' download has (0 for none, or no download) */
+	/** @return how many pit lanes Import features' download has (0 for none, or no download) */
 	public int osmPitLaneCount()
 	{
 		java.awt.geom.Path2D.Double[] lanes = osmPitLanes();
@@ -4655,13 +4760,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * @return OpenStreetMap's pit lanes, from Import barriers' download, loaded
+	 * @return OpenStreetMap's pit lanes, from Import features' download, loaded
 	 *         again when the file or the georeference changes; null for none
 	 */
 	private java.awt.geom.Path2D.Double[] osmPitLanes()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4725,7 +4830,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private boolean[]						osmServiceRoads;
 	private String							osmServiceWaysKey;
 
-	/** @return how many service roads and paths Import barriers' download has (0 for none, or no download) */
+	/** @return how many service roads and paths Import features' download has (0 for none, or no download) */
 	public int osmServiceWayCount()
 	{
 		java.awt.geom.Path2D.Double[] ways = osmServiceWays();
@@ -4733,14 +4838,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * @return OpenStreetMap's service roads and paths, from Import barriers'
+	 * @return OpenStreetMap's service roads and paths, from Import features'
 	 *         download, loaded again when the file or the georeference changes;
 	 *         null for none
 	 */
 	private java.awt.geom.Path2D.Double[] osmServiceWays()
 	{
 		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
-		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.BarrierDialog.SAVED);
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
 		String key = json == null || geo == null ? null
 			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
 		if (key == null)
@@ -4897,7 +5002,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/**
 	 * OpenStreetMap's areas of ground with a surface (grass, sand, gravel, asphalt,
-	 * concrete, dirt), as Import barriers gives the sides their surfaces from: each
+	 * concrete, dirt), as Import features gives the sides their surfaces from: each
 	 * filled see-through in its surface's color and outlined, the largest first,
 	 * shown only between the track's road and its barriers (on its curbs and sides),
 	 * where they give the sides their surfaces
@@ -5124,8 +5229,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			segment.setWidthEndLeft(v[2]);
 			segment.setWidthEndRight(v[3]);
 		}
-		// edited by hand: Import barriers no longer gives the track its outline's widths
-		gui.BarrierDialog.trackEdgesEdited();
+		// edited by hand: Import features no longer gives the track its outline's widths
+		gui.OsmFeaturesDialog.trackEdgesEdited();
 		if (h.left)
 		{
 			after.setWidthStartLeft(w);

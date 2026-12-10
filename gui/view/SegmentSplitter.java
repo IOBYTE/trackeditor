@@ -1,8 +1,9 @@
 package gui.view;
 
+import utils.check.TrackContext;
+
 import java.awt.geom.Point2D;
 
-import gui.EditorFrame;
 import utils.SegmentVector;
 import utils.circuit.Curve;
 import utils.circuit.Segment;
@@ -36,12 +37,12 @@ public class SegmentSplitter
 	/** pieces shorter than this (m) aren't made by splitAtFraction() */
 	private static final double	MINIMUM_PIECE	= 0.001;
 
-	private final EditorFrame	editorFrame;
+	private final TrackContext	editorFrame;
 
 	/** why the last splitAtFraction() returned null */
 	private String				problem			= null;
 
-	public SegmentSplitter(EditorFrame editorFrame)
+	public SegmentSplitter(TrackContext editorFrame)
 	{
 		this.editorFrame = editorFrame;
 	}

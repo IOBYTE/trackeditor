@@ -56,7 +56,7 @@ public final class MarshalPosts
 			type.setObject(MODEL);
 			type.setColor(freeColor(trackContext));
 			type.setOrientationType(ORIENTATION);
-			type.setComment("placed at OpenStreetMap's marshal posts (Import barriers)");
+			type.setComment("placed at OpenStreetMap's marshal posts (Import features)");
 			types.add(type);
 		}
 		int color = type.getColor();

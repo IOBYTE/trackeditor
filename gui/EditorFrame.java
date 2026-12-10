@@ -141,6 +141,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	ShowArrowsAction			showArrowsAction					= null;
 	ShowBackgroundAction		showBackgroundAction				= null;
 	ShowObjectsAction			showObjectsAction					= null;
+	private JToggleButton		drawInvisibleButton					= null;
 	ShowReliefsAction			showReliefsAction					= null;
 	ShowCamerasAction			showCamerasAction					= null;
 	MoveAction					moveAction							= null;
@@ -187,9 +188,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	JMenuItem					itemCloseCircuit					= new JMenuItem();
 	JScrollPane					mainScrollPane						= new JScrollPane();
 	GridBagLayout				gridBagLayout1						= new GridBagLayout();
-	JButton						buttonZoomPlus						= null;
-	JButton						buttonZoomMinus						= null;
-	JButton						buttonZoomOne						= null;
 	public JToggleButton		toggleButtonCreateStraightSegment	= null;
 	public JToggleButton		toggleButtonCreateLeftSegment		= null;
 	public JToggleButton		toggleButtonCreateRightSegment		= null;
@@ -216,8 +214,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private JMenuItem			newMenuItem							= null;
 	/** File > Import's Track from OpenStreetMap: for every game (variable widths only with CSR's experimental preference) */
 	private JMenuItem			osmTrackMenuItem					= null;
-	/** File > Import's Barriers from OpenStreetMap: for every game, placed by the track's Georeference (see barriersShown) */
-	private JMenuItem			barriersMenuItem					= null;
+	/** File > Import's Features from OpenStreetMap: for every game, placed by the track's Georeference (see barriersShown) */
+	private JMenuItem			featuresMenuItem					= null;
 	/** View > Get background image: for every game, placed by the track's Georeference */
 	private JMenuItem			getBackgroundMenuItem				= null;
 	private JMenuItem			openMenuItem						= null;
@@ -1227,10 +1225,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		// shown where the track's file keeps a Georeference, and usable when the open
 		// track has one they can place things by
 		boolean placed = placed();
-		if (barriersMenuItem != null)
+		if (featuresMenuItem != null)
 		{
-			barriersMenuItem.setVisible(barriersShown());
-			placedOnly(barriersMenuItem, placed);
+			featuresMenuItem.setVisible(barriersShown());
+			placedOnly(featuresMenuItem, placed);
 		}
 		// placed by the Georeference too
 		if (getBackgroundMenuItem != null)
@@ -1310,7 +1308,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * @return whether File > Import's Barriers from OpenStreetMap and the Show
+	 * @return whether File > Import's Features from OpenStreetMap and the Show
 	 *         OpenStreetMap barriers button are shown: for every game, as every
 	 *         track keeps the Georeference it places the barriers by (in its file, or
 	 *         else in its project file)
@@ -1987,7 +1985,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			// ending where they end (rather than split afterwards), unless it's been
 			// changed since. The dialog waits for Download rather than starting it
 			final Imported built = new Imported(trackData, imported);
-			importBarriers(false, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
+			importFeatures(false, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
 		}
 		// after the barriers (their dialog waits until it's closed): adding them builds
 		// the track again, with a new project's settings (no background image) and new
@@ -2113,30 +2111,30 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * The sides from OpenStreetMap's barriers (BarrierDialog).
+	 * The sides from OpenStreetMap's barriers (OsmFeaturesDialog).
 	 *
 	 * @param now download straight away (after an import)
 	 */
-	protected void importBarriers(boolean now)
+	protected void importFeatures(boolean now)
 	{
 		if (!barriersShown())
 			return;
-		importBarriers(now, null);
+		importFeatures(now, null);
 	}
 
 	/**
 	 * @param rebuild after an import: builds the track again with segments that end
-	 *            where barriers end (BarrierDialog.setRebuild), or null
+	 *            where barriers end (OsmFeaturesDialog.setRebuild), or null
 	 */
-	private void importBarriers(boolean now, java.util.function.BiPredicate<double[], double[]> rebuild)
+	private void importFeatures(boolean now, java.util.function.BiPredicate<double[], double[]> rebuild)
 	{
-		String problem = trackData == null || trackData.getSegments().isEmpty() ? "There's no track." : BarrierDialog.problem(this);
+		String problem = trackData == null || trackData.getSegments().isEmpty() ? "There's no track." : OsmFeaturesDialog.problem(this);
 		if (problem != null)
 		{
-			JOptionPane.showMessageDialog(this, problem, "Barriers from OpenStreetMap", JOptionPane.INFORMATION_MESSAGE);
+			JOptionPane.showMessageDialog(this, problem, "Features from OpenStreetMap", JOptionPane.INFORMATION_MESSAGE);
 			return;
 		}
-		BarrierDialog dialog = new BarrierDialog(this);
+		OsmFeaturesDialog dialog = new OsmFeaturesDialog(this);
 		dialog.setRebuild(rebuild);
 		if (now)
 			dialog.downloadNow();
@@ -2456,6 +2454,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		});
 
 		mainScrollPane.getViewport().add(view, null);
+		// moved and zoomed with the mouse, as a map (OpenStreetMap): no scroll bars
+		mainScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
+		mainScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		mainScrollPane.setBorder(null);
 		mainMenuBar.add(menuFile);
 		mainMenuBar.add(getEditMenu());
 		mainMenuBar.add(viewMenu);
@@ -2499,39 +2501,39 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(showRoadEdgesItem);
 		showMarshalPostsItem = new JCheckBoxMenuItem("Show OpenStreetMap marshal posts", showMarshalPosts);
 		showMarshalPostsItem.setToolTipText("<html>The marshal posts OpenStreetMap has (motorsport=marshal_post), with their number or name:<br>"
-			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
 			+ " in the track's folder (a download from before has none: Download again).<br>Few circuits have them mapped.</html>");
 		showMarshalPostsItem.addActionListener(e -> {
 			setShowMarshalPosts(showMarshalPostsItem.isSelected());
 			if (showMarshalPosts && view != null && view.marshalPostCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no marshal posts (motorsport=marshal_post).\n\n"
-					+ "A download from before they were asked for has none: Segment > Import barriers, Download again.\n"
+					+ "A download from before they were asked for has none: File > Import > Features from OpenStreetMap, Download again.\n"
 					+ "Few circuits have them mapped.", "Marshal posts", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showMarshalPostsItem);
 		showOsmKerbsItem = new JCheckBoxMenuItem("Show OpenStreetMap kerbs", showOsmKerbs);
 		showOsmKerbsItem.setToolTipText("<html>The outlines of the kerbs OpenStreetMap has (motorsport=kerb, raceway=kerb or barrier=kerb)<br>"
-			+ "that Import barriers makes curbs of: the ones beside the road's edge, not one beyond another:<br>"
-			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ "that Import features makes curbs of: the ones beside the road's edge, not one beyond another:<br>"
+			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
 			+ " in the track's folder.<br>Few circuits have them mapped.</html>");
 		showOsmKerbsItem.addActionListener(e -> {
 			setShowOsmKerbs(showOsmKerbsItem.isSelected());
 			if (showOsmKerbs && view != null && view.osmKerbCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no kerbs (motorsport=kerb, raceway=kerb or barrier=kerb).\n\n"
-					+ "Segment > Import barriers downloads them where they're mapped; few circuits have them.", "Kerbs", JOptionPane.INFORMATION_MESSAGE);
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; few circuits have them.", "Kerbs", JOptionPane.INFORMATION_MESSAGE);
 		});
 		
 		
 		showOsmRunoffsItem = new JCheckBoxMenuItem("Show OpenStreetMap Runoffs", showOsmRunoffs);
 		showOsmRunoffsItem.setToolTipText("<html>The outlines of the Runoffs OpenStreetMap has (motorsport=Runoff, raceway=runoff or barrier=runoff)<br>"
-			+ "that Import barriers makes runoffs of: the ones beside the road's edge, not one beyond another:<br>"
-			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ "that Import features makes runoffs of: the ones beside the road's edge, not one beyond another:<br>"
+			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
 			+ " in the track's folder.<br>Few circuits have them mapped.</html>");
 		showOsmRunoffsItem.addActionListener(e -> {
 			setShowOsmRunoffs(showOsmRunoffsItem.isSelected());
 			if (showOsmRunoffs && view != null && view.osmRunoffCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no runoffs (motorsport=runoff, raceway=runoff or barrier=runoff).\n\n"
-					+ "Segment > Import barriers downloads them where they're mapped; few circuits have them.", "runoffs", JOptionPane.INFORMATION_MESSAGE);
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; few circuits have them.", "runoffs", JOptionPane.INFORMATION_MESSAGE);
 		});
 		
 		
@@ -2539,13 +2541,13 @@ public class EditorFrame extends JFrame implements TrackContext
 		showOsmSurfacesItem.setToolTipText("<html>The areas of ground with a surface OpenStreetMap has, filled in their surface's color between the road and the barriers<br>"
 			+ "(on the curbs and sides, where they give the sides their surfaces):<br>"
 			+ "grass green, sand yellow, gravel gray-brown, asphalt dark gray, concrete light gray, dirt brown<br>"
-			+ "(an area's surface tag, else landuse=grass, natural=sand and the like), as Import barriers gives the sides their surfaces from:<br>"
-			+ "from Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+			+ "(an area's surface tag, else landuse=grass, natural=sand and the like), as Import features gives the sides their surfaces from:<br>"
+			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
 		showOsmSurfacesItem.addActionListener(e -> {
 			setShowOsmSurfaces(showOsmSurfacesItem.isSelected());
 			if (showOsmSurfaces && view != null && view.osmSurfaceCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with areas of ground with a surface (grass, sand, gravel...).\n\n"
-					+ "Segment > Import barriers downloads them where they're mapped.", "Surface areas", JOptionPane.INFORMATION_MESSAGE);
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped.", "Surface areas", JOptionPane.INFORMATION_MESSAGE);
 		});
 
 		viewMenu.add(showOsmKerbsItem);
@@ -2556,12 +2558,12 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "those mapped as areas (raceway=pitlane or pit_lane, or motorsport=), and the raceway area round each pit road,<br>"
 			+ "a raceway way named as the pit lane, its entry or exit (Pit Lane, Pit Entry, Pit Exit, Pit In, Pit Out...). No centre lines.<br>"
 			+ "They're only shown: they aren't part of the track.<br>"
-			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
+			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
 		showOsmPitLanesItem.addActionListener(e -> {
 			setShowOsmPitLanes(showOsmPitLanesItem.isSelected());
 			if (showOsmPitLanes && view != null && view.osmPitLaneCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with pit lanes or pit roads (raceway=pitlane, or raceway ways named Pit Lane, Pit Entry, Pit Exit...).\n\n"
-					+ "Segment > Import barriers downloads them where they're mapped; a download from before needs downloading again.",
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; a download from before needs downloading again.",
 					"Pit lanes and roads", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showOsmPitLanesItem);
@@ -2569,41 +2571,30 @@ public class EditorFrame extends JFrame implements TrackContext
 		showOsmServiceWaysItem.setToolTipText("<html>The service roads (highway=service, track) in orange, and the paths (footway, path, cycleway...) dashed in brown,<br>"
 			+ "that OpenStreetMap has between the road and the barriers (on the curbs and sides): access roads, marshals' paths, sidewalks.<br>"
 			+ "They're only shown: they aren't part of the track.<br>"
-			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
+			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
 		showOsmServiceWaysItem.addActionListener(e -> {
 			setShowOsmServiceWays(showOsmServiceWaysItem.isSelected());
 			if (showOsmServiceWays && view != null && view.osmServiceWayCount() == 0)
 				JOptionPane.showMessageDialog(this, "The track has no OpenStreetMap download with service roads or paths.\n\n"
-					+ "Segment > Import barriers downloads them where they're mapped; a download from before needs downloading again.",
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; a download from before needs downloading again.",
 					"Service roads and paths", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showOsmServiceWaysItem);
 		showOsmBarriersItem = new JCheckBoxMenuItem("Show OpenStreetMap barriers", false);
 		showOsmBarriersItem.setToolTipText("<html>OpenStreetMap's barriers as red lines; the same as the tool bar's barrier button.<br>"
-			+ "From Import barriers' download, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
 		showOsmBarriersItem.addActionListener(e -> setOsmBarriersShown(showOsmBarriersItem.isSelected()));
 		viewMenu.add(showOsmBarriersItem);
-		JMenuItem drawInvisibleItem = new JMenuItem("Draw an invisible barrier");
-		drawInvisibleItem.setToolTipText("<html>Shows OpenStreetMap's barriers, then click the invisible barrier's points in the 2D view:<br>"
-			+ "on a barrier's end it snaps there (and ends, once it has two points); right-click, double-click or Enter ends it, Escape stops.<br>"
-			+ "The barrier import matches the sides to it as to OpenStreetMap's barriers (CSR: an invisible barrier).<br>"
-			+ "Kept in " + utils.SourceFolder.NAME + "/" + utils.geo.InvisibleBarriers.SAVED + " in the track's folder, not in the track.</html>");
-		drawInvisibleItem.addActionListener(e -> {
-			setOsmBarriersShown(true);
-			if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected() || showOsmBarriersItem.isSelected())
-				view.startInvisibleBarrier(null);
-		});
-		viewMenu.add(drawInvisibleItem);
 		showOsmBuildingsItem = new JCheckBoxMenuItem("Show OpenStreetMap buildings", false);
 		showOsmBuildingsItem.setToolTipText("<html>The buildings and building parts OpenStreetMap has, as brown outlines (the parts dashed); the same as the tool bar's house button.<br>"
-			+ "From Import barriers' download with its Buildings option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED
+			+ "From Import features' download with its Buildings option, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
 			+ " in the track's folder.</html>");
 		showOsmBuildingsItem.addActionListener(e -> setOsmBuildingsShown(showOsmBuildingsItem.isSelected()));
 		viewMenu.add(showOsmBuildingsItem);
 		showOsmTreesItem = new JCheckBoxMenuItem("Show OpenStreetMap trees", false);
 		showOsmTreesItem.setToolTipText("<html>The trees OpenStreetMap has, as green circles their crowns' width (single trees, and a tree every "
-			+ (int) utils.geo.Trees.ROW_SPACING + " m along a row;<br>conifers darker); the same as the tool bar's tree button. From Import barriers' download "
-			+ "with its Trees option, " + utils.SourceFolder.NAME + "/" + BarrierDialog.SAVED + " in the track's folder.</html>");
+			+ (int) utils.geo.Trees.ROW_SPACING + " m along a row;<br>conifers darker); the same as the tool bar's tree button. From Import features' download "
+			+ "with its Trees option, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
 		showOsmTreesItem.addActionListener(e -> setOsmTreesShown(showOsmTreesItem.isSelected()));
 		viewMenu.add(showOsmTreesItem);
 		viewMenu.add(menuItemShoStartPoint);
@@ -3495,12 +3486,13 @@ public class EditorFrame extends JFrame implements TrackContext
 			osmTrack.addActionListener(e -> importOsmTrack());
 			importMenu.add(osmTrack);
 			osmTrackMenuItem = osmTrack;
-			JMenuItem barriers = new JMenuItem("Barriers from OpenStreetMap...");
-			barriers.setToolTipText("<html>The walls, guard rails, tyre walls and fences OpenStreetMap has beside the track (where its Georeference "
-				+ "puts it):<br>the sides they're beside get their widths and barrier from them</html>");
-			barriers.addActionListener(e -> importBarriers(false));
+			JMenuItem barriers = new JMenuItem("Features from OpenStreetMap...");
+			barriers.setToolTipText("<html>What OpenStreetMap has on and beside the track (where its Georeference puts it): its walls, guard rails, "
+				+ "tyre walls and fences<br>(the sides they're beside get their widths and barrier from them), the outline of its surface, its kerbs, "
+				+ "run-offs<br>and the ground beside it, marshal posts, buildings and trees</html>");
+			barriers.addActionListener(e -> importFeatures(false));
 			importMenu.add(barriers);
-			barriersMenuItem = barriers;
+			featuresMenuItem = barriers;
 			updateExperimentalTools();
 		}
 		return importMenu;
@@ -3862,58 +3854,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		return toggleButtonSubdivide;
 	}
 
-	/**
-	 * This method initializes buttonZoomPlus
-	 *
-	 * @return javax.swing.JButton
-	 */
-	private JButton getButtonZoomPlus()
-	{
-		if (buttonZoomPlus == null)
-		{
-			buttonZoomPlus = new JButton();
-			buttonZoomPlus.setAction(zoomPlusAction);
-			if (buttonZoomPlus.getIcon() != null)
-			{
-				buttonZoomPlus.setText("");
-			}
-		}
-		return buttonZoomPlus;
-	}
-
-	/**
-	 * This method initializes buttonZoomPlus
-	 *
-	 * @return javax.swing.JButton
-	 */
-	private JButton getButtonZoomOne()
-	{
-		if (buttonZoomOne == null)
-		{
-			buttonZoomOne = new JButton();
-			buttonZoomOne.setAction(zoomOneAction);
-			if (buttonZoomOne.getIcon() != null)
-			{
-				buttonZoomOne.setText("");
-			}
-		}
-		return buttonZoomOne;
-	}
-
-	private JButton getButtonZoomMinus()
-	{
-		if (buttonZoomMinus == null)
-		{
-			buttonZoomMinus = new JButton();
-			buttonZoomMinus.setAction(zoomMinusAction);
-			if (buttonZoomMinus.getIcon() != null)
-			{
-				buttonZoomMinus.setText("");
-			}
-		}
-		return buttonZoomMinus;
-	}
-
 	private JToggleButton getToggleButtonCreateStraightSegment()
 	{
 		if (toggleButtonCreateStraightSegment == null)
@@ -4269,7 +4209,7 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	void buttonZoomOne_actionPerformed(ActionEvent e)
 	{
-		view.setZoomFactor(1.0);
+		view.fitToWindow();
 		view.redrawCircuit();
 	}
 
@@ -4383,7 +4323,7 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	/**
 	 * The Show OpenStreetMap barriers button: the 2D view draws the barriers
-	 * downloaded for the track (File &gt; Import &gt; Barriers from OpenStreetMap,
+	 * downloaded for the track (File &gt; Import &gt; Features from OpenStreetMap,
 	 * kept in its source folder as osm_barriers.json) as red lines, where they are on the
 	 * earth by the track's georeference.
 	 */
@@ -4392,7 +4332,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (toggleButtonOsmBarriers == null)
 		{
 			toggleButtonOsmBarriers = new JToggleButton(osmBarriersIcon());
-			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines: the ones Barriers from OpenStreetMap<br>"
+			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines: the ones Features from OpenStreetMap<br>"
 				+ "downloaded for the track (File &gt; Import), where they are by its georeference</html>");
 			toggleButtonOsmBarriers.addActionListener(e -> setOsmBarriersShown(toggleButtonOsmBarriers.isSelected()));
 			updateExperimentalTools();
@@ -4429,7 +4369,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		String title = "Show OpenStreetMap barriers";
 		String path = Properties.getInstance().getPath();
-		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		File file = utils.SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
 		if (trackData == null || geo == null || file == null || !file.isFile())
 		{
@@ -4438,7 +4378,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			if (!quiet)
 				message(title, trackData == null ? "There's no track."
 					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its barriers can't be found."
-						: "There are no barriers downloaded for this track: File > Import > Barriers from OpenStreetMap downloads them.");
+						: "There are no barriers downloaded for this track: File > Import > Features from OpenStreetMap downloads them.");
 			return false;
 		}
 		File invisibleFile = utils.SourceFolder.file(path, utils.geo.InvisibleBarriers.SAVED);
@@ -4592,7 +4532,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (toggleButtonOsmBuildings == null)
 		{
 			toggleButtonOsmBuildings = new JToggleButton(osmBuildingsIcon());
-			toggleButtonOsmBuildings.setToolTipText("<html>Show OpenStreetMap's buildings: the ones Barriers from OpenStreetMap downloaded<br>"
+			toggleButtonOsmBuildings.setToolTipText("<html>Show OpenStreetMap's buildings: the ones Features from OpenStreetMap downloaded<br>"
 				+ "for the track with its Buildings option (File &gt; Import), where they are by its georeference</html>");
 			toggleButtonOsmBuildings.addActionListener(e -> setOsmBuildingsShown(toggleButtonOsmBuildings.isSelected()));
 			updateExperimentalTools();
@@ -4629,7 +4569,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		String title = "Show OpenStreetMap buildings";
 		String path = Properties.getInstance().getPath();
-		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		File file = utils.SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
 		if (trackData == null || geo == null || file == null || !file.isFile())
 		{
@@ -4638,7 +4578,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			if (!quiet)
 				message(title, trackData == null ? "There's no track."
 					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its buildings can't be found."
-						: "There's nothing downloaded for this track: File > Import > Barriers from OpenStreetMap, with its Buildings option, downloads them.");
+						: "There's nothing downloaded for this track: File > Import > Features from OpenStreetMap, with its Buildings option, downloads them.");
 			return false;
 		}
 		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading();
@@ -4656,7 +4596,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				osmBuildingsShown = null;
 				view.setOsmBuildings(null);
 				if (!quiet)
-					message(title, "The download for this track has no buildings, towers or poles: File > Import > Barriers from OpenStreetMap, "
+					message(title, "The download for this track has no buildings, towers or poles: File > Import > Features from OpenStreetMap, "
 						+ "turn its Buildings option on, and Download again.");
 				return false;
 			}
@@ -4698,7 +4638,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (toggleButtonOsmTrees == null)
 		{
 			toggleButtonOsmTrees = new JToggleButton(osmTreesIcon());
-			toggleButtonOsmTrees.setToolTipText("<html>Show OpenStreetMap's trees: the ones Barriers from OpenStreetMap downloaded<br>"
+			toggleButtonOsmTrees.setToolTipText("<html>Show OpenStreetMap's trees: the ones Features from OpenStreetMap downloaded<br>"
 				+ "for the track with its Trees option (File &gt; Import), where they are by its georeference</html>");
 			toggleButtonOsmTrees.addActionListener(e -> setOsmTreesShown(toggleButtonOsmTrees.isSelected()));
 			updateExperimentalTools();
@@ -4732,7 +4672,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		String title = "Show OpenStreetMap trees";
 		String path = Properties.getInstance().getPath();
-		File file = utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		File file = utils.SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		utils.circuit.Georeference geo = trackData == null ? null : trackData.getGeoreference();
 		if (trackData == null || geo == null || file == null || !file.isFile())
 		{
@@ -4741,7 +4681,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			if (!quiet)
 				message(title, trackData == null ? "There's no track."
 					: geo == null ? "The track isn't placed on the earth (it has no georeference), so its trees can't be found."
-						: "There's nothing downloaded for this track: File > Import > Barriers from OpenStreetMap, with its Trees option, downloads them.");
+						: "There's nothing downloaded for this track: File > Import > Features from OpenStreetMap, with its Trees option, downloads them.");
 			return false;
 		}
 		java.awt.geom.Rectangle2D.Double border = view.terrainBorder();
@@ -4765,7 +4705,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				osmTreesShown = null;
 				view.setOsmTrees(null);
 				if (!quiet)
-					message(title, "The download for this track has no trees: File > Import > Barriers from OpenStreetMap, turn its Trees option on, "
+					message(title, "The download for this track has no trees: File > Import > Features from OpenStreetMap, turn its Trees option on, "
 						+ "and Download again.");
 				return false;
 			}
@@ -4827,6 +4767,64 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/** @return the Show OpenStreetMap barriers button's picture: a red barrier line beside a road */
+	/**
+	 * This method initializes drawInvisibleButton: draws an invisible barrier (the
+	 * tool bar's button after Move)
+	 */
+	private JToggleButton getDrawInvisibleButton()
+	{
+		if (drawInvisibleButton == null)
+		{
+			drawInvisibleButton = new JToggleButton(invisibleBarrierIcon());
+			drawInvisibleButton.setToolTipText("<html>Draw an invisible barrier: shows OpenStreetMap's barriers, then click the invisible barrier's points in the 2D view:<br>"
+				+ "on a barrier's end it snaps there (and ends, once it has two points); right-click, double-click, Enter or this button again<br>"
+				+ "ends it, Escape stops. The button stays down while you draw.<br>"
+				+ "The barrier import matches the sides to it as to OpenStreetMap's barriers (CSR: an invisible barrier).<br>"
+				+ "Kept in " + utils.SourceFolder.NAME + "/" + utils.geo.InvisibleBarriers.SAVED + " in the track's folder, not in the track.</html>");
+			drawInvisibleButton.addActionListener(e -> {
+				if (!drawInvisibleButton.isSelected())
+				{
+					// clicked again: ends it, as Enter does
+					if (view != null)
+						view.endInvisibleBarrier();
+					return;
+				}
+				setOsmBarriersShown(true);
+				if (view != null && (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected() || showOsmBarriersItem.isSelected()))
+					view.startInvisibleBarrier(null);
+				// down only while one is being drawn (none without OpenStreetMap's barriers)
+				drawInvisibleButton.setSelected(view != null && view.isDrawingInvisibleBarrier());
+			});
+		}
+		return drawInvisibleButton;
+	}
+
+	/** The 2D view started (true) or ended drawing an invisible barrier: the tool bar's button down while it's drawn. */
+	public void invisibleBarrierDrawing(boolean drawing)
+	{
+		if (drawInvisibleButton != null)
+			drawInvisibleButton.setSelected(drawing);
+	}
+
+	/** @return the draw-an-invisible-barrier button's icon: a road, and a dashed blue barrier with a point at each end */
+	private static javax.swing.Icon invisibleBarrierIcon()
+	{
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		java.awt.Graphics2D g = image.createGraphics();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setColor(new java.awt.Color(0x60, 0x60, 0x60));
+		g.setStroke(new java.awt.BasicStroke(5f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_ROUND));
+		g.draw(new java.awt.geom.Line2D.Double(2, 22, 22, 9));
+		java.awt.Color blue = new java.awt.Color(0x00, 0x66, 0xcc);
+		g.setColor(blue);
+		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_ROUND, 1f, new float[] { 3f, 2f }, 0f));
+		g.draw(new java.awt.geom.Line2D.Double(4, 13, 19, 3));
+		g.fill(new java.awt.geom.Ellipse2D.Double(1.5, 11, 4.5, 4.5));
+		g.fill(new java.awt.geom.Ellipse2D.Double(17, 1, 4.5, 4.5));
+		g.dispose();
+		return new ImageIcon(image);
+	}
+
 	private static javax.swing.Icon osmBarriersIcon()
 	{
 		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(24, 24, java.awt.image.BufferedImage.TYPE_INT_ARGB);
@@ -4985,20 +4983,18 @@ public class EditorFrame extends JFrame implements TrackContext
 			jToolBar.add(getRedoButton());
 			jToolBar.add(getToggleButtonDelete());
 			jToolBar.add(getToggleButtonSubdivide());
-			jToolBar.add(getToggleButtonOsmBarriers());
-			jToolBar.add(getToggleButtonOsmBuildings());
-			jToolBar.add(getToggleButtonOsmTrees());
-			jToolBar.add(getButtonZoomPlus());
-			jToolBar.add(getButtonZoomOne());
-			jToolBar.add(getButtonZoomMinus());
 			jToolBar.add(getToggleButtonCreateStraightSegment());
 			jToolBar.add(getToggleButtonCreateRightSegment());
 			jToolBar.add(getToggleButtonCreateLeftSegment());
 			jToolBar.add(getMoveButton());
+			jToolBar.add(getDrawInvisibleButton());
 			jToolBar.add(getShowArrowsButton());
 			jToolBar.add(getShowBackgroundButton());
 			jToolBar.add(getShowObjectsButton());
 			jToolBar.add(getShowReliefsButton());
+			jToolBar.add(getToggleButtonOsmBarriers());
+			jToolBar.add(getToggleButtonOsmBuildings());
+			jToolBar.add(getToggleButtonOsmTrees());
 			jToolBar.add(getShowCamerasButton());
 			jToolBar.add(getView3DButton());
 			jToolBar.add(getCalculateDeltaButton());
@@ -5328,7 +5324,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		dumpTextAction = new DumpTextAction("Dump Text", null, "Dump segments to file.", null);
 		dumpAC3DAction = new DumpAC3DAction("Dump Ac3d", null, "Dumpsegements to AC3d file.", null);
 		zoomPlusAction = new ZoomPlusAction("Zoom in", createNavigationIcon("ZoomIn24"), "Zoom in.", KeyEvent.VK_M);
-		zoomOneAction = new ZoomOneAction("Zoom 1:1", createNavigationIcon("Zoom24"), "Zoom 1:1.", KeyEvent.VK_N);
+		zoomOneAction = new ZoomOneAction("Show the whole track", createNavigationIcon("Zoom24"), "Zooms out (or in) to show the whole track.", KeyEvent.VK_W);
 		zoomMinusAction = new ZoomMinusAction("Zoom out", createNavigationIcon("ZoomOut24"), "Zoom out.", KeyEvent.VK_O);
 		straightAction = new StraightAction("Add straight", createNavigationIcon("Straight24"), "Add a straight segment.", KeyEvent.VK_P);
 		rightAction = new RightAction("Add right", createNavigationIcon("TurnRight24"), "Add a right turn segment.", KeyEvent.VK_Q);

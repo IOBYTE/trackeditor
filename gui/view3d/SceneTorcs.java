@@ -11,6 +11,7 @@ package gui.view3d;
 import static utils.circuit.GameTrack.*;
 
 import gui.EditorFrame;
+import utils.check.TrackContext;
 import utils.circuit.GameTrack.Barrier;
 import utils.circuit.GameTrack.Seg;
 import utils.circuit.GameTrack;
@@ -23,9 +24,9 @@ import utils.circuit.GameTrack;
  */
 public class SceneTorcs extends TrackScene
 {
-	SceneTorcs(GameTrack track, EditorFrame editorFrame)
+	SceneTorcs(GameTrack track, TrackContext trackContext)
 	{
-		super(track, editorFrame);
+		super(track, trackContext);
 	}
 
 	@Override

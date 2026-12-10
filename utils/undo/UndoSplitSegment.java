@@ -1,6 +1,7 @@
 package utils.undo;
 
-import gui.EditorFrame;
+import utils.check.TrackContext;
+
 import utils.SegmentVector;
 import utils.circuit.Segment;
 
@@ -13,7 +14,7 @@ public class UndoSplitSegment implements UndoInterface
 		return "splitting " + original.getName();
 	}
 
-	private EditorFrame	editorFrame		= null;
+	private TrackContext	editorFrame		= null;
 
 	private Segment		original;	// cloned
 	private Segment		changedState;	// cloned: what redo puts back
@@ -33,7 +34,7 @@ public class UndoSplitSegment implements UndoInterface
 	/**
 	 * @param countersBefore the name counters before the new piece was given its name
 	 */
-	public UndoSplitSegment(EditorFrame editorFrame, Segment changed, Segment original, Segment added, NameCounters countersBefore)
+	public UndoSplitSegment(TrackContext editorFrame, Segment changed, Segment original, Segment added, NameCounters countersBefore)
 	{
 		this.countersBefore = countersBefore;
 		SegmentVector data = editorFrame.getTrackData().getSegments();

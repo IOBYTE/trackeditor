@@ -142,6 +142,7 @@ public class TrackChecker
 		check(null, this::checkRunoffCurbs);
 		check(null, this::checkCrossings);
 		check(null, this::checkTerrainEdges);
+		check(null, this::checkSideCracks);
 		check(null, this::checkProfile);
 		check(properties("General"), this::checkHeader);
 		check(properties("Georeference"), this::checkGeoreference);
@@ -853,8 +854,11 @@ public class TrackChecker
 			// the edge's points, in order round the lap, and the segment each line of it is from
 			java.util.List<double[]> points = new java.util.ArrayList<double[]>();
 			java.util.List<String> owners = new java.util.ArrayList<String>();
-			for (utils.circuit.GameTrack.Seg main : track.segs)
+			// the step of the track each point is from
+			java.util.List<Integer> steps = new java.util.ArrayList<Integer>();
+			for (int index = 0; index < track.segs.size(); index++)
 			{
+				utils.circuit.GameTrack.Seg main = track.segs.get(index);
 				if (main.barrier[side] != null && main.barrier[side].style == utils.circuit.GameTrack.TR_NO_BARRIER)
 					continue;
 				utils.circuit.GameTrack.Seg outer = main;
@@ -866,10 +870,28 @@ public class TrackChecker
 				owners.add(String.valueOf(main.name));
 				points.add(new double[] { end[0], end[1] });
 				owners.add(String.valueOf(main.name));
+				steps.add(index);
+				steps.add(index);
 			}
 			int n = points.size();
 			if (n < 4)
 				continue;
+			// two sides' outer corners at a segment's end a few millimeters apart: a step
+			// in the terrain's edge too small to be meant, which easymesh can fail on
+			for (int k = 1; k + 1 < n; k += 2)
+			{
+				double[] end = points.get(k), start = points.get(k + 1);
+				double apart = Math.hypot(start[0] - end[0], start[1] - end[1]);
+				String first = owners.get(k), second = owners.get(k + 1);
+				// where one segment meets the next, not across a side left out (no barrier)
+				if (apart < SIDE_STEP_MIN || apart > SIDE_STEP_MAX || steps.get(k + 1) != steps.get(k) + 1 || first.equals(second))
+					continue;
+				String which = side == 0 ? "right" : "left";
+				report.append("The " + which + " side's outer edge steps " + String.format(java.util.Locale.US, "%.1f mm", apart * 1000)
+					+ " where " + first + " ends and " + second + " starts, at trackgen's (" + format(end[0] - origin[0]) + ", " + format(end[1] - origin[1])
+					+ "): trackgen can fail to build the terrain there (\"EasyMesh cannot recover the boundary side\"). Make the sides'"
+					+ " widths (with their borders) the same there\n", segment(second));
+			}
 			// line k runs from point k to the next; sorted across x to compare only those whose boxes meet
 			Integer[] lines = new Integer[n];
 			for (int k = 0; k < n; k++)
@@ -907,6 +929,10 @@ public class TrackChecker
 			}
 		}
 	}
+
+	/** the smallest and the largest step between two sides' outer corners checkTerrainEdges reports, m */
+	private static final double	SIDE_STEP_MIN	= 0.0005;
+	private static final double	SIDE_STEP_MAX	= 0.01;
 
 	/** @return where line p-q crosses line r-s (not just touching at an end), or null */
 	private static double[] crossing(double[] p, double[] q, double[] r, double[] s)
@@ -1234,6 +1260,147 @@ public class TrackChecker
 					: " where it starts, from " + previous.getName() + "'s end")
 				+ ", so the road's edge has a step. " + advice + "\n", segment(segment));
 		}
+	}
+
+	/**
+	 * Where two steps of the track meet, the borders and sides on each hand of the one
+	 * ending and of the one starting should have the same heights across: each is a
+	 * flat strip from its inner edge to its outer one, and where one's inner edge is
+	 * further out than the other's (a run-off ending square beside a curb, say) or
+	 * their heights differ, the two don't meet but at their ends, and the sky shows
+	 * through the crack between them, as wide as they are apart in height. Reported
+	 * for each segment where the widest is more than SIDE_CRACK, once per hand.
+	 */
+	private void checkSideCracks()
+	{
+		utils.circuit.GameTrack track;
+		try
+		{
+			track = utils.circuit.GameTrack.build(trackContext);
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		if (track == null || track.segs.size() < 2)
+			return;
+		int n = track.segs.size();
+		for (int side = 0; side < 2; side++)
+		{
+			// the widest crack where each segment starts (from the step before), and how far out it is
+			java.util.Map<String, double[]> worst = new java.util.LinkedHashMap<String, double[]>();
+			java.util.Map<String, String> before = new java.util.HashMap<String, String>();
+			for (int i = 0; i < n; i++)
+			{
+				utils.circuit.GameTrack.Seg a = track.segs.get((i + n - 1) % n), b = track.segs.get(i);
+				if (i == 0 && !trackClosesForCracks(a, b, side))
+					continue;
+				double[][] ending = crossSection(a, side, true), starting = crossSection(b, side, false);
+				if (ending == null || starting == null)
+					continue;
+				// (the road's edge where they meet: a step there, across or up, is another
+				// check's, the road's own; the borders and sides then step with it)
+				if (Math.hypot(ending[0][0] - starting[0][0], ending[0][1] - starting[0][1]) > 0.01
+					|| Math.abs(ending[0][2] - starting[0][2]) > SIDE_CRACK)
+					continue;
+				double[] crack = crack(ending, starting);
+				if (crack == null || crack[0] <= SIDE_CRACK)
+					continue;
+				double[] was = worst.get(b.name);
+				if (was == null || crack[0] > was[0])
+				{
+					worst.put(b.name, crack);
+					before.put(b.name, a.name);
+				}
+			}
+			String hand = side == 0 ? "right" : "left";
+			for (java.util.Map.Entry<String, double[]> e : worst.entrySet())
+			{
+				Segment segment = trackData.getSegments().getSegmentFromName(e.getKey());
+				String from = before.get(e.getKey());
+				boolean within = from != null && from.equals(e.getKey());
+				report.append("Segment " + e.getKey() + ": on the " + hand + ", the border and side " + (within ? "of one step and the next" : "where it starts and where " + from + " ends")
+					+ " don't meet: they're " + String.format(java.util.Locale.US, "%.0f cm", e.getValue()[0] * 100) + " apart in height "
+					+ metres(e.getValue()[1]) + " out from the road's edge, and the sky shows through the crack between them. "
+					+ "Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across.\n",
+					segment(segment, side == 0 ? "Right" : "Left"));
+			}
+		}
+	}
+
+	/** how far apart in height the strips where two steps meet may be before it is a crack, m */
+	private static final double	SIDE_CRACK	= 0.02;
+
+	/** @return whether the lap's last step's end is its first's start there (a closed track) */
+	private static boolean trackClosesForCracks(utils.circuit.GameTrack.Seg last, utils.circuit.GameTrack.Seg first, int side)
+	{
+		float[] e = last.vertex[side == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL];
+		float[] s = first.vertex[side == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL];
+		return Math.hypot(e[0] - s[0], e[1] - s[1]) < 0.01;
+	}
+
+	/**
+	 * @return a step's cross-section on a hand at its end or start: the road's edge
+	 *         (x, y, z), then for each border and side out from it how far out its outer
+	 *         edge is from the road's edge (the way out from the road's other edge) and
+	 *         its height, {out, z}; null where it has neither
+	 */
+	private static double[][] crossSection(utils.circuit.GameTrack.Seg main, int side, boolean atEnd)
+	{
+		int edge = side == 0 ? (atEnd ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_SR)
+			: (atEnd ? utils.circuit.GameTrack.TR_EL : utils.circuit.GameTrack.TR_SL);
+		int other = side == 0 ? (atEnd ? utils.circuit.GameTrack.TR_EL : utils.circuit.GameTrack.TR_SL)
+			: (atEnd ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_SR);
+		float[] o = main.vertex[edge], q = main.vertex[other];
+		double dx = o[0] - q[0], dy = o[1] - q[1], lg = Math.hypot(dx, dy);
+		if (lg < 1e-6 || main.side(side) == null)
+			return null;
+		List<double[]> points = new ArrayList<double[]>();
+		points.add(new double[] { o[0], o[1], o[2] });
+		points.add(new double[] { 0, o[2] });
+		for (utils.circuit.GameTrack.Seg piece = main.side(side); piece != null; piece = piece.side(side))
+		{
+			float[] v = piece.vertex[edge];
+			double out = ((v[0] - o[0]) * dx + (v[1] - o[1]) * dy) / lg;
+			if (out > points.get(points.size() - 1)[0] + 0.005)
+				points.add(new double[] { out, v[2] });
+		}
+		return points.size() > 2 ? points.toArray(new double[0][]) : null;
+	}
+
+	/**
+	 * @return the widest height difference between two cross-sections (see
+	 *         crossSection) where both are, at either's corners, and how far out it
+	 *         is: {difference, out}; null where they have nothing in common
+	 */
+	private static double[] crack(double[][] a, double[][] b)
+	{
+		double reach = Math.min(a[a.length - 1][0], b[b.length - 1][0]);
+		double[] worst = null;
+		for (double[][] at : new double[][][] { a, b })
+			for (int k = 1; k < at.length; k++)
+			{
+				double out = at[k][0];
+				if (out > reach + 1e-6)
+					continue;
+				double d = Math.abs(heightAt(a, out) - heightAt(b, out));
+				if (worst == null || d > worst[0])
+					worst = new double[] { d, out };
+			}
+		return worst;
+	}
+
+	/** @return a cross-section's height that far out, along the line between its corners either side */
+	private static double heightAt(double[][] section, double out)
+	{
+		for (int k = 2; k < section.length; k++)
+			if (out <= section[k][0] + 1e-9)
+			{
+				double[] p = section[k - 1], q = section[k];
+				double t = q[0] - p[0] < 1e-9 ? 1 : (out - p[0]) / (q[0] - p[0]);
+				return p[1] + (q[1] - p[1]) * Math.max(0, Math.min(1, t));
+			}
+		return section[section.length - 1][1];
 	}
 
 	/** how far a half width may move where segments meet before it is a step, m */

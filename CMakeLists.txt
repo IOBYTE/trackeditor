@@ -12,7 +12,7 @@ include(UseJava)
 set(_JAVA_SRC
       gui/AlignImageDialog.java
       gui/BackgroundImageDialog.java
-      gui/BarrierDialog.java
+      gui/OsmFeaturesDialog.java
       gui/BorderTapering.java
       gui/CheckDialog.java
       gui/DefaultObjectsDialog.java
@@ -65,6 +65,8 @@ set(_JAVA_SRC
       gui/view/CircuitView.java
       gui/view/CircuitViewSelectionEvent.java
       gui/view/CircuitViewSelectionListener.java
+      gui/view/SegmentCuts.java
+      gui/view/SegmentJoiner.java
       gui/view/SegmentSplitter.java
       gui/view3d/Grandstands3D.java
       gui/view3d/Buildings3D.java

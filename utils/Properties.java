@@ -38,7 +38,7 @@ public  class Properties
 	// new instance in place, and the views have to hear about its changes too
 	private static volatile Vector<ActionListener>	propertiesListeners	= new Vector<ActionListener>();
 	public final String			title					= "trackeditor";
-	public final String			version					= "1.9.2";
+	public final String			version					= "1.9.3";
 	private String				path;
 
 	private double				imageScale				= 1;
@@ -55,9 +55,9 @@ public  class Properties
 	/** the picture the background was aligned from, and its matching points */
 	private String				alignImage				= "";
 	private String				alignPoints				= "";
-	/** how far out from the border's edge barriers from OpenStreetMap are looked for, m (BarrierDialog) */
+	/** how far out from the border's edge barriers from OpenStreetMap are looked for, m (OsmFeaturesDialog) */
 	private double				barrierDistance			= 80;
-	// the barrier import's options (BarrierDialog), each null when not set: the dialog's default
+	// the barrier import's options (OsmFeaturesDialog), each null when not set: the dialog's default
 	private Boolean			barrierWalls	= null;
 	private Boolean			barrierFences	= null;
 	private Boolean			barrierGuardRailFence	= null;
@@ -83,6 +83,14 @@ public  class Properties
 	private boolean			imageLocked			= false;
 	/** the barrier import's "m off the ground" the sides' edges may be before a segment is split, m; NaN when not set */
 	private double				barrierSplitOff	= Double.NaN;
+	/**
+	 * the barrier import's walls at the road's level: whether (null when not set), how
+	 * near the road a wall is, m, and how far the ground there may be off the road's
+	 * level, m (NaN when not set)
+	 */
+	private Boolean				barrierWallLevel		= null;
+	private double				barrierWallLevelNear	= Double.NaN;
+	private double				barrierWallLevelOff		= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
 	private String				elevationSource			= null;
 	// whether the background image is shown (the Show background button)
@@ -827,6 +835,42 @@ public  class Properties
 	public void setBarrierSplitOff(double barrierSplitOff)
 	{
 		this.barrierSplitOff = barrierSplitOff > 0 ? barrierSplitOff : Double.NaN;
+	}
+
+	/** @return the barrier import's option: walls near the road stand at its level (CSR, experimental); null for the dialog's default */
+	public Boolean getBarrierWallLevel()
+	{
+		return barrierWallLevel;
+	}
+
+	/** @param barrierWallLevel the barrier import's option: walls near the road stand at its level (CSR, experimental); null for the dialog's default */
+	public void setBarrierWallLevel(Boolean barrierWallLevel)
+	{
+		this.barrierWallLevel = barrierWallLevel;
+	}
+
+	/** @return how near the road a wall stands at its level, m; NaN when not set */
+	public double getBarrierWallLevelNear()
+	{
+		return barrierWallLevelNear;
+	}
+
+	/** @param barrierWallLevelNear how near the road a wall stands at its level, m; NaN for the default */
+	public void setBarrierWallLevelNear(double barrierWallLevelNear)
+	{
+		this.barrierWallLevelNear = barrierWallLevelNear > 0 ? barrierWallLevelNear : Double.NaN;
+	}
+
+	/** @return how far the ground at a wall near the road may be off its level and still be put at it, m; NaN when not set */
+	public double getBarrierWallLevelOff()
+	{
+		return barrierWallLevelOff;
+	}
+
+	/** @param barrierWallLevelOff how far the ground at a wall near the road may be off its level and still be put at it, m; NaN for the default */
+	public void setBarrierWallLevelOff(double barrierWallLevelOff)
+	{
+		this.barrierWallLevelOff = barrierWallLevelOff > 0 ? barrierWallLevelOff : Double.NaN;
 	}
 
 	/**

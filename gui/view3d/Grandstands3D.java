@@ -146,6 +146,10 @@ final class Grandstands3D
 			toFront = new double[] { -across[0], -across[1] };
 		double[] front = { center[0] + toFront[0] * depth / 2, center[1] + toFront[1] * depth / 2 };
 		double[] back = { -toFront[0], -toFront[1] };
+		// back a quarter turn counterclockwise from along (seen from above): the faces
+		// (add's corners) are counterclockwise seen from outside only that way round
+		if (along[0] * back[1] - along[1] * back[0] < 0)
+			along = new double[] { -along[0], -along[1] };
 		return new Place(front, along, back, length, depth);
 	}
 

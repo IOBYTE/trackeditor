@@ -181,6 +181,13 @@ public class BarrierSides
 		 * track is built, not ends the track's middle is fitted to
 		 */
 		public final List<Double>	bulgeEnds	= new ArrayList<Double>();
+		/**
+		 * the same for a side planned with a curved edge (which follows its barrier):
+		 * { the cut, the side's start and end along the track, its hand (1 the right) }.
+		 * Split only where a zipper changes the side (its end the zipper's first or
+		 * last line): its curve, fitted to the widths before, is then made straight
+		 */
+		public final List<double[]>	curvedBulges	= new ArrayList<double[]>();
 		/** where each segment starts along the track, m, and the lap's length last */
 		public double[]				alongStart;
 		/** for each hand: the segments with no barrier beside them (gaps), and how much side, m */
@@ -756,14 +763,17 @@ public class BarrierSides
 	{
 		for (Change c : plan.changes)
 		{
-			if (c.gap || c.spline || c.samples == null || c.samples.size() < 3 || c.found <= 0)
+			if (c.gap || c.samples == null || c.samples.size() < 3 || c.found <= 0)
 				continue;
-			// a side with its own barrier: within OWN_BULGE of it
+			// a side with its own barrier: within OWN_BULGE of it, straight (one planned
+			// with a curved edge too, for where a zipper makes it straight)
 			if (!c.foreign)
 			{
 				ownBulges(plan, c);
 				continue;
 			}
+			if (c.spline)
+				continue;
 			double start = Double.NaN, end = Double.NaN;
 			for (Sample s : c.samples)
 				if (!Double.isNaN(s.along))
@@ -871,7 +881,10 @@ public class BarrierSides
 			// mustn't need splitting again when the track is imported again)
 			int pieces = (int) Math.min(BULGE_CUTS, Math.ceil(Math.sqrt(worst / (OWN_BULGE / 2))));
 			for (int k = 1; k < pieces; k++)
-				plan.bulgeEnds.add(start + length * k / pieces);
+				if (c.spline)
+					plan.curvedBulges.add(new double[] { start + length * k / pieces, start, end, c.right ? 1 : 0 });
+				else
+					plan.bulgeEnds.add(start + length * k / pieces);
 		}
 	}
 
@@ -928,9 +941,14 @@ public class BarrierSides
 				}
 				if (Double.isNaN(at))
 					continue;
-				double width = Math.max(0, at - (toFace(c, c.startLine) + toFace(before, before.endLine)) / 2);
-				c.startWidth = width;
-				before.endWidth = width;
+				double face = (toFace(c, c.startLine) + toFace(before, before.endLine)) / 2;
+				// each out to the same place on the barrier, from its own inner edge: where
+				// the borders differ there (a run-off's border ending square), they start
+				// apart along the line across, and as wide as each other the barrier would
+				// step out on one and in on the other
+				double bx = there.at[0] + there.normal[0] * at, by2 = there.at[1] + there.normal[1] * at;
+				c.startWidth = Math.max(0, (bx - c.startSample.at[0]) * there.normal[0] + (by2 - c.startSample.at[1]) * there.normal[1] - face);
+				before.endWidth = Math.max(0, (bx - before.endSample.at[0]) * there.normal[0] + (by2 - before.endSample.at[1]) * there.normal[1] - face);
 			}
 		}
 	}
@@ -1977,8 +1995,13 @@ public class BarrierSides
 		return !(nearerBefore && nearerAfter);
 	}
 
-	/** a barrier's end this near a segment's start, m, is a step in its side there */
-	private static final double	STEP_NEAR	= 1;
+	/**
+	 * a barrier's end this near a segment's start, m, is a step in its side there: as
+	 * near as the barrier import uses a segment end already there rather than
+	 * splitting (OsmFeaturesDialog's KEEP_END), or a barrier ending that near one would
+	 * get no step, its side running out across the opening to the next barrier
+	 */
+	public static final double	STEP_NEAR	= 2.5;
 
 	/** a barrier's stretch shorter than this, m, doesn't put segment ends at its ends */
 	private static final double	MIN_RUN	= 4;
@@ -2605,7 +2628,130 @@ public class BarrierSides
 				side.setBarrierLocked(trackContext.getVariableBorderWidth() && !c.gap);
 			step.after(c.segment, c.right);
 		}
+		if (!plan.typesOnly)
+			meetCorners(trackContext, plan, segments, changed, step);
 		return step;
+	}
+
+	/**
+	 * Where two sides' outer corners at a segment's end are a few millimeters apart
+	 * (a zipper's side, kept to a tenth of a millimeter, beside one rounded to the
+	 * centimeter), the terrain's edge has a step there too small to be meant, and
+	 * trackgen's easymesh can fail on it ("cannot recover the boundary side"): the
+	 * corners are made to meet. The side moved is one this import changed, a rounded
+	 * one rather than a zipper's, so the zipper's stays where it was measured. The
+	 * lap's start is left alone: whether its ends meet is the track's closure.
+	 */
+	private static void meetCorners(TrackContext trackContext, Plan plan, SegmentVector segments, boolean[][] changed, Values.Step step)
+	{
+		Map<String, Change> byKey = new java.util.HashMap<String, Change>();
+		for (Change c : plan.changes)
+			byKey.put((c.right ? "R" : "L") + System.identityHashCode(c.segment), c);
+		int n = segments.size();
+		for (int hand = 0; hand < 2; hand++)
+		{
+			boolean right = hand == 1;
+			for (int s = 1; s < n; s++)
+			{
+				if (!changed[hand][s] && !changed[hand][s - 1])
+					continue;
+				Segment previous = segments.get(s - 1), segment = segments.get(s);
+				GameSides.State before = GameSides.of(previous, right, trackContext);
+				GameSides.State here = GameSides.of(segment, right, trackContext);
+				double end = before.borderEndWidth + before.sideEndWidth, start = here.borderStartWidth + here.sideStartWidth;
+				double apart = start - end;
+				if (Double.isNaN(apart) || Math.abs(apart) < MET || Math.abs(apart) > MEET)
+					continue;
+				Change last = changed[hand][s - 1] ? byKey.get((right ? "R" : "L") + System.identityHashCode(previous)) : null;
+				Change next = changed[hand][s] ? byKey.get((right ? "R" : "L") + System.identityHashCode(segment)) : null;
+				boolean moveNext = next != null && (!next.exact || last == null || last.exact);
+				if (!moveNext && last == null)
+					continue;
+				Segment moved = moveNext ? segment : previous;
+				SegmentSide side = right ? moved.getRight() : moved.getLeft();
+				double width = moveNext ? here.sideStartWidth - apart : before.sideEndWidth + apart;
+				if (width < 0)
+					continue;
+				step.before(moved, right);
+				if (moveNext)
+					side.setSideStartWidth(exact(width));
+				else
+					side.setSideEndWidth(exact(width));
+				step.after(moved, right);
+			}
+		}
+	}
+
+	/** how far apart two sides' outer corners at a segment's end can be and be made to meet (meetCorners), m */
+	static final double	MEET	= 0.006;
+	/** how near they are to meet already, m */
+	private static final double	MET		= 0.00005;
+
+	/**
+	 * A side with no barrier beside it (a gap: see gaps) is as wide as the Main
+	 * Track's side, stepping where it meets a side that follows a barrier, so no
+	 * barrier is built across the gap. Where the side beside it has no barrier either
+	 * (none, or an invisible one), there's no barrier to keep from being built and
+	 * nothing is gained: the step only leaves the two sides' outer corners apart, and
+	 * the ground's heights at them (sideHeights) differ, a crack between the sides
+	 * open to the sky in 3D. Its outer corner there is made the other's instead, its
+	 * width at that end carrying on from that side's (made up for its own border).
+	 * Not a gap side that reaches out to another part of the track, nor a short hole
+	 * filled: their widths are where that is; nor an end whose corner the other's is
+	 * further from than JOIN_REACH.
+	 *
+	 * @param count gets how many side ends were joined
+	 * @return the undo step, with nothing in it when there's nothing to join
+	 */
+	public static UndoInterface joinGaps(TrackContext trackContext, Plan plan, int[] count)
+	{
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Values.Step step = new Values.Step(segments, "joining the sides with no barrier to the ones beside them with none");
+		count[0] = 0;
+		int n = segments.size();
+		for (Change c : plan.changes)
+		{
+			if (!c.gap || c.reaches || c.filled || c.foreign)
+				continue;
+			int s = segments.indexOf(c.segment);
+			if (s < 0 || n < 2)
+				continue;
+			GameSides.State self = GameSides.of(c.segment, c.right, trackContext);
+			GameSides.State before = GameSides.of(segments.get((s + n - 1) % n), c.right, trackContext);
+			GameSides.State after = GameSides.of(segments.get((s + 1) % n), c.right, trackContext);
+			// (each end on its own: where the other side's corner is near, not far out to
+			// another part of the track, which a side reaching there is)
+			double start = Math.max(0, before.borderEndWidth + before.sideEndWidth - self.borderStartWidth);
+			double end = Math.max(0, after.borderStartWidth + after.sideStartWidth - self.borderEndWidth);
+			boolean joinStart = noBarrier(before) && Math.abs(start - self.sideStartWidth) >= JOIN_GAP && Math.abs(start - self.sideStartWidth) <= JOIN_REACH;
+			boolean joinEnd = noBarrier(after) && Math.abs(end - self.sideEndWidth) >= JOIN_GAP && Math.abs(end - self.sideEndWidth) <= JOIN_REACH;
+			if (!joinStart && !joinEnd)
+				continue;
+			step.before(c.segment, c.right);
+			SegmentSide side = c.right ? c.segment.getRight() : c.segment.getLeft();
+			// (the end not joined as it is)
+			side.setSideStartWidth(joinStart ? round(start) : self.sideStartWidth);
+			side.setSideEndWidth(joinEnd ? round(end) : self.sideEndWidth);
+			step.after(c.segment, c.right);
+			count[0] += (joinStart ? 1 : 0) + (joinEnd ? 1 : 0);
+		}
+		return step;
+	}
+
+	/** how far apart two sides' outer corners can be and be joined already (joinGaps), m */
+	private static final double	JOIN_GAP	= 0.005;
+
+	/**
+	 * how far apart two sides' outer corners can be for joinGaps to join them, m:
+	 * further, the other side reaches out to another part of the track, and the gap
+	 * side's own width is kept (a wedge out to there would cross what's between)
+	 */
+	private static final double	JOIN_REACH	= 3;
+
+	/** @return whether the side has no barrier the game builds: none, or an invisible one */
+	private static boolean noBarrier(GameSides.State state)
+	{
+		return state != null && state.barrierStyle != null && (state.barrierStyle.equals("no barrier") || state.barrierStyle.equals(GameSides.INVISIBLE));
 	}
 
 	/**
@@ -2957,8 +3103,8 @@ public class BarrierSides
 			&& java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1]) >= EDGE_GAP;
 	}
 
-	/** how near two corners are to be one, m */
-	private static final double	SHARED_CORNER	= 0.01;
+	/** how near two corners are to be one, m (a zipper's mouth: Zipper's MOUTH_SHORT short of one corner on each line) */
+	private static final double	SHARED_CORNER	= 0.15;
 
 	/** how far apart two parts of the track's sides' outer edges are kept, m: trackgen's terrain goes between them */
 	public static final double	EDGE_GAP		= 0.3;
@@ -3369,7 +3515,9 @@ public class BarrierSides
 					break;
 				}
 			}
-			if (settled)
+			// settled, or the last attempt: kept as they are now (starting again after the
+			// last would undo all of it, and report it done)
+			if (settled || attempt + 1 >= LEVEL_ATTEMPTS)
 				break;
 			// the corners still moving at the end left as they come, the rest again from the start
 			for (Map.Entry<String, Integer> e : lastMoved.entrySet())

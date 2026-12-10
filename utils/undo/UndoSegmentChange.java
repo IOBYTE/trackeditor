@@ -20,7 +20,8 @@
  */
 package utils.undo;
 
-import gui.EditorFrame;
+import utils.check.TrackContext;
+
 import utils.SegmentVector;
 import utils.circuit.Segment;
 
@@ -74,7 +75,7 @@ public class UndoSegmentChange implements UndoInterface
 	/**
 	 * 
 	 */
-	public UndoSegmentChange(EditorFrame editorFrame, Segment segment)
+	public UndoSegmentChange(TrackContext editorFrame, Segment segment)
 	{
 		trackData = editorFrame.getTrackData();
 		data = editorFrame.getTrackData().getSegments();

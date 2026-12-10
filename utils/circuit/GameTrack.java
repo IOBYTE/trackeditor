@@ -763,16 +763,25 @@ public class GameTrack
 		{
 			Seg[] chain = { main, main.rside, main.rside == null ? null : main.rside.rside,
 				main.lside, main.lside == null ? null : main.lside.lside };
-			for (Seg seg : chain)
+			for (int c = 0; c < chain.length; c++)
 			{
+				Seg seg = chain[c];
 				if (seg == null)
 					continue;
-				for (float[] v : seg.vertex)
-					for (int i = 0; i < 3; i++)
+				for (int k = 0; k < seg.vertex.length; k++)
+				{
+					float[] v = seg.vertex[k];
+					// x and y as the loader finds them: only at the end, the road's two
+					// corners and a border's or side's outer one (its start is where the
+					// piece before ended, unless its width jumps there, and the loader
+					// doesn't look at it then either); its heights at every corner
+					boolean xy = c == 0 ? k == TR_EL || k == TR_ER : k == (c <= 2 ? TR_ER : TR_EL);
+					for (int i = xy ? 0 : 2; i < 3; i++)
 					{
 						min[i] = Math.min(min[i], v[i]);
 						max[i] = Math.max(max[i], v[i]);
 					}
+				}
 			}
 			if (main.type == TR_LFT || main.type == TR_RGT)
 				arcBounds(main, min, max);

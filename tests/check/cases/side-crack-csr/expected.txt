@@ -1,0 +1,4 @@
+oval/oval.xml: Segment front: on the left, the border and side where it starts and where turn 2 ends don't meet: they're 63 cm apart in height 3.00 m out from the road's edge, and the sky shows through the crack between them. Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across.
+oval/oval.xml: Segment turn 1: on the left, the border and side where it starts and where front ends don't meet: they're 63 cm apart in height 3.00 m out from the road's edge, and the sky shows through the crack between them. Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across.
+1 track checked: 2 messages (closure not checked: add --trackgen)
+exit 1

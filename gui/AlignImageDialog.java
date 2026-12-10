@@ -247,7 +247,7 @@ public class AlignImageDialog extends JDialog
 		java.awt.Rectangle last = project == null || project.getAlignImageDialogWidth() <= 0 || project.getAlignImageDialogHeight() <= 0 ? null
 			: new java.awt.Rectangle(project.getAlignImageDialogX(), project.getAlignImageDialogY(), project.getAlignImageDialogWidth(),
 				project.getAlignImageDialogHeight());
-		if (last != null && BarrierDialog.onScreen(last))
+		if (last != null && OsmFeaturesDialog.onScreen(last))
 			setBounds(last);
 		else
 		{

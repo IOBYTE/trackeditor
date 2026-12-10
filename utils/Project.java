@@ -50,7 +50,7 @@ public class Project
 	private int checkDialogWidth = 0;
 	private int checkDialogHeight = 0;
 	private int deltaDialogX = 0;
-	// the Barriers from OpenStreetMap dialog: 0 wide until it has been opened
+	// the Features from OpenStreetMap dialog: 0 wide until it has been opened
 	private int barrierDialogX = 0;
 	private int barrierDialogY = 0;
 	private int barrierDialogWidth = 0;

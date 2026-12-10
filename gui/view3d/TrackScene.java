@@ -25,6 +25,7 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 
 import gui.EditorFrame;
+import utils.check.TrackContext;
 import utils.GameType;
 import utils.Properties;
 import utils.ac3d.Ac3d;
@@ -213,7 +214,8 @@ public abstract class TrackScene
 	public String				treesNote;
 
 	protected final GameTrack	track;
-	protected final EditorFrame	editorFrame;
+	/** the track's game, data and folders: the editor's window, or the checker's (no window) */
+	protected final TrackContext	trackContext;
 
 	// trackgen's state
 	protected Strip				current;
@@ -239,10 +241,10 @@ public abstract class TrackScene
 	protected float				curTexSize;
 	private final Map<String, Integer>	textureIds	= new HashMap<String, Integer>();
 
-	protected TrackScene(GameTrack track, EditorFrame editorFrame)
+	protected TrackScene(GameTrack track, TrackContext trackContext)
 	{
 		this.track = track;
-		this.editorFrame = editorFrame;
+		this.trackContext = trackContext;
 	}
 
 	/**
@@ -277,12 +279,10 @@ public abstract class TrackScene
 	/** @param trees with OpenStreetMap's trees around the track (see Trees3D) */
 	public static TrackScene build(EditorFrame editorFrame, boolean raceline, boolean terrain, boolean objects, boolean buildings, boolean trees)
 	{
-		GameTrack track = GameTrack.build(editorFrame);
-		if (track == null)
+		TrackScene scene = generated(editorFrame, raceline);
+		if (scene == null)
 			return null;
-		TrackScene scene = track.game == GameType.TORCS ? new SceneTorcs(track, editorFrame) : new SceneCsrSd(track, editorFrame);
-		scene.racelineLayer = raceline;
-		scene.generate();
+		GameTrack track = scene.track;
 		forgetCached(trackFolder());
 		if (terrain)
 			scene.terrain();
@@ -305,6 +305,35 @@ public abstract class TrackScene
 		return scene;
 	}
 
+	/**
+	 * The track's scene as its game's trackgen makes it, without the terrain,
+	 * objects, buildings or trees, which only the editor's window shows: for any
+	 * track context, one with no window too (the checker's, tests)
+	 *
+	 * @param raceline with the raceline layer a raceline export adds to the road
+	 * @return the scene, or null when there's no track
+	 */
+	public static TrackScene build(TrackContext trackContext, boolean raceline)
+	{
+		TrackScene scene = generated(trackContext, raceline);
+		if (scene == null)
+			return null;
+		scene.strips.removeIf(s -> s.size() < 3);
+		return scene;
+	}
+
+	/** @return the track's scene as generate() makes it, or null when there's no track */
+	private static TrackScene generated(TrackContext trackContext, boolean raceline)
+	{
+		GameTrack track = GameTrack.build(trackContext);
+		if (track == null)
+			return null;
+		TrackScene scene = track.game == GameType.TORCS ? new SceneTorcs(track, trackContext) : new SceneCsrSd(track, trackContext);
+		scene.racelineLayer = raceline;
+		scene.generate();
+		return scene;
+	}
+
 	protected abstract void generate();
 
 	protected static final float	LG_STEP_MAX	= 50.0f;
@@ -320,7 +349,7 @@ public abstract class TrackScene
 		if (lanes > 1)
 		{
 			// CSR, experimental: the road in lanes, so its texture isn't bent where its width changes
-			TerrainGeneration terrain = editorFrame.getTerrainGeneration();
+			TerrainGeneration terrain = trackContext.getTerrainGeneration();
 			mainTrackLanes(lanes, TerrainGeneration.STEP_SPACING_EACH_LINE.equals(terrain.getStepSpacing()),
 				terrain.getMinStep() > 0 ? terrain.getMinStep() : 0,
 				TerrainGeneration.TEXTURE_ALONG_EACH_LINE.equals(terrain.getTextureAlong()));
@@ -332,7 +361,7 @@ public abstract class TrackScene
 		float running = 0;
 		float texMaxT = 0;
 		RaceLine raceLine = racelineLayer ? raceLine() : null;
-		MainTrack main = editorFrame.getTrackData().getMainTrack();
+		MainTrack main = trackContext.getTrackData().getMainTrack();
 		double scale = Double.isNaN(main.getRacelineWidthscale()) ? 1.0 : main.getRacelineWidthscale();
 		float rlOffset = (float) ((1.0 - 1.0 / scale) / 2.0);
 		for (int i = 0; i < track.segs.size(); i++)
@@ -389,9 +418,9 @@ public abstract class TrackScene
 	 */
 	protected int roadLanes()
 	{
-		if (!editorFrame.getCarsSportsRacing())
+		if (!trackContext.getCarsSportsRacing())
 			return 1;
-		int lanes = editorFrame.getTerrainGeneration().getRoadLanes();
+		int lanes = trackContext.getTerrainGeneration().getRoadLanes();
 		return lanes == Integer.MAX_VALUE || lanes < 2 ? 1 : Math.min(lanes, TerrainGeneration.MAX_ROAD_LANES);
 	}
 
@@ -468,7 +497,7 @@ public abstract class TrackScene
 		for (int i = 0; i < segCount; i++)
 		{
 			GameTrack.Seg seg = track.segs.get(i);
-			Surface surface = seg.surface == null ? null : RoadTexture.findSurface(editorFrame, seg.surface);
+			Surface surface = seg.surface == null ? null : RoadTexture.findSurface(trackContext, seg.surface);
 			String link = surface == null ? null : surface.getTextureLinkWithPrevious();
 			boolean linked = (link == null || link.equals("yes")) && !(surface != null && "yes".equals(surface.getTextureStartOnBoundary()));
 			boolean sameSurface = i > 0 && java.util.Objects.equals(seg.surface, track.segs.get(i - 1).surface);
@@ -497,7 +526,7 @@ public abstract class TrackScene
 
 		part = Part.ROAD;
 		RaceLine raceLine = racelineLayer ? raceLine() : null;
-		MainTrack main = editorFrame.getTrackData().getMainTrack();
+		MainTrack main = trackContext.getTrackData().getMainTrack();
 		double scale = Double.isNaN(main.getRacelineWidthscale()) ? 1.0 : main.getRacelineWidthscale();
 		float rlOffset = (float) ((1.0 - 1.0 / scale) / 2.0);
 		for (int lane = 0; lane < lanes; lane++)
@@ -645,7 +674,7 @@ public abstract class TrackScene
 	{
 		if (curTexType != 1)
 			return fraction * texMaxT;
-		float half = (float) (editorFrame.getTrackData().getMainTrack().getValidWidth() / 2);
+		float half = (float) (trackContext.getTrackData().getMainTrack().getValidWidth() / 2);
 		return (toRight - GameTrack.centerToRight(seg, ts) + half) / curTexSize;
 	}
 
@@ -676,13 +705,13 @@ public abstract class TrackScene
 	}
 
 	/** @return whether a surface of the open track's road names a raceline texture */
-	public static boolean namesRaceline(EditorFrame editorFrame)
+	public static boolean namesRaceline(TrackContext trackContext)
 	{
-		if (editorFrame.getTrackData() == null || editorFrame.getTrackData().getSegments() == null)
+		if (trackContext.getTrackData() == null || trackContext.getTrackData().getSegments() == null)
 			return false;
-		for (utils.circuit.Segment segment : editorFrame.getTrackData().getSegments())
+		for (utils.circuit.Segment segment : trackContext.getTrackData().getSegments())
 		{
-			Surface surface = RoadTexture.findSurface(editorFrame, segment.getValidSurface(editorFrame));
+			Surface surface = RoadTexture.findSurface(trackContext, segment.getValidSurface(trackContext));
 			if (surface != null && surface.getRacelineName() != null && !surface.getRacelineName().isEmpty())
 				return true;
 		}
@@ -695,7 +724,7 @@ public abstract class TrackScene
 
 	private RaceLine raceLine()
 	{
-		MainTrack main = editorFrame.getTrackData().getMainTrack();
+		MainTrack main = trackContext.getTrackData().getMainTrack();
 		double ext = Double.isNaN(main.getRacelineExt()) ? 2.0 : main.getRacelineExt();
 		double in = Double.isNaN(main.getRacelineInt()) ? 2.0 : main.getRacelineInt();
 		long key = Double.doubleToLongBits(ext) * 31 + Double.doubleToLongBits(in);
@@ -767,7 +796,7 @@ public abstract class TrackScene
 	/** CHECKDISPLIST: the surface's texture and mapping, with a new strip when the texture changes. */
 	protected void checkDispList(String surfaceName, String name, int id, float off)
 	{
-		Surface surface = surfaceName == null ? null : RoadTexture.findSurface(editorFrame, surfaceName);
+		Surface surface = surfaceName == null ? null : RoadTexture.findSurface(trackContext, surfaceName);
 		String texture = text(surface == null ? null : surface.getTextureName(), torcs() ? "tr-asphalt.rgb" : "tr-asphalt.png");
 		String bump = text(surface == null ? null : surface.getBumpName(), "");
 		String raceline = text(surface == null ? null : surface.getRacelineName(), torcs() ? "" : "raceline.png");
@@ -844,7 +873,7 @@ public abstract class TrackScene
 	 */
 	protected void crossings()
 	{
-		TrackCrossing crossing = new TrackCrossing(track, editorFrame);
+		TrackCrossing crossing = new TrackCrossing(track, trackContext);
 		for (TrackCrossing.Geometry geometry : crossing.crossings)
 		{
 			for (TrackCrossing.CrossingObject object : geometry.objects())
@@ -875,7 +904,7 @@ public abstract class TrackScene
 		turnMarks();
 		curBackToBack = false;
 		// as trackgen -nb, when the project leaves it out (Properties > Terrain)
-		if (Properties.getInstance().isStartBridge() || !editorFrame.getGameType().hasNoBridgeTrackgen())
+		if (Properties.getInstance().isStartBridge() || !trackContext.getGameType().hasNoBridgeTrackgen())
 			startBridge();
 		pitBuildings();
 		pitDoors();
@@ -891,12 +920,12 @@ public abstract class TrackScene
 	 */
 	private void trackLights()
 	{
-		if (!editorFrame.getGameType().hasSpeedDreamsExtensions())
+		if (!trackContext.getGameType().hasSpeedDreamsExtensions())
 			return;
 		// the corners are in the game's coordinates, moved to start at 0
 		float[] origin = null;
 		int k = 0;
-		for (TrackLight light : editorFrame.getTrackData().getTrackLights())
+		for (TrackLight light : trackContext.getTrackData().getTrackLights())
 		{
 			String role = light.getRole();
 			if (role == null || !(role.equals("st_red") || role.equals("st_green") || role.equals("st_green_st") || role.equals("st_yellow")))
@@ -933,7 +962,7 @@ public abstract class TrackScene
 	private void turnMarks()
 	{
 		part = Part.TURN_MARK;
-		TurnMarks marks = editorFrame.getTrackData().getGraphic().getTurnMarks();
+		TurnMarks marks = trackContext.getTrackData().getGraphic().getTurnMarks();
 		float tmWidth = (float) orDefault(marks.getWidth(), TurnMarks.DEFAULT_WIDTH);
 		float tmHeight = (float) orDefault(marks.getHeight(), TurnMarks.DEFAULT_HEIGHT);
 		float tmVSpace = (float) orDefault(marks.getVerticalSpace(), TurnMarks.DEFAULT_VERTICAL_SPACE);
@@ -1006,7 +1035,7 @@ public abstract class TrackScene
 	/** A start light's texture, where the game looks for it: from its data folder (see TrackFolders.findLightTexture) */
 	private String lightTexture(String texture)
 	{
-		return texture == null || texture.isEmpty() ? "" : foundTexture("track light/", texture, TrackFolders.findLightTexture(editorFrame, texture));
+		return texture == null || texture.isEmpty() ? "" : foundTexture("track light/", texture, TrackFolders.findLightTexture(trackContext, texture));
 	}
 
 	private static double orDefault(double value, double otherwise)
@@ -1241,7 +1270,7 @@ public abstract class TrackScene
 		}
 		part = Part.PIT_DOOR;
 		boolean right = pits.side == GameTrack.TR_RGT;
-		double validWidth = editorFrame.getTrackData().getMainTrack().getPits().getValidWidth();
+		double validWidth = trackContext.getTrackData().getMainTrack().getPits().getValidWidth();
 		float width = (float) validWidth;
 		float half = pits.len / 2;
 		// the number fills the door, read from the track
@@ -1301,13 +1330,13 @@ public abstract class TrackScene
 	{
 		part = Part.PIT_DOOR;
 		boolean right = pits.side == GameTrack.TR_RGT;
-		float width = (float) editorFrame.getTrackData().getMainTrack().getPits().getValidWidth();
+		float width = (float) trackContext.getTrackData().getMainTrack().getPits().getValidWidth();
 		float half = pits.len / 2, quarter = pits.len / 4;
 		curDoubleSided = true;
 		curClamp = true;
 		List<AcPart> indicator = pitIndicator();
 		// the game only looks for the wall's texture in data/textures
-		String data = editorFrame.getDataDirectory();
+		String data = trackContext.getDataDirectory();
 		String wall = foundTexture("pit wall/", "tr-wall-gr.png", data == null ? null : data + File.separator + "data" + File.separator + "textures");
 		int uid = 1;
 		for (GameTrack.LocalPos p : pits.pits)
@@ -1356,11 +1385,11 @@ public abstract class TrackScene
 	 */
 	private List<AcPart> pitIndicator()
 	{
-		int value = editorFrame.getTrackData().getMainTrack().getPits().getIndicator();
+		int value = trackContext.getTrackData().getMainTrack().getPits().getIndicator();
 		if (value == Integer.MAX_VALUE || value < 1)
 			return null;
 		String name = value == 1 ? "pit_indicator.ac" : "normal_pit_indicator.ac";
-		File file = TrackFolders.findPitIndicator(editorFrame, name);
+		File file = TrackFolders.findPitIndicator(trackContext, name);
 		return file == null ? null : readAc(file);
 	}
 
@@ -1697,7 +1726,7 @@ public abstract class TrackScene
 	 */
 	private void terrain()
 	{
-		File file = findTerrain(editorFrame);
+		File file = trackContext instanceof EditorFrame ? findTerrain((EditorFrame) trackContext) : null;
 		CachedAc cached = file == null ? null : cached(file);
 		if (cached == null)
 		{
@@ -1797,7 +1826,7 @@ public abstract class TrackScene
 	 */
 	private void objects()
 	{
-		List<File> files = findObjects(editorFrame, oldObjectFiles);
+		List<File> files = trackContext instanceof EditorFrame ? findObjects((EditorFrame) trackContext, oldObjectFiles) : new ArrayList<File>();
 		if (files.isEmpty())
 			return;
 		float[] origin = track.gameOrigin();
@@ -1844,7 +1873,7 @@ public abstract class TrackScene
 				vScale = 1 / 0.33f;
 			}
 			else if (part.texture != null && !part.texture.isEmpty())
-				strip.texture = indicatorTexture(part.texture, editorFrame);
+				strip.texture = indicatorTexture(part.texture, trackContext);
 			else
 				strip.texture = "";
 			for (float[] p : part.points)
@@ -1863,9 +1892,9 @@ public abstract class TrackScene
 	 *
 	 * @return its texture name
 	 */
-	private static String indicatorTexture(String texture, EditorFrame editorFrame)
+	private static String indicatorTexture(String texture, TrackContext trackContext)
 	{
-		return foundTexture("pit indicator/", texture, TrackFolders.pitIndicatorTextureFolders(editorFrame));
+		return foundTexture("pit indicator/", texture, TrackFolders.pitIndicatorTextureFolders(trackContext));
 	}
 
 	/**

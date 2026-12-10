@@ -93,13 +93,13 @@ public class ElevationMapDialog extends JDialog
 		if (problem == null && (path == null || !new File(path).isDirectory()))
 			problem = "The track has no folder yet: save it first.";
 		area = track == null ? null : ElevationMap.area(track, margin);
-		java.io.File saved = path == null ? null : utils.SourceFolder.file(path, BarrierDialog.SAVED);
+		java.io.File saved = path == null ? null : utils.SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		buildingsFile = saved != null && saved.isFile() ? saved : null;
 		buildingsBox.setSelected(buildingsFile != null);
 		buildingsBox.setEnabled(buildingsFile != null);
 		buildingsBox.setToolTipText(buildingsFile != null
 			? "So the buildings stand on the terrain trackgen makes: the map is flat under each at its lowest ground, and a relief line along it puts the terrain's points there"
-			: "No buildings downloaded: File > Import > Barriers from OpenStreetMap, with Buildings");
+			: "No buildings downloaded: File > Import > Features from OpenStreetMap, with Buildings");
 
 		JPanel content = new JPanel(new BorderLayout(0, 8));
 		content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));

@@ -20,7 +20,8 @@
  */
 package utils.undo;
 
-import gui.EditorFrame;
+import utils.check.TrackContext;
+
 import utils.SegmentVector;
 import utils.circuit.Segment;
 
@@ -55,7 +56,7 @@ public class UndoDeleteSegment implements UndoInterface
 	 * @param next the segment after, which the delete changes so it keeps its look,
 	 *        or null; call nextChanged once it has
 	 */
-	public UndoDeleteSegment(EditorFrame editorFrame, Segment segment, Segment next)
+	public UndoDeleteSegment(TrackContext editorFrame, Segment segment, Segment next)
 	{
 		this.next = next;
 		if (next != null)

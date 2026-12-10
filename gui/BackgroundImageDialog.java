@@ -176,7 +176,7 @@ public class BackgroundImageDialog extends JDialog
 		java.awt.Rectangle last = project.getBackgroundImageDialogWidth() <= 0 || project.getBackgroundImageDialogHeight() <= 0 ? null
 			: new java.awt.Rectangle(project.getBackgroundImageDialogX(), project.getBackgroundImageDialogY(),
 				Math.max(project.getBackgroundImageDialogWidth(), getWidth()), Math.max(project.getBackgroundImageDialogHeight(), getHeight()));
-		if (last != null && BarrierDialog.onScreen(last))
+		if (last != null && OsmFeaturesDialog.onScreen(last))
 			setBounds(last);
 		else
 			setLocationRelativeTo(editorFrame);

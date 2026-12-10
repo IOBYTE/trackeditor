@@ -22,7 +22,7 @@ import com.jogamp.opengl.glu.GLU;
 import com.jogamp.opengl.glu.GLUtessellator;
 import com.jogamp.opengl.glu.GLUtessellatorCallbackAdapter;
 
-import gui.BarrierDialog;
+import gui.OsmFeaturesDialog;
 import gui.EditorFrame;
 import utils.Properties;
 import utils.SourceFolder;
@@ -83,12 +83,12 @@ final class Buildings3D
 	static synchronized Result build(EditorFrame editorFrame, GameTrack track)
 	{
 		String path = Properties.getInstance().getPath();
-		File file = SourceFolder.file(path, BarrierDialog.SAVED);
+		File file = SourceFolder.file(path, OsmFeaturesDialog.SAVED);
 		Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
 		if (geo == null)
 			return none("no georeference, so no buildings");
 		if (file == null || !file.isFile())
-			return none("no buildings downloaded (File > Import > Barriers from OpenStreetMap, with Buildings)");
+			return none("no buildings downloaded (File > Import > Features from OpenStreetMap, with Buildings)");
 
 		TerrainGeneration terrain = editorFrame.getTerrainGeneration();
 		String mapName = terrain.getElevationMap();

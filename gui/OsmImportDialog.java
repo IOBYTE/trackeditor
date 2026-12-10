@@ -224,7 +224,7 @@ public class OsmImportDialog extends JDialog
 		return elevationMapCheck.isSelected();
 	}
 
-	/** @return whether to add the barriers from OpenStreetMap after the import (BarrierDialog) */
+	/** @return whether to add the barriers from OpenStreetMap after the import (OsmFeaturesDialog) */
 	public boolean wantsBarriers()
 	{
 		return barriersAllowed && barriersCheck.isSelected();
@@ -385,7 +385,7 @@ public class OsmImportDialog extends JDialog
 		java.awt.Rectangle last = project == null || project.getOsmImportDialogWidth() <= 0 || project.getOsmImportDialogHeight() <= 0 ? null
 			: new java.awt.Rectangle(project.getOsmImportDialogX(), project.getOsmImportDialogY(),
 				Math.max(project.getOsmImportDialogWidth(), getWidth()), Math.max(project.getOsmImportDialogHeight(), getHeight()));
-		if (last != null && BarrierDialog.onScreen(last))
+		if (last != null && OsmFeaturesDialog.onScreen(last))
 			setBounds(last);
 		else
 			setLocationRelativeTo(owner);
