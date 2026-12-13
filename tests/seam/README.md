@@ -26,7 +26,13 @@ The track folder needs the track's XML (named as the folder) and
 `source/osm_barriers.json`, and `source/invisible_barriers.json` if it has drawn
 invisible barriers. The import's other steps (road widths, kerbs, run-off, side
 heights fitted along the barriers, untangling) aren't run: only the barrier plan, the
-zippers and the sides' heights, on the track as it is.
+zippers and the sides' heights, on the track as it is. The sides' heights are given as
+the import gives them (the ground's at the barriers and seams), then the corners where
+the sides meet are levelled (`BarrierSides.levelSharedCorners`). Last, the seams are
+checked again without the ground's heights: every side's heights cleared and the
+corners levelled again, as the import does with its side heights option off or no
+elevation data (with the old 3 m levelling limit, the Algarve's seams failed this by up
+to 9 m).
 
 `run.sh ... --update` writes the expected warnings again from this run. Review the
 change first: a warning that wasn't expected is what the test is for.
@@ -34,3 +40,17 @@ change first: a warning that wasn't expected is what the test is for.
 `expected/aut-dromo-internacional-do-algarve.txt` is the Algarve circuit's warnings
 with the seams aligned, before their sides were given the ground's heights
 (2026-12-11).
+
+## Shared corners at one height (LevelCheck)
+
+`LevelCheck.java` checks that the sides' corners a hairpin's zipper shares between its
+two legs end up at one height after `BarrierSides.levelSharedCorners` (which Import
+features always runs), so the game builds no vertical step there, even where the two
+legs are metres apart in height (Algarve's hairpins climb up to 9 m between them), and
+that corners within 0.6 m of each other at a zipper's nose do too. For each track
+given, as it is, it counts those at two heights, levels them, and fails if a step of
+more than 2 cm at a shared corner, or 10 cm between near ones, is left:
+
+    java -cp <test classes>:<editor classes and libraries> utils.circuit.LevelCheck path/to/track.xml...
+
+Compile it like `SeamCheck.java`.

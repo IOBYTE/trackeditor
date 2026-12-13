@@ -3525,8 +3525,8 @@ public class BarrierSides
 	 * edge's height there, as the game draws the edge straight between its own corners</li>
 	 * </ul>
 	 * by the sides' heights, again until nothing changes (a corner levelled moves the
-	 * edges it's on). Only steps of less than TEE_STEP: more is another part of the
-	 * track, over or under.
+	 * edges it's on). Only steps of less than SHARED_STEP between corners together, and
+	 * of less than TEE_STEP to an edge: more is another part of the track, over or under.
 	 *
 	 * @param count gets how many corners were levelled
 	 * @return the undo step, null for none
@@ -3654,9 +3654,10 @@ public class BarrierSides
 						// can be on this one's (a zipper's nose): all the way, the two swap
 						// heights each time round and never settle
 						double towards = 1;
-						// two or more segments' corners at one place (more apart is another part
-						// of the track, over or under)
-						if (sharing.size() >= 2 && high - low >= LEVEL && high - low < TEE_STEP)
+						// two or more segments' corners at one place: a zipper's seam, whose two legs
+						// can be metres apart in height on a hill (Algarve's hairpins, 9 m); more
+						// apart than SHARED_STEP is another part of the track, over or under
+						if (sharing.size() >= 2 && high - low >= LEVEL && high - low < SHARED_STEP)
 							target = sum / list.size();
 						else
 						{
@@ -3743,8 +3744,13 @@ public class BarrierSides
 		return i;
 	}
 
-	/** how near two sides' corners are to be one corner and get one height, m */
-	private static final double	CLOSE	= 0.25;
+	/**
+	 * how near two sides' corners are to be one corner and get one height, m: a side
+	 * stopping on another's barrier, at its face, and the corners at a hairpin zipper's
+	 * nose, where the two legs' lines meet within half a metre of each other (Algarve's
+	 * left hairpin: 0.3 to 0.5 m apart, 1.5 m apart in height)
+	 */
+	private static final double	CLOSE	= 0.6;
 
 	/** the grid cells, CELL apart, a line from a to b passes over (by its box) */
 	private static List<Long> cells(float[] a, float[] b)
@@ -3767,8 +3773,14 @@ public class BarrierSides
 	private static final double	LEVEL			= 0.005;
 	/** how far from an edge's ends a corner has to be to be partway along it (a share of the edge) */
 	private static final double	TEE_END			= 0.01;
-	/** a step at least this high is another part of the track, over or under, m */
+	/** a step at least this high where a corner is partway along another side's edge is another part of the track, over or under, m */
 	private static final double	TEE_STEP		= 3;
+	/**
+	 * a step at least this high between corners at one place is another part of the
+	 * track, over or under, m: a zipper's seam joins legs that climb apart, and two
+	 * parts of the track crossing don't put their corners at one place
+	 */
+	private static final double	SHARED_STEP		= 20;
 	/** how many times levelSharedCorners starts again, leaving out the corners that didn't settle */
 	private static final int	LEVEL_ATTEMPTS	= 3;
 	/** a corner that moved in the last this many times round didn't settle */

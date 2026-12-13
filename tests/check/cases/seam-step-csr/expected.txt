@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front: on the right, its side's outer corner is back's too (at 0.0, -50.0), but 5.00 m apart in height: where a hairpin's zipper has its two legs' sides meet, each builds its corners from its own road's edge, so the game builds a wall between them, and the sky shows through it from the other side. Applying Import features again gives such corners one height (CSR's side heights, experimental).
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

@@ -32,7 +32,8 @@ import utils.geo.InvisibleBarriers;
  * corner of it); the road moving (its height, or its edge off the old one by more
  * than a step's chord bows from its curve); a seam's corner the game builds at two
  * heights, one for each leg (the sides' heights given as the import gives them, the
- * ground taken as the road's heights spread round it); and a checker warning more than
+ * ground taken as the road's heights spread round it, and the corners where the
+ * sides meet levelled; and again with no ground heights, only levelled); and a checker warning more than
  * expected (as the zippers left it last time: see --update).
  *
  * The import's other steps (road widths, kerbs, run-off) aren't run: only the
@@ -131,13 +132,16 @@ public class SeamCheck
 		// the hairpins' seams
 		BarrierSides.sideHeights(t, plan, ground);
 		refresh(t);
+		// and the corners where the sides meet at one height, as the import then does
+		BarrierSides.levelSharedCorners(t, new int[1]);
+		refresh(t);
 		System.out.printf(Locale.US, "%d zippers, %d sides zipped; segments %d -> %d (%d split, %d joined), %d round%s%n", zip.regions.size(), zipped, segments,
 			t.getTrackData().getSegments().size(), splits, joins, rounds, rounds == 1 ? "" : "s");
 		check(settled && zip.failed.isEmpty(), "the zippers settle", settled ? zip.failed.size() + " failed" : "still cutting or joining after " + ROUNDS + " rounds");
 
 		// the zipped hairpins' sides
 		double[] along = alongs(t);
-		heights(t, zip);
+		heights(t, zip, "");
 		for (double[] region : zip.regions)
 			seams(t, along, (int) region[0], region[1], region[2]);
 
@@ -173,6 +177,20 @@ public class SeamCheck
 			}
 			check(added.isEmpty(), "no checker warnings more than expected", String.join("; ", added));
 		}
+
+		// without the ground's heights (Import features' side heights option off, or no
+		// elevation data): the sides with none, then the corners where they meet levelled
+		// as the import does, the two legs metres apart in height on a hill
+		for (Segment segment : t.getTrackData().getSegments())
+			for (utils.circuit.SegmentSide side : new utils.circuit.SegmentSide[] { segment.getLeft(), segment.getRight() })
+			{
+				side.setSideStartHeight(Double.NaN);
+				side.setSideEndHeight(Double.NaN);
+			}
+		refresh(t);
+		BarrierSides.levelSharedCorners(t, new int[1]);
+		refresh(t);
+		heights(t, zip, ", without the ground's heights");
 		System.out.println(failures == 0 ? "PASSED" : "FAILED " + failures);
 		System.exit(failures == 0 ? 0 : 1);
 	}
@@ -300,7 +318,7 @@ public class SeamCheck
 	 * Checks the zipped hairpins' seams are one height: where two sides of a hairpin's
 	 * two legs share a corner (to a cm), the game builds it at one height (NEAR)
 	 */
-	static void heights(LoadedTrack t, Zipper.Result zip)
+	static void heights(LoadedTrack t, Zipper.Result zip, String how)
 	{
 		Map<String, List<double[]>> corners = new HashMap<String, List<double[]>>();
 		List<GameTrack.Seg> segs = GameTrack.build(t).segs;
@@ -348,7 +366,7 @@ public class SeamCheck
 					}
 				}
 		Collections.sort(gaps, Collections.reverseOrder());
-		check(gaps.isEmpty(), "the seams' corners one height on both legs",
+		check(gaps.isEmpty(), "the seams' corners one height on both legs" + how,
 			String.format(Locale.US, "%d corners apart, up to %.2f m: %s", gaps.size(), worst, String.join(", ", gaps.subList(0, Math.min(6, gaps.size())))));
 	}
 

@@ -143,6 +143,8 @@ public class TrackChecker
 		check(null, this::checkCrossings);
 		check(null, this::checkTerrainEdges);
 		check(null, this::checkSideCracks);
+		check(null, this::checkSeamSteps);
+		check(null, this::checkSideOverlaps);
 		check(null, this::checkProfile);
 		check(properties("General"), this::checkHeader);
 		check(properties("Georeference"), this::checkGeoreference);
@@ -1508,6 +1510,268 @@ public class TrackChecker
 			}
 		}
 	}
+
+	/**
+	 * Where a hairpin's zipper has the sides of its two legs meet (Import features,
+	 * CSR, experimental), segments far apart along the track share their sides' outer
+	 * corners, and each builds its corners from its own road edge: on a hill the two
+	 * legs' are metres apart in height, and the game builds a wall between them (the
+	 * sky showing through from the other side). The side heights give them one height
+	 * (BarrierSides.levelSharedCorners). Reported for each segment where a corner of
+	 * its side's is at another segment's (not the one before or after) more than
+	 * SEAM_STEP apart in height, or where the corners at its ends are within SEAM_NEAR
+	 * of another's (a zipper's nose, its lines meeting not quite at one place) and
+	 * further apart in height than across (steeper than 45 degrees, and more than
+	 * SEAM_NEAR_STEP): the worst once per hand.
+	 */
+	private void checkSeamSteps()
+	{
+		utils.circuit.GameTrack track;
+		try
+		{
+			track = utils.circuit.GameTrack.build(trackContext);
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		if (track == null || track.segs.size() < 3)
+			return;
+		int n = track.segs.size();
+		for (int side = 0; side < 2; side++)
+		{
+			// the outermost side's outer corners of each step: x, y, z, step, at a segment's end
+			List<double[]> corners = new ArrayList<double[]>();
+			java.util.Map<Long, List<Integer>> grid = new java.util.HashMap<Long, List<Integer>>();
+			for (int i = 0; i < n; i++)
+			{
+				utils.circuit.GameTrack.Seg m = track.segs.get(i), o = m;
+				while (o.side(side) != null)
+					o = o.side(side);
+				if (o == m)
+					continue;
+				String name = String.valueOf(m.name);
+				boolean first = !name.equals(String.valueOf(track.segs.get((i + n - 1) % n).name)),
+					last = !name.equals(String.valueOf(track.segs.get((i + 1) % n).name));
+				float[][] ends = { o.vertex[side == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL],
+					o.vertex[side == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL] };
+				for (int e = 0; e < 2; e++)
+				{
+					float[] v = ends[e];
+					if (!Float.isFinite(v[0]) || !Float.isFinite(v[1]) || !Float.isFinite(v[2]))
+						continue;
+					int index = corners.size();
+					corners.add(new double[] { v[0], v[1], v[2], i, (e == 0 ? first : last) ? 1 : 0 });
+					long key = (((long) Math.floor(v[0] / SEAM_NEAR)) << 32) ^ (((long) Math.floor(v[1] / SEAM_NEAR)) & 0xffffffffL);
+					List<Integer> list = grid.get(key);
+					if (list == null)
+						grid.put(key, list = new ArrayList<Integer>());
+					list.add(index);
+				}
+			}
+			// the worst step for each segment: its height, how far apart, where, and the other segment
+			java.util.Map<String, Object[]> worst = new java.util.LinkedHashMap<String, Object[]>();
+			for (int a = 0; a < corners.size(); a++)
+			{
+				double[] p = corners.get(a);
+				long gx = (long) Math.floor(p[0] / SEAM_NEAR), gy = (long) Math.floor(p[1] / SEAM_NEAR);
+				for (long dx = -1; dx <= 1; dx++)
+					for (long dy = -1; dy <= 1; dy++)
+					{
+						List<Integer> near = grid.get(((gx + dx) << 32) ^ ((gy + dy) & 0xffffffffL));
+						if (near == null)
+							continue;
+						for (int b : near)
+						{
+							if (b <= a)
+								continue;
+							double[] q = corners.get(b);
+							String na = String.valueOf(track.segs.get((int) p[3]).name), nb = String.valueOf(track.segs.get((int) q[3]).name);
+							int apart = (int) Math.abs(p[3] - q[3]);
+							apart = Math.min(apart, n - apart);
+							if (apart <= 1 || na.equals(nb))
+								continue;
+							double d = Math.hypot(p[0] - q[0], p[1] - q[1]), dz = Math.abs(p[2] - q[2]);
+							boolean shared = d <= 0.01 && dz > SEAM_STEP;
+							boolean nose = d > 0.01 && d <= SEAM_NEAR && p[4] == 1 && q[4] == 1 && dz > Math.max(SEAM_NEAR_STEP, d);
+							if (!shared && !nose)
+								continue;
+							// (reported for the segment first round the lap)
+							String at = p[3] <= q[3] ? na : nb, other = p[3] <= q[3] ? nb : na;
+							Object[] was = worst.get(at);
+							if (was == null || dz > (Double) was[0])
+								worst.put(at, new Object[] { dz, d, p[0], p[1], other });
+						}
+					}
+			}
+			String hand = side == 0 ? "right" : "left";
+			for (java.util.Map.Entry<String, Object[]> e : worst.entrySet())
+			{
+				Object[] w = e.getValue();
+				double dz = (Double) w[0], d = (Double) w[1];
+				Segment segment = trackData.getSegments().getSegmentFromName(e.getKey());
+				report.append("Segment " + e.getKey() + ": on the " + hand + ", its side's outer corner " + (d <= 0.01 ? "is " + w[4] + "'s too" : "is " + metres(d) + " from " + w[4] + "'s")
+					+ String.format(java.util.Locale.US, " (at %.1f, %.1f)", Math.round((Double) w[2] * 10) / 10.0 + 0.0, Math.round((Double) w[3] * 10) / 10.0 + 0.0) + ", but " + String.format(java.util.Locale.US, "%.2f m", dz)
+					+ " apart in height: where a hairpin's zipper has its two legs' sides meet, each builds its corners from its own road's edge, so the game builds "
+					+ (d <= 0.01 ? "a wall between them, and the sky shows through it from the other side" : "a step between them")
+					+ ". Applying Import features again gives such corners one height (CSR's side heights, experimental).\n", segment(segment, side == 0 ? "Right" : "Left"));
+			}
+		}
+	}
+
+	/**
+	 * Where two segments' sides overlap (a hairpin's zipper whose two legs' sides cross
+	 * at its nose), one's outer edge runs over or under the other's surface, and the
+	 * game shows it as a step when their heights differ there. Reported for each
+	 * segment whose outermost side's outer edge is more than OVERLAP_STEP above or
+	 * below another segment's side (not the one before or after) it's over, and less
+	 * than OVERLAP_APART (more is another part of the track, over or under, as checkCrossings has it): the worst
+	 * once per hand.
+	 */
+	private void checkSideOverlaps()
+	{
+		utils.circuit.GameTrack track;
+		try
+		{
+			track = utils.circuit.GameTrack.build(trackContext);
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		if (track == null || track.segs.size() < 3)
+			return;
+		int n = track.segs.size();
+		// every side's two triangles, as the game builds them, by grid cell
+		List<double[][]> triangles = new ArrayList<double[][]>();
+		List<Integer> owners = new ArrayList<Integer>();
+		java.util.Map<Long, List<Integer>> grid = new java.util.HashMap<Long, List<Integer>>();
+		// the outermost sides' outer edges: from, to, step, hand
+		List<Object[]> edges = new ArrayList<Object[]>();
+		for (int i = 0; i < n; i++)
+		{
+			utils.circuit.GameTrack.Seg m = track.segs.get(i);
+			for (int hand = 0; hand < 2; hand++)
+				for (utils.circuit.GameTrack.Seg x = m.side(hand); x != null; x = x.side(hand))
+				{
+					double[][] q = new double[4][];
+					boolean finite = true;
+					for (int k = 0; k < 4; k++)
+					{
+						float[] v = x.vertex[k];
+						finite &= Float.isFinite(v[0]) && Float.isFinite(v[1]) && Float.isFinite(v[2]);
+						q[k] = new double[] { v[0], v[1], v[2] };
+					}
+					if (!finite)
+						continue;
+					for (double[][] t : new double[][][] { { q[0], q[1], q[2] }, { q[1], q[3], q[2] } })
+					{
+						double x0 = Math.min(t[0][0], Math.min(t[1][0], t[2][0])), x1 = Math.max(t[0][0], Math.max(t[1][0], t[2][0]));
+						double y0 = Math.min(t[0][1], Math.min(t[1][1], t[2][1])), y1 = Math.max(t[0][1], Math.max(t[1][1], t[2][1]));
+						if (x1 - x0 > 200 || y1 - y0 > 200)
+							continue;
+						int id = triangles.size();
+						triangles.add(t);
+						owners.add(i);
+						for (long gx = (long) Math.floor(x0 / OVERLAP_CELL); gx <= (long) Math.floor(x1 / OVERLAP_CELL); gx++)
+							for (long gy = (long) Math.floor(y0 / OVERLAP_CELL); gy <= (long) Math.floor(y1 / OVERLAP_CELL); gy++)
+							{
+								long key = (gx << 32) ^ (gy & 0xffffffffL);
+								List<Integer> list = grid.get(key);
+								if (list == null)
+									grid.put(key, list = new ArrayList<Integer>());
+								list.add(id);
+							}
+					}
+					if (x.side(hand) == null)
+						edges.add(new Object[] { q[hand == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL],
+							q[hand == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL], i, hand });
+				}
+		}
+		// the worst for each segment and hand: how far apart, where, the other segment
+		java.util.Map<String, Object[]> worst = new java.util.LinkedHashMap<String, Object[]>();
+		for (Object[] e : edges)
+		{
+			double[] a = (double[]) e[0], b = (double[]) e[1];
+			int i = (Integer) e[2], hand = (Integer) e[3];
+			double length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+			int samples = Math.max(1, (int) Math.ceil(length / OVERLAP_SPACING));
+			for (int j = 0; j <= samples; j++)
+			{
+				double f = (double) j / samples;
+				double x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f, z = a[2] + (b[2] - a[2]) * f;
+				List<Integer> near = grid.get((((long) Math.floor(x / OVERLAP_CELL)) << 32) ^ (((long) Math.floor(y / OVERLAP_CELL)) & 0xffffffffL));
+				if (near == null)
+					continue;
+				for (int id : near)
+				{
+					int o = owners.get(id), apart = Math.abs(o - i);
+					apart = Math.min(apart, n - apart);
+					if (apart <= 1)
+						continue;
+					double h = heightInside(triangles.get(id), x, y);
+					if (Double.isNaN(h))
+						continue;
+					double dz = z - h;
+					if (Math.abs(dz) <= OVERLAP_STEP || Math.abs(dz) >= OVERLAP_APART)
+						continue;
+					String key = track.segs.get(i).name + "\t" + hand;
+					Object[] was = worst.get(key);
+					if (was == null || Math.abs(dz) > Math.abs((Double) was[0]))
+						worst.put(key, new Object[] { dz, x, y, track.segs.get(o).name });
+				}
+			}
+		}
+		for (java.util.Map.Entry<String, Object[]> e : worst.entrySet())
+		{
+			String[] key = e.getKey().split("\t");
+			Object[] w = e.getValue();
+			double dz = (Double) w[0];
+			boolean right = key[1].equals("0");
+			Segment segment = trackData.getSegments().getSegmentFromName(key[0]);
+			report.append("Segment " + key[0] + ": on the " + (right ? "right" : "left") + ", its side's outer edge runs " + String.format(java.util.Locale.US, "%.2f m", Math.abs(dz))
+				+ (dz > 0 ? " above " : " below ") + w[3] + "'s side, which it overlaps"
+				+ String.format(java.util.Locale.US, " (at %.1f, %.1f)", Math.round((Double) w[1] * 10) / 10.0 + 0.0, Math.round((Double) w[2] * 10) / 10.0 + 0.0)
+				+ ", so the game shows a step across that side: a hairpin's zipper overlapping its two legs' sides at its nose. The two sides shouldn't overlap.\n",
+				segment(segment, right ? "Right" : "Left"));
+		}
+	}
+
+	/** @return the triangle's height at (x, y) when it's inside it, away from its edges; NaN otherwise */
+	private static double heightInside(double[][] t, double x, double y)
+	{
+		double den = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+		if (Math.abs(den) < 1e-9)
+			return Double.NaN;
+		double l1 = ((t[1][1] - t[2][1]) * (x - t[2][0]) + (t[2][0] - t[1][0]) * (y - t[2][1])) / den;
+		double l2 = ((t[2][1] - t[0][1]) * (x - t[2][0]) + (t[0][0] - t[2][0]) * (y - t[2][1])) / den;
+		double l3 = 1 - l1 - l2;
+		// away from its edges: at least OVERLAP_IN across each, as a share of the triangle's height there
+		double[][] p = t;
+		double[] l = { l1, l2, l3 };
+		for (int k = 0; k < 3; k++)
+		{
+			double[] u = p[(k + 1) % 3], v = p[(k + 2) % 3];
+			double len = Math.hypot(v[0] - u[0], v[1] - u[1]);
+			if (len < 1e-9)
+				return Double.NaN;
+			// the distance from the edge opposite corner k is l[k] times the triangle's height over it
+			double heightOver = Math.abs(den) / len;
+			if (l[k] * heightOver < OVERLAP_IN)
+				return Double.NaN;
+		}
+		return l1 * t[0][2] + l2 * t[1][2] + l3 * t[2][2];
+	}
+
+	/** how far one side's outer edge may be above or below another's surface it overlaps, m; and from how far it is another part of the track */
+	private static final double	OVERLAP_STEP	= 0.1, OVERLAP_APART = 2.5;
+	/** how far inside another side's surface a point of an edge has to be to overlap it, m; how far apart the edge is sampled; the grid's cells */
+	private static final double	OVERLAP_IN		= 0.02, OVERLAP_SPACING = 0.25, OVERLAP_CELL = 5;
+
+	/** how far apart in height two sides' shared corners may be before it is a wall, m */
+	private static final double	SEAM_STEP		= 0.02;
+	/** how near two segments' corners at their ends are to be a zipper's nose, m (BarrierSides.CLOSE), and the step between them it reports */
+	private static final double	SEAM_NEAR		= 0.6, SEAM_NEAR_STEP = 0.1;
 
 	/** how far apart in height the strips where two steps meet may be before it is a crack, m */
 	private static final double	SIDE_CRACK	= 0.02;

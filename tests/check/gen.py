@@ -292,6 +292,14 @@ CASES = [
     # than 2.5 m apart in height) doesn't report them
     ('terrain-edge-crosses-csr', '--game csr oval/oval.xml', track('oval', raised_oval(front_right=side('Right', start=48, end=48),
         back_right=side('Right', start=30, end=65)))),
+    # the two straights' right sides meeting on the oval's middle line (as a hairpin's zipper has its
+    # legs' sides meet), the back straight 5 m higher: their shared corners at two heights, a wall
+    ('seam-step-csr', '--game csr oval/oval.xml', track('oval', raised_oval(front_right=side('Right', start=44.5, end=44.5),
+        back_right=side('Right', start=44.5, end=44.5)))),
+    # the two straights' right sides overlapping by 2 m in the oval's middle, the back straight 1 m
+    # higher: each side's outer edge runs over or under the other's, a step the game shows
+    ('side-overlap-csr', '--game csr oval/oval.xml', track('oval', raised_oval(front_right=side('Right', start=45.5, end=45.5),
+        back_right=side('Right', start=45.5, end=45.5), rise=1))),
     # the same, with no barrier on front's right side: trackgen leaves that side out of the terrain's edge
     ('terrain-edge-no-barrier-csr', '--game csr oval/oval.xml', track('oval', raised_oval(
         front_right=side('Right', start=48, end=48, barrier=[text('style', 'no barrier')]), back_right=side('Right', start=30, end=65)))),

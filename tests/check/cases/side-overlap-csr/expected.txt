@@ -1,0 +1,5 @@
+oval/oval.xml: Segments front and back overlap around (50, -50): front's right side overlaps back's right side, only 0.95 m apart in height (less than 2.5 m), though their roads don't overlap. Trackgen can't build the terrain where the track's edges cross: narrow those sides or their borders, or move the segments apart
+oval/oval.xml: Segment front: on the right, its side's outer edge runs 1.00 m below back's side, which it overlaps (at 0.2, -51.0), so the game shows a step across that side: a hairpin's zipper overlapping its two legs' sides at its nose. The two sides shouldn't overlap.
+oval/oval.xml: Segment back: on the right, its side's outer edge runs 1.00 m above front's side, which it overlaps (at 99.8, -49.0), so the game shows a step across that side: a hairpin's zipper overlapping its two legs' sides at its nose. The two sides shouldn't overlap.
+1 track checked: 3 messages (closure not checked: add --trackgen)
+exit 1
