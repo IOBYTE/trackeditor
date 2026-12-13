@@ -34,6 +34,28 @@ public final class EdgeHeights
 	/** the left and right edges' heights, m, and how many were missing (filled from their neighbors) */
 	public double[]	left, right;
 	public int		missing, sampled;
+	/** how far apart the coarsest data the heights came from has its samples, m (ElevationSource.Sampled.coarsest) */
+	public double	resolution	= Double.NaN;
+	/** the sources the heights came from, the finest first, and their credits */
+	public String	sources, credit;
+	/**
+	 * the finest data spacing, m, that's good enough for a track's banking: coarser
+	 * (BANKING_SPACING up), the heights' left and right differ by the terrain's slope
+	 * across tens of metres, not the road's
+	 */
+	public static final double	BANKING_SPACING	= 5;
+
+	/** the center line's heights, m, sampled where the edges' are, when the data is too coarse for banking (BANKING_SPACING); else null */
+	public double[]	centre;
+
+	/** @return the heights level across the track (no banking), each the middle of its edges', the climbs and dips along it kept */
+	public static double[][] level(double[] left, double[] right)
+	{
+		double[] l = new double[left.length], r = new double[right.length];
+		for (int i = 0; i < l.length; i++)
+			l[i] = r[i] = (left[i] + right[i]) / 2;
+		return new double[][] { l, r };
+	}
 
 	private EdgeHeights()
 	{
@@ -50,17 +72,29 @@ public final class EdgeHeights
 	public static EdgeHeights edges(double[] x, double[] y, double[] wr, double[] wl, RacewayFit fit, double inset, double spacing,
 									ElevationSource source, Progress progress) throws IOException
 	{
+		return edges(x, y, wr, wl, null, fit, inset, spacing, source, progress);
+	}
+
+	/**
+	 * @param centre the center line as a curve (the import's spline: x and y its points
+	 *            from the first), or null for the points: the edges are square to it
+	 *            and the samples spaced along it
+	 */
+	public static EdgeHeights edges(double[] x, double[] y, double[] wr, double[] wl, utils.TrackFitter.CentreLine centre, RacewayFit fit,
+									double inset, double spacing, ElevationSource source, Progress progress) throws IOException
+	{
 		int n = x.length;
+		double[] at = along(x, y, centre);
 		// the edges' places in the map frame: across the track from its center line
-		double[][] l = new double[n][], r = new double[n][];
+		double[][] l = new double[n][], r = new double[n][], mid = new double[n][];
 		EdgeHeights h = new EdgeHeights();
 		for (int i = 0; i < n; i++)
 		{
-			int a = (i + n - 1) % n, b = (i + 1) % n;
-			double hx = x[b] - x[a], hy = y[b] - y[a], len = Math.hypot(hx, hy);
-			double nx = len > 0 ? -hy / len : 0, ny = len > 0 ? hx / len : 0;
+			double[] nrm = normal(x, y, centre, at, i);
+			double nx = nrm[0], ny = nrm[1];
 			double il = Math.max(0, wl[i] - inset), ir = Math.max(0, wr[i] - inset);
 			double[] c = fit.toMap(x[i], y[i]);
+			mid[i] = c;
 			l[i] = new double[] { c[0] + nx * il, c[1] + ny * il };
 			r[i] = new double[] { c[0] - nx * ir, c[1] - ny * ir };
 		}
@@ -69,7 +103,7 @@ public final class EdgeHeights
 		for (int i = 0; i < n; i++)
 		{
 			if (i > 0)
-				along += Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]);
+				along += at[i] - at[i - 1];
 			if (i == 0 || spacing <= 0 || along >= spacing)
 			{
 				pick[i] = true;
@@ -95,7 +129,12 @@ public final class EdgeHeights
 			lon[count + k] = ll[1];
 			k++;
 		}
-		double[] z = source.heights(lat, lon, progress);
+		// the finest data there is: the source's, or a finer one's where it has only coarser
+		ElevationSource.Sampled got = source.finest(lat, lon, progress);
+		double[] z = got.heights;
+		h.resolution = got.coarsest();
+		h.sources = got.names();
+		h.credit = got.credit();
 		h.sampled = 2 * count;
 		double[] zl = new double[count], zr = new double[count];
 		System.arraycopy(z, 0, zl, 0, count);
@@ -105,18 +144,62 @@ public final class EdgeHeights
 				h.missing++;
 		if (h.missing == z.length)
 			throw new IOException("no heights: " + source.name + " has no terrain here");
-		h.left = spread(fill(zl), index, x, y);
-		h.right = spread(fill(zr), index, x, y);
+		h.left = spread(fill(zl), index, at);
+		h.right = spread(fill(zr), index, at);
+		// data too coarse for banking (BANKING_SPACING or coarser): the center line's
+		// heights too, the track's at both its edges (level across)
+		if (h.resolution >= BANKING_SPACING - 1e-9)
+		{
+			double[] cl = new double[count], co = new double[count];
+			for (int k = 0; k < count; k++)
+			{
+				double[] ll = fit.mapToLatLon(mid[index[k]][0], mid[index[k]][1]);
+				cl[k] = ll[0];
+				co[k] = ll[1];
+			}
+			double[] zc = source.finest(cl, co, progress).heights;
+			boolean any = false;
+			for (double v : zc)
+				any |= !Double.isNaN(v);
+			if (any)
+				h.centre = spread(fill(zc), index, at);
+		}
 		return h;
+	}
+
+	/** @return how far along the center line each point is, and (last) the lap's length: along its curve, else straight between them */
+	static double[] along(double[] x, double[] y, utils.TrackFitter.CentreLine centre)
+	{
+		int n = x.length;
+		double[] at = new double[n + 1];
+		double[] curve = centre == null ? null : centre.dataAlong();
+		for (int i = 1; i <= n; i++)
+			at[i] = curve != null ? (i < n ? curve[i] : centre.length()) : at[i - 1] + Math.hypot(x[i % n] - x[i - 1], y[i % n] - y[i - 1]);
+		return at;
+	}
+
+	/** @return the left of the center line at point i: square to its curve, else to its neighbours' chord */
+	static double[] normal(double[] x, double[] y, utils.TrackFitter.CentreLine centre, double[] at, int i)
+	{
+		if (centre != null)
+		{
+			double[] t = centre.tangent(at[i]);
+			return new double[] { -t[1], t[0] };
+		}
+		int n = x.length, a = (i + n - 1) % n, b = (i + 1) % n;
+		double hx = x[b] - x[a], hy = y[b] - y[a], len = Math.hypot(hx, hy);
+		return new double[] { len > 0 ? -hy / len : 0, len > 0 ? hx / len : 0 };
 	}
 
 	/**
 	 * @return whether USGS's 3DEP terrain may be there: the United States and its
-	 *         territories, as rough boxes (the service fails on a point outside, rather
-	 *         than answering that it has no data)
+	 *         territories, as rough boxes, Canada left out (the service fails on a point
+	 *         outside, rather than answering that it has no data)
 	 */
 	public static boolean covers(double lat, double lon)
 	{
+		if (ElevationSource.inCanada(lat, lon))
+			return false;
 		double[][] boxes = {
 			{ 24, 50, -125, -66 },		// the 48 states
 			{ 51, 72, -180, -129 },		// Alaska
@@ -310,13 +393,13 @@ public final class EdgeHeights
 		return out;
 	}
 
-	/** the sampled heights at every point, interpolated along the center line between samples */
-	static double[] spread(double[] sampled, int[] index, double[] x, double[] y)
+	/**
+	 * @param at how far along the center line each point is, and (last) the lap's length
+	 * @return the sampled heights at every point, interpolated along the center line between samples
+	 */
+	static double[] spread(double[] sampled, int[] index, double[] at)
 	{
-		int n = x.length, m = index.length;
-		double[] at = new double[n + 1];
-		for (int i = 1; i <= n; i++)
-			at[i] = at[i - 1] + Math.hypot(x[i % n] - x[i - 1], y[i % n] - y[i - 1]);
+		int n = at.length - 1, m = index.length;
 		double[] z = new double[n];
 		for (int k = 0; k < m; k++)
 		{
@@ -340,7 +423,15 @@ public final class EdgeHeights
 	public static void writeBounds(File file, String name, double[] x, double[] y, double[] wr, double[] wl, double[] zl, double[] zr,
 									RacewayFit fit, double inset, String source, String osmTimestamp) throws IOException
 	{
+		writeBounds(file, name, x, y, wr, wl, zl, zr, null, fit, inset, source, osmTimestamp);
+	}
+
+	/** @param centre the center line as a curve (see edges), or null: the edges square to it */
+	public static void writeBounds(File file, String name, double[] x, double[] y, double[] wr, double[] wl, double[] zl, double[] zr,
+									utils.TrackFitter.CentreLine centre, RacewayFit fit, double inset, String source, String osmTimestamp) throws IOException
+	{
 		int n = x.length;
+		double[] at = along(x, y, centre);
 		double[] s = fit.start(x, y);
 		double[] next = fit.toLatLon(x[1], y[1]);
 		double heading = Math.toDegrees(Math.atan2((next[1] - s[1]) * fit.kx, (next[0] - s[0]) * fit.ky));
@@ -355,9 +446,8 @@ public final class EdgeHeights
 			out.print("right_bound_x,right_bound_y,right_bound_z,left_bound_x,left_bound_y,left_bound_z\n");
 			for (int i = 0; i < n; i++)
 			{
-				int a = (i + n - 1) % n, b = (i + 1) % n;
-				double hx = x[b] - x[a], hy = y[b] - y[a], len = Math.hypot(hx, hy);
-				double nx = len > 0 ? -hy / len : 0, ny = len > 0 ? hx / len : 0;
+				double[] nrm = normal(x, y, centre, at, i);
+				double nx = nrm[0], ny = nrm[1];
 				out.printf(Locale.US, "%.4f,%.4f,%.3f,%.4f,%.4f,%.3f\n", x[i] - nx * wr[i], y[i] - ny * wr[i], zr[i], x[i] + nx * wl[i],
 					y[i] + ny * wl[i], zl[i]);
 			}

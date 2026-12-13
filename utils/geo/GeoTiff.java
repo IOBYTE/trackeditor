@@ -262,9 +262,22 @@ public final class GeoTiff
 				if (bx0 >= offX + outW || bx0 + blockW <= offX || by0 >= offY + outH || by0 + blockH <= offY)
 					continue;
 			}
+			int rowsHere = tiled ? blockH : Math.min(blockH, height - k * blockH);
+			// a block left out (sparse, as GDAL writes one with no data): no data
+			if (counts[k] == 0 || offsets[k] == 0)
+			{
+				int bx = tiled ? (k % across) * blockW : 0, by = tiled ? (k / across) * blockH : k * blockH;
+				for (int y = by; y < by + rowsHere && y < height; y++)
+					for (int x = bx; x < bx + blockW && x < width; x++)
+					{
+						int ox = x - offX, oy = y - offY;
+						if (ox >= 0 && oy >= 0 && ox < outW && oy < outH)
+							values[oy * outW + ox] = Float.NaN;
+					}
+				continue;
+			}
 			byte[] raw = new byte[(int) counts[k]];
 			System.arraycopy(bytes, (int) offsets[k], raw, 0, raw.length);
-			int rowsHere = tiled ? blockH : Math.min(blockH, height - k * blockH);
 			int expected = blockW * rowsHere * bytesPer;
 			byte[] block = decompress(raw, compression, expected);
 			if (block.length < expected)

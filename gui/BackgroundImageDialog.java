@@ -46,7 +46,7 @@ public class BackgroundImageDialog extends JDialog
 	private static final String[]	PROJECTIONS			= { "From its .prj file", "Latitude and longitude", "Web Mercator (EPSG:3857)",
 		"UTM, the track's zone", "RD New (the Netherlands)" };
 	/** the image's size limit, pixels, so the 2D view can hold it */
-	private static final int		MAX_PIXELS			= 4096;
+	private static final int		MAX_PIXELS			= 8192;
 
 	private final EditorFrame		editorFrame;
 	private final JComboBox<Object>	sourceCombo			= new JComboBox<Object>();
@@ -493,7 +493,8 @@ public class BackgroundImageDialog extends JDialog
 				{
 					get();
 					apply(fileName, left, top, res);
-					utils.undo.Undo.add(undo.finish());
+					// (the picture and where it is are kept, in the track's folder and the project)
+					utils.undo.Undo.addReproducible(undo.finish(), null);
 					info.setText(String.format(Locale.US, "<html><div width=320 style='color:#3b6d11'>Saved %s, %d by %d pixels of %.2f m: "
 						+ "it's the 2D view's background (Properties > Image).</div></html>", fileName, width, height, res));
 				}

@@ -256,12 +256,20 @@ public final class Imagery
 	static class Export extends Source
 	{
 		private final String	url;
+		/** what else each piece's address asks for (which bands, say), from & on; or empty */
+		private final String	extra;
 		private final java.util.function.BiPredicate<Double, Double>	covers;
 
 		Export(String name, String credit, double resolution, String url, java.util.function.BiPredicate<Double, Double> covers)
 		{
+			this(name, credit, resolution, url, "", covers);
+		}
+
+		Export(String name, String credit, double resolution, String url, String extra, java.util.function.BiPredicate<Double, Double> covers)
+		{
 			super(name, credit, resolution);
 			this.url = url;
+			this.extra = extra;
 			this.covers = covers;
 		}
 
@@ -278,7 +286,7 @@ public final class Imagery
 			// Web Mercator meters are larger than ground meters by 1 / cos(latitude)
 			double px = resolution / Math.cos(Math.toRadians((south + north) / 2));
 			int w = (int) Math.ceil((ne[0] - sw[0]) / px), h = (int) Math.ceil((ne[1] - sw[1]) / px);
-			if ((long) w * h > 64000000L)
+			if ((long) w * h > 100000000L)
 				throw new IOException(String.format(Locale.US, "%d by %d pixels: too many; ask for coarser pixels", w, h));
 			BufferedImage mosaic = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
 			Graphics2D g = mosaic.createGraphics();
@@ -299,6 +307,13 @@ public final class Imagery
 			return new Picture(mosaic, WEB_MERCATOR, new double[] { px, 0, 0, -px, sw[0] + px / 2, ne[1] - px / 2 });
 		}
 
+		/** @return the address of a piece: its box in Web Mercator m, and its size in pixels */
+		String pieceUrl(double xmin, double ymin, double xmax, double ymax, int pw, int ph)
+		{
+			return String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=3857&imageSR=3857&size=%d,%d&format=jpg"
+				+ "&interpolation=RSP_BilinearInterpolation&f=image%s", url, xmin, ymin, xmax, ymax, pw, ph, extra);
+		}
+
 		/**
 		 * Draws a piece of the image at (x, y) in the mosaic, pw by ph pixels from xmin,
 		 * ymax (Web Mercator m). When the server is too slow or busy to make it (HTTP
@@ -309,8 +324,7 @@ public final class Imagery
 		 */
 		private void piece(Graphics2D g, int x, int y, int pw, int ph, double xmin, double ymax, double px, Progress progress) throws IOException
 		{
-			String u = String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=3857&imageSR=3857&size=%d,%d&format=jpg"
-				+ "&interpolation=RSP_BilinearInterpolation&f=image", url, xmin, ymax - ph * px, xmin + pw * px, ymax, pw, ph);
+			String u = pieceUrl(xmin, ymax - ph * px, xmin + pw * px, ymax, pw, ph);
 			byte[] bytes;
 			try
 			{
@@ -338,16 +352,52 @@ public final class Imagery
 		}
 	}
 
+	/**
+	 * An OGC API - Maps collection's map (…/collections/{id}/map), in Web Mercator,
+	 * in pieces of at most 2000 pixels, as PNG (DGT's answers JPEG with an error)
+	 */
+	static class OgcMap extends Export
+	{
+		private final String	map;
+
+		OgcMap(String name, String credit, double resolution, String map, java.util.function.BiPredicate<Double, Double> covers)
+		{
+			super(name, credit, resolution, map, covers);
+			this.map = map;
+		}
+
+		@Override
+		String pieceUrl(double xmin, double ymin, double xmax, double ymax, int pw, int ph)
+		{
+			String crs = "http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FEPSG%2F0%2F3857";
+			return String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bbox-crs=%s&crs=%s&width=%d&height=%d&f=png", map, xmin, ymin, xmax, ymax,
+				crs, crs, pw, ph);
+		}
+	}
+
 	/** the smallest piece of an image server's export that's split when the server is too slow for it, pixels across */
 	static final int	SMALLEST_PIECE	= 250;
 
 	/** the addresses used (a test can point them elsewhere) */
 	public static String	usgsNaip	= "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
+	public static String	stratMapCentralTexas	= "https://imagery.geographic.texas.gov/server/rest/services/StratMap/StratMap21_NCCIR_CapArea_Brazos_Kerr/ImageServer/exportImage";
 	public static String	pdokTiles	= "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=Actueel_orthoHR"
 		+ "&STYLE=&FORMAT=image/jpeg&tileMatrixSet=EPSG:3857&tileMatrix={z}&tileRow={y}&tileCol={x}";
 	public static String	pnoaTiles	= "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage"
 		+ "&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}";
 	public static String	eoxTiles	= "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg";
+	/** Wallonia's latest orthophoto (SPW's ORTHO_LAST map service: its export, as an image server's) */
+	public static String	walloniaOrtho	= "https://geoservices.wallonie.be/arcgis/rest/services/IMAGERIE/ORTHO_LAST/MapServer/export";
+	/** Flanders' most recent winter orthophoto mosaic (Digitaal Vlaanderen's WMTS, Web Mercator tiles) */
+	public static String	flandersTiles	= "https://geo.api.vlaanderen.be/OMWRGBMRVL/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=omwrgbmrvl"
+		+ "&STYLE=&FORMAT=image/png&TILEMATRIXSET=GoogleMapsVL&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}";
+	/** IGN's orthophoto of France, BD ORTHO 20 cm (the Géoplateforme's WMTS, Web Mercator tiles to zoom 19, Licence Ouverte) */
+	public static String	ignOrthoTiles	= "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS"
+		+ "&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}";
+	/** GSI's seamless aerial photos of Japan (GSI Tiles, to zoom 18; the source must be cited) */
+	public static String	gsiPhotoTiles	= "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg";
+	/** the DGT's 25 cm orthophotos of mainland Portugal, 2025 (its OGC API's map of the collection) */
+	public static String	dgtOrthoMap		= "https://ogcapi.dgterritorio.gov.pt/collections/ortos2025-rgb/map";
 	/** basemap.at's orthophoto of Austria (Web Mercator tiles, CC BY 4.0) */
 	public static String	basemapAtTiles	= "https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg";
 
@@ -355,18 +405,50 @@ public final class Imagery
 	public static List<Source> sources()
 	{
 		List<Source> list = new ArrayList<Source>();
+		// Travis County (Austin, COTA) in central Texas' 2021 StratMap flight, 6-inch there
+		// (red, green, blue and infrared: the first three), before NAIP, which takes it in
+		list.add(new Export("TxGIO StratMap 2021, 15 cm (Travis County, Texas)",
+			"StratMap 2021 / Texas Geographic Information Office (TxGIO), Capital Area Council of Governments and partners", 0.1524,
+			stratMapCentralTexas, "&bandIds=0,1,2", (lat, lon) -> lat >= 30.005 && lat <= 30.645 && lon >= -98.195 && lon <= -97.35));
 		list.add(new Export("USGS NAIP, about 1 m (United States)", "USDA NAIP / USGS The National Map: Orthoimagery (public domain)", 0.6, usgsNaip,
 			(lat, lon) -> EdgeHeights.covers(lat, lon)));
+		// Belgium's regions, before the Netherlands (whose rough box takes in Flanders)
+		list.add(new Tiles("Digitaal Vlaanderen orthophoto, 25 cm (Flanders)", "Orthofotomozaiek, meest recent / Digitaal Vlaanderen", 0.25,
+			flandersTiles, 19, (lat, lon) -> inFlanders(lat, lon)));
+		list.add(new Export("SPW orthophoto, 25 cm (Wallonia)", "Orthophotos / Service public de Wallonie (SPW)", 0.25, walloniaOrtho,
+			(lat, lon) -> ElevationSource.BELGIUM.covers(lat, lon) && !inFlanders(lat, lon)));
 		list.add(new Tiles("PDOK aerial photo, 8 cm (the Netherlands)", "Luchtfoto Beeldmateriaal / PDOK (CC BY 4.0)", 0.08, pdokTiles, 20,
 			(lat, lon) -> lat >= 50.74 && lat <= 53.56 && lon >= 3.35 && lon <= 7.23));
 		list.add(new Tiles("IGN PNOA aerial photo, 25 cm (Spain)", "PNOA CC BY 4.0 scne.es", 0.25, pnoaTiles, 19,
 			(lat, lon) -> ElevationSource.SPAIN.covers(lat, lon)));
+		list.add(new Tiles("IGN BD ORTHO, 20 cm (France)", "BD ORTHO / IGN (Licence Ouverte Etalab 2.0)", 0.2, ignOrthoTiles, 19,
+			(lat, lon) -> ElevationSource.IGN.covers(lat, lon) || inMonaco(lat, lon)));
+		list.add(new OgcMap("DGT orthophoto 2025, 25 cm (Portugal)", "Ortofotos 25 cm 2025 / Direção-Geral do Território (DGT)", 0.25, dgtOrthoMap,
+			(lat, lon) -> ElevationSource.PORTUGAL.covers(lat, lon)));
+		list.add(new Tiles("GSI seamless aerial photo, about 0.5 m (Japan)", "Source: GSI Tiles, seamless aerial photos (Geospatial Information Authority of Japan)",
+			0.5, gsiPhotoTiles, 18, (lat, lon) -> ElevationSource.JAPAN.covers(lat, lon)));
 		list.add(new Tiles("basemap.at orthophoto, 30 cm (Austria)", "Datenquelle: basemap.at (CC BY 4.0)", 0.3, basemapAtTiles, 19,
 			(lat, lon) -> ElevationSource.BEV.covers(lat, lon)));
 		list.add(new Tiles("Sentinel-2 cloudless 2016, 10 m (world)",
 			"Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)", 10, eoxTiles, 15,
 			(lat, lon) -> Math.abs(lat) <= 85));
 		return Collections.unmodifiableList(list);
+	}
+
+	/**
+	 * @return whether a place is in Flanders (with Brussels), roughly: in Belgium,
+	 *         in Flanders' mosaic's extent and north of about the language border
+	 *         (50.76 N); the rest of Belgium is Wallonia's
+	 */
+	static boolean inFlanders(double lat, double lon)
+	{
+		return ElevationSource.BELGIUM.covers(lat, lon) && lat >= 50.76 && lat <= 51.52 && lon >= 2.53 && lon <= 5.92;
+	}
+
+	/** @return whether a place is in Monaco (IGN's orthophoto takes it in) */
+	static boolean inMonaco(double lat, double lon)
+	{
+		return lat >= 43.72 && lat <= 43.755 && lon >= 7.405 && lon <= 7.44;
 	}
 
 	/** @return the finest source there */

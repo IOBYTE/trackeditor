@@ -1,0 +1,3 @@
+oval/oval.xml: Terrain Generation relief file oval-relief.ac line 5: "line-a" and "line-b" (line 19) cross at trackgen's (105, 85), so trackgen can't build the terrain ("EasyMesh cannot recover the boundary side"). Move or remove one of them
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

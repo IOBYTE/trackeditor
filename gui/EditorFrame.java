@@ -504,6 +504,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 
 		recentFilesMax = readRecentFilesMax();
+		utils.geo.Dgt.login = this::askDgtAccount;
 		interactiveFixes = preferences.getBoolean(INTERACTIVE_FIXES, false);
 		cursorCoordinates = preferences.getBoolean(CURSOR_COORDINATES, false);
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
@@ -1594,6 +1595,39 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
+	 * Keeps in the project the edits made after an OpenStreetMap import that can't be
+	 * made again from what's kept (Properties.getEditedAfterImport): each step added
+	 * or redone counts one more of its kind, each undone one fewer. Import features
+	 * and the invisible barriers can be made again, so they don't count.
+	 */
+	private void recordEdit(utils.undo.UndoInterface step, String description, boolean reproducible, int by)
+	{
+		Properties project = Properties.getInstance();
+		if (reproducible || project.getOsmImport() == null)
+			return;
+		String what = description != null && !description.trim().isEmpty() ? description.trim().replace('\n', ' ')
+			: "an edit (" + step.getClass().getSimpleName() + ")";
+		project.countEditAfterImport(what, by);
+	}
+
+	/**
+	 * Keeps the game, CSR's experimental preference, the track file's version and the
+	 * editor's build (its jar's creation date) in the project, as the track is saved
+	 * with them, so it's known how it was made (opening it doesn't change the
+	 * preferences).
+	 */
+	private void storeGame()
+	{
+		Properties.getInstance().setGameType(gameType.name());
+		Properties.getInstance().setVariableBorderWidth(variableBorderWidth);
+		if (trackData != null && trackData.getHeader() != null)
+			Properties.getInstance().setTrackVersion(trackData.getHeader().getVersion());
+		String built = utils.TrackEditor.jarCreated();
+		if (built != null)
+			Properties.getInstance().setEditorJarCreated(built);
+	}
+
+	/**
 	 * Keeps the track's Georeference in the project where the track's file doesn't
 	 * keep it (Speed Dreams, CSR without the experimental preference), and none there
 	 * where the file does, so the two can't differ.
@@ -1837,6 +1871,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			storeView();
 			storePitGenerator();
 			storeGeoreference();
+			storeGame();
 			encoder.writeObject(Properties.getInstance());
 			encoder.close();
 
@@ -1955,13 +1990,19 @@ public class EditorFrame extends JFrame implements TrackContext
 			createNewCircuit(newProjectInfo, imported);
 			// where its heights are from, for the barriers' side heights (CSR, experimental)
 			Properties.getInstance().setElevationSource(dialog.elevationSource());
+			// how it was imported, kept in its project
+			Properties.getInstance().setOsmImport(dialog.importSettings());
 			String filename = Properties.getInstance().getPath();
 			String trackname = filename.substring(filename.lastIndexOf(sep) + 1);
 			showTitle(filename + sep + trackname + ".prj.xml");
 			// what was downloaded or read for it, kept in its source folder
 			try
 			{
-				List<String> written = dialog.saveDownloads(utils.SourceFolder.of(filename), newProjectInfo.name);
+				List<String> written = new ArrayList<String>(dialog.saveDownloads(utils.SourceFolder.of(filename), newProjectInfo.name));
+				// what the track was fitted to, to fit it again later (Import features)
+				refresh();
+				if (keepImportRecord(dialog.importRecord(), imported))
+					written.add(utils.ImportRecord.SAVED);
 				if (!written.isEmpty())
 					kept = "\n\nKept in the track's " + utils.SourceFolder.NAME + " folder: " + String.join(", ", written) + ".";
 			}
@@ -1985,7 +2026,9 @@ public class EditorFrame extends JFrame implements TrackContext
 			// ending where they end (rather than split afterwards), unless it's been
 			// changed since. The dialog waits for Download rather than starting it
 			final Imported built = new Imported(trackData, imported);
-			importFeatures(false, (breaks, starts) -> rebuildImported(dialog::reimport, newProjectInfo, built, breaks, starts));
+			built.settings = Properties.getInstance().getOsmImport();
+			importFeatures(false, (breaks, starts, zipped, corners, tolerance) -> rebuildImported(
+				(b, z) -> dialog.reimport(b, z, corners, tolerance), newProjectInfo, built, breaks, starts, zipped, corners, tolerance), null, true);
 		}
 		// after the barriers (their dialog waits until it's closed): adding them builds
 		// the track again, with a new project's settings (no background image) and new
@@ -2040,6 +2083,10 @@ public class EditorFrame extends JFrame implements TrackContext
 		utils.TrackFitter.Result	result;
 		/** where it was asked to end segments, m along the data's center line */
 		final List<Double>				breaks	= new ArrayList<Double>();
+		/** where it was told the sides are zipped, from and to, m along the data's center line (TrackFitter.Options.zipped) */
+		final List<double[]>			zipped	= new ArrayList<double[]>();
+		/** how it was imported (Properties.getOsmImport), as first imported */
+		String							settings;
 
 		Imported(utils.TrackData track, utils.TrackFitter.Result result)
 		{
@@ -2052,14 +2099,17 @@ public class EditorFrame extends JFrame implements TrackContext
 	 * Imports the track again, with segments that end at breaks, as the track
 	 * imported (built) was built, unless it's been changed since.
 	 *
-	 * @param reimport the import again, with breaks m along the data's center line
+	 * @param reimport the import again, with breaks and where the sides are zipped,
+	 *            m along the data's center line
 	 * @param built the track as imported, then as imported again
 	 * @param breaks where segments are to end, m along the track as it is
 	 * @param starts where its segments start along it, and the lap's length last, m
+	 * @param zipped where the sides are zipped (TrackFitter.Options.zipped), from and
+	 *            to, m along the track as it is: kept for the imports after
 	 * @return whether it was imported again
 	 */
-	boolean rebuildImported(java.util.function.Function<double[], utils.TrackFitter.Result> reimport, NewProjectInfo newProjectInfo,
-		Imported built, double[] breaks, double[] starts)
+	boolean rebuildImported(java.util.function.BiFunction<double[], double[], utils.TrackFitter.Result> reimport, NewProjectInfo newProjectInfo,
+		Imported built, double[] breaks, double[] starts, double[] zipped, utils.TrackFitter.Zipped corners, double tolerance)
 	{
 		utils.TrackFitter.Result first = built.result;
 		if (trackData != built.track || utils.undo.Undo.canUndo() || first.startsAlong == null
@@ -2073,12 +2123,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		boolean[] moved = new boolean[asked.size()];
 		for (int b = 0; b < breaks.length; b++)
 		{
-			int s = java.util.Arrays.binarySearch(starts, breaks[b]);
-			if (s < 0)
-				s = -s - 2;
-			s = Math.max(0, Math.min(starts.length - 2, s));
-			double t = (breaks[b] - starts[s]) / (starts[s + 1] - starts[s]);
-			double d = first.startsAlong[s] + t * (first.startsAlong[s + 1] - first.startsAlong[s]);
+			double d = first.dataAlong(starts, breaks[b]);
 			int near = -1;
 			for (int i = 0; i < built.breaks.size(); i++)
 				if (!moved[i] && Math.abs(built.breaks.get(i) - d) < BREAK_MOVES
@@ -2095,19 +2140,347 @@ public class EditorFrame extends JFrame implements TrackContext
 		double[] onData = new double[asked.size()];
 		for (int i = 0; i < onData.length; i++)
 			onData[i] = asked.get(i);
-		utils.TrackFitter.Result again = reimport.apply(onData);
+		// where the sides are zipped: where it was told before, and here
+		List<double[]> stretches = new ArrayList<double[]>(built.zipped);
+		for (int k = 0; zipped != null && k + 1 < zipped.length; k += 2)
+			stretches.add(new double[] { first.dataAlong(starts, zipped[k]), first.dataAlong(starts, zipped[k + 1]) });
+		double[] zippedOnData = new double[2 * stretches.size()];
+		for (int i = 0; i < stretches.size(); i++)
+		{
+			zippedOnData[2 * i] = stretches.get(i)[0];
+			zippedOnData[2 * i + 1] = stretches.get(i)[1];
+		}
+		utils.TrackFitter.Result again = reimport.apply(onData, zippedOnData.length == 0 ? null : zippedOnData);
 		if (again == null || again.segments.isEmpty())
 			return false;
-		// a new track's project settings, but its heights are still the import's
+		// a new track's project settings, but its heights are still the import's, and
+		// it's still imported as it was, then again for the barriers
 		String elevationSource = Properties.getInstance().getElevationSource();
 		createNewCircuit(newProjectInfo, again);
 		Properties.getInstance().setElevationSource(elevationSource);
+		if (built.settings != null)
+			Properties.getInstance().setOsmImport(built.settings + "\nImported again for the barriers: segments ending at " + asked.size()
+				+ " barrier and kerb ends" + (stretches.isEmpty() ? "" : ", " + stretches.size() + " zipped stretches fitted as the zipped corners setting says")
+				+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")");
 		refresh();
 		built.track = trackData;
 		built.result = again;
 		built.breaks.clear();
 		built.breaks.addAll(asked);
+		built.zipped.clear();
+		built.zipped.addAll(stretches);
+		// what it was fitted to this time, for fitting it again later
+		utils.ImportRecord record = readImportRecord();
+		if (record != null)
+		{
+			record.breaks.clear();
+			record.breaks.addAll(asked);
+			record.zipped.clear();
+			record.zipped.addAll(stretches);
+			record.options.put("zippedCorners", corners.name());
+			record.options.put("zippedTolerance", tolerance);
+			keepImportRecord(record, again);
+		}
 		return true;
+	}
+
+	/** @return the import's record in the track's source folder (utils.ImportRecord), or null when there's none or it can't be read */
+	private utils.ImportRecord readImportRecord()
+	{
+		try
+		{
+			return utils.ImportRecord.read(utils.SourceFolder.file(Properties.getInstance().getPath(), utils.ImportRecord.SAVED));
+		}
+		catch (IOException e)
+		{
+			return null;
+		}
+	}
+
+	/**
+	 * Keeps what the track was fitted to in its source folder, with where the track
+	 * as built (its shapes worked out: refresh) starts its segments along it and along
+	 * the data.
+	 *
+	 * @return whether it was kept
+	 */
+	private boolean keepImportRecord(utils.ImportRecord record, utils.TrackFitter.Result result)
+	{
+		if (record == null || result == null || result.startsAlong == null || result.startsAlong.length != trackData.getSegments().size() + 1)
+			return false;
+		File file = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.ImportRecord.SAVED);
+		if (file == null)
+			return false;
+		record.setFit(utils.circuit.BarrierSides.segmentStarts(trackData.getSegments()), result.startsAlong);
+		try
+		{
+			File folder = file.getParentFile();
+			if (folder != null && !folder.isDirectory())
+				folder.mkdirs();
+			record.write(file);
+			return true;
+		}
+		catch (IOException e)
+		{
+			return false;
+		}
+	}
+
+	/** how far the track as it is may be from the one the import record says was fitted (its lap, its segments' starts) and still be it, m */
+	private static final double	FITTED_MOVES	= 0.05;
+
+	/**
+	 * @param why given why it can't be fitted again, when it can't
+	 * @return Import features on a saved track imported from OpenStreetMap: fitted
+	 *         again from what its import kept (utils.ImportRecord and the
+	 *         center line's spline, utils.geo.RacewaySplines), in place, as one undo
+	 *         step; null when it can't be
+	 */
+	private OsmFeaturesDialog.Rebuild savedRefit(String[] why)
+	{
+		why[0] = null;
+		Properties p = Properties.getInstance();
+		if (p.getOsmImport() == null)
+			why[0] = "The track wasn't imported from OpenStreetMap.";
+		else if (p.getEditedAfterImport() != null)
+			why[0] = "The track's been edited since it was imported in ways that can't be done again (" + p.getEditedAfterImport().split("\\R")[0].trim()
+				+ (p.getEditedAfterImport().trim().contains("\n") ? ", ..." : "") + "), so it isn't fitted again.";
+		if (why[0] != null)
+			return null;
+		utils.ImportRecord record = readImportRecord();
+		utils.geo.RacewaySplines splines = null;
+		try
+		{
+			splines = utils.geo.RacewaySplines.read(utils.SourceFolder.file(p.getPath(), utils.geo.RacewaySplines.SAVED));
+		}
+		catch (IOException | RuntimeException e)
+		{
+			// none
+		}
+		if (record == null || record.trackStarts == null)
+			why[0] = "The track was imported before the editor kept what it was fitted to (" + utils.SourceFolder.NAME + "/" + utils.ImportRecord.SAVED
+				+ "): import it again to fit it again.";
+		else if (record.along != null && (splines == null || splines.centre == null))
+			why[0] = "The center line's spline (" + utils.SourceFolder.NAME + "/" + utils.geo.RacewaySplines.SAVED + ") is missing.";
+		else if (record.edges && splines.edges.isEmpty())
+			why[0] = "The outline's splines (" + utils.SourceFolder.NAME + "/" + utils.geo.RacewaySplines.SAVED + ") the widths were measured to are missing.";
+		else if (!fitted(record))
+			why[0] = "The track's segments aren't where they were fitted any more (" + utils.SourceFolder.NAME + "/" + utils.ImportRecord.SAVED
+				+ " says otherwise), so it isn't fitted again.";
+		if (why[0] != null)
+			return null;
+		final utils.ImportRecord saved = record;
+		final utils.TrackFitter.CentreLine centre = saved.centre(splines != null ? splines.centre : null);
+		final utils.TrackFitter.Edges edges = saved.edges ? utils.TrackFitter.edges(splines.edges) : null;
+		return (breaks, starts, zipped, corners, tolerance) -> {
+			if (!fitted(saved))
+				return false;
+			// where the ends are along the data: near the ones fitted to before, they move them
+			List<Double> asked = new ArrayList<Double>(saved.breaks);
+			boolean[] moved = new boolean[asked.size()];
+			for (double at : breaks)
+			{
+				double d = saved.dataAlong(at);
+				int near = -1;
+				for (int i = 0; i < saved.breaks.size(); i++)
+					if (!moved[i] && Math.abs(saved.breaks.get(i) - d) < BREAK_MOVES
+						&& (near < 0 || Math.abs(saved.breaks.get(i) - d) < Math.abs(saved.breaks.get(near) - d)))
+						near = i;
+				if (near >= 0)
+				{
+					asked.set(near, d);
+					moved[near] = true;
+				}
+				else
+					asked.add(d);
+			}
+			List<double[]> stretches = new ArrayList<double[]>(saved.zipped);
+			for (int k = 0; zipped != null && k + 1 < zipped.length; k += 2)
+				stretches.add(new double[] { saved.dataAlong(zipped[k]), saved.dataAlong(zipped[k + 1]) });
+			utils.TrackFitter.Options options = saved.options();
+			options.centre = centre;
+			options.edges = edges;
+			options.breaks = new double[asked.size()];
+			for (int i = 0; i < asked.size(); i++)
+				options.breaks[i] = asked.get(i);
+			if (!stretches.isEmpty())
+			{
+				options.zipped = new double[2 * stretches.size()];
+				for (int i = 0; i < stretches.size(); i++)
+				{
+					options.zipped[2 * i] = stretches.get(i)[0];
+					options.zipped[2 * i + 1] = stretches.get(i)[1];
+				}
+			}
+			options.zippedCorners = corners;
+			options.zippedTolerance = tolerance;
+			utils.TrackFitter.Result again;
+			try
+			{
+				again = utils.TrackFitter.importData(saved.data, saved.start, options);
+			}
+			catch (RuntimeException e)
+			{
+				return false;
+			}
+			if (again == null || again.segments.isEmpty() || again.startsAlong == null)
+				return false;
+			String before = saved.toJson();
+			saved.breaks.clear();
+			saved.breaks.addAll(asked);
+			saved.zipped.clear();
+			saved.zipped.addAll(stretches);
+			saved.options.put("zippedCorners", corners.name());
+			saved.options.put("zippedTolerance", tolerance);
+			applyRefit(again, before, saved, asked.size(), stretches.size(), corners);
+			return true;
+		};
+	}
+
+	/** @return whether the track is still as the record says it was fitted: its lap, and a segment starting at each start the fit made (later splits allowed) */
+	private boolean fitted(utils.ImportRecord record)
+	{
+		double[] now = utils.circuit.BarrierSides.segmentStarts(trackData.getSegments());
+		double[] then = record.trackStarts;
+		if (then == null || Math.abs(now[now.length - 1] - then[then.length - 1]) > FITTED_MOVES)
+			return false;
+		int j = 0;
+		for (int i = 0; i < then.length - 1; i++)
+		{
+			while (j < now.length - 1 && now[j] < then[i] - FITTED_MOVES)
+				j++;
+			if (j >= now.length - 1 || Math.abs(now[j] - then[i]) > FITTED_MOVES)
+				return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Puts the track fitted again in place of the one there (the rest of the track
+	 * and its project as they are), as createNewCircuit puts an import's: its
+	 * segments, typical width, place on the earth and lanes, as one undo step that
+	 * puts the import's record back too.
+	 *
+	 * @param before the import record's JSON before
+	 * @param record the record of this fit (written once the track's built)
+	 */
+	private void applyRefit(utils.TrackFitter.Result again, String before, utils.ImportRecord record, int ends, int zippedCount,
+		utils.TrackFitter.Zipped corners)
+	{
+		final File file = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.ImportRecord.SAVED);
+		final RefitState was = new RefitState(this, before);
+		SegmentVector track = new SegmentVector();
+		for (Segment segment : again.segments)
+			track.add(segment);
+		Segment first = track.get(0), last = track.get(track.size() - 1);
+		String surface = was.segments.isEmpty() ? null : was.segments.get(0).getSurface();
+		first.setSurface(surface != null ? surface : MainTrack.DEFAULT_SURFACE);
+		if (!again.hasHeights)
+		{
+			first.setHeightStart(0);
+			last.setHeightEnd(0);
+		}
+		trackData.getMainTrack().setWidth(again.typicalWidth);
+		trackData.setSegments(track);
+		if (again.georeference != null)
+		{
+			trackData.setGeoreference(again.georeference);
+			if (getGameType().hasSpeedDreamsExtensions())
+			{
+				trackData.getLocalInfo().setLatitude(again.georeference.getLatitude());
+				trackData.getLocalInfo().setLongitude(again.georeference.getLongitude());
+				if (!Double.isNaN(again.georeference.getAltitude()))
+					trackData.getLocalInfo().setAltitude(Math.round(again.georeference.getAltitude()));
+			}
+		}
+		boolean varies = again.maxWidth > again.minWidth;
+		if (again.hasWidths && (!getVariableTrackWidth() || !varies))
+		{
+			for (Segment s : track)
+			{
+				s.setWidthStartLeft(Double.NaN);
+				s.setWidthStartRight(Double.NaN);
+				s.setWidthEndLeft(Double.NaN);
+				s.setWidthEndRight(Double.NaN);
+			}
+			again.fitHeightsToWidth(trackData.getMainTrack().getWidth());
+		}
+		if (again.hasWidths && getCarsSportsRacing() && varies && getVariableTrackWidth())
+			trackData.getGraphic().getTerrainGeneration().setRoadLanes(utils.circuit.TerrainGeneration.suggestedRoadLanes(again.maxWidth));
+		utils.TrackFitter.fitSidesToCurves(track, this);
+		String note = "\nFitted again from what the import kept, for Import features: segments ending at " + ends + " barrier and kerb ends"
+			+ (zippedCount == 0 ? "" : ", " + zippedCount + " zipped stretches fitted as " + corners.toString().toLowerCase(java.util.Locale.ROOT))
+			+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")";
+		Properties.getInstance().setOsmImport(was.osmImport + note);
+		refresh();
+		keepImportRecord(record, again);
+		final RefitState now = new RefitState(this, record.toJson());
+		documentIsModified = true;
+		utils.undo.Undo.addReproducible(new utils.undo.UndoInterface()
+		{
+			public void undo()
+			{
+				was.restore(EditorFrame.this, file);
+			}
+
+			public void redo()
+			{
+				now.restore(EditorFrame.this, file);
+			}
+		}, "fitting the track again from its OpenStreetMap import");
+	}
+
+	/** what fitting the track again changes: put back by its undo step */
+	private static final class RefitState
+	{
+		final SegmentVector					segments	= new SegmentVector();
+		final double						width;
+		final utils.circuit.Georeference	georeference;
+		final double						latitude, longitude, altitude;
+		final int							lanes;
+		final String						osmImport, record;
+
+		RefitState(EditorFrame frame, String record)
+		{
+			TrackData data = frame.getTrackData();
+			for (Segment s : data.getSegments())
+				segments.add(s);
+			width = data.getMainTrack().getWidth();
+			georeference = data.getGeoreference();
+			latitude = data.getLocalInfo().getLatitude();
+			longitude = data.getLocalInfo().getLongitude();
+			altitude = data.getLocalInfo().getAltitude();
+			lanes = data.getGraphic().getTerrainGeneration().getRoadLanes();
+			osmImport = Properties.getInstance().getOsmImport();
+			this.record = record;
+		}
+
+		void restore(EditorFrame frame, File file)
+		{
+			TrackData data = frame.getTrackData();
+			SegmentVector copy = new SegmentVector();
+			for (Segment s : segments)
+				copy.add(s);
+			data.setSegments(copy);
+			data.getMainTrack().setWidth(width);
+			data.setGeoreference(georeference);
+			data.getLocalInfo().setLatitude(latitude);
+			data.getLocalInfo().setLongitude(longitude);
+			data.getLocalInfo().setAltitude(altitude);
+			data.getGraphic().getTerrainGeneration().setRoadLanes(lanes);
+			Properties.getInstance().setOsmImport(osmImport);
+			if (file != null)
+				try
+				{
+					java.nio.file.Files.write(file.toPath(), record.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				}
+				catch (IOException e)
+				{
+					// the record stays as it is: fitting again then finds the track changed
+				}
+			frame.documentIsModified = true;
+			frame.refresh();
+		}
 	}
 
 	/**
@@ -2119,14 +2492,18 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		if (!barriersShown())
 			return;
-		importFeatures(now, null);
+		String[] why = new String[1];
+		OsmFeaturesDialog.Rebuild refit = trackData == null || trackData.getSegments().isEmpty() ? null : savedRefit(why);
+		importFeatures(now, refit, why[0], false);
 	}
 
 	/**
 	 * @param rebuild after an import: builds the track again with segments that end
 	 *            where barriers end (OsmFeaturesDialog.setRebuild), or null
+	 * @param noRebuild why the track can't be fitted again, or null
+	 * @param afterImport just imported: fitted again once the barriers are in, without asking
 	 */
-	private void importFeatures(boolean now, java.util.function.BiPredicate<double[], double[]> rebuild)
+	private void importFeatures(boolean now, OsmFeaturesDialog.Rebuild rebuild, String noRebuild, boolean afterImport)
 	{
 		String problem = trackData == null || trackData.getSegments().isEmpty() ? "There's no track." : OsmFeaturesDialog.problem(this);
 		if (problem != null)
@@ -2135,7 +2512,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			return;
 		}
 		OsmFeaturesDialog dialog = new OsmFeaturesDialog(this);
-		dialog.setRebuild(rebuild);
+		dialog.setRebuild(rebuild, noRebuild, afterImport);
 		if (now)
 			dialog.downloadNow();
 		dialog.setVisible(true);
@@ -2257,6 +2634,11 @@ public class EditorFrame extends JFrame implements TrackContext
 		trackData.getHeader().setEmail(newProjectInfo.email);
 		trackData.getHeader().setCopyright(newProjectInfo.copyright);
 		trackData.getHeader().setDescription(newProjectInfo.description);
+		// CSR, experimental: a track imported from OpenStreetMap is built in doubles, so
+		// the game's track ends where it starts as the import closed it (another track is
+		// left in floats, as an older one's 3D model was made from them)
+		if (imported != null && getCsrExperimental())
+			trackData.getHeader().setLoaderPrecision(utils.circuit.Header.LOADER_PRECISION_DOUBLE);
 
 		trackData.getMainTrack().setProfilStepsLength(MainTrack.DEFAULT_PROFIL_STEPS_LENGTH);
 		// an imported track's segments set its width where it changes: this is its typical width
@@ -3344,6 +3726,94 @@ public class EditorFrame extends JFrame implements TrackContext
 			editMenu.add(preferenceItem);
 		}
 		return editMenu;
+	}
+
+	/** the e-mail last given for Portugal's DGT data centre (the password isn't kept) */
+	private static final String	DGT_EMAIL	= "DgtEmail";
+
+	/**
+	 * Asks for the free DGT account Portugal's LIDAR terrain needs (Dgt.login): the
+	 * e-mail is remembered, the password only for this run (in Dgt). Called from the
+	 * elevation download's thread, or this one.
+	 * @return { e-mail, password }, or null if the user won't sign in
+	 */
+	private String[] askDgtAccount(String problem)
+	{
+		final String[][] answer = { null };
+		Runnable ask = () -> {
+			javax.swing.JTextField email = new javax.swing.JTextField(preferences.get(DGT_EMAIL, ""), 28);
+			javax.swing.JPasswordField password = new javax.swing.JPasswordField(28);
+			JPanel panel = new JPanel(new java.awt.GridBagLayout());
+			java.awt.GridBagConstraints g = new java.awt.GridBagConstraints();
+			g.gridx = 0;
+			g.gridy = 0;
+			g.gridwidth = 2;
+			g.anchor = java.awt.GridBagConstraints.WEST;
+			g.insets = new java.awt.Insets(0, 0, 8, 0);
+			panel.add(new javax.swing.JLabel("<html>Portugal's 0.5 m LIDAR terrain comes from the DGT data centre, which needs a free account.<br>"
+				+ "Make one at " + utils.geo.Dgt.REGISTER + " and confirm its e-mail, then sign in here.<br>"
+				+ "The password is sent only to the DGT's sign-in page and isn't saved."
+				+ (problem == null ? "" : "<br><br><b>" + problem.replace("&", "&amp;").replace("<", "&lt;") + "</b>") + "</html>"), g);
+			g.gridwidth = 1;
+			g.insets = new java.awt.Insets(2, 0, 2, 6);
+			g.gridy = 1;
+			panel.add(new javax.swing.JLabel("E-mail:"), g);
+			g.gridx = 1;
+			panel.add(email, g);
+			g.gridx = 0;
+			g.gridy = 2;
+			panel.add(new javax.swing.JLabel("Password:"), g);
+			g.gridx = 1;
+			panel.add(password, g);
+			// the password shown while ticked, as typed
+			final char hidden = password.getEchoChar();
+			javax.swing.JCheckBox show = new javax.swing.JCheckBox("Show password");
+			show.addActionListener(e -> password.setEchoChar(show.isSelected() ? (char) 0 : hidden));
+			g.gridy = 3;
+			panel.add(show, g);
+			if (!email.getText().isEmpty())
+				password.addAncestorListener(new javax.swing.event.AncestorListener()
+				{
+					public void ancestorAdded(javax.swing.event.AncestorEvent e)
+					{
+						password.requestFocusInWindow();
+					}
+
+					public void ancestorRemoved(javax.swing.event.AncestorEvent e)
+					{
+					}
+
+					public void ancestorMoved(javax.swing.event.AncestorEvent e)
+					{
+					}
+				});
+			int choice = JOptionPane.showConfirmDialog(this, panel, "Sign in to the DGT data centre", JOptionPane.OK_CANCEL_OPTION,
+				JOptionPane.PLAIN_MESSAGE);
+			char[] typed = password.getPassword();
+			if (choice == JOptionPane.OK_OPTION && !email.getText().trim().isEmpty() && typed.length > 0)
+			{
+				preferences.put(DGT_EMAIL, email.getText().trim());
+				answer[0] = new String[] { email.getText().trim(), new String(typed) };
+			}
+			java.util.Arrays.fill(typed, ' ');
+		};
+		if (SwingUtilities.isEventDispatchThread())
+			ask.run();
+		else
+			try
+			{
+				SwingUtilities.invokeAndWait(ask);
+			}
+			catch (InterruptedException e)
+			{
+				Thread.currentThread().interrupt();
+				return null;
+			}
+			catch (java.lang.reflect.InvocationTargetException e)
+			{
+				return null;
+			}
+		return answer[0];
 	}
 
 	private void newPreferencesDialog()
@@ -4482,7 +4952,8 @@ public class EditorFrame extends JFrame implements TrackContext
 				osmBarriersShown = osmBarriersShown.substring(0, osmBarriersShown.lastIndexOf('|') + 1) + file.lastModified();
 			// as written (the file's rounding), for undo
 			utils.geo.InvisibleBarriers after = utils.geo.InvisibleBarriers.read(file);
-			utils.undo.Undo.add(new utils.undo.UndoInvisibleBarriers(file, before, after, what, this::invisibleBarriersUndone));
+			// (kept in the source folder: made again from it)
+			utils.undo.Undo.addReproducible(new utils.undo.UndoInvisibleBarriers(file, before, after, what, this::invisibleBarriersUndone), null);
 			return true;
 		}
 		catch (IOException ex)
@@ -5363,6 +5834,7 @@ public class EditorFrame extends JFrame implements TrackContext
 
 		// undo and redo are greyed out when there is nothing to undo or redo
 		Undo.addListener(this::updateUndoActions);
+		Undo.setRecorder(this::recordEdit);
 		updateUndoActions();
 	}
 
@@ -6014,6 +6486,50 @@ public class EditorFrame extends JFrame implements TrackContext
 		return exportTrack(true);
 	}
 
+	/** @return the building a building line is round: its name less the ring's number, for a building with several rings */
+	private static String building(utils.circuit.ObjShapeRelief line)
+	{
+		// osm-building-way-123, or osm-building-relation-456-2 for its second ring
+		return String.valueOf(line.getReliefName()).replaceFirst("^(" + java.util.regex.Pattern.quote(utils.circuit.Reliefs.BUILDING_PREFIX)
+			+ "[a-z]+-\\d+)-\\d+$", "$1");
+	}
+
+	/**
+	 * Drops the building lines (Reliefs.getBuildingReliefs) the track has come too
+	 * near since they were made (BuildingReliefs.tooNear): a line across a side stops
+	 * trackgen. The relief file is written again without them.
+	 *
+	 * @return how many were dropped
+	 */
+	private int dropBuildingLinesNearTrack()
+	{
+		List<utils.circuit.ObjShapeRelief> lines = getReliefs().getBuildingReliefs();
+		if (lines.isEmpty())
+			return 0;
+		utils.circuit.GameTrack track;
+		try
+		{
+			track = utils.circuit.GameTrack.build(this);
+		}
+		catch (RuntimeException e)
+		{
+			return 0;
+		}
+		List<utils.circuit.ObjShapeRelief> near = utils.circuit.BuildingReliefs.tooNear(lines, track);
+		if (near.isEmpty())
+			return 0;
+		// a building with several rings has a line for each: all of them go
+		java.util.Set<String> buildings = new java.util.HashSet<String>();
+		for (utils.circuit.ObjShapeRelief line : near)
+			buildings.add(building(line));
+		List<utils.circuit.ObjShapeRelief> kept = new ArrayList<utils.circuit.ObjShapeRelief>();
+		for (utils.circuit.ObjShapeRelief line : lines)
+			if (!near.contains(line) && !buildings.contains(building(line)))
+				kept.add(line);
+		getReliefs().setBuildingReliefs(kept);
+		return buildings.size();
+	}
+
 	/**
 	 * Writes the track xml.
 	 *
@@ -6038,6 +6554,9 @@ public class EditorFrame extends JFrame implements TrackContext
 
 		//System.out.println("exportTrack writing : " + fileName);
 
+		// building lines the track has come too near since they were made: left out
+		int dropped = dropBuildingLinesNearTrack();
+
 		XmlWriter xmlWriter = new XmlWriter(this);
 
 		try
@@ -6047,6 +6566,14 @@ public class EditorFrame extends JFrame implements TrackContext
 			trackData.clearFileTexts();
 			if (view.segmentParamDialog != null)
 				view.segmentParamDialog.showFileTexts();
+			if (dropped > 0)
+				JOptionPane.showMessageDialog(this, dropped + (dropped == 1 ? " building's relief line was" : " buildings' relief lines were")
+					+ " too near the track as it is now (within " + number(utils.circuit.BuildingReliefs.CLEAR) + " m of its road, sides or barriers),\n"
+					+ "which have moved since the elevation map was made, so " + (dropped == 1 ? "it was" : "they were")
+					+ " left out of the relief file: trackgen can't build the terrain\nwhere a line crosses a side (\"EasyMesh cannot recover the boundary side\")."
+					+ " The ground under " + (dropped == 1 ? "it" : "them") + " is still flat in the elevation map.\n\n"
+					+ "Making the elevation map again (Properties > Terrain > Generate) brings it and the building lines up to date with the track.",
+					"Building Lines", JOptionPane.INFORMATION_MESSAGE);
 			return true;
 		}
 		catch (XmlWriter.ReferencedFileException e)

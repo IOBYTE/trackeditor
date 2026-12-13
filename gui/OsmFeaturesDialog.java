@@ -56,6 +56,16 @@ public class OsmFeaturesDialog extends JDialog
 	private final EditorFrame		editorFrame;
 	/** the track's frame on the earth, as its georeference is (imported again, the track's start can move) */
 	private Imagery.Frame			frame;
+	/**
+	 * the outline's edges as smoothing splines in the track's frame, for the track's
+	 * widths: the import's (utils.geo.RacewaySplines.SAVED in the source folder), else
+	 * made from the download's outline (edgeSplines); null until asked for
+	 */
+	private utils.geo.SmoothingSpline.Index	splineEdges;
+	/** where splineEdges are from, for the summary; null when the outline's lines are used */
+	private String					splinesFrom;
+	/** whether splineEdges has been worked out for the frame and outline as they are */
+	private boolean					splinesDone;
 	private final JTextField		distanceField		= new JTextField("80", 4);
 	private final JCheckBox			wallsCheck			= new JCheckBox("Walls, guard rails and tyre walls", true);
 	/** guard rails built as the catch fence on top of them (OpenStreetMap maps only the rail at some tracks) */
@@ -146,6 +156,12 @@ public class OsmFeaturesDialog extends JDialog
 	/** how many times at most an imported track is built again for the barriers' ends */
 	private static final int		REBUILDS			= 4;
 	private final JButton			downloadButton		= new JButton("Download");
+	/** how the corners whose sides are zipped are fitted when the track is fitted again (TrackFitter.Options.zippedCorners) */
+	private final javax.swing.JComboBox<utils.TrackFitter.Zipped>	zippedCombo	= new javax.swing.JComboBox<utils.TrackFitter.Zipped>(
+		utils.TrackFitter.Zipped.values());
+	private final JTextField		zippedTolField		= new JTextField(format(new utils.TrackFitter.Options().zippedTolerance).replaceFirst("\\.0$", ""), 3);
+	private final JButton			refitButton			= new JButton("Fit again");
+	private final JLabel			zippedLabel			= new JLabel("Zipped corners ");
 	private final JLabel			status				= new JLabel(" ");
 	private final JTextArea			summary				= new JTextArea(14, 56);
 	private final JButton			applyButton			= new JButton("Apply");
@@ -165,7 +181,29 @@ public class OsmFeaturesDialog extends JDialog
 	 * builds the track again with segments that end where barriers end (m along
 	 * it, then where the segments start), once, when it's just been imported: true when it did
 	 */
-	private java.util.function.BiPredicate<double[], double[]>	rebuild;
+	private Rebuild									rebuild;
+	/** fits the track again (from the import just made, or what a saved one's import kept), whenever asked (Fit again); null when it can't be */
+	private Rebuild									refit;
+	/** how the track was fitted again last: the zipped corners' setting, for the summary */
+	private utils.TrackFitter.Zipped				refittedAs;
+
+	/**
+	 * The track fitted again from its OpenStreetMap import (EditorFrame.rebuildImported
+	 * just after it, EditorFrame.savedRefit from what the import kept).
+	 */
+	public interface Rebuild
+	{
+		/**
+		 * @param breaks where segments are to end, m along the track as it is
+		 * @param starts where its segments start along it, and the lap's length last, m
+		 * @param zipped where the sides are zipped (TrackFitter.Options.zipped), from
+		 *            and to, m along the track as it is
+		 * @param corners how the corners whose sides are zipped are fitted
+		 * @param tolerance how far their edges may be from the data's, m
+		 * @return whether it was built again
+		 */
+		boolean test(double[] breaks, double[] starts, double[] zipped, utils.TrackFitter.Zipped corners, double tolerance);
+	}
 
 	public OsmFeaturesDialog(EditorFrame editorFrame)
 	{
@@ -441,13 +479,58 @@ public class OsmFeaturesDialog extends JDialog
 		gapsCheck.setSelected(gapsCheck.isSelected() && defaultOn(gapsCheck));
 		loadOptions();
 		fitEnabled.run();
+		zippedCombo.setToolTipText("<html>Where the barriers' sides are zipped (CSR, experimental: a hairpin's sides inside it, and where the sides would overlap),<br>"
+			+ "the corner is fitted again as the track is (Fit again; just after an import, once the barriers are in).<br>"
+			+ "The zipper can't zip a spiral, and its lines across a curve all meet at the curve's center:<br>"
+			+ "<b>As fitted</b>: as any other corner (spirals split into a segment for each step).<br>"
+			+ "<b>Arcs, no spirals</b>: the arcs as fitted.<br>"
+			+ "<b>Three arcs, one center</b>: an arc in, the middle arc and an arc out.<br>"
+			+ "<b>Five arcs, one center</b>: two arcs in, the middle arc and two arcs out, the radii closing in on the middle's.<br>"
+			+ "<b>Spiral steps, one center</b>: a spiral in, the middle arc and a spiral out, the spirals an arc for each 4 m step.<br>"
+			+ "A corner that can't be fitted so within the tolerance keeps its arcs.</html>");
+		zippedTolField.setToolTipText("How far the road's edges may be from the data's where a zipped corner is fitted again, m");
+		zippedCombo.addActionListener(e -> zippedTolField.setEnabled(zippedCombo.isEnabled() && zippedMode().refits()));
+		refitButton.addActionListener(e -> {
+			if (refit == null || barriers == null)
+				return;
+			rebuild = refit;
+			match();
+		});
+		utils.Properties kept = utils.Properties.getInstance();
+		if (kept.getZippedCorners() != null)
+			try
+			{
+				zippedCombo.setSelectedItem(utils.TrackFitter.Zipped.valueOf(kept.getZippedCorners()));
+			}
+			catch (IllegalArgumentException e)
+			{
+				// a setting this editor hasn't: the default
+			}
+		else
+			zippedCombo.setSelectedItem(new utils.TrackFitter.Options().zippedCorners);
+		if (kept.getZippedTolerance() != null)
+			zippedTolField.setText(format(kept.getZippedTolerance()).replaceFirst("\\.0$", ""));
+		setRebuild(null, null, false);
 		c.gridx = 0;
 		c.gridy = 15;
 		c.gridwidth = 2;
+		// the zippers are CSR's, experimental
+		if (editorFrame.getVariableBorderWidth())
+		{
+			JPanel zippedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+			zippedRow.add(zippedLabel);
+			zippedRow.add(zippedCombo);
+			zippedRow.add(new JLabel(" edges within "));
+			zippedRow.add(zippedTolField);
+			zippedRow.add(new JLabel(" m  "));
+			zippedRow.add(refitButton);
+			options.add(zippedRow, c);
+		}
+		c.gridy = 16;
 		JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		downloadRow.add(downloadButton);
 		options.add(downloadRow, c);
-		c.gridy = 16;
+		c.gridy = 17;
 		options.add(status, c);
 
 		summary.setEditable(false);
@@ -636,6 +719,13 @@ public class OsmFeaturesDialog extends JDialog
 			changed = true;
 		}
 		changed |= save(widthsCheck, p.getBarrierTrackWidths(), p::setBarrierTrackWidths);
+		if (refit != null && (!zippedMode().name().equals(p.getZippedCorners()) || p.getZippedTolerance() == null
+			|| zippedTolerance() != p.getZippedTolerance()))
+		{
+			p.setZippedCorners(zippedMode().name());
+			p.setZippedTolerance(zippedTolerance());
+			changed = true;
+		}
 		changed |= save(curbsCheck, p.getBarrierCurbs(), p::setBarrierCurbs);
 		changed |= save(surfacesCheck, p.getBarrierSideSurfaces(), p::setBarrierSideSurfaces);
 		changed |= save(runoffsCheck, p.getBarrierRunoffs(), p::setBarrierRunoffs);
@@ -754,9 +844,22 @@ public class OsmFeaturesDialog extends JDialog
 	 * After an import: the track is built again with the barriers' ends as
 	 * segment ends, once the barriers are here, instead of splitting segments.
 	 */
-	public void setRebuild(java.util.function.BiPredicate<double[], double[]> rebuild)
+	public void setRebuild(Rebuild rebuild, String noRebuild, boolean now)
 	{
-		this.rebuild = rebuild;
+		this.refit = rebuild;
+		this.rebuild = now ? rebuild : null;
+		boolean can = rebuild != null;
+		zippedCombo.setEnabled(can);
+		zippedTolField.setEnabled(can && ((utils.TrackFitter.Zipped) zippedCombo.getSelectedItem()).refits());
+		refitButton.setEnabled(can);
+		String why = can ? null : noRebuild != null ? noRebuild : "The track can only be fitted again when it was imported from OpenStreetMap.";
+		zippedLabel.setToolTipText(why != null ? why : zippedCombo.getToolTipText());
+		refitButton.setToolTipText(why != null ? why
+			: "<html>Fits the track again as it was imported (what the import kept in the track's source folder, and the center line's spline),<br>"
+				+ "with its segments ending where the barriers, kerbs and run-offs end, and the corners whose sides are zipped fitted as chosen.<br>"
+				+ "The track's segments are made again: Apply then puts the features on them. One undo step.</html>");
+		if (!can)
+			zippedCombo.setToolTipText(why);
 	}
 
 	/** Downloads straight away: after an import, where there's nothing to choose first. */
@@ -1069,6 +1172,7 @@ public class OsmFeaturesDialog extends JDialog
 		{
 			kerbs = Barriers.parseKerbs(json);
 			outlines = Raceways.parseOutlines(json);
+			splinesDone = false;
 			grounds = Barriers.parseSurfaces(json);
 			runoffs = Barriers.parseRunoffs(json);
 			marshalPosts = Barriers.parseMarshalPosts(json);
@@ -1092,10 +1196,12 @@ public class OsmFeaturesDialog extends JDialog
 		if (!editorFrame.getVariableBorderWidth() && !withRunoffs && !curbs || !widths && !curbs && !withRunoffs)
 			return null;
 		List<double[][]> lines = new ArrayList<double[][]>();
+		utils.geo.SmoothingSpline.Index edges = null;
 		if (widths && editorFrame.getVariableBorderWidth())
 		{
 			for (Raceways.Outline o : outlines)
 				lines.add(xy(o.lat, o.lon));
+			edges = edgeSplines(lines);
 		}
 		List<RoadSurface.Kerb> nearKerbs = new ArrayList<RoadSurface.Kerb>();
 		// curbs of the kerbs' widths: at each segment's start and end, or (variable
@@ -1127,7 +1233,97 @@ public class OsmFeaturesDialog extends JDialog
 				double width = Barriers.FENCE.equals(l.style) ? 0 : !Double.isNaN(l.width) ? l.width : Barriers.profile(l.kind).width;
 				walls.add(new RoadSurface.Wall(l.points, Math.max(0, width) / 2));
 			}
-		return RoadSurface.plan(editorFrame, lines, nearKerbs, nearRunoffs, walls);
+		return RoadSurface.plan(editorFrame, lines, edges, nearKerbs, nearRunoffs, walls);
+	}
+
+	/**
+	 * @param lines the outline's lines in the track's frame
+	 * @return the outline's edges as smoothing splines in the track's frame, for the
+	 *         track's widths: the import's (utils.geo.RacewaySplines.SAVED in the track's
+	 *         source folder, made from OpenStreetMap's points as the track was), else
+	 *         ones through the outline's lines within the tolerance the import used
+	 *         (Properties.getOsmImport; SmoothingSpline.TOLERANCE when it doesn't say);
+	 *         null for the lines themselves (the import used none)
+	 */
+	private utils.geo.SmoothingSpline.Index edgeSplines(List<double[][]> lines)
+	{
+		if (splinesDone)
+			return splineEdges;
+		splinesDone = true;
+		splineEdges = null;
+		splinesFrom = null;
+		java.io.File file = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.geo.RacewaySplines.SAVED);
+		try
+		{
+			utils.geo.RacewaySplines saved = utils.geo.RacewaySplines.read(file);
+			if (saved != null && !saved.edges.isEmpty())
+			{
+				splineEdges = new utils.geo.SmoothingSpline.Index(saved.inFrame(frame).edges);
+				splinesFrom = String.format(Locale.US, "the import's splines (%s/%s, within %s m of OpenStreetMap's points)", utils.SourceFolder.NAME,
+					utils.geo.RacewaySplines.SAVED, format(saved.tolerance).replaceFirst("\\.0$", ""));
+				return splineEdges;
+			}
+		}
+		catch (IOException e)
+		{
+			// made again below
+		}
+		double tolerance = importedSplines();
+		if (tolerance <= 0 || lines.isEmpty())
+			return null;
+		double[][] centre = trackCentre();
+		if (centre[0].length < 3)
+			return null;
+		splineEdges = new utils.geo.SmoothingSpline.Index(utils.geo.RacewayLoop.edgeSplines(lines, centre[0], centre[1], tolerance));
+		splinesFrom = String.format(Locale.US, "splines through the outline's points (within %s m)", format(tolerance).replaceFirst("\\.0$", ""));
+		return splineEdges;
+	}
+
+	/**
+	 * @return how far the import's splines were from OpenStreetMap's points, m, as the
+	 *         project's record of the import says (Properties.getOsmImport): 0 for none,
+	 *         SmoothingSpline.TOLERANCE when it doesn't say (no record)
+	 */
+	private static double importedSplines()
+	{
+		String record = Properties.getInstance().getOsmImport();
+		if (record == null)
+			return utils.geo.SmoothingSpline.TOLERANCE;
+		for (String line : record.split("\n"))
+		{
+			String key = "Splines through OpenStreetMap's points: ";
+			if (!line.startsWith(key))
+				continue;
+			java.util.regex.Matcher m = java.util.regex.Pattern.compile("within ([0-9.]+) m").matcher(line);
+			return m.find() ? Double.parseDouble(m.group(1)) : 0;
+		}
+		return utils.geo.SmoothingSpline.TOLERANCE;
+	}
+
+	/** @return the track's center line as it is now, x and y (m, the track's frame), each segment's (Segment.centerLine) */
+	private double[][] trackCentre()
+	{
+		List<double[]> points = new ArrayList<double[]>();
+		for (Segment segment : editorFrame.getTrackData().getSegments())
+		{
+			java.awt.geom.Path2D.Double line = segment.centerLine();
+			if (line == null)
+				continue;
+			double[] q = new double[6];
+			for (java.awt.geom.PathIterator it = line.getPathIterator(null, 0.05); !it.isDone(); it.next())
+			{
+				it.currentSegment(q);
+				if (points.isEmpty() || Math.hypot(q[0] - points.get(points.size() - 1)[0], q[1] - points.get(points.size() - 1)[1]) > 0.01)
+					points.add(new double[] { q[0], q[1] });
+			}
+		}
+		double[][] c = new double[2][points.size()];
+		for (int i = 0; i < points.size(); i++)
+		{
+			c[0][i] = points.get(i)[0];
+			c[1][i] = points.get(i)[1];
+		}
+		return c;
 	}
 
 	/**
@@ -1222,6 +1418,43 @@ public class OsmFeaturesDialog extends JDialog
 	 *         chosen, and the invisible ones, drawn and added across gaps (as the
 	 *         sides are matched to them, see planSides)
 	 */
+	/**
+	 * @param first the first round after the import: every zipped stretch, when the
+	 *            zipped corners are fitted again (TrackFitter.Zipped.refits); after it,
+	 *            and for Zipped.ARCS, only where a spiral would be split
+	 * @return where the zippers (CSR, experimental) zip the sides, from and to, m along
+	 *         the track, for the import again (TrackFitter.Options.zipped). None when
+	 *         there are no zippers, or the zipped corners are as fitted, or for
+	 *         Zipped.ARCS no spirals
+	 */
+	private double[] zippedStretches(boolean first)
+	{
+		utils.TrackFitter.Zipped zippedCorners = zippedMode();
+		if (zippedCorners == utils.TrackFitter.Zipped.AS_FITTED || !editorFrame.getVariableBorderWidth() || !positionsCheck.isSelected())
+			return new double[0];
+		boolean any = false;
+		for (utils.circuit.Segment s : editorFrame.getTrackData().getSegments())
+			any |= s instanceof utils.circuit.Curve
+				&& ((utils.circuit.Curve) s).getValidRadiusEnd() != ((utils.circuit.Curve) s).getRadiusStart();
+		boolean all = first && zippedCorners.refits();
+		if (!any && !all)
+			return new double[0];
+		utils.circuit.Zipper.Result zip = utils.circuit.Zipper.zip(editorFrame, plan, zipperLines());
+		List<double[]> found = new ArrayList<double[]>(zip.spirals);
+		if (all)
+		{
+			found.addAll(zip.regions);
+			found.addAll(zip.failed);
+		}
+		double[] pairs = new double[2 * found.size()];
+		for (int i = 0; i < found.size(); i++)
+		{
+			pairs[2 * i] = found.get(i)[1];
+			pairs[2 * i + 1] = found.get(i)[2];
+		}
+		return pairs;
+	}
+
 	private List<BarrierSides.Line> zipperLines()
 	{
 		List<BarrierSides.Line> all = new ArrayList<BarrierSides.Line>(lines);
@@ -1331,6 +1564,7 @@ public class OsmFeaturesDialog extends JDialog
 	{
 		Georeference geo = editorFrame.getTrackData().getGeoreference();
 		frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+		splinesDone = false;
 		File saved = savedFile();
 		if (saved != null && saved.isFile())
 		{
@@ -1364,23 +1598,30 @@ public class OsmFeaturesDialog extends JDialog
 		// just imported: built again with segments ending where the barriers end and
 		// where kerbs and paved run-offs start and end, all in one fit, so none of them
 		// splits a segment afterwards
-		boolean rebuilt = false;
-		java.util.function.BiPredicate<double[], double[]> once = rebuild;
+		boolean rebuilt = false, refitted = false;
+		Rebuild once = rebuild;
 		rebuild = null;
+		double[] zipped = new double[0];
 		if (once != null)
+		{
 			road = roadPlan(false, curbsCheck.isSelected(), runoffsCheck.isSelected());
-		if (once != null && !rebuildCuts().isEmpty())
+			zipped = zippedStretches(true);
+		}
+		if (once != null && (!rebuildCuts().isEmpty() || zipped.length > 0))
 		{
 			setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
 			try
 			{
 				// again while ends are off: where a barrier or a kerb ends moves a little
-				// as the segments do, and from one round to the next ends are only off by that
-				for (int round = 0; round < REBUILDS && !rebuildCuts().isEmpty(); round++)
+				// as the segments do, and from one round to the next ends are only off by
+				// that; and while a corner whose sides are zipped still has a spiral
+				for (int round = 0; round < REBUILDS && (!rebuildCuts().isEmpty() || zipped.length > 0); round++)
 				{
-					if (!once.test(merged(endsAsked()), plan.alongStart))
+					if (!once.test(merged(endsAsked()), plan.alongStart, zipped, zippedMode(), zippedTolerance()))
 						break;
+					refittedAs = zippedMode();
 					rebuilt = true;
+					refitted |= zipped.length > 0;
 					// fitted again, the track starts a little elsewhere on the earth (its
 					// georeference): OpenStreetMap's barriers, kerbs, outline and the rest
 					// placed by it, as importing again after it's saved would
@@ -1388,6 +1629,7 @@ public class OsmFeaturesDialog extends JDialog
 					counts = buildLines();
 					plan = planSides();
 					road = roadPlan(false, curbsCheck.isSelected(), runoffsCheck.isSelected());
+					zipped = zippedStretches(false);
 				}
 			}
 			finally
@@ -1401,7 +1643,8 @@ public class OsmFeaturesDialog extends JDialog
 		if (rebuilt)
 			text.append("The track was imported again with its segments ending where the barriers"
 				+ (road != null && road.hasKerbs && curbsCheck.isSelected() ? ", kerbs" : "")
-				+ (road != null && road.hasRunoffs && runoffsCheck.isSelected() ? ", run-offs" : "") + " end.\n\n");
+				+ (road != null && road.hasRunoffs && runoffsCheck.isSelected() ? ", run-offs" : "") + " end"
+				+ (refitted ? ", and the corners whose sides are zipped fitted as " + refittedAs.toString().toLowerCase(java.util.Locale.ROOT) : "") + ".\n\n");
 		text.append(String.format(Locale.US, "OpenStreetMap has %d walls and the like and %d fences here (%s).\n\n", counts[0], counts[1], kinds()));
 		text.append(BarrierSides.summary(plan, lines.size()));
 		if (!positionsCheck.isSelected())
@@ -1412,9 +1655,10 @@ public class OsmFeaturesDialog extends JDialog
 		else if (curbsCheck.isSelected())
 			text.append(String.format(Locale.US, "\n\nOpenStreetMap has %d kerb%s here.", kerbs.size(), kerbs.size() == 1 ? "" : "s"));
 		if (road != null && widthsCheck.isSelected() && road.hasKerbOutline)
-			text.append(String.format(Locale.US, "\nTrack widths: the outline gives both at %d of %d segment ends%s.", road.outlined,
+			text.append(String.format(Locale.US, "\nTrack widths: the outline gives both at %d of %d segment ends%s%s.", road.outlined,
 				road.halves.length - 1, road.refused > 0 ? String.format(Locale.US, " (%d width%s too far from the track's, left out)",
-					road.refused, road.refused == 1 ? "" : "s") : ""));
+					road.refused, road.refused == 1 ? "" : "s") : "",
+				splinesFrom != null ? ", measured to " + splinesFrom : ""));
 		if (road != null && curbsCheck.isSelected() && road.hasKerbs)
 			text.append(String.format(Locale.US, "\nCurbs: %d segment side%s%s, split where kerbs start and end.", road.curbs.size(),
 				road.curbs.size() == 1 ? "" : "s", editorFrame.getVariableBorderWidth() ? "" : " (one width along each segment)"));
@@ -1619,6 +1863,70 @@ public class OsmFeaturesDialog extends JDialog
 			if (cuts.isEmpty() || cuts.get(cuts.size() - 1) - x >= SAME_CUT)
 				cuts.add(x);
 		return cuts;
+	}
+
+	/** how near a zipper's join is to a segment end for it to be that end, m */
+	private static final double		JOIN_NEAR			= 0.02;
+
+	/**
+	 * @param starts where along the track each segment starts, as the joins were
+	 *        measured (the plan they're from)
+	 * @return for each of the joins (a segment end, m along the track), the segment
+	 *         after it
+	 */
+	private List<utils.circuit.Segment> segmentsAfter(List<Double> joins, double[] starts)
+	{
+		utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+		List<utils.circuit.Segment> after = new ArrayList<utils.circuit.Segment>();
+		for (double a : joins)
+			for (int s = 1; s < segments.size() && s < starts.length; s++)
+				if (Math.abs(starts[s] - a) <= JOIN_NEAR)
+				{
+					after.add(segments.get(s));
+					break;
+				}
+		return after;
+	}
+
+	/**
+	 * Joins the segment before each of these to it (SegmentJoiner: only two pieces of
+	 * one shape), with an undo step for each.
+	 *
+	 * @return how many were joined
+	 */
+	private int joinAt(List<utils.circuit.Segment> after, utils.undo.UndoGroup undo)
+	{
+		if (after.isEmpty())
+			return 0;
+		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+		utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+		int joined = 0;
+		for (utils.circuit.Segment next : after)
+		{
+			int at = segments.indexOf(next);
+			if (at < 1)
+				continue;
+			utils.undo.UndoInterface join = gui.view.SegmentJoiner.join(editorFrame, segments.get(at - 1), next.getName());
+			if (join != null)
+			{
+				undo.add(join);
+				joined++;
+			}
+		}
+		return joined;
+	}
+
+	/** @return what the zippers did to the segments, for the summary: " (n segments split, m joined)", or nothing */
+	private static String zipEdits(int split, int joined)
+	{
+		if (split == 0 && joined == 0)
+			return "";
+		List<String> parts = new ArrayList<String>();
+		if (split > 0)
+			parts.add(split + " segment" + (split == 1 ? "" : "s") + " split");
+		if (joined > 0)
+			parts.add(joined + " joined to the next");
+		return " (" + String.join(", ", parts) + " for them)";
 	}
 
 	/** how near a zipper's cut may be to a segment end and be it, m */
@@ -2195,6 +2503,26 @@ public class OsmFeaturesDialog extends JDialog
 		}
 	}
 
+	/** @return how the corners whose sides are zipped are fitted again */
+	private utils.TrackFitter.Zipped zippedMode()
+	{
+		return (utils.TrackFitter.Zipped) zippedCombo.getSelectedItem();
+	}
+
+	/** @return how far a zipped corner's edges may be from the data's, m */
+	private double zippedTolerance()
+	{
+		try
+		{
+			double d = Double.parseDouble(zippedTolField.getText().trim());
+			return d > 0 ? d : new utils.TrackFitter.Options().zippedTolerance;
+		}
+		catch (NumberFormatException e)
+		{
+			return new utils.TrackFitter.Options().zippedTolerance;
+		}
+	}
+
 	private double off()
 	{
 		try
@@ -2219,8 +2547,10 @@ public class OsmFeaturesDialog extends JDialog
 	private int fit(BarrierSides.Ground ground, utils.undo.UndoGroup undo)
 	{
 		List<BarrierSides.SideRef> sides = new ArrayList<BarrierSides.SideRef>();
+		// (not a hairpin's zipped sides: split on one leg only, the seam's corners
+		// wouldn't be the other's; their heights, the ground's at the seam, are set)
 		for (BarrierSides.Change c : plan.changes)
-			if (!c.gap)
+			if (!c.gap && !c.exact)
 				sides.add(new BarrierSides.SideRef(c.segment, c.right, true));
 		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(editorFrame);
 		double off = off();
@@ -2525,7 +2855,7 @@ public class OsmFeaturesDialog extends JDialog
 		// CSR, experimental: the hairpins' zippers: segments split where they need
 		// segment ends, the sides matched again, until they need none, then their sides
 		// given the zippers' widths
-		int zipped = 0, zips = 0, zipSplits = 0;
+		int zipped = 0, zips = 0, zipSplits = 0, zipJoins = 0;
 		if (editorFrame.getVariableBorderWidth() && positionsCheck.isSelected())
 		{
 			utils.circuit.Zipper.Result zip = null;
@@ -2538,12 +2868,19 @@ public class OsmFeaturesDialog extends JDialog
 				// plan the sides get has every end it asks for, as importing again would
 				List<Double> planCuts = endsCheck.isSelected() ? cuts(plan, zip) : new ArrayList<Double>();
 				// (the last time round: as they are, the zippers that need more cuts left out)
-				if (zip.cuts.isEmpty() && planCuts.isEmpty() || round == ZIP_ROUNDS - 1)
+				if (zip.cuts.isEmpty() && zip.joins.isEmpty() && planCuts.isEmpty() || round == ZIP_ROUNDS - 1)
 					break;
 				progress("Splitting segments inside " + zip.regions.size() + " hairpin" + (zip.regions.size() == 1 ? "" : "s") + "...");
+				// the ends the seams don't have, by the segment after each (the splits move
+				// where along the track the plan has them a little)
+				List<utils.circuit.Segment> joinBefore = segmentsAfter(zip.joins, plan.alongStart);
 				int split = split(mergedCuts(exactCuts(zip.cuts, plan.alongStart), planCuts), undo);
 				zipSplits += split;
-				if (split == 0)
+				// each joined to the one after (an end moved: a cut where it goes, and this
+				// where it was)
+				int joined = joinAt(joinBefore, undo);
+				zipJoins += joined;
+				if (split + joined == 0)
 					break;
 				editorFrame.refresh();
 				// the new segment ends their widths, curbs and run-off borders too (split,
@@ -2678,7 +3015,8 @@ public class OsmFeaturesDialog extends JDialog
 			return false;
 		}
 		int allSplits = splits + fitted + tapered[0];
-		utils.undo.Undo.add(undo, "adding the barriers from OpenStreetMap" + (allSplits > 0 ? " and splitting " + allSplits + " segment" + (allSplits == 1 ? "" : "s") : ""));
+		// (made again from the download and the dialog's settings, kept in the project)
+		utils.undo.Undo.addReproducible(undo, "adding the barriers from OpenStreetMap" + (allSplits > 0 ? " and splitting " + allSplits + " segment" + (allSplits == 1 ? "" : "s") : ""));
 		editorFrame.documentIsModified = true;
 		progress("Drawing the track...");
 		editorFrame.refresh();
@@ -2699,7 +3037,7 @@ public class OsmFeaturesDialog extends JDialog
 			results.add(widened + " segment end" + (widened == 1 ? " has" : "s have") + " the track widths of its surface's outline.");
 		if (zips > 0)
 			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped in " + zips + " corner" + (zips == 1 ? "" : "s")
-				+ " where the sides would overlap: they end where they meet, every corner shared" + (zipSplits > 0 ? " (" + zipSplits + " segments split for them)" : "")
+				+ " where the sides would overlap: they end where they meet, every corner shared" + zipEdits(zipSplits, zipJoins)
 				+ ".");
 		if (untangled[0] > 0)
 			results.add(String.format(Locale.US, "%d side%s pulled in up to %.2f m: %s outer edge came within %.1f m of another part of the track's,"

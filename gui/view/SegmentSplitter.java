@@ -259,7 +259,9 @@ public class SegmentSplitter
 			if (spiral)
 			{
 				curve.setRadiusEnd(radiusEnd1);
-				newCurve.setRadiusEnd(re);
+				// a piece of one step is an arc: its radii the same (re is only about
+				// radiusStart2 then, rounded)
+				newCurve.setRadiusEnd(steps2 == 1 ? radiusStart2 : re);
 			}
 			else
 			{
@@ -520,9 +522,9 @@ public class SegmentSplitter
 		piece1.setProfilEndTangentLeft(Double.NaN);
 		piece1.setProfilEndTangentRight(Double.NaN);
 
-		// slopes at the split, as tangents of each piece (equal to the slope
-		// for straights and arcs; scaled for a spiral, whose profile length
-		// isn't the sum of its pieces')
+		// slopes at the split, and at the original's ends, as tangents of each piece
+		// (equal to the slope for straights and arcs; scaled for a spiral, whose
+		// profile length isn't the sum of its pieces')
 		boolean separate = differ(original.getCalculatedStartTangentLeft(), original.getCalculatedStartTangentRight()) ||
 						   differ(original.getCalculatedEndTangentLeft(), original.getCalculatedEndTangentRight()) ||
 						   original.hasProfilStartTangentLeft() || original.hasProfilStartTangentRight() ||
@@ -534,7 +536,11 @@ public class SegmentSplitter
 					original.getCalculatedStartTangent(), original.getCalculatedEndTangent(), length, t);
 			double end1 = 100 * t * rate / length1;
 			double start2 = 100 * (1 - t) * rate / length2;
-			double end2 = original.getCalculatedEndTangent();
+			// the original's slopes at its ends, as the pieces' (scaled too)
+			double end2 = original.getCalculatedEndTangent() * (1 - t) * length / length2;
+			double start1 = original.getCalculatedStartTangent() * t * length / length1;
+			if (differ(start1, original.getCalculatedStartTangent()))
+				piece1.setProfilStartTangent(start1);
 
 			// a segment's start and end tangents both default to the previous
 			// segment's end tangent, so only write what differs from that
@@ -565,15 +571,22 @@ public class SegmentSplitter
 		double rate = heightRate(z0, z1, start1, end2, length, t);
 		double end1 = 100 * t * rate / length1;
 		double start2 = 100 * (1 - t) * rate / length2;
+		// the original's slopes at its ends, as the pieces' (scaled too)
+		double first = start1 * t * length / length1;
+		end2 *= (1 - t) * length / length2;
 
 		if (left)
 		{
+			if (differ(first, start1))
+				piece1.setProfilStartTangentLeft(first);
 			piece1.setProfilEndTangentLeft(end1);
 			piece2.setProfilStartTangentLeft(start2);
 			piece2.setProfilEndTangentLeft(end2);
 		}
 		else
 		{
+			if (differ(first, start1))
+				piece1.setProfilStartTangentRight(first);
 			piece1.setProfilEndTangentRight(end1);
 			piece2.setProfilStartTangentRight(start2);
 			piece2.setProfilEndTangentRight(end2);

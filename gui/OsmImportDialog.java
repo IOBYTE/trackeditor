@@ -89,11 +89,13 @@ public class OsmImportDialog extends JDialog
 	private final JTextField		sampleField			= new JTextField(4);
 	private final JTextField		trackStepField		= new JTextField(4);
 	private final JTextField		widthSmoothField	= new JTextField(4);
-	private final JTextField		lineSmoothField		= new JTextField(4);
 	private final JTextField		heightSmoothField	= new JTextField(4);
 	private final JTextField		headingTolField		= new JTextField(4);
 	private final JTextField		widthTolField		= new JTextField(4);
-
+	private final JCheckBox			spiralCheck			= new JCheckBox("Spirals in corners, where the edges stay within");
+	private final JTextField		spiralTolField		= new JTextField(4);
+	/** how far the center line's and the outline's smoothing splines through OpenStreetMap's points may be from them (RacewayLoop, SmoothingSpline) */
+	private final JTextField		splineTolField		= new JTextField(number(utils.geo.SmoothingSpline.TOLERANCE), 4);
 	private final JCheckBox			barriersCheck		= new JCheckBox("Then add barriers from OpenStreetMap", true);
 	/** Get Background Image after the import (and after the barriers, when they're added too) */
 	private final JCheckBox			backgroundCheck		= new JCheckBox("Then get a background image", true);
@@ -160,6 +162,12 @@ public class OsmImportDialog extends JDialog
 	private EdgeHeights				heights;
 	/** the source the heights were downloaded from (ElevationSource.name) */
 	private String					heightsSource;
+	/**
+	 * whether the track is level across (no banking), its climbs and dips kept: the
+	 * heights' data too coarse for banking (EdgeHeights.BANKING_SPACING), or at that
+	 * spacing and not wanted for it
+	 */
+	private boolean					bankingLevel;
 	/** the raceways' download and the roads', kept in the track's source folder (saveDownloads) */
 	private String					racewaysJson, roadsJson;
 	/** writes the edges' heights downloaded (EdgeHeights.writeBounds), or null when none were downloaded */
@@ -224,6 +232,76 @@ public class OsmImportDialog extends JDialog
 		return elevationMapCheck.isSelected();
 	}
 
+	/** how the track was imported: importSettings, worked out on Import */
+	private String					importedSettings;
+
+	/**
+	 * @return how the track was imported, a line each: when, from which of
+	 *         OpenStreetMap's data, the circuit and its start, and every setting the
+	 *         import used (for the project: Properties.getOsmImport); null before an import
+	 */
+	public String importSettings()
+	{
+		return importedSettings;
+	}
+
+	/** @return the import's settings as importSettings has them */
+	private String describe(TrackFitter.Options options)
+	{
+		StringBuilder b = new StringBuilder();
+		java.util.function.BiConsumer<String, String> line = (k, v) -> b.append(b.length() == 0 ? "" : "\n").append(k).append(": ").append(v);
+		line.accept("Imported from OpenStreetMap", java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)));
+		String built = utils.TrackEditor.jarCreated();
+		line.accept("Editor's jar created", built != null ? built : "not known (not run from a jar)");
+		String osm = osmTimestamp();
+		line.accept("OpenStreetMap's data as of", osm != null ? osm : "not known");
+		Raceways.Layout layout = chosenLayout();
+		line.accept("Circuit", layout != null ? layout.toString() + " (relation " + layout.id + ")"
+			: "the main circuit of the raceways, leaving out " + excludeField.getText());
+		if (loop != null)
+		{
+			double[] at = loop.latLon(loop.x[loopStart], loop.y[loopStart]);
+			line.accept("Loop", String.format(Locale.US, "%.3f km, %d of its %d points with both edges from the outline", loop.length() / 1000, loop.outlined(), loop.size()));
+			line.accept("Start", String.format(Locale.US, "%.7f, %.7f%s", at[0], at[1], reverseCheck.isSelected() ? ", the other way round" : ""));
+		}
+		line.accept("Width where OpenStreetMap has none", number(loopWidth) + " m");
+		line.accept("Straighten", loopStraighten > 0 ? number(loopStraighten) + " m" : "none");
+		line.accept("Splines through OpenStreetMap's points", loopSpline > 0 ? "within " + number(loopSpline) + " m, sharp corners kept" : "none");
+		line.accept("Sample spacing", number(options.sampleSpacing) + " m");
+		line.accept("Track step", number(options.trackStep) + " m");
+		line.accept("Line smoothing", options.centre != null ? "none (the center line is the spline)" : number(options.smoothing) + " m (made straight, off the spline)");
+		line.accept("Width smoothing", number(options.widthSmoothing) + " m");
+		line.accept("Height profile", options.heightSpline > 0 ? "a spline within " + number(options.heightSpline) + " m of the elevation data, segments within "
+			+ number(options.heightTolerance) + " m" : options.heightSmoothing > 0 ? "smoothed " + number(options.heightSmoothing) + " m" : "as the data has them");
+		line.accept("Heading tolerance", number(options.headingTolerance) + " rad");
+		line.accept("Width tolerance", options.widthTolerance >= 1e9 ? "none (one width all round)" : number(options.widthTolerance) + " m");
+		line.accept("Spirals", options.spirals ? "within " + number(options.spiralTolerance) + " m" : "none");
+		line.accept("Segments ending at kerbs", kerbCheck.isSelected() ? "yes" : "no");
+		line.accept("Heights", heights != null ? heightsSource + (Double.isNaN(heights.resolution) ? ""
+			: String.format(Locale.US, ", data %s m apart at the coarsest", number(heights.resolution))) : "none (flat)");
+		if (heights != null)
+			line.accept("Banking", bankingLevel ? "none (level across at the center line's heights: the elevation data too coarse, or not wanted, for banking)"
+				: "from the heights");
+		line.accept("Then", (wantsBarriers() ? "barriers" : "no barriers") + ", " + (wantsBackgroundImage() ? "a background image" : "no background image") + ", "
+			+ (wantsElevationMap() ? "an elevation map" : "no elevation map"));
+		if (result != null)
+			line.accept("Result", result.summary().split("\\R")[0]);
+		return b.toString();
+	}
+
+	/**
+	 * @return what the import fitted the track to, to fit it again later
+	 *         (utils.ImportRecord: kept in the track's source folder), or null before
+	 *         an import
+	 */
+	public utils.ImportRecord importRecord()
+	{
+		if (importedData == null || importedOptions == null)
+			return null;
+		double from = loop != null && importedOptions.centre != null ? loop.alongSpline()[loopStart] : 0;
+		return utils.ImportRecord.of(importedData, importedStart, importedOptions, importedOptions.centre, from, reverseCheck.isSelected());
+	}
+
 	/** @return whether to add the barriers from OpenStreetMap after the import (OsmFeaturesDialog) */
 	public boolean wantsBarriers()
 	{
@@ -265,11 +343,15 @@ public class OsmImportDialog extends JDialog
 		TrackFitter.Options defaults = new TrackFitter.Options();
 		sampleField.setText(number(defaults.sampleSpacing));
 		trackStepField.setText(number(defaults.trackStep));
-		widthSmoothField.setText(number(defaults.widthSmoothing));
-		lineSmoothField.setText(number(defaults.smoothing));
-		heightSmoothField.setText(number(defaults.heightSmoothing));
+		// the widths measured to the outline's splines, or OpenStreetMap's width tags: not smoothed again
+		widthSmoothField.setText(number(0));
+		heightSmoothField.setText(number(heightSpline(1)));
 		headingTolField.setText(number(defaults.headingTolerance));
 		widthTolField.setText(number(defaults.widthTolerance));
+		spiralCheck.setSelected(defaults.spirals);
+		spiralTolField.setText(number(defaults.spiralTolerance));
+		spiralTolField.setEnabled(spiralCheck.isSelected());
+		spiralCheck.addActionListener(e -> spiralTolField.setEnabled(spiralCheck.isSelected()));
 
 		JPanel left = new JPanel(new BorderLayout(0, 6));
 		JPanel top = new JPanel(new BorderLayout(0, 2));
@@ -332,6 +414,16 @@ public class OsmImportDialog extends JDialog
 		map.setClickListener((lat, lon) -> clicked(lat, lon));
 		widthField.addActionListener(e -> buildLoop());
 		straightenField.addActionListener(e -> buildLoop());
+		splineTolField.addActionListener(e -> buildLoop());
+		splineTolField.addFocusListener(new java.awt.event.FocusAdapter()
+		{
+			@Override
+			public void focusLost(java.awt.event.FocusEvent e)
+			{
+				if (loop != null && Math.abs(spline() - loopSpline) > 1e-9)
+					buildLoop();
+			}
+		});
 		straightenField.addFocusListener(new java.awt.event.FocusAdapter()
 		{
 			@Override
@@ -392,15 +484,25 @@ public class OsmImportDialog extends JDialog
 	}
 
 	/**
+	 * @param zipped where the barriers' sides are zipped, m along the data's center
+	 *            line (TrackFitter.Options.zipped)
 	 * @return the track imported again as it was, with segments that end at
 	 *         breaks (m along the data's center line), or null when it can't be
 	 */
-	public TrackFitter.Result reimport(double[] breaks)
+	public TrackFitter.Result reimport(double[] breaks, double[] zipped, TrackFitter.Zipped corners, double cornersTolerance)
 	{
 		if (importedData == null)
 			return null;
 		TrackFitter.Options options = importedOptions;
+		TrackFitter.Zipped was = options.zippedCorners;
+		double wasTolerance = options.zippedTolerance;
 		options.breaks = breaks;
+		options.zipped = zipped;
+		if (corners != null)
+		{
+			options.zippedCorners = corners;
+			options.zippedTolerance = cornersTolerance;
+		}
 		try
 		{
 			return TrackFitter.importData(importedData, importedStart, options);
@@ -412,6 +514,9 @@ public class OsmImportDialog extends JDialog
 		finally
 		{
 			options.breaks = null;
+			options.zipped = null;
+			options.zippedCorners = was;
+			options.zippedTolerance = wasTolerance;
 		}
 	}
 
@@ -438,7 +543,8 @@ public class OsmImportDialog extends JDialog
 	 * Keeps what was downloaded for the imported track in its source folder
 	 * (utils.SourceFolder): OpenStreetMap's raceways (RACEWAYS_SAVED), the edges'
 	 * heights (HEIGHTS_SAVED) and the public roads (ROADS_SAVED), each when it was
-	 * downloaded.
+	 * downloaded, and the splines the track was made from (RacewaySplines.SAVED)
+	 * when it was made with them.
 	 *
 	 * @param folder the track's source folder
 	 * @param name the track's name, for the heights' file
@@ -447,7 +553,8 @@ public class OsmImportDialog extends JDialog
 	public List<String> saveDownloads(File folder, String name) throws IOException
 	{
 		List<String> written = new ArrayList<String>();
-		boolean any = racewaysJson != null || roadsJson != null || boundsWriter != null;
+		utils.geo.RacewaySplines splines = utils.geo.RacewaySplines.of(loop, osmTimestamp());
+		boolean any = racewaysJson != null || roadsJson != null || boundsWriter != null || splines != null;
 		if (!any)
 			return written;
 		if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory())
@@ -467,6 +574,16 @@ public class OsmImportDialog extends JDialog
 			Files.write(new File(folder, ROADS_SAVED).toPath(), roadsJson.getBytes(StandardCharsets.UTF_8));
 			written.add(ROADS_SAVED);
 		}
+		// the splines the track was made from, for Import features; none left from an
+		// import before when this one has none
+		File splinesFile = new File(folder, utils.geo.RacewaySplines.SAVED);
+		if (splines != null)
+		{
+			splines.write(splinesFile);
+			written.add(utils.geo.RacewaySplines.SAVED);
+		}
+		else if (splinesFile.isFile())
+			splinesFile.delete();
 		return written;
 	}
 
@@ -531,24 +648,33 @@ public class OsmImportDialog extends JDialog
 		sampleField.setToolTipText("The center line is resampled this far apart, m");
 		trackStepField.setToolTipText("Terrain Generation track step and Main Track profile steps length, m");
 		widthSmoothField.setToolTipText("Smoothing of the widths along the track (Gaussian sigma), m; 0 for none");
-		lineSmoothField.setToolTipText("Smoothing of the center line (Gaussian sigma), m; 0 for none");
-		heightSmoothField.setToolTipText("<html>Smoothing of the edges' heights along the track (Gaussian sigma), m: elevation data has bumps a road<br>"
-			+ "doesn't, and its grade changes slowly. 0 for the line smoothing's</html>");
+		heightSmoothField.setToolTipText("<html>The edges' heights are the smoothest spline along the track that keeps this close to the elevation data, m:<br>"
+			+ "its noise smoothed out, the track's real crests and drops kept. Set from how fine the data is (5 cm for lidar);<br>"
+			+ "the segments' heights then keep within it too (at most 0.1 m). 0 for the data as it is</html>");
 		headingTolField.setToolTipText("A segment's heading may differ from the data's by this much, rad");
 		widthTolField.setToolTipText("A segment's half widths may differ from the data's by this much, m");
 		row(p, c, "Sample spacing", flow(sampleField, new JLabel("m   Track step"), trackStepField, new JLabel("m")));
 		if (variableWidths)
-			row(p, c, "Width smoothing", flow(widthSmoothField, new JLabel("m   Line smoothing"), lineSmoothField, new JLabel("m")));
-		else
-			row(p, c, "Line smoothing", flow(lineSmoothField, new JLabel("m")));
-		row(p, c, "Height smoothing", flow(heightSmoothField, new JLabel("m")));
+			row(p, c, "Width smoothing", flow(widthSmoothField, new JLabel("m")));
+		row(p, c, "Heights within", flow(heightSmoothField, new JLabel("m of the elevation data")));
+		splineTolField.setToolTipText("<html>The center line, and the outline where OpenStreetMap maps the track's surface, are smoothing splines:<br>"
+			+ "the smoothest curves that keep this close to each of OpenStreetMap's points, sharp corners kept (where a pit exit merges, say).<br>"
+			+ "The fit follows the center line's spline exactly (where it is, and which way it goes, anywhere along it); the widths are measured<br>"
+			+ "to the outline's splines, square to it. How far they may be from the points, m.</html>");
+		row(p, c, "Splines", flow(new JLabel("through OpenStreetMap's points, within"), splineTolField, new JLabel("m (sharp corners kept)")));
 		if (variableWidths)
 			row(p, c, "Tolerances", flow(headingTolField, new JLabel("rad   "), widthTolField, new JLabel("m width")));
 		else
 			row(p, c, "Tolerance", flow(headingTolField, new JLabel("rad")));
+		spiralCheck.setToolTipText("<html>A corner's many short arcs become a spiral in, an arc and a spiral out (curves with an end radius)<br>"
+			+ "where the road's edges stay this close to the data's: fewer segments, the radius changing smoothly.<br>"
+			+ "A hairpin's tip as one arc lets the sides inside it meet at its center</html>");
+		spiralTolField.setToolTipText("How far the road's edges may be from the data's where a corner becomes spirals, m");
+		row(p, c, null, flow(spiralCheck, spiralTolField, new JLabel("m of the data")));
 		kerbCheck.setToolTipText(String.format(Locale.US, "<html>Where a segment has to end within %s m of where a kerb OpenStreetMap maps beside the track<br>"
 			+ "starts, ends or finishes tapering, it ends there instead: no segments are added for the kerbs</html>", number(new TrackFitter.Options().snapDistance)));
-		row(p, c, null, kerbCheck);
+		// in a flow as the Spirals row is, so the check boxes line up with it
+		row(p, c, null, flow(kerbCheck));
 		barriersCheck.setToolTipText("After the import, the walls, guard rails, tyre walls and fences OpenStreetMap has beside the track: "
 			+ "the sides get their widths and barriers from them.");
 		// checked in CSR's experimental mode (CSR with the experimental preference on),
@@ -556,17 +682,17 @@ public class OsmImportDialog extends JDialog
 		barriersCheck.setSelected(variableWidths);
 		// where the track keeps where it is on the earth (every game: in its file or its project)
 		if (barriersAllowed)
-			row(p, c, null, barriersCheck);
+			row(p, c, null, flow(barriersCheck));
 		// last, after the barriers: adding them builds the track again, which starts its
 		// project and terrain settings afresh
 		backgroundCheck.setToolTipText("<html>After the import (and after the barriers, when they're added too), Get Background Image opens:<br>"
 			+ "an aerial image where the track is, turned and scaled to it.</html>");
-		row(p, c, null, backgroundCheck);
+		row(p, c, null, flow(backgroundCheck));
 		elevationMapCheck.setToolTipText("<html>After the import (and after the barriers and the background image, when they're asked for too),<br>"
 			+ "Generate Elevation Map opens: the ground's real heights around the track, for the terrain trackgen adds,<br>"
 			+ "from the same source as the track's heights when they were downloaded. It sets the Elevation Map,<br>"
 			+ "Minimum Altitude and Maximum Altitude in Properties &gt; Terrain.</html>");
-		row(p, c, null, elevationMapCheck);
+		row(p, c, null, flow(elevationMapCheck));
 		return p;
 	}
 
@@ -645,6 +771,7 @@ public class OsmImportDialog extends JDialog
 		bridged = null;
 		fit = null;
 		heights = null;
+		bankingLevel = false;
 		map.setRaceways(null);
 		map.setTrack(null);
 		racewayInfo.setText(" ");
@@ -1119,6 +1246,23 @@ public class OsmImportDialog extends JDialog
 	/** the straightening the loop was built with */
 	private double loopStraighten;
 
+	/** @return how far the splines may be from OpenStreetMap's points, m (splineTolField) */
+	private double spline()
+	{
+		try
+		{
+			double v = Double.parseDouble(splineTolField.getText().trim());
+			return v >= 0.01 && v <= 5 ? v : utils.geo.SmoothingSpline.TOLERANCE;
+		}
+		catch (NumberFormatException e)
+		{
+			return utils.geo.SmoothingSpline.TOLERANCE;
+		}
+	}
+
+	/** the splines' tolerance the loop was built with (0 for none) */
+	private double loopSpline;
+
 	/** the width where OpenStreetMap has none, m */
 	private double trackWidth()
 	{
@@ -1191,6 +1335,7 @@ public class OsmImportDialog extends JDialog
 		double[] keep = loop != null ? new double[] { loop.x[loopStart], loop.y[loopStart] } : null;
 		loopWidth = trackWidth();
 		loopStraighten = straighten();
+		loopSpline = spline();
 		// the start-finish lines OpenStreetMap marks: the lap goes through one (at a fork, not into a pit lane)
 		List<double[]> lines = new ArrayList<double[]>();
 		Raceways.Layout chosen = chosenLayout();
@@ -1199,10 +1344,16 @@ public class OsmImportDialog extends JDialog
 		if (starts != null)
 			for (double[] s : starts)
 				lines.add(new double[] { s[0], s[1] });
-		loop = mainWays.isEmpty() ? null : RacewayLoop.build(mainWays, loopWidth, loopStraighten, lines);
-		if (loop != null)
-			loop.setOutlines(outlines);
+		loop = mainWays.isEmpty() ? null : RacewayLoop.build(mainWays, loopWidth, loopStraighten, lines, loopSpline);
+		// a variable-width track's edges are its surface's outline; a fixed-width track has
+		// none: the same width each side all round, the edge heights sampled there
+		if (loop != null && variableWidths)
+			loop.setOutlines(outlines, loopSpline);
+		else if (loop != null)
+			// (the width from the outline where OpenStreetMap has no width tags)
+			loop.setFixedWidth(outlines, loopSpline);
 		heights = null;
+		bankingLevel = false;
 		fit = null;
 		if (loop == null)
 		{
@@ -1298,8 +1449,12 @@ public class OsmImportDialog extends JDialog
 			{
 				int i = reverse ? ((loopStart - k) % n + n) % n : (loopStart + k) % n;
 				// the other way round, the left edge is the right
-				c[4][k] = reverse ? heights.right[i] : heights.left[i];
-				c[5][k] = reverse ? heights.left[i] : heights.right[i];
+				double l = heights.left[i], r = heights.right[i];
+				if (bankingLevel)
+					// level across (no banking): the center line's height (else the middle of the edges')
+					l = r = heights.centre != null ? heights.centre[i] : (l + r) / 2;
+				c[4][k] = reverse ? r : l;
+				c[5][k] = reverse ? l : r;
 			}
 		}
 		return c;
@@ -1328,12 +1483,21 @@ public class OsmImportDialog extends JDialog
 		String width = tagged == 0 ? String.format(Locale.US, "%s m wide (OpenStreetMap has no widths)", number(loopWidth))
 			: tagged == loop.size() ? "as wide as OpenStreetMap says"
 				: String.format(Locale.US, "as wide as OpenStreetMap says on %.0f%%, %s m elsewhere", 100.0 * tagged / loop.size(), number(loopWidth));
+		if (loop.fixedWidth() > 0)
+		{
+			int[] from = loop.fixedWidthFrom();
+			int points = loop.size();
+			String source = from[1] == 0 ? width
+				: from[0] == 0 ? String.format(Locale.US, "its surface's outline on %.0f%%%s", 100.0 * from[1] / points,
+					from[1] < points ? ", " + number(loopWidth) + " m elsewhere" : "")
+				: String.format(Locale.US, "OpenStreetMap's widths on %.0f%%, its surface's outline on %.0f%%%s", 100.0 * from[0] / points,
+					100.0 * from[1] / points, from[0] + from[1] < points ? ", " + number(loopWidth) + " m elsewhere" : "");
+			width = String.format(Locale.US, "%s m wide all round, the width most of it has (%s)", number(loop.fixedWidth()), source);
+		}
 		// and the edges where OpenStreetMap maps the surface's outline
 		int outlined = loop.outlined();
 		if (outlined > 0)
-			width += variableWidths ? String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size())
-				: String.format(Locale.US, "; the outline of its surface gives the width on %.0f%%, and the track is the width most of it has all round",
-					100.0 * outlined / loop.size());
+			width += String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size());
 		String straight = loop.straights == 0 ? "" : String.format(Locale.US, " %d straight%s made straight.", loop.straights, loop.straights == 1 ? "" : "s");
 		String name = circuitName();
 		fileInfo.setText(html(String.format(Locale.US, "%s: %.2f km, %s.%s", name != null ? name : "The circuit", loop.length() / 1000, width, straight), OK));
@@ -1409,7 +1573,10 @@ public class OsmImportDialog extends JDialog
 		ElevationSource s = source();
 		creditLabel.setText(s == null ? " " : html(s.credit, null));
 		if (s != null)
+		{
 			spacingField.setText(number(s.spacing));
+			heightSmoothField.setText(number(heightSpline(s.resolution)));
+		}
 		if (s != null && fit != null && data != null && !sourceCovers())
 			heightsInfo.setText(html(s.name + " doesn't cover this track: choose another source.", BAD));
 		else if (heights == null)
@@ -1443,6 +1610,8 @@ public class OsmImportDialog extends JDialog
 		}
 		final RacewayFit f = fit;
 		final double[][] d = data;
+		// the center line's spline, as data has it (from the loop's first point): the edges square to it, the samples along it
+		final TrackFitter.CentreLine centre = loop == null ? null : loop.centreLine(0, false);
 		final ElevationSource source = source();
 		if (source == null)
 			return;
@@ -1453,7 +1622,7 @@ public class OsmImportDialog extends JDialog
 			@Override
 			protected EdgeHeights doInBackground() throws Exception
 			{
-				return EdgeHeights.edges(d[0], d[1], d[2], d[3], f, INSET, spacing, source, (count, of) -> {
+				return EdgeHeights.edges(d[0], d[1], d[2], d[3], centre, f, INSET, spacing, source, (count, of) -> {
 					publish(new int[] { count, of });
 					return !isCancelled();
 				});
@@ -1477,14 +1646,23 @@ public class OsmImportDialog extends JDialog
 				try
 				{
 					heights = get();
-					heightsSource = source.name;
+					heightsSource = heights.sources != null ? heights.sources : source.name;
 					final EdgeHeights got = heights;
-					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, f, INSET, source.credit,
+					final String credit = heights.credit != null ? heights.credit : source.credit;
+					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, centre, f, INSET, credit,
 						Raceways.osmTimestamp(racewaysJson));
 					String text = String.format(Locale.US, "%,d heights downloaded in %d s", heights.sampled, took);
 					if (heights.missing > 0)
 						text += String.format(Locale.US, ", %,d missing (filled from their neighbors)", heights.missing);
+					if (!heightsSource.equals(source.name))
+						text += " (from " + heightsSource + ": finer data where " + source.name + " has only coarser)";
 					text += ".<br>" + heightRange(heights.left, heights.right);
+					bankingLevel = askBanking(heights.resolution);
+					// the heights' spline as close as the data the heights came from is fine
+					if (!Double.isNaN(heights.resolution))
+						heightSmoothField.setText(number(heightSpline(heights.resolution)));
+					if (bankingLevel)
+						text += "<br>Level across (no banking), at the center line's heights: the elevation data is " + number(heights.resolution) + " m apart.";
 					heightsInfo.setText(html(text, OK));
 					profile.setHeights(oriented());
 				}
@@ -1495,6 +1673,45 @@ public class OsmImportDialog extends JDialog
 				updateState();
 			}
 		});
+	}
+
+	/**
+	 * Whether the elevation data is fine enough for the track's banking: coarser than
+	 * EdgeHeights.BANKING_SPACING, a warning, and the track level across; at it, the
+	 * user's choice; finer, used.
+	 *
+	 * @param spacing how far apart the coarsest data the heights came from has its samples, m
+	 * @return whether the track is to be level across (no banking)
+	 */
+	private boolean askBanking(double spacing)
+	{
+		double limit = EdgeHeights.BANKING_SPACING;
+		if (Double.isNaN(spacing) || spacing < limit - 1e-9)
+			return false;
+		String why = String.format(Locale.US, "The elevation data here has its samples %s m apart.%n"
+			+ "Across a track %s m wide, the difference between its edges' heights is then mostly the%n"
+			+ "terrain's slope over tens of meters, not the road's banking.", number(spacing), number(loopWidth));
+		if (spacing > limit + 1e-9)
+		{
+			JOptionPane.showMessageDialog(this, why + String.format(Locale.US, "%n%nThat isn't accurate enough for banking: the track is level across (no banking),%n"
+				+ "at the center line's heights. Its climbs and dips along the lap are kept."), "Elevations not accurate enough for banking",
+				JOptionPane.WARNING_MESSAGE);
+			return true;
+		}
+		int answer = JOptionPane.showConfirmDialog(this, why + String.format(Locale.US, "%n%nUse it for the track's banking?%n"
+			+ "(No: the track is level across at the center line's heights; its climbs and dips along the lap are kept.)"), "Elevations at the limit for banking",
+			JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+		return answer != JOptionPane.YES_OPTION;
+	}
+
+	/**
+	 * @param resolution how far apart the elevation data has its samples, m
+	 * @return how close the heights' spline keeps to the data, m: about its noise (a few
+	 *         centimeters for lidar, more for coarser data)
+	 */
+	static double heightSpline(double resolution)
+	{
+		return resolution <= 1 ? 0.05 : resolution <= 5 ? 0.1 : resolution <= 10 ? 0.25 : 1;
 	}
 
 	private static String heightRange(double[] zl, double[] zr)
@@ -1577,10 +1794,16 @@ public class OsmImportDialog extends JDialog
 			options.sampleSpacing = option(sampleField, "Sample spacing", 0.1);
 			options.trackStep = option(trackStepField, "Track step", 0.1);
 			options.widthSmoothing = option(widthSmoothField, "Width smoothing", 0);
-			options.smoothing = option(lineSmoothField, "Line smoothing", 0);
-			options.heightSmoothing = option(heightSmoothField, "Height smoothing", 0);
+			// the heights a spline within this of the data's, the segments' within it too (at most the default)
+			options.heightSmoothing = 0;
+			options.heightSpline = option(heightSmoothField, "The heights' tolerance", 0);
+			if (options.heightSpline > 0)
+				options.heightTolerance = Math.min(options.heightTolerance, Math.max(0.05, options.heightSpline));
 			options.headingTolerance = option(headingTolField, "The heading tolerance", 0.0001);
 			options.widthTolerance = option(widthTolField, "The width tolerance", 0.001);
+			options.spirals = spiralCheck.isSelected();
+			if (options.spirals)
+				options.spiralTolerance = option(spiralTolField, "The spirals' tolerance", 0.01);
 			// one width all round: the widths don't end segments
 			if (!variableWidths)
 				options.widthTolerance = 1e9;
@@ -1598,8 +1821,14 @@ public class OsmImportDialog extends JDialog
 			if (answer != JOptionPane.OK_OPTION)
 				return;
 		}
+		// the center line: the spline, from the start the way the track goes (none when
+		// it's made straight: its points are then off the spline)
+		options.centre = loop.centreLine(loopStart, reverseCheck.isSelected());
+		// the outline's edges (a variable-width track): the widths measured from the fitted
+		// center line out to them (none for a fixed-width track or without an outline)
+		options.edges = options.centre != null && variableWidths ? TrackFitter.edges(loop.edgeSplines()) : null;
 		if (kerbCheck.isSelected())
-			options.preferredEnds = kerbEnds(c);
+			options.preferredEnds = kerbEnds(c, options.centre);
 		// the heights downloaded are sampled this far inside the edges
 		if (heights != null)
 			options.heightInset = INSET;
@@ -1610,6 +1839,7 @@ public class OsmImportDialog extends JDialog
 			importedData = c;
 			importedStart = start;
 			importedOptions = options;
+			importedSettings = describe(options);
 		}
 		catch (RuntimeException e)
 		{
@@ -1625,14 +1855,17 @@ public class OsmImportDialog extends JDialog
 	 *         line c from its first point, as TrackFitter.Options.preferredEnds has
 	 *         them; null for none
 	 */
-	private double[] kerbEnds(double[][] c)
+	private double[] kerbEnds(double[][] c, TrackFitter.CentreLine centre)
 	{
 		if (loop == null || kerbs.isEmpty())
 			return null;
 		int n = c[0].length;
+		// along the center line: its spline's, or straight between its points
 		double[] along = new double[n + 1];
+		double[] onCurve = centre == null ? null : centre.dataAlong();
 		for (int i = 0; i < n; i++)
-			along[i + 1] = along[i] + Math.hypot(c[0][(i + 1) % n] - c[0][i], c[1][(i + 1) % n] - c[1][i]);
+			along[i + 1] = onCurve != null ? (i + 1 < n ? onCurve[i + 1] : centre.length())
+				: along[i] + Math.hypot(c[0][(i + 1) % n] - c[0][i], c[1][(i + 1) % n] - c[1][i]);
 		double total = along[n];
 		List<Double> ends = new ArrayList<Double>();
 		for (Barriers.Kerb kerb : kerbs)
@@ -1660,8 +1893,15 @@ public class OsmImportDialog extends JDialog
 						reach = c[2] == null || c[3] == null ? 6 : Math.max(Math.max(c[2][i], c[3][i]), Math.max(c[2][k], c[3][k]));
 					}
 				}
+				if (centre != null)
+					// exactly where on the spline it's square to it
+					for (int it = 0; it < 4; it++)
+					{
+						double[] q = centre.at(where), t = centre.tangent(where);
+						where += (p[0] - q[0]) * t[0] + (p[1] - q[1]) * t[1];
+					}
 				if (nearest <= reach + KERB_NEAR)
-					at.add(new double[] { where, side * nearest });
+					at.add(new double[] { ((where % total) + total) % total, side * nearest });
 			}
 			if (at.size() < 2)
 				continue;

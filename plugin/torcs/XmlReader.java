@@ -615,6 +615,7 @@ public class XmlReader
         trackContext.getTrackData().getHeader().setCopyright(getAttrStrValue(header, "copyright"));
         trackContext.getTrackData().getHeader().setDescription(getAttrStrValue(header, "description"));
         trackContext.getTrackData().getHeader().setDisabledPenalties(getAttrStrValue(header, "disabled penalties"));
+        trackContext.getTrackData().getHeader().setLoaderPrecision(getAttrStrValue(header, "loader precision"));
     }
 
     /**

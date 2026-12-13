@@ -51,6 +51,8 @@ public class GeneralProperties extends PropertyPanel
 	private JComboBox<String>	subcategoryComboBox		= null;
 	private JLabel				versionLabel			= new JLabel();
 	private JComboBox<String>	versionComboBox			= null;
+	private JLabel				loaderPrecisionLabel	= new JLabel();
+	private JComboBox<String>	loaderPrecisionComboBox	= null;
 	private JLabel				authorLabel				= new JLabel();
 	private JTextField			authorTextField			= new JTextField();
 	private JLabel				emailLabel				= new JLabel();
@@ -111,6 +113,12 @@ public class GeneralProperties extends PropertyPanel
 		addLabel(this, row, versionLabel, "Version", 110);
 		add(getVersionComboBox(), null);
 		getVersionComboBox().setBounds(130, rowY(row++), 125, 23);
+		if (showsLoaderPrecision())
+		{
+			addLabel(this, row, loaderPrecisionLabel, "Loader Precision", 120);
+			add(getLoaderPrecisionComboBox(), null);
+			getLoaderPrecisionComboBox().setBounds(130, rowY(row++), 125, 23);
+		}
 		addLabel(this, row, authorLabel, "Author", 80);
 		addTextField(this, row++, authorTextField, getEditorFrame().getTrackData().getHeader().getAuthor(), 85, 435);
 		if (extensions)
@@ -220,6 +228,41 @@ public class GeneralProperties extends PropertyPanel
 	}
 
 	/**
+	 * @return whether the Loader Precision is shown: CSR's, with the experimental
+	 *         preference on or set in the track (saving keeps it whenever it's set)
+	 */
+	private boolean showsLoaderPrecision()
+	{
+		return getEditorFrame().getCarsSportsRacing()
+			&& (getEditorFrame().getCsrExperimental() || getEditorFrame().getTrackData().getHeader().getLoaderPrecision() != null);
+	}
+
+	/** the loader precisions CSR reads: float when the track doesn't set one */
+	private static final String[]	LOADER_PRECISIONS	= { "float", utils.circuit.Header.LOADER_PRECISION_DOUBLE };
+
+	/**
+	 * @return the Loader Precision's choices, the track's selected (float when it
+	 *         doesn't set one)
+	 */
+	public JComboBox<String> getLoaderPrecisionComboBox()
+	{
+		if (loaderPrecisionComboBox == null)
+		{
+			String precision = getEditorFrame().getTrackData().getHeader().getLoaderPrecision();
+			java.util.List<String> items = new java.util.ArrayList<String>(java.util.Arrays.asList(LOADER_PRECISIONS));
+			// a value CSR doesn't know is shown as it is, so it isn't changed unseen
+			if (precision != null && !items.contains(precision))
+				items.add(precision);
+			loaderPrecisionComboBox = new JComboBox<String>(items.toArray(new String[0]));
+			loaderPrecisionComboBox.setSelectedItem(precision != null ? precision : LOADER_PRECISIONS[0]);
+			loaderPrecisionComboBox.setToolTipText("<html>The precision CSR's track loader builds the track in. In float, rounding adds up"
+				+ " around the lap,<br>a few centimeters on a track of long, wide curves, so the track doesn't end where it"
+				+ " starts;<br>in double it does. Changing it moves the track a little: regenerate its 3D model after.</html>");
+		}
+		return loaderPrecisionComboBox;
+	}
+
+	/**
 	 * This method initializes versionComboBox
 	 *
 	 * @return javax.swing.JComboBox
@@ -316,6 +359,18 @@ public class GeneralProperties extends PropertyPanel
 			// Cancel keeps the track's version
 			if (choice == 0)
 				getEditorFrame().convertToVersion4();
+		}
+
+		if (showsLoaderPrecision())
+		{
+			String precision = (String) getLoaderPrecisionComboBox().getSelectedItem();
+			String oldPrecision = getEditorFrame().getTrackData().getHeader().getLoaderPrecision();
+			// float is what an unset one is: left unset
+			if (!precision.equals(oldPrecision != null ? oldPrecision : LOADER_PRECISIONS[0]))
+			{
+				getEditorFrame().getTrackData().getHeader().setLoaderPrecision(precision);
+				getEditorFrame().documentIsModified = true;
+			}
 		}
 
 		if (isDifferent(authorTextField.getText(),

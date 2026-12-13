@@ -11,6 +11,7 @@ package utils;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
@@ -40,8 +41,101 @@ import utils.circuit.Straight;
 public final class TrackFitter
 {
 	/** How closely the track follows the data. */
+	/**
+	 * How a corner whose sides are zipped is fitted (Options.zipped). The zipper
+	 * (Zipper) can't zip a spiral, and splits one there into a segment for each of its
+	 * steps; and its lines across a curve all meet at the curve's center, so where the
+	 * sides reach in past a hairpin's centers the fewer of them the better.
+	 */
+	public enum Zipped
+	{
+		/** as any other corner: arcs, or spirals (Options.spirals) */
+		AS_FITTED("As fitted"),
+		/** arcs, no spirals */
+		ARCS("Arcs, no spirals"),
+		/** an arc in, an arc and an arc out: one center in the middle */
+		THREE_ARCS("Three arcs, one center"),
+		/** two arcs in, an arc and two arcs out, the radii closing in on the middle's */
+		FIVE_ARCS("Five arcs, one center"),
+		/** a spiral in, an arc and a spiral out, the spirals an arc for each of their steps */
+		SPIRAL_STEPS("Spiral steps, one center");
+
+		private final String label;
+
+		Zipped(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+
+		/** whether the corners are fitted again (else only kept from spirals) */
+		public boolean refits()
+		{
+			return this == THREE_ARCS || this == FIVE_ARCS || this == SPIRAL_STEPS;
+		}
+	}
+
+	/**
+	 * The data's center line as a curve (an OpenStreetMap import's smoothing spline,
+	 * utils.geo.SmoothingSpline): exact anywhere along it, from the data's first point
+	 * the way the data goes. With one (Options.centre) the fitter takes the center
+	 * line's points and headings from it, at their exact distances along it, rather
+	 * than from the data's points.
+	 */
+	public interface CentreLine
+	{
+		/** @return how long the lap is along the curve, m */
+		double length();
+
+		/** @return x and y of the curve along it (from the data's first point), in the data's frame */
+		double[] at(double along);
+
+		/** @return the way the curve goes along it: x and y of a unit vector */
+		double[] tangent(double along);
+
+		/** @return how far along the curve each of the data's points is (the first 0), m */
+		double[] dataAlong();
+	}
+
+	/** The road's edges, for measuring the half widths from the fitted center line (Options.edges). */
+	public interface Edges
+	{
+		/**
+		 * @return how far from (x, y) the way (dx, dy) goes (a unit vector) the nearest
+		 *         edge is, m; NaN when there's none within most
+		 */
+		double edge(double x, double y, double dx, double dy, double most);
+	}
+
+	/** @return the edges as these curves (SmoothingSpline's outline splines, in the data's frame), measured exactly on their cubics */
+	public static Edges edges(List<utils.geo.SmoothingSpline.Curve> curves)
+	{
+		if (curves == null || curves.isEmpty())
+			return null;
+		final utils.geo.SmoothingSpline.Index index = new utils.geo.SmoothingSpline.Index(curves);
+		return (x, y, dx, dy, most) -> index.ray(x, y, dx, dy, 1e-9, most);
+	}
+
 	public static final class Options
 	{
+		/**
+		 * the data's center line as a curve, or null for the data's points (straight
+		 * between them): see CentreLine. Its points, distances and headings are the
+		 * curve's; the widths and heights are the data's, along it.
+		 */
+		public CentreLine	centre			= null;
+		/**
+		 * the road's edges as curves (an import's outline splines), or null: the half
+		 * widths are then measured from the fitted center line, square to it, out to
+		 * them, so the fit's offset from the data's center line doesn't move the edges
+		 * (see measureWidths)
+		 */
+		public Edges		edges			= null;
 		/** spacing the center line is resampled at, m */
 		public double	sampleSpacing		= 2.0;
 		/** smoothing of the center line (Gaussian sigma), m; 0 for none */
@@ -59,6 +153,13 @@ public final class TrackFitter
 		 * road's grade changes slowly
 		 */
 		public double	heightSmoothing		= 20.0;
+		/**
+		 * how far the edges' heights may be from the data's, m, smoothed as the smoothest
+		 * spline along the center line within that (the elevation
+		 * data's noise, the source's: a few centimeters for lidar), in place of
+		 * heightSmoothing's Gaussian; 0 for heightSmoothing
+		 */
+		public double	heightSpline		= 0;
 		/**
 		 * whether the fitted center line's offset from the data's goes into the half
 		 * widths, so the edges are where the data has them at each segment's ends. Off,
@@ -106,12 +207,37 @@ public final class TrackFitter
 		/** how far an end the fit needs may move onto a preferred end, m */
 		public double	snapDistance		= 10.0;
 		/**
+		 * whether a corner's arcs may become a spiral in, an arc and a spiral out
+		 * (curves with an end radius), when that keeps the road's edges within
+		 * spiralTolerance of the data's: fewer segments whose radius changes smoothly,
+		 * instead of many short arcs whose radii jump about
+		 */
+		public boolean	spirals				= false;
+		/** how far the road's edges may be from the data's where a corner becomes spirals, m */
+		public double	spiralTolerance		= 0.5;
+		/**
+		 * where the barriers' import zips a corner's sides (Zipper: the hairpins', and
+		 * where the sides would overlap), m along the data's center line from its first
+		 * point: pairs, from and to (from past to: across the first point); null for
+		 * none. How the corners there are fitted: zippedCorners
+		 */
+		public double[]	zipped				= null;
+		/** how the corners where the sides are zipped are fitted: as any other corner by default */
+		public Zipped	zippedCorners		= Zipped.AS_FITTED;
+		/** how far the road's edges may be from the data's where a zipped corner is fitted again, m */
+		public double	zippedTolerance		= 1.0;
+		/**
 		 * how far inside each edge the heights were sampled, m (EdgeHeights' inset):
 		 * Result.fitHeightsToWidth reads the heights off at the track's edges from there
 		 */
 		public double	heightInset			= 0;
 	}
 
+	/**
+	 * the profil steps length an imported track has (EditorFrame's new track): the
+	 * game builds a spiral in steps this long, so its shape depends on it, m
+	 */
+	static final double			STEP_LENGTH	= utils.circuit.MainTrack.DEFAULT_PROFIL_STEPS_LENGTH;
 	/** breaks closer than this to another or to the start are left out, m */
 	private static final double	MIN_BREAK	= 1.0;
 
@@ -129,6 +255,8 @@ public final class TrackFitter
 		public double				typicalWidth;
 		public double				length;
 		public int					straights, curves;
+		/** of the curves, how many are spirals (Options.spirals), and how many corners became them */
+		public int					spirals, spiralCorners;
 		/** how far the fitted center line is from the data's, at the segments' ends, m */
 		public double				maxOffset, meanOffset;
 		/** how far from the start the center line is furthest from the data's, m */
@@ -187,16 +315,17 @@ public final class TrackFitter
 				double left = round(r + atLeft * (l - r), 1000), right = round(r + atRight * (l - r), 1000);
 				heightRange(left, right);
 				// the slopes, in %: the line's slope where the edges are, and its edges moving
-				double lt = after != null ? after.getProfilStartTangentLeft() : before.getProfilEndTangentLeft();
-				double rt = after != null ? after.getProfilStartTangentRight() : before.getProfilEndTangentRight();
+				// (the slopes: a spiral's tangents are scaled, tangentScale)
+				double lt = after != null ? after.getProfilStartTangentLeft() / tangentScale(after) : before.getProfilEndTangentLeft() / tangentScale(before);
+				double rt = after != null ? after.getProfilStartTangentRight() / tangentScale(after) : before.getProfilEndTangentRight() / tangentScale(before);
 				double leftSlope = round(rt + atLeft * (lt - rt) + atLeftSlope * (l - r) * 100, 1000);
 				double rightSlope = round(rt + atRight * (lt - rt) + atRightSlope * (l - r) * 100, 1000);
 				if (before != null)
 				{
 					before.setHeightEndLeft(left);
 					before.setHeightEndRight(right);
-					before.setProfilEndTangentLeft(leftSlope);
-					before.setProfilEndTangentRight(rightSlope);
+					before.setProfilEndTangentLeft(round(leftSlope * tangentScale(before), 1000));
+					before.setProfilEndTangentRight(round(rightSlope * tangentScale(before), 1000));
 				}
 				if (after != null)
 				{
@@ -205,8 +334,8 @@ public final class TrackFitter
 						after.setHeightStartLeft(left);
 						after.setHeightStartRight(right);
 					}
-					after.setProfilStartTangentLeft(leftSlope);
-					after.setProfilStartTangentRight(rightSlope);
+					after.setProfilStartTangentLeft(round(leftSlope * tangentScale(after), 1000));
+					after.setProfilStartTangentRight(round(rightSlope * tangentScale(after), 1000));
 				}
 			}
 		}
@@ -218,6 +347,10 @@ public final class TrackFitter
 		}
 		/** whether the edges are where the data has them at the segments' ends (Options.foldOffset) */
 		public boolean				edgesAtData;
+		/** whether the half widths were measured from the fitted center line to the edges (Options.edges) */
+		public boolean				edgesMeasured;
+		/** how many segment ends were added for the measured widths (Options.edges) */
+		public int					widthEnds;
 		/**
 		 * where each segment starts along the data's center line from its first point,
 		 * and the lap's length last, m (where the segments are on the data, for
@@ -225,21 +358,48 @@ public final class TrackFitter
 		 */
 		public double[]				startsAlong;
 		/**
+		 * each zipped corner fitted again (Options.zippedCorners): m along the data
+		 * where it starts and ends, its edges' worst distance from the data's, m, how
+		 * many arcs it had, and its radii (a spiral's at its ends)
+		 */
+		public final List<double[]>	zippedFits			= new ArrayList<double[]>();
+		/**
 		 * where the first segment starts on the earth, and its heading, when it's
 		 * known where the track is (importData's start); else null
 		 */
 		public utils.circuit.Georeference	georeference;
 
+		/**
+		 * @param starts where the track's segments start along it as it's built, and
+		 *            the lap's length last, m (one more than its segments, as startsAlong)
+		 * @param along how far along the track as it's built, m
+		 * @return how far along the data's center line that is, m: the segments' lengths
+		 *         were nudged to close the track, so in between their ends in proportion
+		 */
+		public double dataAlong(double[] starts, double along)
+		{
+			int s = Arrays.binarySearch(starts, along);
+			if (s < 0)
+				s = -s - 2;
+			s = Math.max(0, Math.min(starts.length - 2, s));
+			double t = (along - starts[s]) / (starts[s + 1] - starts[s]);
+			return startsAlong[s] + t * (startsAlong[s + 1] - startsAlong[s]);
+		}
+
 		public String summary()
 		{
 			StringBuilder s = new StringBuilder();
-			s.append(String.format(Locale.US, "%d segments (%d straights, %d curves), %.0f m long", segments.size(), straights, curves, length));
+			s.append(String.format(Locale.US, "%d segments (%d straights, %d curves%s), %.0f m long", segments.size(), straights, curves,
+				spiralCorners > 0 ? String.format(Locale.US, ", %d of them spirals in %d corners", spirals, spiralCorners) : "", length));
 			if (hasWidths)
 				s.append(String.format(Locale.US, ", %.1f to %.1f m wide", minWidth, maxWidth));
 			if (hasHeights)
 				s.append(String.format(Locale.US, ", edges %.1f to %.1f m high", minHeight, maxHeight));
 			s.append(String.format(Locale.US, ".%nThe fitted center line is within %.2f m of the data's (%.2f m on average, furthest %.0f m from the start)"
-				+ " where segments meet;%n%s", maxOffset, meanOffset, maxOffsetAt, edgesAtData
+				+ " where segments meet;%n%s", maxOffset, meanOffset, maxOffsetAt, edgesMeasured
+					? "the widths are measured from it to the outline's edges, so the edges are on them" + (widthEnds > 0
+						? String.format(Locale.US, " (%d segment end%s added where they needed one)", widthEnds, widthEnds == 1 ? "" : "s") : "") + "."
+					: edgesAtData
 					? "the widths keep the edges where the data has them."
 					: "the edges follow it with the data's widths, smoothed."));
 			if (georeference != null)
@@ -333,20 +493,205 @@ public final class TrackFitter
 		return fit(xIn, yIn, rightIn, leftIn, null, null, options);
 	}
 
-	/** Fits straights and arcs to a closed center line with its widths and the heights of its edges (null for none). */
+	/** how many times the track is fitted again for segment ends where its measured widths need them (Options.edges) */
+	static final int	WIDTH_ROUNDS	= 3;
+	/** how far apart the widths are measured along a fitted segment, m (Options.edges) */
+	static final double	WIDTH_SPACING	= 2.0;
+	/** how far a measured width may be from the data's and still be the same edge, m (else the data's, moved by the fit's offset) */
+	static final double	WIDTH_REACH		= 3.0;
+
+	/**
+	 * Fits straights and arcs to a closed center line with its widths and the heights
+	 * of its edges (null for none). With the edges (Options.edges) the half widths are
+	 * measured from the fitted center line (measureWidths), and where a segment's
+	 * edges, straight from one end's widths to the other's as the game makes them,
+	 * stray from the measured ones by more than the width tolerance, it's fitted again
+	 * with a segment end there (WIDTH_ROUNDS times at most).
+	 */
 	public static Result fit(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options)
+	{
+		Result result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options);
+		if (options.edges == null || !result.hasWidths || result.segments.isEmpty())
+			return result;
+		double[] asked = options.breaks;
+		List<Double> added = new ArrayList<Double>();
+		try
+		{
+			for (int round = 0;; round++)
+			{
+				double[] split = measureWidths(result, options);
+				if (split.length == 0 || round == WIDTH_ROUNDS - 1)
+					break;
+				for (double d : split)
+					added.add(d);
+				double[] breaks = new double[(asked == null ? 0 : asked.length) + added.size()];
+				int k = 0;
+				if (asked != null)
+					for (double d : asked)
+						breaks[k++] = d;
+				for (double d : added)
+					breaks[k++] = d;
+				options.breaks = breaks;
+				result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options);
+			}
+		}
+		finally
+		{
+			options.breaks = asked;
+		}
+		result.widthEnds = added.size();
+		return result;
+	}
+
+	/**
+	 * Measures the half widths from the fitted center line, square to it, out to the
+	 * edges (Options.edges), at each segment's start (shared with the segment before)
+	 * and every WIDTH_SPACING along it, and gives the segments those at their ends.
+	 * Where a measure finds no edge, or one further than WIDTH_REACH from the data's
+	 * width, the segment's width from the data is kept there.
+	 *
+	 * @return where a segment needs an end for its edges to stay within the width
+	 *         tolerance of the measured ones, m along the data (Options.breaks): each
+	 *         such segment's worst place
+	 */
+	static double[] measureWidths(Result result, Options options)
+	{
+		List<Segment> segments = result.segments;
+		int m = segments.size();
+		// the data's widths at the segments' starts, and the measured ones; each segment's samples
+		double[] dataLeft = new double[m], dataRight = new double[m], left = new double[m], right = new double[m];
+		List<double[][]> samples = new ArrayList<double[][]>();
+		double x = result.startX, y = result.startY, h = result.startHeading;
+		for (int i = 0; i < m; i++)
+		{
+			Segment s = segments.get(i);
+			Segment before = segments.get((i + m - 1) % m);
+			dataLeft[i] = i == 0 ? s.getWidthStartLeft() : before.getWidthEndLeft();
+			dataRight[i] = i == 0 ? s.getWidthStartRight() : before.getWidthEndRight();
+			double length;
+			double[][] at;
+			if (s instanceof Curve)
+			{
+				Curve c = (Curve) s;
+				double arc = Math.toRadians(c.getArcDeg()) * ("lft".equals(c.getType()) ? 1 : -1);
+				double rs = c.getRadiusStart(), re = c.getValidRadiusEnd();
+				length = Spiral.length(rs, re, arc, STEP_LENGTH);
+				int count = Math.max(1, (int) Math.ceil(length / WIDTH_SPACING));
+				double[] fractions = new double[count];
+				for (int j = 0; j < count; j++)
+					fractions[j] = (double) j / count;
+				at = Spiral.walk(rs, re, arc, STEP_LENGTH, x, y, h, fractions);
+			}
+			else
+			{
+				length = s.getLength();
+				int count = Math.max(1, (int) Math.ceil(length / WIDTH_SPACING));
+				at = new double[count + 1][];
+				for (int j = 0; j <= count; j++)
+				{
+					double d = length * j / count;
+					at[j] = new double[] { x + d * Math.cos(h), y + d * Math.sin(h), h };
+				}
+			}
+			samples.add(at);
+			double[] end = at[at.length - 1];
+			x = end[0];
+			y = end[1];
+			h = end[2];
+		}
+		for (int i = 0; i < m; i++)
+		{
+			double[] p = samples.get(i)[0];
+			left[i] = measure(options.edges, p, true, dataLeft[i]);
+			right[i] = measure(options.edges, p, false, dataRight[i]);
+		}
+		List<Double> split = new ArrayList<Double>();
+		double[] widths = new double[m];
+		result.minWidth = Double.MAX_VALUE;
+		result.maxWidth = 0;
+		for (int i = 0; i < m; i++)
+		{
+			Segment s = segments.get(i);
+			int next = (i + 1) % m;
+			double l0 = Double.isNaN(left[i]) ? dataLeft[i] : left[i], r0 = Double.isNaN(right[i]) ? dataRight[i] : right[i];
+			double l1 = Double.isNaN(left[next]) ? dataLeft[next] : left[next], r1 = Double.isNaN(right[next]) ? dataRight[next] : right[next];
+			l0 = Math.max(0.5, l0);
+			r0 = Math.max(0.5, r0);
+			l1 = Math.max(0.5, l1);
+			r1 = Math.max(0.5, r1);
+			if (i == 0)
+			{
+				s.setWidthStartLeft(round(l0, 100));
+				s.setWidthStartRight(round(r0, 100));
+			}
+			s.setWidthEndLeft(round(l1, 100));
+			s.setWidthEndRight(round(r1, 100));
+			widths[i] = l0 + r0;
+			result.minWidth = Math.min(result.minWidth, widths[i]);
+			result.maxWidth = Math.max(result.maxWidth, widths[i]);
+			// the edges as the game makes them, straight from one end's widths to the other's, against the measured ones
+			double[][] at = samples.get(i);
+			int count = at.length - 1;
+			double worst = options.widthTolerance;
+			int worstAt = -1;
+			for (int j = 1; j < count; j++)
+			{
+				double f = (double) j / count;
+				double l = measure(options.edges, at[j], true, l0 + (l1 - l0) * f), r = measure(options.edges, at[j], false, r0 + (r1 - r0) * f);
+				double off = Math.max(Double.isNaN(l) ? 0 : Math.abs(l - (l0 + (l1 - l0) * f)), Double.isNaN(r) ? 0 : Math.abs(r - (r0 + (r1 - r0) * f)));
+				if (off > worst)
+				{
+					worst = off;
+					worstAt = j;
+				}
+			}
+			if (worstAt > 0 && result.startsAlong != null && i + 1 < result.startsAlong.length)
+				split.add(result.startsAlong[i] + (result.startsAlong[i + 1] - result.startsAlong[i]) * worstAt / count);
+		}
+		Arrays.sort(widths);
+		result.typicalWidth = round(widths[widths.length / 2], 10);
+		result.edgesMeasured = true;
+		// the inside of the tightest hairpins again, with these widths
+		result.warnings.removeIf(w -> w.contains("its inside half width"));
+		clampInsideWidths(result);
+		double[] out = new double[split.size()];
+		for (int i = 0; i < out.length; i++)
+			out[i] = split.get(i);
+		return out;
+	}
+
+	/**
+	 * @param at x, y and the heading of a point on the fitted center line
+	 * @param left the left edge, else the right
+	 * @param data the width the data has there
+	 * @return how far the edge is, square to the center line; NaN when there's none
+	 *         within WIDTH_REACH of data
+	 */
+	private static double measure(Edges edges, double[] at, boolean left, double data)
+	{
+		double dx = left ? -Math.sin(at[2]) : Math.sin(at[2]), dy = left ? Math.cos(at[2]) : -Math.cos(at[2]);
+		double t = edges.edge(at[0], at[1], dx, dy, data + WIDTH_REACH);
+		return Double.isNaN(t) || Math.abs(t - data) > WIDTH_REACH ? Double.NaN : t;
+	}
+
+	private static Result fitOnce(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options)
 	{
 		Result result = new Result();
 		result.hasWidths = rightIn != null && leftIn != null;
 		result.hasHeights = zlIn != null && zrIn != null;
 
+		// the center line as a curve (an import's spline), each point's distance along it
+		CentreLine centre = options.centre;
+		double[] centreAlong = centre == null ? null : centre.dataAlong();
+		if (centreAlong != null && centreAlong.length != xIn.length)
+			throw new IllegalArgumentException("the center line's curve has " + centreAlong.length + " points, the data " + xIn.length);
 		// without repeated points (and the last one, when it is the first again)
 		List<double[]> pts = new ArrayList<double[]>();
 		for (int i = 0; i < xIn.length; i++)
 		{
 			double r = result.hasWidths ? rightIn[i] : options.defaultHalfWidth;
 			double l = result.hasWidths ? leftIn[i] : options.defaultHalfWidth;
-			double[] p = { xIn[i], yIn[i], r, l, result.hasHeights ? zlIn[i] : 0, result.hasHeights ? zrIn[i] : 0 };
+			double[] p = { xIn[i], yIn[i], r, l, result.hasHeights ? zlIn[i] : 0, result.hasHeights ? zrIn[i] : 0, centre == null ? 0 : centreAlong[i] };
 			if (!pts.isEmpty())
 			{
 				double[] q = pts.get(pts.size() - 1);
@@ -359,13 +704,15 @@ public final class TrackFitter
 			pts.remove(pts.size() - 1);
 		int m = pts.size();
 
-		// the spacing, and whether the end is near the start (a closed track)
+		// the spacing, and whether the end is near the start (a closed track): along the
+		// center line's curve when there's one (the lap its length), else straight between
+		// the points
 		double[] spacing = new double[m];
 		double total = 0;
 		for (int i = 0; i < m; i++)
 		{
 			double[] p = pts.get(i), q = pts.get((i + 1) % m);
-			spacing[i] = Math.hypot(q[0] - p[0], q[1] - p[1]);
+			spacing[i] = centre == null ? Math.hypot(q[0] - p[0], q[1] - p[1]) : (i + 1 < m ? q[6] : centre.length()) - p[6];
 			total += spacing[i];
 		}
 		double[] sorted = spacing.clone();
@@ -440,32 +787,73 @@ public final class TrackFitter
 			double t = spacing[seg] > 0 ? (s - segStart) / spacing[seg] : 0;
 			t = Math.max(0, Math.min(1, t));
 			double[] p = pts.get(seg), q = pts.get((seg + 1) % m);
-			x[k] = p[0] + (q[0] - p[0]) * t;
-			y[k] = p[1] + (q[1] - p[1]) * t;
+			if (centre != null)
+			{
+				// on the curve, exactly where it is along it
+				double[] on = centre.at(s);
+				x[k] = on[0];
+				y[k] = on[1];
+			}
+			else
+			{
+				x[k] = p[0] + (q[0] - p[0]) * t;
+				y[k] = p[1] + (q[1] - p[1]) * t;
+			}
+			// (the widths and heights the data's, along it between its points)
 			wr[k] = p[2] + (q[2] - p[2]) * t;
 			wl[k] = p[3] + (q[3] - p[3]) * t;
 			zl[k] = p[4] + (q[4] - p[4]) * t;
 			zr[k] = p[5] + (q[5] - p[5]) * t;
 		}
 
-		if (options.smoothing > 0 || options.widthSmoothing > 0 || options.heightSmoothing > 0)
+		if (options.smoothing > 0 && centre == null || options.widthSmoothing > 0 || options.heightSmoothing > 0 || options.heightSpline > 0)
 		{
-			double sigma = options.smoothing / ds;
+			// (a center line's curve is smooth already: it isn't smoothed again)
+			double sigma = centre != null ? 0 : options.smoothing / ds;
 			if (sigma > 0)
 			{
 				x = smooth(x, sigma);
 				y = smooth(y, sigma);
 			}
-			double heightSigma = (options.heightSmoothing > 0 ? options.heightSmoothing : options.smoothing) / ds;
-			if (heightSigma > 0)
+			if (options.heightSpline > 0)
 			{
-				zl = smooth(zl, heightSigma);
-				zr = smooth(zr, heightSigma);
+				// the smoothest splines along the center line within the tolerance of the
+				// data's heights: real crests and drops kept, the data's noise not
+				zl = utils.geo.SmoothingSpline.smoothRound(Arrays.copyOf(along, n), zl, along[n], options.heightSpline);
+				zr = utils.geo.SmoothingSpline.smoothRound(Arrays.copyOf(along, n), zr, along[n], options.heightSpline);
+				if (options.widthSmoothing > 0)
+				{
+					wr = smoothAlong(wr, along, options.widthSmoothing);
+					wl = smoothAlong(wl, along, options.widthSmoothing);
+				}
 			}
-			if (options.widthSmoothing > 0)
+			else if (centre != null)
 			{
-				wr = smooth(wr, options.widthSmoothing / ds);
-				wl = smooth(wl, options.widthSmoothing / ds);
+				// along the center line's curve, by how far along it each point is
+				if (options.heightSmoothing > 0)
+				{
+					zl = smoothAlong(zl, along, options.heightSmoothing);
+					zr = smoothAlong(zr, along, options.heightSmoothing);
+				}
+				if (options.widthSmoothing > 0)
+				{
+					wr = smoothAlong(wr, along, options.widthSmoothing);
+					wl = smoothAlong(wl, along, options.widthSmoothing);
+				}
+			}
+			else
+			{
+				double heightSigma = (options.heightSmoothing > 0 ? options.heightSmoothing : options.smoothing) / ds;
+				if (heightSigma > 0)
+				{
+					zl = smooth(zl, heightSigma);
+					zr = smooth(zr, heightSigma);
+				}
+				if (options.widthSmoothing > 0)
+				{
+					wr = smooth(wr, options.widthSmoothing / ds);
+					wl = smooth(wl, options.widthSmoothing / ds);
+				}
 			}
 		}
 		result.edgesAtData = options.foldOffset;
@@ -476,6 +864,13 @@ public final class TrackFitter
 		double[] raw = new double[n];
 		for (int k = 0; k < n; k++)
 		{
+			if (centre != null)
+			{
+				// the curve's, exactly
+				double[] t = centre.tangent(along[k]);
+				raw[k] = Math.atan2(t[1], t[0]);
+				continue;
+			}
 			int a = (k + n - 1) % n, b = (k + 1) % n;
 			raw[k] = Math.atan2(y[b] - y[a], x[b] - x[a]);
 		}
@@ -489,7 +884,7 @@ public final class TrackFitter
 
 		// the pieces: their ends, as sample indexes (n is the start again)
 		List<Integer> ends = split(heading, new double[][] { wr, wl, zl, zr },
-			new double[] { options.widthTolerance, options.widthTolerance, options.heightTolerance, options.heightTolerance }, n, fixed, preferred, along, options);
+			new double[] { options.widthTolerance, options.widthTolerance, options.heightTolerance, options.heightTolerance }, 2, n, fixed, preferred, along, options);
 		result.startsAlong = new double[ends.size()];
 		for (int i = 0; i < ends.size(); i++)
 			result.startsAlong[i] = along[ends.get(i)];
@@ -562,7 +957,72 @@ public final class TrackFitter
 		if (sharpest >= 0)
 			arc[sharpest] += (heading[n] - heading[0]) - turned;
 
-		// the lengths nudged so that it closes: the end is linear in them
+		// a corner's arcs as a spiral in, an arc and a spiral out (Options.spirals);
+		// shape: a spiral's end radius over its start radius, NaN for a straight or an arc
+		double[] shape = new double[pieces];
+		Arrays.fill(shape, Double.NaN);
+		// first, the corners whose sides are zipped, fitted again (Options.zippedCorners)
+		if (options.zipped != null && options.zippedCorners.refits())
+		{
+			Spirals centres = new Spirals(x, y, heading, wl, wr, zl, zr, along, n, fixed, preferred, options, result.hasHeights);
+			centres.plainOnly = options.zippedCorners == Zipped.SPIRAL_STEPS;
+			centres.runCentres(ends, length, arc, straight, startHeading);
+			if (centres.corners > 0)
+			{
+				ends = centres.ends;
+				length = centres.length;
+				arc = centres.arc;
+				straight = centres.straight;
+				shape = centres.shape;
+				pieces = length.length;
+				result.zippedFits.addAll(centres.fits);
+				result.startsAlong = new double[ends.size()];
+				for (int i = 0; i < ends.size(); i++)
+					result.startsAlong[i] = along[ends.get(i)];
+				turned = 0;
+				sharpest = -1;
+				for (int i = 0; i < pieces; i++)
+				{
+					turned += arc[i];
+					if (!straight[i] && (sharpest < 0 || Math.abs(arc[i]) > Math.abs(arc[sharpest])))
+						sharpest = i;
+				}
+				if (sharpest >= 0)
+					arc[sharpest] += (heading[n] - heading[0]) - turned;
+			}
+		}
+		if (options.spirals)
+		{
+			Spirals spirals = new Spirals(x, y, heading, wl, wr, zl, zr, along, n, fixed, preferred, options, result.hasHeights);
+			spirals.run(ends, length, arc, straight, startHeading);
+			if (spirals.corners > 0)
+			{
+				ends = spirals.ends;
+				length = spirals.length;
+				arc = spirals.arc;
+				straight = spirals.straight;
+				shape = spirals.shape;
+				pieces = length.length;
+				result.spiralCorners = spirals.corners;
+				result.startsAlong = new double[ends.size()];
+				for (int i = 0; i < ends.size(); i++)
+					result.startsAlong[i] = along[ends.get(i)];
+				// what the spirals' turns leave over goes into the arc that turns most
+				turned = 0;
+				sharpest = -1;
+				for (int i = 0; i < pieces; i++)
+				{
+					turned += arc[i];
+					if (!straight[i] && Double.isNaN(shape[i]) && (sharpest < 0 || Math.abs(arc[i]) > Math.abs(arc[sharpest])))
+						sharpest = i;
+				}
+				if (sharpest >= 0)
+					arc[sharpest] += (heading[n] - heading[0]) - turned;
+			}
+		}
+
+		// the lengths nudged so that it closes: the end is linear in them (a spiral's
+		// too: its radii grow with its length, its shape and turn staying the same)
 		double[] ux = new double[pieces], uy = new double[pieces];
 		h = startHeading;
 		for (int i = 0; i < pieces; i++)
@@ -571,6 +1031,13 @@ public final class TrackFitter
 			{
 				ux[i] = Math.cos(h);
 				uy[i] = Math.sin(h);
+			}
+			else if (!Double.isNaN(shape[i]))
+			{
+				double rs = Spiral.startRadius(length[i], arc[i], shape[i], STEP_LENGTH);
+				double[][] e = Spiral.walk(rs, rs * shape[i], arc[i], STEP_LENGTH, 0, 0, h, new double[0]);
+				ux[i] = e[0][0] / length[i];
+				uy[i] = e[0][1] / length[i];
 			}
 			else
 			{
@@ -678,8 +1145,8 @@ public final class TrackFitter
 				Segment s = result.segments.get(i - 1);
 				s.setHeightEndLeft(round(zl[k], 1000));
 				s.setHeightEndRight(round(zr[k], 1000));
-				s.setProfilEndTangentLeft(slopeLeft);
-				s.setProfilEndTangentRight(slopeRight);
+				s.setProfilEndTangentLeft(round(slopeLeft * tangentScale(s), 1000));
+				s.setProfilEndTangentRight(round(slopeRight * tangentScale(s), 1000));
 			}
 			if (result.hasHeights)
 			{
@@ -702,11 +1169,18 @@ public final class TrackFitter
 			}
 			else
 			{
-				double radius = length[i] / Math.abs(arc[i]);
+				double radius = length[i] / Math.abs(arc[i]), radiusEnd = radius;
+				if (!Double.isNaN(shape[i]))
+				{
+					radius = Spiral.startRadius(length[i], arc[i], shape[i], STEP_LENGTH);
+					radiusEnd = radius * shape[i];
+					result.spirals++;
+				}
 				Curve curve = new Curve(arc[i] > 0 ? "lft" : "rgt", previous);
 				curve.setRadiusStart(radius);
-				curve.setRadiusEnd(radius);
+				curve.setRadiusEnd(radiusEnd);
 				curve.setArcDeg(Math.toDegrees(Math.abs(arc[i])));
+				radius = Math.min(radius, radiusEnd);
 				s = curve;
 				curves++;
 				s.setName("curve " + curves);
@@ -729,8 +1203,8 @@ public final class TrackFitter
 					s.setHeightStartLeft(round(zl[k], 1000));
 					s.setHeightStartRight(round(zr[k], 1000));
 				}
-				s.setProfilStartTangentLeft(slopeLeft);
-				s.setProfilStartTangentRight(slopeRight);
+				s.setProfilStartTangentLeft(round(slopeLeft * tangentScale(s), 1000));
+				s.setProfilStartTangentRight(round(slopeRight * tangentScale(s), 1000));
 			}
 			result.segments.add(s);
 			result.length += length[i];
@@ -766,8 +1240,9 @@ public final class TrackFitter
 				continue;
 			Curve curve = (Curve) segments.get(i);
 			boolean right = curve.getType().equals("rgt");
-			// room for a curb inside it
+			// room for a curb inside it (a spiral's at its start and at its end)
 			double most = Math.max(0.5, curve.getRadiusStart() - 1.0);
+			double mostEnd = Math.max(0.5, curve.getValidRadiusEnd() - 1.0);
 			// the start is the previous segment's end (the first segment has its own)
 			Segment before = i == 0 ? null : segments.get(i - 1);
 			double start = i == 0 ? (right ? curve.getWidthStartRight() : curve.getWidthStartLeft())
@@ -789,14 +1264,14 @@ public final class TrackFitter
 					before.setWidthEndLeft(most);
 			}
 			double end = right ? curve.getWidthEndRight() : curve.getWidthEndLeft();
-			if (end > most)
+			if (end > mostEnd)
 			{
 				result.warnings.add(String.format(Locale.US, "%s: its inside half width, %.2f m at its end, was made %.2f m to stay inside its radius.",
-					curve.getName(), end, most));
-				if (right) curve.setWidthEndRight(most); else curve.setWidthEndLeft(most);
+					curve.getName(), end, mostEnd));
+				if (right) curve.setWidthEndRight(mostEnd); else curve.setWidthEndLeft(mostEnd);
 				if (i == segments.size() - 1)
 				{
-					if (right) segments.get(0).setWidthStartRight(most); else segments.get(0).setWidthStartLeft(most);
+					if (right) segments.get(0).setWidthStartRight(mostEnd); else segments.get(0).setWidthStartLeft(mostEnd);
 				}
 			}
 		}
@@ -1055,7 +1530,13 @@ public final class TrackFitter
 	 * edge's height change linearly to within the tolerances (Douglas-Peucker on all
 	 * of them at once).
 	 */
-	private static List<Integer> split(double[] heading, double[][] values, double[] tolerances, int n, int[] fixed, int[] preferred,
+	/**
+	 * @param profiles values from this index on are heights: within their tolerance of
+	 *            the profile a segment gives them (the spline through its ends with the
+	 *            data's slopes there, as the segments' profile tangents have them), not
+	 *            the straight line between its ends
+	 */
+	private static List<Integer> split(double[] heading, double[][] values, double[] tolerances, int profiles, int n, int[] fixed, int[] preferred,
 		double[] along, Options options)
 	{
 		boolean[] end = new boolean[n + 1];
@@ -1087,7 +1568,8 @@ public final class TrackFitter
 				for (int v = 0; v < values.length; v++)
 				{
 					double[] w = values[v];
-					e = Math.max(e, Math.abs(w[k % n] - (w[a % n] + (w[b % n] - w[a % n]) * t)) / tolerances[v]);
+					double expected = v >= profiles ? profile(w, a, b, k, along, n) : w[a % n] + (w[b % n] - w[a % n]) * t;
+					e = Math.max(e, Math.abs(w[k % n] - expected) / tolerances[v]);
 				}
 				if (e > worst)
 				{
@@ -1109,6 +1591,29 @@ public final class TrackFitter
 			if (end[k])
 				ends.add(k);
 		return ends;
+	}
+
+	/**
+	 * @return the height at sample k a segment from sample a to b gives an edge: the
+	 *         cubic through its ends' heights with the data's slopes there (as the
+	 *         fit sets its profile tangents)
+	 */
+	private static double profile(double[] z, int a, int b, int k, double[] along, int n)
+	{
+		double l = along[b] - along[a];
+		if (l <= 0)
+			return z[a % n];
+		double t = (along[k] - along[a]) / l, t2 = t * t, t3 = t2 * t;
+		double m0 = dataSlope(z, a, along, n), m1 = dataSlope(z, b, along, n);
+		return (2 * t3 - 3 * t2 + 1) * z[a % n] + (t3 - 2 * t2 + t) * l * m0 + (-2 * t3 + 3 * t2) * z[b % n] + (t3 - t2) * l * m1;
+	}
+
+	/** @return an edge's slope at sample k, m/m: its neighbours' difference, as the fit's profile tangents */
+	private static double dataSlope(double[] z, int k, double[] along, int n)
+	{
+		k %= n;
+		double across = along[k + 1] - along[k] + (k > 0 ? along[k] - along[k - 1] : along[n] - along[n - 1]);
+		return (z[(k + 1) % n] - z[(k + n - 1) % n]) / across;
 	}
 
 	/**
@@ -1185,6 +1690,38 @@ public final class TrackFitter
 	}
 
 	/** A Gaussian smoothing of a closed sequence. */
+	/**
+	 * @param along how far along the lap each value is (and, last, the lap's length), m
+	 * @param sigma the Gaussian's sigma, m
+	 * @return the values smoothed round the lap by how far apart they are (they needn't
+	 *         be evenly apart)
+	 */
+	private static double[] smoothAlong(double[] v, double[] along, double sigma)
+	{
+		int n = v.length;
+		double total = along[n], reach = 3 * sigma;
+		double[] out = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			double acc = 0, sum = 0;
+			for (int dir = -1; dir <= 1; dir += 2)
+				for (int i = dir == -1 ? 0 : 1; i < n; i++)
+				{
+					int j = ((k + dir * i) % n + n) % n;
+					double d = dir * (along[j] - along[k]);
+					if (d < 0)
+						d += total;
+					if (d > reach)
+						break;
+					double w = Math.exp(-0.5 * d * d / (sigma * sigma));
+					acc += w * v[j];
+					sum += w;
+				}
+			out[k] = acc / sum;
+		}
+		return out;
+	}
+
 	private static double[] smooth(double[] v, double sigma)
 	{
 		int n = v.length;
@@ -1207,6 +1744,977 @@ public final class TrackFitter
 			out[k] = acc / sum;
 		}
 		return out;
+	}
+
+	/**
+	 * @return what a segment's profile tangents are times its slopes: the game takes
+	 *         them as % of its length worked out from its arc and radii
+	 *         (Segment.getFormulaLength), which a spiral isn't built as long as
+	 *         (Spiral.length); 1 for a straight or an arc
+	 */
+	static double tangentScale(Segment segment)
+	{
+		if (!(segment instanceof Curve))
+			return 1;
+		Curve curve = (Curve) segment;
+		double rs = curve.getRadiusStart(), re = curve.getValidRadiusEnd(), arc = curve.getArcRad();
+		if (rs == re || !(arc > 0))
+			return 1;
+		return Spiral.length(rs, re, arc, STEP_LENGTH) / (arc * (rs + re) / 2);
+	}
+
+	/**
+	 * A curve as the game builds it (track4.cpp; Curve.calcShape): in steps as long
+	 * as each other, each an arc, the radius changing by as much from one to the next
+	 * between the start radius and the end radius. A spiral's steps turn by
+	 * different amounts; an arc's (the radii the same) by the same.
+	 */
+	static final class Spiral
+	{
+		private Spiral()
+		{
+		}
+
+		/** the steps the game builds a curve of these radii turning this much (rad) in */
+		static int steps(double rs, double re, double arc, double stepLength)
+		{
+			double formula = Math.abs(arc) * (rs + re) / 2;
+			return stepLength > 0 ? (int) Math.max(1, Math.floor(formula / stepLength) + 1) : 1;
+		}
+
+		static double radius(double rs, double re, int steps, int step)
+		{
+			return steps == 1 ? rs : rs + step * (re - rs) / (steps - 1);
+		}
+
+		private static double inverseSum(double rs, double re, int steps)
+		{
+			double sum = 0;
+			for (int i = 0; i < steps; i++)
+				sum += 1 / radius(rs, re, steps, i);
+			return sum;
+		}
+
+		/** how long a curve of these radii turning this much is as the game builds it, m */
+		static double length(double rs, double re, double arc, double stepLength)
+		{
+			int steps = steps(rs, re, arc, stepLength);
+			return steps * Math.abs(arc) / inverseSum(rs, re, steps);
+		}
+
+		/** how much (rad, positive) a curve of these radii this long turns */
+		static double arc(double length, double rs, double re, double stepLength)
+		{
+			double arc = 2 * length / (rs + re);
+			for (int k = 0; k < 8; k++)
+			{
+				int steps = steps(rs, re, arc, stepLength);
+				double next = length * inverseSum(rs, re, steps) / steps;
+				boolean same = Math.abs(next - arc) < 1e-13;
+				arc = next;
+				if (same)
+					break;
+			}
+			return arc;
+		}
+
+		/** the start radius of a curve this long turning this much whose end radius is shape times it */
+		static double startRadius(double length, double arc, double shape, double stepLength)
+		{
+			double rs = 2 * length / (Math.abs(arc) * (1 + shape));
+			for (int k = 0; k < 12; k++)
+				rs *= length / length(rs, rs * shape, arc, stepLength);
+			return rs;
+		}
+
+		/**
+		 * @param arc how much it turns, rad: positive to the left
+		 * @param fractions how far along it, as fractions of its length (in order)
+		 * @return x, y and the heading at each fraction, and at the end last
+		 */
+		static double[][] walk(double rs, double re, double arc, double stepLength, double x, double y, double h, double[] fractions)
+		{
+			int steps = steps(rs, re, arc, stepLength);
+			double sign = Math.signum(arc);
+			double step = Math.abs(arc) / inverseSum(rs, re, steps), total = steps * step, done = 0;
+			double[][] out = new double[fractions.length + 1][];
+			int f = 0;
+			for (int i = 0; i < steps; i++)
+			{
+				double r = radius(rs, re, steps, i);
+				double cx = x - sign * r * Math.sin(h), cy = y + sign * r * Math.cos(h);
+				for (; f < fractions.length && (fractions[f] * total <= done + step || i == steps - 1); f++)
+				{
+					double a = h + sign * (fractions[f] * total - done) / r;
+					out[f] = new double[] { cx + sign * r * Math.sin(a), cy - sign * r * Math.cos(a), a };
+				}
+				h += sign * step / r;
+				x = cx + sign * r * Math.sin(h);
+				y = cy - sign * r * Math.cos(h);
+				done += step;
+			}
+			out[fractions.length] = new double[] { x, y, h };
+			return out;
+		}
+	}
+
+	/**
+	 * Makes corners spirals (Options.spirals): each run of three or more arcs turning
+	 * the same way (no straight, nor an end that must or should be, between them)
+	 * becomes a spiral in, an arc and a spiral out, ending on samples, where with
+	 * the data's widths at their ends the road's edges stay within spiralTolerance
+	 * of the data's, the edges' heights within heightTolerance of it, and the corner
+	 * starts and ends where and as the arcs do. A plain arc in the middle comes
+	 * first (a hairpin's sides then all point at its center); else its radius may
+	 * change too. Least squares on the four radii, at each pair of places the arc
+	 * could start and end.
+	 */
+	private static final class Spirals
+	{
+		/** the weight of where and how the corner ends, against the edges' places */
+		private static final double	END_WEIGHT	= 100;
+		/** how near where and how the arcs end the spirals must end, m and rad */
+		private static final double	END_REACH	= 0.001, END_TURN = 1e-6;
+		/** how many times the tolerance a corner's edges are off on the coarse grid for it not to be tried closer */
+		private static final double	HOPELESS	= 3;
+		/** how far a corner must overlap a zipped stretch to count as zipped, m */
+		private static final double	OVERLAP		= 2;
+		/** of a corner that can't be one, the places it may be split into two at, at most */
+		private static final int	SPLITS		= 3;
+		/** the fewest of the steps the game builds them in that a spiral has */
+		private static final int	MIN_STEPS	= 2;
+
+		private final double[]		x, y, heading, wl, wr, zl, zr, along;
+		private final int			n;
+		private final Options		options;
+		private final boolean		heights;
+		/** the samples a segment must or should end at */
+		private final boolean[]		keep;
+		int							corners;
+		/** only a spiral in, an arc and a spiral out, within zippedTolerance (Zipped.SPIRAL_STEPS) */
+		boolean						plainOnly;
+
+		private double tolerance()
+		{
+			return plainOnly ? options.zippedTolerance : options.spiralTolerance;
+		}
+
+		/** as Result.zippedFits */
+		final List<double[]>		fits	= new ArrayList<double[]>();
+		List<Integer>				ends;
+		double[]					length, arc, shape;
+		boolean[]					straight;
+
+		Spirals(double[] x, double[] y, double[] heading, double[] wl, double[] wr, double[] zl, double[] zr, double[] along, int n,
+				int[] fixed, int[] preferred, Options options, boolean heights)
+		{
+			this.x = x;
+			this.y = y;
+			this.heading = heading;
+			this.wl = wl;
+			this.wr = wr;
+			this.zl = zl;
+			this.zr = zr;
+			this.along = along;
+			this.n = n;
+			this.options = options;
+			this.heights = heights;
+			keep = new boolean[n + 1];
+			for (int k : fixed)
+				keep[k] = true;
+			for (int k : preferred)
+				keep[k] = true;
+		}
+
+		/** A corner's spirals: where the arc starts and ends (samples) and the four radii. */
+		private static final class Fit
+		{
+			int		a, e1, e2, b;
+			double[]	radii;
+			/** a zipped corner fitted again as arcs (Options.zippedCorners): their radii, and where they end, samples */
+			double[]	arcs;
+			int[]		at;
+			double	worst	= Double.POSITIVE_INFINITY;
+			boolean	ok;
+		}
+
+		/** @return whether a corner from a to b, m along the data, is in any of Options.noSpirals */
+		private boolean barred(double a, double b)
+		{
+			return options.zippedCorners != Zipped.AS_FITTED && zipped(a, b);
+		}
+
+		/**
+		 * @return whether a corner from a to b, m along the data, is zipped: overlaps one
+		 *         of Options.zipped by more than OVERLAP (not only touching its end)
+		 */
+		private boolean zipped(double a, double b)
+		{
+			double[] pairs = options.zipped;
+			if (pairs == null)
+				return false;
+			double lap = along[n];
+			for (int k = 0; k + 1 < pairs.length; k += 2)
+			{
+				double from = pairs[k], to = pairs[k + 1];
+				if (from <= to ? Math.min(b, to) - Math.max(a, from) > OVERLAP
+					: Math.min(b, to) - a > OVERLAP || b - Math.max(a, from) > OVERLAP || Math.min(b, to + lap) - Math.max(a, from) > OVERLAP)
+					return true;
+			}
+			return false;
+		}
+
+		void run(List<Integer> oldEnds, double[] oldLength, double[] oldArc, boolean[] oldStraight, double startHeading)
+		{
+			int pieces = oldLength.length;
+			double[] ex = new double[pieces + 1], ey = new double[pieces + 1], eh = new double[pieces + 1];
+			TrackFitter.ends(oldArc, oldLength, x[0], y[0], startHeading, ex, ey, eh);
+			// the runs of arcs, each fitted on its own (at once, on the processors there are)
+			List<int[]> runs = new ArrayList<int[]>();
+			for (int i = 0; i < pieces;)
+			{
+				int j = i;
+				if (!oldStraight[i])
+					while (j + 1 < pieces && !oldStraight[j + 1] && Math.signum(oldArc[j + 1]) == Math.signum(oldArc[i]) && !keep[oldEnds.get(j + 1)])
+						j++;
+				runs.add(new int[] { i, j });
+				i = j + 1;
+			}
+			@SuppressWarnings("unchecked")
+			List<Fit>[] fitted = new List[runs.size()];
+			java.util.stream.IntStream.range(0, runs.size()).parallel().forEach(r -> {
+				int i = runs.get(r)[0], j = runs.get(r)[1];
+				fitted[r] = j - i >= 2 && !barred(along[oldEnds.get(i)], along[oldEnds.get(j + 1)])
+					? corners(i, j, oldEnds, oldLength, oldArc, ex, ey, eh) : null;
+			});
+			List<Integer> e = new ArrayList<Integer>();
+			List<double[]> p = new ArrayList<double[]>();
+			e.add(oldEnds.get(0));
+			for (int r = 0; r < runs.size(); r++)
+			{
+				int i = runs.get(r)[0], j = runs.get(r)[1];
+				List<Fit> fits = fitted[r];
+				if (fits != null)
+				{
+					double sign = Math.signum(oldArc[i]);
+					for (Fit fit : fits)
+					{
+						int[] at = { fit.a, fit.e1, fit.e2, fit.b };
+						for (int k = 0; k < 3; k++)
+						{
+							double l = along[at[k + 1]] - along[at[k]], rs = fit.radii[k], re = fit.radii[k + 1];
+							double turn = sign * Spiral.arc(l, rs, re, STEP_LENGTH);
+							double q = Math.abs(re / rs - 1) < 1e-6 ? Double.NaN : re / rs;
+							p.add(new double[] { l, turn, 0, q });
+							e.add(at[k + 1]);
+						}
+						corners++;
+					}
+				}
+				else
+					for (int k = i; k <= j; k++)
+					{
+						p.add(new double[] { oldLength[k], oldArc[k], oldStraight[k] ? 1 : 0, Double.NaN });
+						e.add(oldEnds.get(k + 1));
+					}
+			}
+			ends = e;
+			length = new double[p.size()];
+			arc = new double[p.size()];
+			shape = new double[p.size()];
+			straight = new boolean[p.size()];
+			for (int k = 0; k < p.size(); k++)
+			{
+				length[k] = p.get(k)[0];
+				arc[k] = p.get(k)[1];
+				straight[k] = p.get(k)[2] != 0;
+				shape[k] = p.get(k)[3];
+			}
+		}
+
+		/**
+		 * Options.oneCentre: each corner (a run of arcs turning one way) that overlaps a
+		 * stretch there fitted again as three arcs, the middle one covering the stretch
+		 * where it can (else anywhere), when the edges stay within centreTolerance; the
+		 * arcs split, keeping their radii, where segments must or should end and where
+		 * the heights need it. ends, length, arc, straight and shape as run's.
+		 */
+		void runCentres(List<Integer> oldEnds, double[] oldLength, double[] oldArc, boolean[] oldStraight, double startHeading)
+		{
+			int pieces = oldLength.length;
+			double[] ex = new double[pieces + 1], ey = new double[pieces + 1], eh = new double[pieces + 1];
+			TrackFitter.ends(oldArc, oldLength, x[0], y[0], startHeading, ex, ey, eh);
+			List<int[]> runs = new ArrayList<int[]>();
+			for (int i = 0; i < pieces;)
+			{
+				int j = i;
+				if (!oldStraight[i])
+					while (j + 1 < pieces && !oldStraight[j + 1] && Math.signum(oldArc[j + 1]) == Math.signum(oldArc[i]))
+						j++;
+				runs.add(new int[] { i, j });
+				i = j + 1;
+			}
+			Fit[] fitted = new Fit[runs.size()];
+			java.util.stream.IntStream.range(0, runs.size()).parallel().forEach(r -> {
+				int i = runs.get(r)[0], j = runs.get(r)[1];
+				int a = oldEnds.get(i), b = oldEnds.get(j + 1);
+				if (j > i && !oldStraight[i] && zipped(along[a], along[b]))
+				{
+					double[] from = { ex[i], ey[i], eh[i] }, to = { ex[j + 1], ey[j + 1], eh[j + 1] };
+					Fit fit = options.zippedCorners == Zipped.SPIRAL_STEPS ? corner(a, b, Math.signum(oldArc[i]), from, to)
+						: centreCorner(a, b, Math.signum(oldArc[i]), from, to, options.zippedCorners == Zipped.FIVE_ARCS);
+					fitted[r] = fit != null && fit.ok ? fit : null;
+				}
+			});
+			List<Integer> e = new ArrayList<Integer>();
+			List<double[]> p = new ArrayList<double[]>();
+			e.add(oldEnds.get(0));
+			for (int r = 0; r < runs.size(); r++)
+			{
+				int i = runs.get(r)[0], j = runs.get(r)[1];
+				Fit fit = fitted[r];
+				if (fit != null)
+				{
+					double sign = Math.signum(oldArc[i]);
+					if (fit.arcs != null)
+					{
+						// arcs: each split where segments must end, and for the heights
+						double[] record = { along[fit.a], along[fit.b], fit.worst, j - i + 1 };
+						fits.add(concat(record, fit.arcs));
+						for (int k = 0; k < fit.arcs.length; k++)
+							for (int[] piece : pieces(fit.at[k], fit.at[k + 1]))
+							{
+								double l = along[piece[1]] - along[piece[0]];
+								p.add(new double[] { l, sign * l / fit.arcs[k], 0, Double.NaN });
+								e.add(piece[1]);
+							}
+					}
+					else
+					{
+						// a spiral in, an arc, a spiral out: the spirals an arc for each step
+						int[] at = { fit.a, fit.e1, fit.e2, fit.b };
+						fits.add(new double[] { along[fit.a], along[fit.b], fit.worst, j - i + 1, fit.radii[0], fit.radii[1], fit.radii[3] });
+						for (int k = 0; k < 3; k++)
+						{
+							if (k == 1)
+							{
+								for (int[] piece : pieces(at[1], at[2]))
+								{
+									double l = along[piece[1]] - along[piece[0]];
+									p.add(new double[] { l, sign * l / fit.radii[1], 0, Double.NaN });
+									e.add(piece[1]);
+								}
+								continue;
+							}
+							double rs = fit.radii[k], re = fit.radii[k + 1], l = along[at[k + 1]] - along[at[k]];
+							double turn = Spiral.arc(l, rs, re, STEP_LENGTH);
+							int steps = Spiral.steps(rs, re, turn, STEP_LENGTH);
+							double step = turn / Spiral.inverseSum(rs, re, steps), built = steps * step;
+							// each step ends at the sample as far along the data as it is along
+							// the spiral, in proportion; steps too short to reach the next sample
+							// (more steps than samples) go into the next as one arc
+							int last = at[k];
+							double length = 0, bend = 0;
+							for (int q = 0; q < steps; q++)
+							{
+								double radius = Spiral.radius(rs, re, steps, q);
+								length += step;
+								bend += step / radius;
+								int end = at[k + 1];
+								if (q < steps - 1)
+								{
+									double d = along[at[k]] + (q + 1) * step / built * l;
+									end = last;
+									while (end < at[k + 1] - 1 && along[end + 1] <= d)
+										end++;
+									if (end < at[k + 1] - 1 && along[end + 1] - d < d - along[end])
+										end++;
+									if (end <= last)
+										continue;
+								}
+								// split, its radius kept, where segments must end and for the heights
+								double span = along[end] - along[last];
+								for (int[] piece : pieces(last, end))
+								{
+									double part = (along[piece[1]] - along[piece[0]]) / span;
+									p.add(new double[] { length * part, sign * bend * part, 0, Double.NaN });
+									e.add(piece[1]);
+								}
+								last = end;
+								length = 0;
+								bend = 0;
+							}
+						}
+					}
+					corners++;
+				}
+				else
+					for (int k = i; k <= j; k++)
+					{
+						p.add(new double[] { oldLength[k], oldArc[k], oldStraight[k] ? 1 : 0, Double.NaN });
+						e.add(oldEnds.get(k + 1));
+					}
+			}
+			ends = e;
+			length = new double[p.size()];
+			arc = new double[p.size()];
+			shape = new double[p.size()];
+			straight = new boolean[p.size()];
+			for (int k = 0; k < p.size(); k++)
+			{
+				length[k] = p.get(k)[0];
+				arc[k] = p.get(k)[1];
+				straight[k] = p.get(k)[2] != 0;
+				shape[k] = p.get(k)[3];
+			}
+		}
+
+		/**
+		 * @return an arc from sample a to b as segments: split where segments must or
+		 *         should end, then in halves where the edges' heights need it
+		 */
+		private List<int[]> pieces(int a, int b)
+		{
+			List<int[]> out = new ArrayList<int[]>();
+			int from = a;
+			for (int k = a + 1; k <= b; k++)
+				if (k == b || keep[k])
+				{
+					heightPieces(from, k, out);
+					from = k;
+				}
+			return out;
+		}
+
+		private void heightPieces(int a, int b, List<int[]> out)
+		{
+			if (heights && b - a >= 4 && !(profileFits(zl, a, b) && profileFits(zr, a, b)))
+			{
+				int m = (a + b) / 2;
+				heightPieces(a, m, out);
+				heightPieces(m, b, out);
+			}
+			else
+				out.add(new int[] { a, b });
+		}
+
+		/**
+		 * The arcs for the corner from sample a to b turning sign's way: three, or five
+		 * (two in, the middle, two out), the middle one covering the zipped stretch there
+		 * when one does, else wherever fits best; null when none can be.
+		 */
+		private Fit centreCorner(int a, int b, double sign, double[] from, double[] to, boolean five)
+		{
+			int span = b - a, flank = five ? 4 : 2;
+			if (span < 4 * flank)
+				return null;
+			// the stretch in the corner, as samples
+			int za = b, zb = a;
+			double[] pairs = options.zipped;
+			for (int k = 0; k + 1 < pairs.length; k += 2)
+				for (int s = a; s <= b; s++)
+				{
+					double d = along[s], f = pairs[k], t = pairs[k + 1];
+					if (f <= t ? f <= d && d <= t : d <= t || f <= d)
+					{
+						za = Math.min(za, s);
+						zb = Math.max(zb, s);
+					}
+				}
+			Fit best = null;
+			for (int pass = 0; pass < 2 && (best == null || !best.ok); pass++)
+			{
+				// first the middle arc over the stretch, then anywhere
+				int lo1 = a + flank, hi1 = pass == 0 ? Math.min(za, b - flank - 2) : b - flank - 2;
+				int lo2 = pass == 0 ? Math.max(zb, a + flank + 2) : a + flank + 2, hi2 = b - flank;
+				if (lo1 > hi1 || lo2 > hi2)
+					continue;
+				int grid = Math.max(1, span / 12);
+				Fit coarse = null;
+				for (int e1 = lo1; e1 <= hi1; e1 += grid)
+					for (int e2 = Math.max(lo2, e1 + 2); e2 <= hi2; e2 += grid)
+						coarse = better(coarse, solveArcs(a, e1, e2, b, sign, from, to, five));
+				if (coarse == null || coarse.worst > HOPELESS * options.zippedTolerance)
+				{
+					best = better(best, coarse);
+					continue;
+				}
+				Fit fine = coarse;
+				for (int step = grid / 2; step >= 1; step /= 2)
+				{
+					Fit centre = fine;
+					for (int d1 = -step; d1 <= step; d1 += step)
+						for (int d2 = -step; d2 <= step; d2 += step)
+						{
+							int e1 = centre.e1 + d1, e2 = centre.e2 + d2;
+							if ((d1 != 0 || d2 != 0) && e1 >= lo1 && e1 <= hi1 && e2 >= Math.max(lo2, e1 + 2) && e2 <= hi2)
+								fine = better(fine, solveArcs(a, e1, e2, b, sign, from, to, five));
+						}
+					if (fine != centre && step == 1)
+						step = 2;
+				}
+				best = better(best, fine);
+			}
+			return best;
+		}
+
+		/**
+		 * Arcs from a to e1, e1 to e2 and e2 to b (ARCS), or with the first and last
+		 * each two of half its length, their radii closing in on the middle's
+		 * (FIVE), fitted; null when they can't be.
+		 */
+		private Fit solveArcs(int a, int e1, int e2, int b, double sign, double[] from, double[] to, boolean five)
+		{
+			int[] at = five ? new int[] { a, (a + e1) / 2, e1, e2, (e2 + b) / 2, b } : new int[] { a, e1, e2, b };
+			double most = options.straightRadius * 0.9;
+			// a start: each arc's radius from the data's turn along it
+			double[] r = new double[at.length - 1];
+			for (int k = 0; k < r.length; k++)
+			{
+				double turn = Math.abs(heading[at[k + 1]] - heading[at[k]]);
+				r[k] = Math.max(1, Math.min(most, turn > 1e-9 ? (along[at[k + 1]] - along[at[k]]) / turn : most));
+			}
+			double[] param;
+			if (five)
+			{
+				double m = r[2];
+				double r1 = Math.max(r[1], m + 2), r0 = Math.max(r[0], r1 + 2), r3 = Math.max(r[3], m + 2), r4 = Math.max(r[4], r3 + 2);
+				param = new double[] { Math.log(r0 - r1), Math.log(r1 - m), Math.log(m), Math.log(r3 - m), Math.log(r4 - r3) };
+			}
+			else
+				param = new double[] { Math.log(r[0]), Math.log(r[1]), Math.log(r[2]) };
+			Model model = five ? FIVE : ARCS;
+			param = least(at, sign, from, to, param, model);
+			if (param == null)
+				return null;
+			double[] res = residuals(at, sign, from, to, param, model, 1);
+			if (res == null)
+				return null;
+			Fit fit = new Fit();
+			fit.a = a;
+			fit.b = b;
+			fit.e1 = e1;
+			fit.e2 = e2;
+			fit.at = at;
+			fit.arcs = model.radii(param)[0];
+			int samples = (res.length - 3) / 4;
+			double worst = 0;
+			for (int k = 0; k < samples; k++)
+				worst = Math.max(worst, Math.max(Math.hypot(res[4 * k], res[4 * k + 1]), Math.hypot(res[4 * k + 2], res[4 * k + 3])));
+			fit.worst = worst;
+			double runLength = along[b] - along[a];
+			double endReach = Math.hypot(res[res.length - 3], res[res.length - 2]) / END_WEIGHT;
+			double endTurn = Math.abs(res[res.length - 1]) / (END_WEIGHT * runLength);
+			fit.ok = worst <= options.zippedTolerance && endReach <= END_REACH && endTurn <= END_TURN;
+			for (int k = 0; k < fit.arcs.length && fit.ok; k++)
+			{
+				double inside = Math.max(sign > 0 ? wl[at[k] % n] : wr[at[k] % n], sign > 0 ? wl[at[k + 1] % n] : wr[at[k + 1] % n]);
+				fit.ok = fit.arcs[k] < most && fit.arcs[k] > inside + 1;
+			}
+			return fit;
+		}
+
+		/**
+		 * The spirals for the arcs i to j: one corner, or else two, split where the arcs
+		 * turn least (between a corner's two apexes, say); null when neither will do.
+		 */
+		private List<Fit> corners(int i, int j, List<Integer> oldEnds, double[] oldLength, double[] oldArc, double[] ex, double[] ey, double[] eh)
+		{
+			double sign = Math.signum(oldArc[i]);
+			Fit whole = corner(oldEnds.get(i), oldEnds.get(j + 1), sign, new double[] { ex[i], ey[i], eh[i] }, new double[] { ex[j + 1], ey[j + 1], eh[j + 1] });
+			if (whole != null && whole.ok)
+				return Collections.singletonList(whole);
+			// the ends between the arcs, the gentlest first (each half three arcs or more)
+			List<Integer> at = new ArrayList<Integer>();
+			for (int k = i + 3; k <= j - 2; k++)
+				at.add(k);
+			at.sort((u, v) -> Double.compare(Math.abs(oldArc[u - 1]) / oldLength[u - 1] + Math.abs(oldArc[u]) / oldLength[u],
+				Math.abs(oldArc[v - 1]) / oldLength[v - 1] + Math.abs(oldArc[v]) / oldLength[v]));
+			List<Fit> best = null;
+			double bestWorst = Double.POSITIVE_INFINITY;
+			for (int c = 0; c < Math.min(SPLITS, at.size()); c++)
+			{
+				int k = at.get(c);
+				double[] middle = { ex[k], ey[k], eh[k] };
+				Fit first = corner(oldEnds.get(i), oldEnds.get(k), sign, new double[] { ex[i], ey[i], eh[i] }, middle);
+				if (first == null || !first.ok)
+					continue;
+				Fit second = corner(oldEnds.get(k), oldEnds.get(j + 1), sign, middle, new double[] { ex[j + 1], ey[j + 1], eh[j + 1] });
+				if (second == null || !second.ok)
+					continue;
+				double worst = Math.max(first.worst, second.worst);
+				if (worst < bestWorst)
+				{
+					bestWorst = worst;
+					best = Arrays.asList(first, second);
+				}
+			}
+			return best;
+		}
+
+		/** The best spirals for the corner from sample a to b turning sign's way, or null for none. */
+		private Fit corner(int a, int b, double sign, double[] from, double[] to)
+		{
+			// the arc's ends: on a coarse grid of samples, then round the best
+			int span = b - a;
+			if (span < 6)
+				return null;
+			Fit best = null;
+			for (int variant = 0; variant < (plainOnly ? 1 : 2) && (best == null || !best.ok); variant++)
+			{
+				boolean plain = variant == 0;
+				int grid = Math.max(1, span / 12);
+				Fit coarse = null;
+				for (int e1 = a + 2; e1 < b - 3; e1 += grid)
+					for (int e2 = e1 + 1; e2 < b - 1; e2 += grid)
+						coarse = better(coarse, solve(a, e1, e2, b, sign, from, to, plain));
+				// far off on the coarse grid: the fine one won't bring it in
+				if (coarse == null || coarse.worst > HOPELESS * tolerance())
+				{
+					best = better(best, coarse);
+					continue;
+				}
+				// then closer round the best, halving the step
+				Fit fine = coarse;
+				for (int step = grid / 2; step >= 1; step /= 2)
+				{
+					Fit centre = fine;
+					for (int d1 = -step; d1 <= step; d1 += step)
+						for (int d2 = -step; d2 <= step; d2 += step)
+						{
+							int e1 = centre.e1 + d1, e2 = centre.e2 + d2;
+							if ((d1 != 0 || d2 != 0) && e1 >= a + 2 && e1 <= b - 4 && e2 > e1 && e2 <= b - 2)
+								fine = better(fine, solve(a, e1, e2, b, sign, from, to, plain));
+						}
+					// the same step again round a new best
+					if (fine != centre && step == 1)
+						step = 2;
+				}
+				best = better(best, fine);
+			}
+			return best;
+		}
+
+		/** the radii the three pieces start and end with (two rows), from the parameters: their logs */
+		private interface Model
+		{
+			double[][] radii(double[] param);
+		}
+
+		/** a spiral in, an arc, a spiral out */
+		private static final Model	PLAIN	= p -> new double[][] { { Math.exp(p[0]), Math.exp(p[1]), Math.exp(p[1]) },
+			{ Math.exp(p[1]), Math.exp(p[1]), Math.exp(p[2]) } };
+		/** a spiral in, a spiral and a spiral out */
+		private static final Model	FREE	= p -> new double[][] { { Math.exp(p[0]), Math.exp(p[1]), Math.exp(p[2]) },
+			{ Math.exp(p[1]), Math.exp(p[2]), Math.exp(p[3]) } };
+		/** three arcs (Zipped.THREE_ARCS) */
+		private static final Model	ARCS	= p -> new double[][] { { Math.exp(p[0]), Math.exp(p[1]), Math.exp(p[2]) },
+			{ Math.exp(p[0]), Math.exp(p[1]), Math.exp(p[2]) } };
+		/**
+		 * five arcs (Zipped.FIVE_ARCS): the middle's radius, and how much larger each
+		 * radius is than the next one in toward it, so that they close in on it
+		 */
+		private static final Model	FIVE	= p -> {
+			double m = Math.exp(p[2]), r1 = m + Math.exp(p[1]), r0 = r1 + Math.exp(p[0]), r3 = m + Math.exp(p[3]), r4 = r3 + Math.exp(p[4]);
+			double[] r = { r0, r1, m, r3, r4 };
+			return new double[][] { r, r };
+		};
+
+		private static double[] concat(double[] a, double[] b)
+		{
+			double[] c = Arrays.copyOf(a, a.length + b.length);
+			System.arraycopy(b, 0, c, a.length, b.length);
+			return c;
+		}
+
+		/** @return the one that fits, or the closer */
+		private static Fit better(Fit a, Fit b)
+		{
+			if (a == null)
+				return b;
+			if (b == null)
+				return a;
+			if (a.ok != b.ok)
+				return a.ok ? a : b;
+			return b.worst < a.worst ? b : a;
+		}
+
+		/**
+		 * Least squares (Levenberg-Marquardt) on the radii of spirals from a to e1, e1
+		 * to e2 (an arc when plain) and e2 to b; null when they can't be.
+		 */
+		private Fit solve(int a, int e1, int e2, int b, double sign, double[] from, double[] to, boolean plain)
+		{
+			int[] at = { a, e1, e2, b };
+			double stepLength = STEP_LENGTH;
+			// the spirals must be built in steps
+			for (int k = 0; k < 3; k += 2)
+				if (along[at[k + 1]] - along[at[k]] < MIN_STEPS * stepLength)
+					return null;
+			// a start: the arc's radius from the data's turn, and the spirals' from their mean curvature
+			double r1 = (along[e2] - along[e1]) / Math.max(1e-6, Math.abs(heading[e2] - heading[e1]));
+			double k0 = 2 * Math.abs(heading[e1] - heading[a]) / (along[e1] - along[a]) - 1 / r1;
+			double k3 = 2 * Math.abs(heading[b] - heading[e2]) / (along[b] - along[e2]) - 1 / r1;
+			double most = options.straightRadius * 0.9;
+			double r0 = k0 > 1 / most ? 1 / k0 : most, r3 = k3 > 1 / most ? 1 / k3 : most;
+			double[] param = plain ? new double[] { Math.log(r0), Math.log(r1), Math.log(r3) }
+				: new double[] { Math.log(r0), Math.log(r1), Math.log(r1), Math.log(r3) };
+			Model model = plain ? PLAIN : FREE;
+			param = least(at, sign, from, to, param, model);
+			if (param == null)
+				return null;
+			double[] r = residuals(at, sign, from, to, param, model, 1);
+			if (r == null)
+				return null;
+			Fit fit = new Fit();
+			fit.a = a;
+			fit.b = b;
+			fit.e1 = e1;
+			fit.e2 = e2;
+			double[][] radii = model.radii(param);
+			fit.radii = new double[] { radii[0][0], radii[0][1], radii[0][2], radii[1][2] };
+			check(fit, at, sign, from, to, r);
+			return fit;
+		}
+
+		/**
+		 * Least squares (Levenberg-Marquardt) on the parameters (the radii's logs) of a
+		 * model of the three pieces from at[0] to at[3], then where and how they end made
+		 * exact (Newton, the least change to them).
+		 *
+		 * @return the parameters, or null when the radii can't be
+		 */
+		private double[] least(int[] at, double sign, double[] from, double[] to, double[] param, Model model)
+		{
+			int a = at[0], b = at[at.length - 1];
+			double most = options.straightRadius * 0.9;
+			// a long corner's edges at every few samples, for speed (all of them at the end)
+			int stride = Math.max(1, (b - a) / 40);
+			double[] r = residuals(at, sign, from, to, param, model, stride);
+			if (r == null)
+				return null;
+			double cost = dot(r, r), lambda = 1e-3;
+			int count = param.length;
+			for (int iteration = 0; iteration < 25; iteration++)
+			{
+				double[][] jacobian = new double[count][];
+				boolean bad = false;
+				for (int c = 0; c < count && !bad; c++)
+				{
+					double[] moved = param.clone();
+					moved[c] += 1e-6;
+					double[] rc = residuals(at, sign, from, to, moved, model, stride);
+					if (rc == null)
+						bad = true;
+					else
+					{
+						jacobian[c] = rc;
+						for (int m = 0; m < rc.length; m++)
+							rc[m] = (rc[m] - r[m]) / 1e-6;
+					}
+				}
+				if (bad)
+					break;
+				double[][] normal = new double[count][count];
+				double[] rhs = new double[count];
+				for (int c = 0; c < count; c++)
+				{
+					rhs[c] = -dot(jacobian[c], r);
+					for (int d = 0; d <= c; d++)
+						normal[c][d] = normal[d][c] = dot(jacobian[c], jacobian[d]);
+				}
+				boolean improved = false;
+				for (int tries = 0; tries < 8 && !improved; tries++)
+				{
+					double[][] damped = new double[count][];
+					for (int c = 0; c < count; c++)
+					{
+						damped[c] = normal[c].clone();
+						damped[c][c] += lambda * (normal[c][c] + 1e-9);
+					}
+					double[] step = TrackFitter.solve(damped, rhs);
+					if (step == null)
+						break;
+					double[] next = param.clone();
+					for (int c = 0; c < count; c++)
+						next[c] = Math.max(0, Math.min(Math.log(most), next[c] + step[c]));
+					double[] rn = residuals(at, sign, from, to, next, model, stride);
+					if (rn != null && dot(rn, rn) < cost)
+					{
+						improved = cost - dot(rn, rn) > 1e-12 * cost;
+						param = next;
+						r = rn;
+						cost = dot(rn, rn);
+						lambda = Math.max(1e-9, lambda / 3);
+						if (!improved)
+							break;
+					}
+					else
+						lambda *= 4;
+				}
+				if (!improved)
+					break;
+			}
+			// then where and how it ends made exact (Newton, the least change to the radii)
+			r = residuals(at, sign, from, to, param, model, b - a);
+			for (int iteration = 0; iteration < 12 && r != null; iteration++)
+			{
+				int last = r.length - 3;
+				double[] error = { r[last], r[last + 1], r[last + 2] };
+				if (Math.abs(error[0]) < 1e-7 && Math.abs(error[1]) < 1e-7 && Math.abs(error[2]) < 1e-7)
+					break;
+				double[][] jacobian = new double[count][];
+				for (int c = 0; c < count && jacobian != null; c++)
+				{
+					double[] moved = param.clone();
+					moved[c] += 1e-7;
+					double[] rc = residuals(at, sign, from, to, moved, model, b - a);
+					if (rc == null)
+						jacobian = null;
+					else
+						jacobian[c] = new double[] { (rc[last] - error[0]) / 1e-7, (rc[last + 1] - error[1]) / 1e-7, (rc[last + 2] - error[2]) / 1e-7 };
+				}
+				if (jacobian == null)
+					break;
+				// step = J^T (J J^T)^-1 (-error)
+				double[][] jj = new double[3][3];
+				for (int u = 0; u < 3; u++)
+					for (int v = 0; v < 3; v++)
+						for (int c = 0; c < count; c++)
+							jj[u][v] += jacobian[c][u] * jacobian[c][v];
+				for (int u = 0; u < 3; u++)
+					jj[u][u] += 1e-12;
+				double[] w = TrackFitter.solve(jj, new double[] { -error[0], -error[1], -error[2] });
+				if (w == null)
+					break;
+				double[] next = param.clone();
+				for (int c = 0; c < count; c++)
+					next[c] = Math.max(0, Math.min(Math.log(most), next[c] + jacobian[c][0] * w[0] + jacobian[c][1] * w[1] + jacobian[c][2] * w[2]));
+				double[] rn = residuals(at, sign, from, to, next, model, b - a);
+				if (rn == null)
+					break;
+				param = next;
+				r = rn;
+			}
+			return r == null ? null : param;
+		}
+
+
+		/** Whether the fit will do: its worst edge, how it ends, its radii, the inside widths and the heights. */
+		private void check(Fit fit, int[] at, double sign, double[] from, double[] to, double[] r)
+		{
+			int samples = (r.length - 3) / 4;
+			double worst = 0;
+			for (int k = 0; k < samples; k++)
+				worst = Math.max(worst, Math.max(Math.hypot(r[4 * k], r[4 * k + 1]), Math.hypot(r[4 * k + 2], r[4 * k + 3])));
+			fit.worst = worst;
+			double runLength = along[at[3]] - along[at[0]];
+			double endReach = Math.hypot(r[r.length - 3], r[r.length - 2]) / END_WEIGHT;
+			double endTurn = Math.abs(r[r.length - 1]) / (END_WEIGHT * runLength);
+			fit.ok = worst <= tolerance() && endReach <= END_REACH && endTurn <= END_TURN;
+			for (int k = 0; k < 4 && fit.ok; k++)
+			{
+				double radius = fit.radii[k];
+				// the inside half width a little less than the radius (clampInsideWidths would narrow it)
+				double inside = sign > 0 ? wl[at[k] % n] : wr[at[k] % n];
+				fit.ok = radius < options.straightRadius * 0.9 && radius > inside + 1;
+			}
+			for (int k = 0; k < 3 && fit.ok; k += 2)
+				fit.ok = Spiral.steps(fit.radii[k], fit.radii[k + 1], Spiral.arc(along[at[k + 1]] - along[at[k]], fit.radii[k], fit.radii[k + 1],
+					STEP_LENGTH), STEP_LENGTH) >= MIN_STEPS;
+			if (fit.ok && heights)
+				for (int k = 0; k < 3 && fit.ok; k++)
+					fit.ok = profileFits(zl, at[k], at[k + 1]) && profileFits(zr, at[k], at[k + 1]);
+		}
+
+		/** whether the edge's heights from sample a to b are within heightTolerance of the profile's spline through its ends */
+		private boolean profileFits(double[] z, int a, int b)
+		{
+			double l = along[b] - along[a];
+			double m0 = slope(z, a), m1 = slope(z, b);
+			double z0 = z[a % n], z1 = z[b % n];
+			for (int k = a + 1; k < b; k++)
+			{
+				double t = (along[k] - along[a]) / l, t2 = t * t, t3 = t2 * t;
+				double spline = (2 * t3 - 3 * t2 + 1) * z0 + (t3 - 2 * t2 + t) * l * m0 + (-2 * t3 + 3 * t2) * z1 + (t3 - t2) * l * m1;
+				if (Math.abs(spline - z[k % n]) > options.heightTolerance)
+					return false;
+			}
+			return true;
+		}
+
+		/** the edge's slope at sample k, m/m (as the segments' profile tangents have it) */
+		private double slope(double[] z, int k)
+		{
+			k %= n;
+			double across = along[k + 1] - along[k] + (k > 0 ? along[k] - along[k - 1] : along[n] - along[n - 1]);
+			return (z[(k + 1) % n] - z[(k + n - 1) % n]) / across;
+		}
+
+		/**
+		 * @return how far each edge is from the data's at each sample a to b (x and y,
+		 *         left then right), then how far the end is from where the arcs end and
+		 *         how much its heading is off, weighted; null when the radii can't be
+		 * @param stride every how many samples (and the last)
+		 */
+		private double[] residuals(int[] at, double sign, double[] from, double[] to, double[] param, Model model, int stride)
+		{
+			double[][] radii = model.radii(param);
+			int a = at[0], b = at[at.length - 1], pieces = at.length - 1;
+			double[] r = new double[4 * ((b - a) / stride + ((b - a) % stride == 0 ? 1 : 2)) + 3];
+			double px = from[0], py = from[1], ph = from[2];
+			int m = 0;
+			for (int k = 0; k < pieces; k++)
+			{
+				int s0 = at[k], s1 = at[k + 1];
+				double l = along[s1] - along[s0];
+				double turn = sign * Spiral.arc(l, radii[0][k], radii[1][k], STEP_LENGTH);
+				if (!(Math.abs(turn) > 0) || Double.isInfinite(turn))
+					return null;
+				// the samples from this piece's start to before its end (the last piece's to its end)
+				int first = s0, last = k == pieces - 1 ? s1 : s1 - 1;
+				List<Integer> used = new ArrayList<Integer>();
+				for (int s = first; s <= last; s++)
+					if ((s - a) % stride == 0 || s == b)
+						used.add(s);
+				double[] fractions = new double[used.size()];
+				for (int u = 0; u < fractions.length; u++)
+					fractions[u] = (along[used.get(u)] - along[s0]) / l;
+				double[][] pts = Spiral.walk(radii[0][k], radii[1][k], turn, STEP_LENGTH, px, py, ph, fractions);
+				for (int u = 0; u < fractions.length; u++)
+				{
+					int s = used.get(u);
+					double[] q = pts[u];
+					double t = fractions[u];
+					// the widths change evenly along the segment from its ends' (the data's there)
+					double left = wl[s0 % n] + (wl[s1 % n] - wl[s0 % n]) * t, right = wr[s0 % n] + (wr[s1 % n] - wr[s0 % n]) * t;
+					double nx = -Math.sin(q[2]), ny = Math.cos(q[2]);
+					double dx = -Math.sin(heading[s]), dy = Math.cos(heading[s]);
+					int d = s % n;
+					r[m++] = q[0] + nx * left - (x[d] + dx * wl[d]);
+					r[m++] = q[1] + ny * left - (y[d] + dy * wl[d]);
+					r[m++] = q[0] - nx * right - (x[d] - dx * wr[d]);
+					r[m++] = q[1] - ny * right - (y[d] - dy * wr[d]);
+				}
+				double[] end = pts[fractions.length];
+				px = end[0];
+				py = end[1];
+				ph = end[2];
+			}
+			double runLength = along[b] - along[a];
+			r[r.length - 3] = (px - to[0]) * END_WEIGHT;
+			r[r.length - 2] = (py - to[1]) * END_WEIGHT;
+			r[r.length - 1] = (ph - to[2]) * END_WEIGHT * runLength;
+			return r;
+		}
+
+		private static double dot(double[] a, double[] b)
+		{
+			double sum = 0;
+			for (int i = 0; i < a.length; i++)
+				sum += a[i] * b[i];
+			return sum;
+		}
 	}
 
 	private static double wrap(double a)

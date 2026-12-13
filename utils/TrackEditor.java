@@ -138,6 +138,28 @@ public class TrackEditor
 		}
 	}
 
+	/**
+	 * @return when the editor's jar file was created (UTC, ISO 8601, to the second):
+	 *         which build of the editor this is; null when it runs from a class folder
+	 *         or the date can't be read
+	 */
+	public static String jarCreated()
+	{
+		try
+		{
+			File jar = codeSource();
+			if (!jar.isFile())
+				return null;
+			java.nio.file.attribute.BasicFileAttributes a = java.nio.file.Files.readAttributes(jar.toPath(),
+				java.nio.file.attribute.BasicFileAttributes.class);
+			return java.time.format.DateTimeFormatter.ISO_INSTANT.format(a.creationTime().toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+		}
+		catch (Exception e)
+		{
+			return null;
+		}
+	}
+
 	/** @return whether file names are in UTF-8, or don't need to be (Windows, macOS) */
 	private static boolean utf8FileNames()
 	{
@@ -226,4 +248,4 @@ public class TrackEditor
 
 		Editor.start();
 	}
-}
+}

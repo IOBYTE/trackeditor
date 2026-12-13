@@ -12,6 +12,13 @@ public class Header {
 	private String	copyright	= null;
 	private String	description	= null;
 	private String	disabledPenalties	= null;	// Speed Dreams only: ';' separated list
+	/**
+	 * CSR, experimental: the precision its track loader builds the track in, "float"
+	 * or "double" (null: not set, float). Set on a new track with the experimental
+	 * preference on; kept whenever a track has it. In double the rounding doesn't add up around the lap,
+	 * so the track ends where it starts, as the editor works it out.
+	 */
+	private String	loaderPrecision	= null;
 
 	/**
 	 * @return Returns the name.
@@ -156,6 +163,20 @@ public class Header {
 	{
 		this.disabledPenalties = disabledPenalties;
 	}
+
+	/** @return CSR: "float" or "double", the precision the game builds the track in; null if not set (float) */
+	public String getLoaderPrecision()
+	{
+		return loaderPrecision;
+	}
+
+	public void setLoaderPrecision(String loaderPrecision)
+	{
+		this.loaderPrecision = loaderPrecision;
+	}
+
+	/** the value of "loader precision" that builds the track in doubles (CSR) */
+	public static final String	LOADER_PRECISION_DOUBLE	= "double";
 
 	/**
 	 * @return true if penalty (e.g. "slowdown") is in the disabled penalties list.

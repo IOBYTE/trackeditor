@@ -1,0 +1,164 @@
+package utils.geo;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Locale;
+
+/**
+ * Checks how fine the import's elevation data is, and what it's used for, offline
+ * (made-up sources, no downloads):
+ * <ul>
+ * <li>each height says how far apart the data it came from has its samples: a
+ * source's own, or a coarser one's where it fills in from it (ElevationSource.sample,
+ * fillIn);</li>
+ * <li>the finest data there is is used: where the chosen source has none, or only
+ * coarser, a finer one's, and one that doesn't answer is passed over; the credit
+ * names every source used (ElevationSource.finest);</li>
+ * <li>a track level across (no banking) keeps its climbs and dips: each end the
+ * middle of its edges' heights (EdgeHeights.level); data coarser than
+ * EdgeHeights.BANKING_SPACING (5 m) isn't used for banking;</li>
+ * <li>with data 5 m apart or coarser, the center line's heights are sampled too
+ * (EdgeHeights.centre), which a track level across takes at both its edges.</li>
+ * </ul>
+ */
+public class ElevationCheck
+{
+	private static int	failed;
+
+	/** 25 m data everywhere: 100 m up plus the latitude */
+	static final ElevationSource	COARSE	= new ElevationSource("coarse", "coarse data", 25, 8)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return true;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress)
+		{
+			double[] z = new double[lat.length];
+			for (int i = 0; i < z.length; i++)
+				z[i] = 100 + lat[i];
+			return z;
+		}
+	};
+
+	/** 1 m data at every other point (200 m up plus the latitude), the coarse filling in the rest */
+	static final ElevationSource	FINE	= new ElevationSource("fine", "fine data", 1, 2)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return true;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			for (int i = 0; i < z.length; i++)
+				z[i] = i % 2 == 0 ? 200 + lat[i] : Double.NaN;
+			fillIn(z, lat, lon, null, COARSE);
+			return z;
+		}
+	};
+
+	/** 0.5 m data, but it never answers */
+	static final ElevationSource	DOWN	= new ElevationSource("down", "no answer", 0.5, 2)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return true;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			throw new IOException("no answer");
+		}
+	};
+
+	/** a hill rising north, 1 m in 10 */
+	static double hill(double lat)
+	{
+		return (lat - 0.5) * RacewayFit.EARTH_RADIUS * Math.PI / 180 * 0.1;
+	}
+
+	static ElevationSource hillSource(String name, double resolution)
+	{
+		return new ElevationSource(name, name, resolution, 2)
+		{
+			public boolean covers(double lat, double lon)
+			{
+				return false;
+			}
+
+			public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress)
+			{
+				double[] z = new double[lat.length];
+				for (int i = 0; i < z.length; i++)
+					z[i] = hill(lat[i]);
+				return z;
+			}
+		};
+	}
+
+	static final ElevationSource	HILL_FINE	= hillSource("hill, 1 m", 1), HILL_COARSE = hillSource("hill, 5 m", 5);
+
+	public static void main(String[] args) throws Exception
+	{
+		double[] lat = { 0.1, 0.2, 0.3, 0.4 }, lon = { -150, -150, -150, -150 };
+
+		ElevationSource.Sampled s = FINE.sample(lat, lon, null);
+		check(Arrays.equals(s.resolution, new double[] { 1, 25, 1, 25 }) && s.coarsest() == 25 && s.heights[0] == 200.1 && s.heights[1] == 100.2,
+			"each height says how fine its data is: the source's own, or the coarser one it filled in from",
+			"resolutions " + Arrays.toString(s.resolution) + ", the coarsest " + s.coarsest() + " m");
+
+		ElevationSource.Sampled f = COARSE.finest(lat, lon, null, Arrays.asList(COARSE, DOWN, FINE));
+		check(Arrays.equals(f.resolution, new double[] { 1, 25, 1, 25 }) && f.heights[0] == 200.1 && f.heights[1] == 100.2,
+			"the finest data there is: a finer source's where it has some, the chosen one's elsewhere, one that doesn't answer passed over",
+			"resolutions " + Arrays.toString(f.resolution) + ", heights " + Arrays.toString(f.heights));
+		check(f.names().equals("fine, coarse") && f.credit().equals("fine data; coarse data"), "the credit names every source used, the finest first",
+			"\"" + f.credit() + "\"");
+
+		ElevationSource.Sampled none = COARSE.finest(lat, lon, null, Arrays.asList(COARSE, DOWN));
+		check(none.coarsest() == 25 && none.names().equals("coarse"), "no finer data: the chosen source's", String.format(Locale.US, "%s m", none.coarsest()));
+
+		double[][] level = EdgeHeights.level(new double[] { 10, 12 }, new double[] { 11, 16 });
+		check(Arrays.equals(level[0], new double[] { 10.5, 14 }) && Arrays.equals(level[1], level[0]),
+			"level across (no banking): each end the middle of its edges, the climb kept", Arrays.toString(level[0]));
+		check(EdgeHeights.BANKING_SPACING == 5, "data coarser than 5 m isn't used for banking (at 5 m, the user's choice)", "");
+
+		// a circle 200 m round, 12 m wide, on a hill rising north: the edges' heights
+		// differ by the hill's slope across the track, the center line's between them
+		int n = 100;
+		double[] x = new double[n], y = new double[n], wr = new double[n], wl = new double[n];
+		for (int i = 0; i < n; i++)
+		{
+			double t = 2 * Math.PI * i / n;
+			x[i] = 32 * Math.cos(t);
+			y[i] = 32 * Math.sin(t);
+			wr[i] = wl[i] = 6;
+		}
+		// (in the Pacific, where no real source finer than these covers: nothing is downloaded)
+		RacewayFit fit = RacewayFit.exact(0.5, -150);
+		EdgeHeights fine = EdgeHeights.edges(x, y, wr, wl, fit, 0.5, 0, HILL_FINE, null);
+		EdgeHeights coarse = EdgeHeights.edges(x, y, wr, wl, fit, 0.5, 0, HILL_COARSE, null);
+		double worst = 0, banked = 0;
+		for (int i = 0; i < n; i++)
+		{
+			double[] ll = fit.mapToLatLon(x[i], y[i]);
+			worst = Math.max(worst, Math.abs(coarse.centre[i] - hill(ll[0])));
+			banked = Math.max(banked, Math.abs(coarse.left[i] - coarse.right[i]));
+		}
+		check(fine.centre == null && coarse.centre != null && worst < 1e-6 && banked > 0.1,
+			"data 5 m apart or coarser: the center line's heights sampled too (finer: not)",
+			String.format(Locale.US, "the center line's within %.1g m of the hill's there; the edges differ by up to %.2f m", worst, banked));
+
+		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
+		System.exit(failed == 0 ? 0 : 1);
+	}
+
+	private static void check(boolean ok, String what, String detail)
+	{
+		System.out.println((ok ? "ok      " : "FAILED  ") + what + (detail.isEmpty() ? "" : ": " + detail));
+		if (!ok)
+			failed++;
+	}
+}

@@ -16,10 +16,14 @@ import utils.geo.ElevationMap;
  * there (a relief point's own height is only used without an elevation map), which
  * is the building's base, as the map is flat under it (see BuildingPads).
  *
- * Each line is open, all the way round the outline but its last side: trackgen
- * (EasyMesh) drops the triangles made only of a closed line's points that turn the
- * wrong way, which would leave a hole in a concave building's corner (or under a
- * building drawn clockwise); an open line's are kept. It's an interior relief inside
+ * Each line is open: trackgen (EasyMesh) drops the triangles made only of a closed
+ * line's points that turn the wrong way, which would leave a hole in a concave
+ * building's corner (or under a building drawn clockwise); an open line's are kept.
+ * It goes all the way round the outline and along its last side to CLOSING_GAP short
+ * of where it started, so the terrain meets the building on every side: a line
+ * without its last side lets the terrain cut across there, away from the building's
+ * base. (Ending where it started doesn't do: a point repeated there stops EasyMesh,
+ * and a line back to its first point is a closed line.) It's an interior relief inside
  * the track's lap and an exterior one outside it, as trackgen builds the terrain
  * inside the lap and outside it apart.
  *
@@ -38,6 +42,8 @@ public final class BuildingReliefs
 	public static final double	APART			= 1;
 	/** the shortest side a line has, m: shorter ones are joined to the next */
 	public static final double	SHORTEST_SIDE	= 0.5;
+	/** how far short of its first point a line ends, along the outline's last side, m */
+	static final double			CLOSING_GAP		= SHORTEST_SIDE;
 	/** how far apart a line is checked, m */
 	static final double			STEP			= 0.5;
 
@@ -120,7 +126,7 @@ public final class BuildingReliefs
 				taken.add(ring);
 				Vector<double[]> vertices = new Vector<double[]>();
 				// the game's frame, as AC3D has it: x, the height, and -y
-				for (double[] p : ring)
+				for (double[] p : line(ring))
 					vertices.add(new double[] { p[0] - origin[0], pad.gameBase, -(p[1] - origin[1]) });
 				String name = Reliefs.BUILDING_PREFIX + pad.id + (rings.size() > 1 ? "-" + (r + 1) : "");
 				result.lines.add(new ObjShapeRelief(name, interior ? ObjShapeRelief.ReliefType.Interior : ObjShapeRelief.ReliefType.Exterior,
@@ -129,6 +135,22 @@ public final class BuildingReliefs
 			result.buildings++;
 		}
 		return result;
+	}
+
+	/**
+	 * @return the open line along the ring: its points, and one on its last side
+	 *         CLOSING_GAP short of the first (none on a last side too short for it)
+	 */
+	static double[][] line(double[][] ring)
+	{
+		double[] last = ring[ring.length - 1], first = ring[0];
+		double length = Math.hypot(first[0] - last[0], first[1] - last[1]);
+		if (length <= 2 * CLOSING_GAP)
+			return ring;
+		double[][] line = java.util.Arrays.copyOf(ring, ring.length + 1);
+		double t = (length - CLOSING_GAP) / length;
+		line[ring.length] = new double[] { last[0] + (first[0] - last[0]) * t, last[1] + (first[1] - last[1]) * t };
+		return line;
 	}
 
 	/** @return a ring without sides shorter than SHORTEST_SIDE (a point that near the last kept one is left out) */
@@ -141,6 +163,44 @@ public final class BuildingReliefs
 		while (kept.size() > 1 && Math.hypot(kept.get(0)[0] - kept.get(kept.size() - 1)[0], kept.get(0)[1] - kept.get(kept.size() - 1)[1]) < SHORTEST_SIDE)
 			kept.remove(kept.size() - 1);
 		return kept.toArray(new double[0][]);
+	}
+
+	/**
+	 * The building lines too near the track as it is now (CLEAR, as make keeps them):
+	 * the track changed after they were made (Import features widening a side to its
+	 * barrier, say), and a line across a side stops trackgen ("cannot recover the
+	 * boundary side"). Read where trackgen puts them: from the game's origin as the
+	 * track has it now.
+	 *
+	 * @param lines building lines (Reliefs.getBuildingReliefs)
+	 * @param track the track as the game builds it
+	 * @return the lines too near it; none without a track
+	 */
+	public static List<ObjShapeRelief> tooNear(List<ObjShapeRelief> lines, GameTrack track)
+	{
+		List<ObjShapeRelief> near = new ArrayList<ObjShapeRelief>();
+		if (lines == null || lines.isEmpty() || track == null || track.segs.isEmpty())
+			return near;
+		java.util.function.BiPredicate<Double, Double> nearTrack = utils.geo.Trees.keepOut(trackAreas(track), CLEAR);
+		float[] origin = track.gameOrigin();
+		for (ObjShapeRelief line : lines)
+		{
+			Vector<double[]> v = line.getVertices();
+			boolean found = false;
+			int sides = line.isClosed() ? v.size() : v.size() - 1;
+			for (int i = 0; i < sides && !found; i++)
+			{
+				double[] a = v.get(i), b = v.get((i + 1) % v.size());
+				// the editor's frame: AC3D's x and -z, from the game's origin
+				double ax = a[0] + origin[0], ay = -a[2] + origin[1], bx = b[0] + origin[0], by = -b[2] + origin[1];
+				int n = Math.max(1, (int) Math.ceil(Math.hypot(bx - ax, by - ay) / STEP));
+				for (int k = 0; k <= n && !found; k++)
+					found = nearTrack.test(ax + (bx - ax) * k / n, ay + (by - ay) * k / n);
+			}
+			if (found)
+				near.add(line);
+		}
+		return near;
 	}
 
 	/** @return the track's parts as the game builds them, each step's road and each side's borders, sides and barriers */

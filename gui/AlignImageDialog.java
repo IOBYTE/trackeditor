@@ -684,7 +684,7 @@ public class AlignImageDialog extends JDialog
 			return;
 		}
 		BackgroundImageDialog.apply(editorFrame, name, left, top, res);
-		utils.undo.Undo.add(undo.finish());
+		utils.undo.Undo.addReproducible(undo.finish(), null);
 		savePoints();
 		JOptionPane.showMessageDialog(this, String.format(Locale.US, "Saved %s, %d by %d pixels of %.2f m: it's the 2D view's background.", name, w, h, res),
 			"Align Background Image", JOptionPane.INFORMATION_MESSAGE);

@@ -1,0 +1,24 @@
+AC3Db
+MATERIAL "" rgb 0 0 1  amb 0.2 0.2 0.2  emis 0 0 0  spec 0.5 0.5 0.5  shi 10  trans 0
+OBJECT world
+kids 1
+OBJECT poly
+name "osm-building-way-1"
+data 8
+exterior
+numvert 5
+100 0 -98
+104 0 -98
+104 0 -102
+100 0 -102
+100 0 -98.5
+numsurf 1
+SURF 0x02
+mat 0
+refs 5
+0 0 0
+1 0 0
+2 0 0
+3 0 0
+4 0 0
+kids 0

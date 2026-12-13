@@ -856,23 +856,7 @@ public class TrackChecker
 			java.util.List<String> owners = new java.util.ArrayList<String>();
 			// the step of the track each point is from
 			java.util.List<Integer> steps = new java.util.ArrayList<Integer>();
-			for (int index = 0; index < track.segs.size(); index++)
-			{
-				utils.circuit.GameTrack.Seg main = track.segs.get(index);
-				if (main.barrier[side] != null && main.barrier[side].style == utils.circuit.GameTrack.TR_NO_BARRIER)
-					continue;
-				utils.circuit.GameTrack.Seg outer = main;
-				while (outer.side(side) != null)
-					outer = outer.side(side);
-				float[] start = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL];
-				float[] end = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL];
-				points.add(new double[] { start[0], start[1] });
-				owners.add(String.valueOf(main.name));
-				points.add(new double[] { end[0], end[1] });
-				owners.add(String.valueOf(main.name));
-				steps.add(index);
-				steps.add(index);
-			}
+			terrainEdge(track, side, points, owners, steps);
 			int n = points.size();
 			if (n < 4)
 				continue;
@@ -925,6 +909,203 @@ public class TrackChecker
 						+ "), trackgen's (" + format(at[0] - origin[0]) + ", " + format(at[1] - origin[1]) + "): " + first + "'s and " + second
 						+ "'s " + which + " sides reach past each other, so trackgen can't build the terrain (\"EasyMesh cannot recover the"
 						+ " boundary side\"). Narrow one of those sides or its border so they don't meet\n", segment(second));
+				}
+			}
+		}
+	}
+
+	/**
+	 * The terrain's edge along one hand of the track, as trackgen makes it: the outer
+	 * edges of the track's sides, step by step round the lap, leaving out a side with
+	 * "no barrier" (trackgen joins its neighbours across it).
+	 *
+	 * @param side 0 the right, 1 the left
+	 * @param points filled with the edge's points, two a step, in the editor's frame
+	 * @param owners filled with the segment each point is from
+	 * @param steps filled with the step of the track each point is from
+	 */
+	private static void terrainEdge(utils.circuit.GameTrack track, int side, java.util.List<double[]> points, java.util.List<String> owners,
+		java.util.List<Integer> steps)
+	{
+		for (int index = 0; index < track.segs.size(); index++)
+		{
+			utils.circuit.GameTrack.Seg main = track.segs.get(index);
+			if (main.barrier[side] != null && main.barrier[side].style == utils.circuit.GameTrack.TR_NO_BARRIER)
+				continue;
+			utils.circuit.GameTrack.Seg outer = main;
+			while (outer.side(side) != null)
+				outer = outer.side(side);
+			float[] start = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_SL];
+			float[] end = outer.vertex[side == 0 ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL];
+			points.add(new double[] { start[0], start[1] });
+			owners.add(String.valueOf(main.name));
+			points.add(new double[] { end[0], end[1] });
+			owners.add(String.valueOf(main.name));
+			steps.add(index);
+			steps.add(index);
+		}
+	}
+
+	/** a relief file's line, in trackgen's frame (x and y: AC3D's x and -z) */
+	private static final class ReliefLine
+	{
+		final String		name;
+		final int			linenum;
+		final double[][]	points;
+		final boolean		closed;
+
+		ReliefLine(String name, int linenum, double[][] points, boolean closed)
+		{
+			this.name = name;
+			this.linenum = linenum;
+			this.points = points;
+			this.closed = closed;
+		}
+
+		int sides()
+		{
+			return closed ? points.length : points.length - 1;
+		}
+
+		double[] point(int k)
+		{
+			return points[k % points.length];
+		}
+	}
+
+	/**
+	 * Where a relief file's line crosses the terrain's edge (the outer edges of the
+	 * track's sides, see checkTerrainEdges) or another line, or itself: trackgen keeps
+	 * both as sides of its triangles, and two that cross stop it ("EasyMesh cannot
+	 * recover the boundary side"). A building's line made before the track changed
+	 * (its sides widened by Import features, say) can end up across a side. One
+	 * message a line. A track the game can't build isn't checked.
+	 *
+	 * @param objects the relief file's lines (top-level poly objects with interior or exterior data)
+	 */
+	private void checkReliefCrossings(String reliefFile, java.util.List<Ac3dObject> objects)
+	{
+		java.util.List<ReliefLine> reliefs = new java.util.ArrayList<ReliefLine>();
+		for (Ac3dObject object : objects)
+		{
+			java.util.List<double[]> vertices = object.getVertices();
+			for (Ac3dSurface surface : object.getSurfaces())
+			{
+				if (!surface.isOpenLine() && !surface.isClosedLine())
+					continue;
+				java.util.List<double[]> points = new java.util.ArrayList<double[]>();
+				for (Ac3dSurface.Ref ref : surface.getRefs())
+					if (ref.index >= 0 && ref.index < vertices.size())
+						points.add(new double[] { vertices.get(ref.index)[0], -vertices.get(ref.index)[2] });
+				if (points.size() >= 2)
+					reliefs.add(new ReliefLine(object.getName(), object.getLinenum(), points.toArray(new double[0][]), surface.isClosedLine()));
+			}
+		}
+		if (reliefs.isEmpty())
+			return;
+		utils.circuit.GameTrack track;
+		try
+		{
+			track = utils.circuit.GameTrack.build(trackContext);
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		if (track == null || track.segs.size() < 3)
+			return;
+		for (utils.circuit.GameTrack.Seg main : track.segs)
+			for (float[] v : main.vertex)
+				if (v != null && !(Float.isFinite(v[0]) && Float.isFinite(v[1])))
+					return;
+		float[] origin = track.gameOrigin();
+		// every line as sides: the terrain's two edges (in trackgen's frame) and the relief lines
+		java.util.List<double[]> from = new java.util.ArrayList<double[]>(), to = new java.util.ArrayList<double[]>();
+		// what each side is: -1 - hand for the terrain's edges, else the relief line's index; and where along it
+		java.util.List<int[]> whose = new java.util.ArrayList<int[]>();
+		java.util.List<String> owner = new java.util.ArrayList<String>();
+		for (int side = 0; side < 2; side++)
+		{
+			java.util.List<double[]> points = new java.util.ArrayList<double[]>();
+			java.util.List<String> owners = new java.util.ArrayList<String>();
+			terrainEdge(track, side, points, owners, new java.util.ArrayList<Integer>());
+			int n = points.size();
+			for (int k = 0; n >= 4 && k < n; k++)
+			{
+				double[] p = points.get(k), q = points.get((k + 1) % n);
+				from.add(new double[] { p[0] - origin[0], p[1] - origin[1] });
+				to.add(new double[] { q[0] - origin[0], q[1] - origin[1] });
+				whose.add(new int[] { -1 - side, k, n });
+				owner.add(owners.get(k));
+			}
+		}
+		for (int r = 0; r < reliefs.size(); r++)
+		{
+			ReliefLine line = reliefs.get(r);
+			for (int k = 0; k < line.sides(); k++)
+			{
+				from.add(line.point(k));
+				to.add(line.point(k + 1));
+				whose.add(new int[] { r, k, line.points.length });
+				owner.add(null);
+			}
+		}
+		int count = from.size();
+		Integer[] order = new Integer[count];
+		for (int k = 0; k < count; k++)
+			order[k] = k;
+		java.util.Arrays.sort(order, (a, c) -> Double.compare(Math.min(from.get(a)[0], to.get(a)[0]), Math.min(from.get(c)[0], to.get(c)[0])));
+		java.util.Set<Integer> reported = new java.util.HashSet<Integer>();
+		for (int i = 0; i < count; i++)
+		{
+			int a = order[i];
+			double[] p = from.get(a), q = to.get(a);
+			double maxX = Math.max(p[0], q[0]);
+			for (int j = i + 1; j < count; j++)
+			{
+				int c = order[j];
+				double[] u = from.get(c), v = to.get(c);
+				if (Math.min(u[0], v[0]) > maxX)
+					break;
+				int[] wa = whose.get(a), wc = whose.get(c);
+				// the terrain's edges are checkTerrainEdges'
+				if (wa[0] < 0 && wc[0] < 0)
+					continue;
+				// a line's sides next to each other share a point
+				if (wa[0] == wc[0] && (Math.abs(wa[1] - wc[1]) <= 1 || Math.abs(wa[1] - wc[1]) >= wa[2] - 1))
+					continue;
+				if (Math.max(u[1], v[1]) < Math.min(p[1], q[1]) || Math.min(u[1], v[1]) > Math.max(p[1], q[1]))
+					continue;
+				double[] at = crossing(p, q, u, v);
+				if (at == null)
+					continue;
+				// the relief line reported (the first of two lines)
+				int[] line = wa[0] >= 0 ? wa : wc, other = line == wa ? wc : wa;
+				String edgeOwner = owner.get(line == wa ? c : a);
+				if (!reported.add(line[0]))
+					continue;
+				ReliefLine relief = reliefs.get(line[0]);
+				String what = relief.name != null ? "\"" + relief.name + "\"" : "a line";
+				String place = "at trackgen's (" + format(at[0]) + ", " + format(at[1]) + ")";
+				if (other[0] < 0)
+				{
+					String which = other[0] == -1 ? "right" : "left";
+					report.append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what + " crosses the terrain's " + which
+						+ " edge " + place + ", the outer edge of " + edgeOwner + "'s " + which + " side, so trackgen can't build the terrain (\"EasyMesh cannot recover"
+						+ " the boundary side\"). Move the line off the track's side"
+						+ (relief.name != null && relief.name.startsWith(utils.circuit.Reliefs.BUILDING_PREFIX)
+							? ", or make the elevation map again (Properties > Terrain > Generate), which leaves out the lines of buildings this near the track,"
+							: "")
+						+ " or narrow the side\n", segment(edgeOwner));
+				}
+				else
+				{
+					ReliefLine second = reliefs.get(other[0]);
+					reported.add(other[0]);
+					report.append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what
+						+ (other[0] == line[0] ? " crosses itself " : " and " + (second.name != null ? "\"" + second.name + "\"" : "the line") + " (line " + second.linenum + ") cross ")
+						+ place + ", so trackgen can't build the terrain (\"EasyMesh cannot recover the boundary side\"). Move or remove one of them\n",
+						properties("Terrain"));
 				}
 			}
 		}
@@ -2879,6 +3060,9 @@ public class TrackChecker
 						report.append("Terrain Generation relief file " + reliefFile + " : no interior or exterior lines\n");
 					}
 
+					// the lines trackgen uses, for where they cross the terrain's edge or each other
+					java.util.List<Ac3dObject> lines = new java.util.ArrayList<Ac3dObject>();
+
 					if (root != null && "world".equals(root.getType()))
 					{
 						for (int i = 0; i < root.getKids().size(); i++)
@@ -2888,6 +3072,9 @@ public class TrackChecker
 							if ("poly".equals(object.getType()))
 							{
 								String data = object.getData();
+
+								if (data != null && (isReliefData(data) || torcs))
+									lines.add(object);
 
 								if (data == null)
 								{
@@ -2919,6 +3106,8 @@ public class TrackChecker
 								}
 							}
 						}
+
+						checkReliefCrossings(reliefFile, lines);
 					}
 				}
 				catch (Ac3dException e)

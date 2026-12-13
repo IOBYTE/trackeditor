@@ -38,7 +38,7 @@ public  class Properties
 	// new instance in place, and the views have to hear about its changes too
 	private static volatile Vector<ActionListener>	propertiesListeners	= new Vector<ActionListener>();
 	public final String			title					= "trackeditor";
-	public final String			version					= "1.9.4";
+	public final String			version					= "1.9.5";
 	private String				path;
 
 	private double				imageScale				= 1;
@@ -93,6 +93,20 @@ public  class Properties
 	private double				barrierWallLevelOff		= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
 	private String				elevationSource			= null;
+	/** how the track was imported from OpenStreetMap: the import's settings, a line each (OsmImportDialog.importSettings); null when it wasn't */
+	private String				osmImport				= null;
+	/** the game the track was last saved for (utils.GameType's name), or null when not known (a project from before) */
+	private String				gameType				= null;
+	/** whether CSR's experimental preference (variable-width borders) was on when the track was last saved, or null when not known */
+	private Boolean				variableBorderWidth		= null;
+	/** the edits made after an OpenStreetMap import that can't be made again from what's kept, a line each; null for none */
+	private String				editedAfterImport		= null;
+	/** the track file's version when it was last saved (Header.getVersion), or null when not known */
+	private Integer				trackVersion			= null;
+	/** when the jar of the editor the track was last saved with was created (TrackEditor.jarCreated), or null when not known */
+	private String				editorJarCreated		= null;
+	private String				zippedCorners			= null;
+	private Double				zippedTolerance			= null;
 	// whether the background image is shown (the Show background button)
 	private boolean				showBackground			= true;
 	// trackgen -H: height bands in the stepped elevation map (-E 4, -E 0); 0 is trackgen's default
@@ -886,6 +900,160 @@ public  class Properties
 	public void setElevationSource(String elevationSource)
 	{
 		this.elevationSource = elevationSource;
+	}
+
+	/**
+	 * @return how the track was imported from OpenStreetMap, so that it's known how
+	 *         it was made: when, from which data, and every setting the import used,
+	 *         a line each (OsmImportDialog.importSettings); null when it wasn't
+	 */
+	public String getOsmImport()
+	{
+		return osmImport;
+	}
+
+	public void setOsmImport(String osmImport)
+	{
+		this.osmImport = osmImport;
+	}
+
+	/**
+	 * @return the game the track was last saved for (utils.GameType's name), so it's
+	 *         known how it was made; null when not known
+	 */
+	public String getGameType()
+	{
+		return gameType;
+	}
+
+	public void setGameType(String gameType)
+	{
+		this.gameType = gameType;
+	}
+
+	/**
+	 * @return whether CSR's experimental preference (variable-width borders) was on
+	 *         when the track was last saved, so it's known how it was made; null
+	 *         when not known
+	 */
+	public Boolean getVariableBorderWidth()
+	{
+		return variableBorderWidth;
+	}
+
+	public void setVariableBorderWidth(Boolean variableBorderWidth)
+	{
+		this.variableBorderWidth = variableBorderWidth;
+	}
+
+	/** @return the track file's version when it was last saved (Header.getVersion), so it's known how it was made; null when not known */
+	public Integer getTrackVersion()
+	{
+		return trackVersion;
+	}
+
+	public void setTrackVersion(Integer trackVersion)
+	{
+		this.trackVersion = trackVersion;
+	}
+
+	/**
+	 * @return when the jar of the editor the track was last saved with was created
+	 *         (UTC, ISO 8601: TrackEditor.jarCreated), which build made it; null when
+	 *         not known (or run from a class folder)
+	 */
+	public String getEditorJarCreated()
+	{
+		return editorJarCreated;
+	}
+
+	public void setEditorJarCreated(String editorJarCreated)
+	{
+		this.editorJarCreated = editorJarCreated;
+	}
+
+	/**
+	 * @return Import features' option: how the corners whose sides are zipped are
+	 *         fitted when the track is fitted again (TrackFitter.Zipped's name); null
+	 *         for the default
+	 */
+	public String getZippedCorners()
+	{
+		return zippedCorners;
+	}
+
+	public void setZippedCorners(String zippedCorners)
+	{
+		this.zippedCorners = zippedCorners;
+	}
+
+	/** @return Import features' option: how far a zipped corner's edges may be from the data's, m; null for the default */
+	public Double getZippedTolerance()
+	{
+		return zippedTolerance;
+	}
+
+	public void setZippedTolerance(Double zippedTolerance)
+	{
+		this.zippedTolerance = zippedTolerance;
+	}
+
+	/**
+	 * @return the edits made after the track was imported from OpenStreetMap
+	 *         (getOsmImport) that can't be made again from what's kept: edits by hand,
+	 *         not Import features (its settings are in the project) or the invisible
+	 *         barriers (kept in the source folder); a line each, how many times and
+	 *         what (the undo step's description); null for none, or not imported
+	 */
+	public String getEditedAfterImport()
+	{
+		return editedAfterImport;
+	}
+
+	public void setEditedAfterImport(String editedAfterImport)
+	{
+		this.editedAfterImport = editedAfterImport;
+	}
+
+	/**
+	 * Counts an edit made after the import in getEditedAfterImport: a line each kind,
+	 * "3 x what", in the order they were first made.
+	 *
+	 * @param what the edit (its undo step's description)
+	 * @param by +1 for one more (made or redone), -1 for one fewer (undone)
+	 */
+	public void countEditAfterImport(String what, int by)
+	{
+		java.util.LinkedHashMap<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+		if (editedAfterImport != null)
+			for (String line : editedAfterImport.split("\n"))
+			{
+				int x = line.indexOf(" x ");
+				try
+				{
+					if (x > 0)
+					{
+						counts.put(line.substring(x + 3), Integer.parseInt(line.substring(0, x).trim()));
+						continue;
+					}
+				}
+				catch (NumberFormatException e)
+				{
+					// not counted: kept as it is
+				}
+				if (!line.trim().isEmpty())
+					counts.put(line, 1);
+			}
+		Integer had = counts.get(what);
+		int n = (had == null ? 0 : had) + by;
+		if (n > 0)
+			counts.put(what, n);
+		else
+			counts.remove(what);
+		StringBuilder b = new StringBuilder();
+		for (java.util.Map.Entry<String, Integer> e : counts.entrySet())
+			b.append(b.length() == 0 ? "" : "\n").append(e.getValue()).append(" x ").append(e.getKey());
+		editedAfterImport = b.length() == 0 ? null : b.toString();
 	}
 
 	/** @return whether trackgen makes the start bridge */

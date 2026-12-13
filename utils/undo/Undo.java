@@ -41,6 +41,44 @@ public class Undo
 	private static List<Runnable>			listeners		= new ArrayList<Runnable>();
 	/** what the steps added with one say they undo, in place of their own (getDescription) */
 	private static java.util.Map<UndoInterface, String>	descriptions	= new java.util.IdentityHashMap<UndoInterface, String>();
+	/** the steps that can be made again from what's kept (addReproducible) */
+	private static java.util.Set<UndoInterface>			reproducible	= java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<UndoInterface, Boolean>());
+	/** told of each step added, undone and redone, or null */
+	private static Recorder								recorder;
+
+	/**
+	 * Told of each step added, undone, redone or dropped (pop), and whether it can
+	 * be made again from what's kept (a dialog's settings in the project, a file in
+	 * the track's source folder): for the project's record of the edits that can't
+	 * (Properties.getEditedAfterImport).
+	 */
+	public interface Recorder
+	{
+		/** @param by +1 for a step added or redone, -1 for one undone or dropped */
+		void step(UndoInterface step, String description, boolean reproducible, int by);
+	}
+
+	public static void setRecorder(Recorder r)
+	{
+		recorder = r;
+	}
+
+	private static void record(UndoInterface step, int by)
+	{
+		if (recorder != null)
+			recorder.step(step, describe(step), reproducible.contains(step), by);
+	}
+
+	/**
+	 * Adds a step that can be made again from what's kept: a dialog's whose settings
+	 * the project keeps (Import features), or an edit kept in a file in the track's
+	 * source folder (the invisible barriers).
+	 */
+	public static void addReproducible(UndoInterface undo, String description)
+	{
+		reproducible.add(undo);
+		add(undo, description);
+	}
 
 	/**
 	 *  
@@ -66,6 +104,7 @@ public class Undo
 			undoSegments.remove(last);
 			redoSegments.add(last);
 			last.undo();
+			record(last, -1);
 			changed();
 			return last;
 		}
@@ -88,6 +127,7 @@ public class Undo
 			redoSegments.remove(last);
 			undoSegments.add(last);
 			last.redo();
+			record(last, 1);
 			changed();
 			return last;
 		}
@@ -103,8 +143,12 @@ public class Undo
 	{
 		undoSegments.add(undo);
 		for (UndoInterface dropped : redoSegments)
+		{
 			descriptions.remove(dropped);
+			reproducible.remove(dropped);
+		}
 		redoSegments.clear();
+		record(undo, 1);
 		changed();
 	}
 
@@ -145,6 +189,7 @@ public class Undo
 		undoSegments.clear();
 		redoSegments.clear();
 		descriptions.clear();
+		reproducible.clear();
 		changed();
 	}
 
@@ -154,7 +199,9 @@ public class Undo
 		{
 			UndoInterface last = undoSegments.lastElement();
 			undoSegments.remove(last);
+			record(last, -1);
 			descriptions.remove(last);
+			reproducible.remove(last);
 			changed();
 		}
 	}
@@ -164,7 +211,9 @@ public class Undo
 	{
 		if (redoSegments.size() > 0)
 		{
-			descriptions.remove(redoSegments.remove(redoSegments.size() - 1));
+			UndoInterface dropped = redoSegments.remove(redoSegments.size() - 1);
+			descriptions.remove(dropped);
+			reproducible.remove(dropped);
 			changed();
 		}
 	}

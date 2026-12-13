@@ -242,6 +242,12 @@ CASES = [
     ('side-step-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.003, end=4.003))))),
     # a step of 2 cm is meant (a side meeting a barrier, say): not reported
     ('side-step-large-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.02, end=4.02))))),
+    # CSR builds a track in doubles when its header asks for it: saving keeps it with the experimental preference on
+    ('loader-precision-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
+    # and without it: the game builds the track with it, so saving keeps it whenever a track has it
+    ('loader-precision-not-experimental-csr', '--game csr --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
+    # Speed Dreams doesn't read it: saving for Speed Dreams removes it
+    ('loader-precision-sd', '--game sd --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     ('border-variable-width-past-curve-center-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(turn1=curve('turn 1', radius=20,
         right=side('Right', border=[num('start width', 0.5, 'm'), num('end width', 12, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')])),
         turn2=curve('turn 2', radius=20)))),
@@ -353,6 +359,13 @@ CASES = [
         surface('curb', 'curb.png'), surface('wall', 'wall.png')])),
     ('3d-description-missing', SD, track('oval'), {'ac': False}),
     ('relief-file-missing', SD, track('oval', terrain=text('relief file', 'oval-relief.ac'))),
+    # a building's relief line across front's right side, outside the lap (the side's outer edge is
+    # trackgen's y = 100 there): trackgen can't build the terrain
+    ('relief-crosses-terrain-edge-csr', '--game csr oval/oval.xml', track('oval', terrain=text('relief file', 'oval-relief.ac')),
+        {'add': {'oval-relief.ac': 'AC3Db\nMATERIAL "" rgb 0 0 1  amb 0.2 0.2 0.2  emis 0 0 0  spec 0.5 0.5 0.5  shi 10  trans 0\nOBJECT world\nkids 1\nOBJECT poly\nname "osm-building-way-1"\ndata 8\nexterior\nnumvert 5\n100 0 -98\n104 0 -98\n104 0 -102\n100 0 -102\n100 0 -98.5\nnumsurf 1\nSURF 0x02\nmat 0\nrefs 5\n0 0 0\n1 0 0\n2 0 0\n3 0 0\n4 0 0\nkids 0\n'}}),
+    # two relief lines outside the lap crossing each other
+    ('relief-lines-cross-csr', '--game csr oval/oval.xml', track('oval', terrain=text('relief file', 'oval-relief.ac')),
+        {'add': {'oval-relief.ac': 'AC3Db\nMATERIAL "" rgb 0 0 1  amb 0.2 0.2 0.2  emis 0 0 0  spec 0.5 0.5 0.5  shi 10  trans 0\nOBJECT world\nkids 2\nOBJECT poly\nname "line-a"\ndata 8\nexterior\nnumvert 2\n100 0 -80\n110 0 -90\nnumsurf 1\nSURF 0x02\nmat 0\nrefs 2\n0 0 0\n1 0 0\nkids 0\nOBJECT poly\nname "line-b"\ndata 8\nexterior\nnumvert 2\n100 0 -90\n110 0 -80\nnumsurf 1\nSURF 0x02\nmat 0\nrefs 2\n0 0 0\n1 0 0\nkids 0\n'}}),
     # accc's group distances (Export ACC): they have to rise from group 1 to group 3, each more than 0
     ('acc-group-distances-not-rising', SD, track('oval', terrain='\n'.join([num('acc group 1 distance', 500, 'm'),
         num('acc group 2 distance', 300, 'm'), num('acc group 3 distance', 1000, 'm')]))),

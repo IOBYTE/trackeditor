@@ -100,6 +100,7 @@ set(_JAVA_SRC
       utils/MutableInteger.java
       utils/MutableString.java
       utils/Project.java
+      utils/ImportRecord.java
       utils/ProjectFile.java
       utils/Properties.java
       utils/SegmentSliderLayout.java
@@ -131,6 +132,7 @@ set(_JAVA_SRC
       utils/geo/BuildingPads.java
       utils/geo/DataCredits.java
       utils/geo/EdgeHeights.java
+      utils/geo/Dgt.java
       utils/geo/ElevationMap.java
       utils/geo/ElevationSource.java
       utils/geo/GeoTiff.java
@@ -139,6 +141,8 @@ set(_JAVA_SRC
       utils/geo/Json.java
       utils/geo/RacewayFit.java
       utils/geo/RacewayLoop.java
+      utils/geo/SmoothingSpline.java
+      utils/geo/RacewaySplines.java
       utils/geo/Places.java
       utils/geo/Projections.java
       utils/geo/BritishGrid.java

@@ -49,6 +49,24 @@ public final class RacewayLoop
 	private double[][]					halves;
 	/** how many points have both edges from the outline (halfWidths) */
 	private int							outlined;
+	/** the loop's pieces by grid cell (crossesLoop), worked out when first asked for */
+	private Map<Long, List<Integer>>	loopGrid;
+	/** the center line as a smoothing spline (build's spline), the points on it, or null when there's none */
+	private SmoothingSpline.Curve		centre;
+	/** how far along centre each point is, m */
+	private double[]					along;
+	/** the outline's edges as smoothing splines (setOutlines' spline), or null when there are none */
+	private List<SmoothingSpline.Curve>	edgeCurves;
+	/** where rays meet them (edge) */
+	private SmoothingSpline.Index		edgeIndex;
+	/** the splines' tolerance, m (0 for none) */
+	private double						splineTolerance;
+	/** a fixed-width track's width all round, m (setFixedWidth), or 0 */
+	private double						oneWidth;
+	/** of the points its width was taken from, how many had a width tag and how many the outline's width */
+	private int							fixedFromTags, fixedFromOutline;
+	/** for each point, whether the outline gave both its edges (halfWidths) */
+	private boolean[]					outlinedAt;
 
 	/** the outline's grid cells' size, m */
 	private static final double	CELL			= 25;
@@ -177,20 +195,330 @@ public final class RacewayLoop
 	 */
 	public void setOutlines(List<Raceways.Outline> lines)
 	{
+		setOutlines(lines, 0);
+	}
+
+	/**
+	 * @param spline how far the outline may be from its points, m, as smoothing
+	 *            splines through them (SmoothingSpline: the least bending within
+	 *            that, sharp corners kept, such as where a pit exit merges); 0 for its
+	 *            straight lines between them
+	 */
+	public void setOutlines(List<Raceways.Outline> lines, double spline)
+	{
 		halves = null;
 		outline = null;
+		edgeCurves = null;
+		edgeIndex = null;
 		if (lines == null || lines.isEmpty())
 			return;
 		outline = new HashMap<Long, List<double[]>>();
+		if (spline > 0)
+		{
+			edgeCurves = new ArrayList<SmoothingSpline.Curve>();
+			splineTolerance = spline;
+		}
 		for (Raceways.Outline line : lines)
-			for (int i = 0; i + 1 < line.lat.length; i++)
+		{
+			int n = line.lat.length;
+			double[] px = new double[n], py = new double[n];
+			for (int i = 0; i < n; i++)
 			{
-				double[] a = xy(line.lat[i], line.lon[i]), b = xy(line.lat[i + 1], line.lon[i + 1]);
-				double[] piece = { a[0], a[1], b[0], b[1] };
-				for (long cx = cell(Math.min(a[0], b[0])); cx <= cell(Math.max(a[0], b[0])); cx++)
-					for (long cy = cell(Math.min(a[1], b[1])); cy <= cell(Math.max(a[1], b[1])); cy++)
-						outline.computeIfAbsent(key(cx, cy), k -> new ArrayList<double[]>()).add(piece);
+				double[] a = xy(line.lat[i], line.lon[i]);
+				px[i] = a[0];
+				py[i] = a[1];
 			}
+			boolean closed = n > 2 && Math.hypot(px[0] - px[n - 1], py[0] - py[n - 1]) < 0.01;
+			if (spline > 0 && n > 2)
+				// the edges: the line without its pieces across the loop (where two areas
+				// meet across the track), each run smoothed on its own, its ends held
+				for (double[][] run : edgeRuns(px, py, closed))
+				{
+					SmoothingSpline.Curve curve = SmoothingSpline.fit(run[0], run[1], run[2][0] > 0, spline);
+					edgeCurves.add(curve);
+					double[] cx = curve.x, cy = curve.y;
+					if (run[2][0] > 0)
+					{
+						// round to the first sample again
+						cx = java.util.Arrays.copyOf(cx, cx.length + 1);
+						cy = java.util.Arrays.copyOf(cy, cy.length + 1);
+						cx[cx.length - 1] = cx[0];
+						cy[cy.length - 1] = cy[0];
+					}
+					addOutline(cx, cy);
+				}
+			else
+				addOutline(px, py);
+		}
+		if (edgeCurves != null)
+			edgeIndex = new SmoothingSpline.Index(edgeCurves);
+	}
+
+	/**
+	 * Makes the track a fixed width: the same each side all round, the width most of
+	 * it has (oneWidth), its edges the center line's either side. Each point's width is
+	 * its way's width tag, else the outline's width there (its surface's edges, measured
+	 * as a variable-width track's are), else the default; the track keeps no outline
+	 * (an outline's edges are a variable-width track's).
+	 *
+	 * @param lines the outline (as setOutlines), or null for none
+	 * @param spline the outline's splines' tolerance (as setOutlines)
+	 */
+	public void setFixedWidth(List<Raceways.Outline> lines, double spline)
+	{
+		oneWidth = 0;
+		setOutlines(lines, spline);
+		double[][] measured = halfWidths();
+		int n = width.length;
+		double[] w = new double[n];
+		fixedFromTags = 0;
+		fixedFromOutline = 0;
+		for (int i = 0; i < n; i++)
+		{
+			if (tagged[i])
+			{
+				w[i] = width[i];
+				fixedFromTags++;
+			}
+			else if (outlinedAt != null && outlinedAt[i])
+			{
+				w[i] = measured[0][i] + measured[1][i];
+				fixedFromOutline++;
+			}
+			else
+				w[i] = width[i];
+		}
+		setOutlines(null, 0);
+		java.util.Arrays.sort(w);
+		// (to 0.1 m, as the fitter gives a track's width)
+		oneWidth = n == 0 ? 0 : Math.round(w[n / 2] * 10) / 10.0;
+		halves = null;
+	}
+
+	/** @return of the points a fixed-width track's width was taken from (setFixedWidth), how many had a width tag and how many the outline's width */
+	public int[] fixedWidthFrom()
+	{
+		return new int[] { fixedFromTags, fixedFromOutline };
+	}
+
+	/** @return the width a fixed-width track is all round (setFixedWidth), m, or 0 for none */
+	public double fixedWidth()
+	{
+		return oneWidth;
+	}
+
+	/** @return the center line as a smoothing spline, its points on it (build's spline), or null when there's none */
+	public SmoothingSpline.Curve centreSpline()
+	{
+		return centre;
+	}
+
+	/** @return how far along the center line's spline each point is, m, or null when there's none */
+	public double[] alongSpline()
+	{
+		return along;
+	}
+
+	/** @return the outline's edges as smoothing splines (setOutlines' spline), or null when there are none */
+	public List<SmoothingSpline.Curve> edgeSplines()
+	{
+		return edgeCurves;
+	}
+
+	/**
+	 * @param start the point the track starts at
+	 * @param reverse the other way round
+	 * @return the center line's spline as the importer's data has it (data's start
+	 *         and reverse): from the start, the way the track goes; null when there's
+	 *         no spline
+	 */
+	public utils.TrackFitter.CentreLine centreLine(final int start, final boolean reverse)
+	{
+		if (centre == null)
+			return null;
+		final SmoothingSpline.Curve curve = centre;
+		final double total = curve.length(), from = along[start];
+		final int n = x.length;
+		final double[] data = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			int i = reverse ? ((start - k) % n + n) % n : (start + k) % n;
+			double d = reverse ? from - along[i] : along[i] - from;
+			data[k] = k == 0 ? 0 : ((d % total) + total) % total;
+		}
+		return new utils.TrackFitter.CentreLine()
+		{
+			private double on(double s)
+			{
+				return reverse ? from - s : from + s;
+			}
+
+			public double length()
+			{
+				return total;
+			}
+
+			public double[] at(double s)
+			{
+				return curve.at(on(s));
+			}
+
+			public double[] tangent(double s)
+			{
+				double[] t = curve.tangent(on(s));
+				return reverse ? new double[] { -t[0], -t[1] } : t;
+			}
+
+			public double[] dataAlong()
+			{
+				return data.clone();
+			}
+		};
+	}
+
+	/** @return how far the splines may be from OpenStreetMap's points, m; 0 when there are none */
+	public double splineTolerance()
+	{
+		return centre != null || edgeCurves != null ? splineTolerance : 0;
+	}
+
+	/**
+	 * @param lines the outline's lines, x and y (m)
+	 * @param cx the center line's points, x (m), round
+	 * @param cy and y
+	 * @param spline how far the splines may be from the lines' points, m
+	 * @return the outline's edges as smoothing splines, as setOutlines makes them: the
+	 *         lines without their pieces across the center line, each run on its own
+	 */
+	public static List<SmoothingSpline.Curve> edgeSplines(List<double[][]> lines, double[] cx, double[] cy, double spline)
+	{
+		RacewayLoop centre = new RacewayLoop(0, 0, cx, cy, new double[cx.length], new boolean[cx.length], false, null);
+		List<SmoothingSpline.Curve> curves = new ArrayList<SmoothingSpline.Curve>();
+		for (double[][] line : lines)
+		{
+			int n = line.length;
+			if (n < 2)
+				continue;
+			double[] px = new double[n], py = new double[n];
+			for (int i = 0; i < n; i++)
+			{
+				px[i] = line[i][0];
+				py[i] = line[i][1];
+			}
+			boolean closed = n > 2 && Math.hypot(px[0] - px[n - 1], py[0] - py[n - 1]) < 0.01;
+			for (double[][] run : centre.edgeRuns(px, py, closed))
+				curves.add(SmoothingSpline.fit(run[0], run[1], run[2][0] > 0, spline));
+		}
+		return curves;
+	}
+
+	/** adds a line's pieces to the outline's grid */
+	private void addOutline(double[] px, double[] py)
+	{
+		for (int i = 0; i + 1 < px.length; i++)
+		{
+			double[] piece = { px[i], py[i], px[i + 1], py[i + 1] };
+			for (long cx = cell(Math.min(px[i], px[i + 1])); cx <= cell(Math.max(px[i], px[i + 1])); cx++)
+				for (long cy = cell(Math.min(py[i], py[i + 1])); cy <= cell(Math.max(py[i], py[i + 1])); cy++)
+					outline.computeIfAbsent(key(cx, cy), k -> new ArrayList<double[]>()).add(piece);
+		}
+	}
+
+	/**
+	 * @return the line's runs between its pieces that cross the loop (not edges: a
+	 *         line across the track, where two areas meet): x, y, and whether the run
+	 *         is the whole closed line ({1}) or not ({0})
+	 */
+	private List<double[][]> edgeRuns(double[] px, double[] py, boolean closed)
+	{
+		int n = px.length, pieces = n - 1;
+		boolean[] across = new boolean[pieces];
+		boolean any = false;
+		for (int i = 0; i < pieces; i++)
+			any |= across[i] = crossesLoop(px[i], py[i], px[i + 1], py[i + 1]);
+		List<double[][]> runs = new ArrayList<double[][]>();
+		if (!any)
+		{
+			double[] rx = closed ? java.util.Arrays.copyOf(px, n - 1) : px, ry = closed ? java.util.Arrays.copyOf(py, n - 1) : py;
+			runs.add(new double[][] { rx, ry, { closed ? 1 : 0 } });
+			return runs;
+		}
+		// for a closed line, the runs start after a piece across, and may go round past its end
+		int first = 0;
+		if (closed)
+			while (!across[first])
+				first++;
+		List<double[]> run = new ArrayList<double[]>();
+		int count = closed ? pieces : pieces;
+		int start = closed ? first + 1 : 0;
+		if (!closed)
+			run.add(new double[] { px[0], py[0] });
+		else
+			run.add(new double[] { px[start % pieces], py[start % pieces] });
+		for (int k = 0; k < count; k++)
+		{
+			int i = (start + k) % pieces;
+			if (across[i])
+			{
+				if (run.size() >= 2)
+					runs.add(toRun(run));
+				run = new ArrayList<double[]>();
+				run.add(new double[] { px[i + 1], py[i + 1] });
+				continue;
+			}
+			run.add(new double[] { px[i + 1], py[i + 1] });
+		}
+		if (run.size() >= 2)
+			runs.add(toRun(run));
+		return runs;
+	}
+
+	private static double[][] toRun(List<double[]> run)
+	{
+		double[] x = new double[run.size()], y = new double[run.size()];
+		for (int i = 0; i < x.length; i++)
+		{
+			x[i] = run.get(i)[0];
+			y[i] = run.get(i)[1];
+		}
+		return new double[][] { x, y, { 0 } };
+	}
+
+	/** @return whether the piece from (ax, ay) to (bx, by) crosses the loop's center line */
+	private boolean crossesLoop(double ax, double ay, double bx, double by)
+	{
+		int n = x.length;
+		if (loopGrid == null)
+		{
+			loopGrid = new HashMap<Long, List<Integer>>();
+			for (int i = 0; i < n; i++)
+			{
+				int j = (i + 1) % n;
+				for (long cx = cell(Math.min(x[i], x[j])); cx <= cell(Math.max(x[i], x[j])); cx++)
+					for (long cy = cell(Math.min(y[i], y[j])); cy <= cell(Math.max(y[i], y[j])); cy++)
+						loopGrid.computeIfAbsent(key(cx, cy), k -> new ArrayList<Integer>()).add(i);
+			}
+		}
+		for (long cx = cell(Math.min(ax, bx)); cx <= cell(Math.max(ax, bx)); cx++)
+			for (long cy = cell(Math.min(ay, by)); cy <= cell(Math.max(ay, by)); cy++)
+			{
+				List<Integer> near = loopGrid.get(key(cx, cy));
+				if (near == null)
+					continue;
+				for (int i : near)
+				{
+					int j = (i + 1) % n;
+					double ex = x[j] - x[i], ey = y[j] - y[i], dx = bx - ax, dy = by - ay;
+					double denom = dx * ey - dy * ex;
+					if (Math.abs(denom) < 1e-12)
+						continue;
+					double qx = x[i] - ax, qy = y[i] - ay;
+					double t = (qx * ey - qy * ex) / denom, u = (qx * dy - qy * dx) / denom;
+					if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+						return true;
+				}
+			}
+		return false;
 	}
 
 	private static long cell(double v)
@@ -220,11 +548,29 @@ public final class RacewayLoop
 		if (halves != null)
 			return halves;
 		int n = x.length;
+		if (oneWidth > 0)
+		{
+			// a fixed-width track: the same each side all round
+			double[] right = new double[n], left = new double[n];
+			java.util.Arrays.fill(right, oneWidth / 2);
+			java.util.Arrays.fill(left, oneWidth / 2);
+			outlined = 0;
+			halves = new double[][] { right, left };
+			return halves;
+		}
 		double[] right = new double[n], left = new double[n];
 		outlined = 0;
 		for (int i = 0; i < n; i++)
 		{
 			double tx = x[(i + 1) % n] - x[(i - 1 + n) % n], ty = y[(i + 1) % n] - y[(i - 1 + n) % n], lg = Math.hypot(tx, ty);
+			if (centre != null)
+			{
+				// square to the spline exactly
+				double[] t = centre.tangent(along[i]);
+				tx = t[0];
+				ty = t[1];
+				lg = 1;
+			}
 			if (outline == null || lg < 1e-9)
 			{
 				right[i] = left[i] = Double.NaN;
@@ -235,13 +581,17 @@ public final class RacewayLoop
 			right[i] = edge(x[i], y[i], ty, -tx);
 			left[i] = edge(x[i], y[i], -ty, tx);
 		}
+		outlinedAt = new boolean[n];
 		if (outline != null)
 		{
 			right = settle(right);
 			left = settle(left);
 			for (int i = 0; i < n; i++)
 				if (!Double.isNaN(right[i]) && !Double.isNaN(left[i]))
+				{
 					outlined++;
+					outlinedAt[i] = true;
+				}
 		}
 		for (int i = 0; i < n; i++)
 		{
@@ -257,6 +607,12 @@ public final class RacewayLoop
 	/** @return how far the outline is from (px, py) the way (dx, dy) goes, NaN when it's nearer than MIN_HALF or further than MAX_HALF */
 	private double edge(double px, double py, double dx, double dy)
 	{
+		if (edgeIndex != null)
+		{
+			// where the ray meets the edges' splines, exactly
+			double t = edgeIndex.ray(px, py, dx, dy, 1e-9, MAX_HALF);
+			return Double.isNaN(t) || t < MIN_HALF ? Double.NaN : t;
+		}
 		double qx = px + dx * MAX_HALF, qy = py + dy * MAX_HALF;
 		double best = Double.NaN;
 		java.util.Set<double[]> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<double[], Boolean>());
@@ -391,6 +747,16 @@ public final class RacewayLoop
 	 */
 	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten, List<double[]> starts)
 	{
+		return build(ways, defaultWidth, straighten, starts, 0);
+	}
+
+	/**
+	 * @param spline how far the loop may be from the ways' points, m, as a smoothing
+	 *            spline through them (SmoothingSpline: the least bending within that,
+	 *            sharp corners kept); 0 for a spline exactly through them
+	 */
+	public static RacewayLoop build(List<Raceways.Way> ways, double defaultWidth, double straighten, List<double[]> starts, double spline)
+	{
 		// pieces from junction to junction, without the spurs: OpenStreetMap's ways
 		// often join another part way along it, where the lap turns off it
 		ways = pieces(ways);
@@ -419,7 +785,7 @@ public final class RacewayLoop
 				p[k][i] = new double[] { (w.lon[i] - lon0) * kx, (w.lat[i] - lat0) * ky };
 		}
 		int longest = longest(p);
-		RacewayLoop first = chain(ways, p, lat0, lon0, defaultWidth, straighten, longest, java.util.Collections.<Integer, Integer> emptyMap());
+		RacewayLoop first = chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, longest, java.util.Collections.<Integer, Integer> emptyMap());
 		if (starts == null || starts.isEmpty() || first != null && passes(first, starts))
 			return first;
 		// it misses the start-finish line: it went the wrong way at a fork (into a pit
@@ -437,7 +803,7 @@ public final class RacewayLoop
 				if (from[s] < 0 || s > 0 && from[s] == longest)
 					continue;
 				RacewayLoop plain = s == 0 ? first
-					: chain(ways, p, lat0, lon0, defaultWidth, straighten, from[s], java.util.Collections.<Integer, Integer> emptyMap());
+					: chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, from[s], java.util.Collections.<Integer, Integer> emptyMap());
 				int forks = plain != null ? plain.forks : MAX_FORKS;
 				List<java.util.Map<Integer, Integer>> choices = new ArrayList<java.util.Map<Integer, Integer>>();
 				if (changes == 0)
@@ -461,7 +827,7 @@ public final class RacewayLoop
 					if (tries++ >= MAX_TRIES)
 						break;
 					RacewayLoop loop = choice.isEmpty() && plain != null ? plain
-						: chain(ways, p, lat0, lon0, defaultWidth, straighten, from[s], choice);
+						: chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, from[s], choice);
 					if (loop != null && passes(loop, starts) && (best == null || length(loop) > length(best)))
 						best = loop;
 				}
@@ -534,7 +900,7 @@ public final class RacewayLoop
 	 * @return the loop (its forks: how many it met), or null when they don't make one
 	 */
 	private static RacewayLoop chain(List<Raceways.Way> ways, double[][][] p, double lat0, double lon0, double defaultWidth, double straighten,
-		int start, java.util.Map<Integer, Integer> choice)
+		double spline, int start, java.util.Map<Integer, Integer> choice)
 	{
 		int m = ways.size();
 		int forks = 0;
@@ -573,9 +939,14 @@ public final class RacewayLoop
 				line = new ArrayList<double[]>(line.subList(back, line.size() - 1));
 				wayOf = new ArrayList<Integer>(wayOf.subList(back, wayOf.size() - 1));
 				forward = new ArrayList<Boolean>(forward.subList(back, forward.size() - 1));
-				RacewayLoop loop = loop(ways, p, line, wayOf, forward, lat0, lon0, defaultWidth);
+				RacewayLoop loop = loop(ways, p, line, wayOf, forward, lat0, lon0, defaultWidth, spline);
 				if (loop != null && straighten > 0)
+				{
 					loop.straights = straighten(loop.x, loop.y, straighten);
+					// (points made straight are off the spline)
+					if (loop.straights > 0)
+						loop.centre = null;
+				}
 				if (loop != null)
 					loop.forks = forks;
 				return loop;
@@ -826,7 +1197,7 @@ public final class RacewayLoop
 
 	/** the loop from the chained points: resampled, in the direction cars go when the ways say, with widths */
 	private static RacewayLoop loop(List<Raceways.Way> ways, double[][][] wayPoints, List<double[]> line, List<Integer> wayOf,
-		List<Boolean> forward, double lat0, double lon0, double defaultWidth)
+		List<Boolean> forward, double lat0, double lon0, double defaultWidth, double spline)
 	{
 		// the way cars go: the one-way tags, weighted by how much of the loop each has
 		double vote = 0;
@@ -868,6 +1239,8 @@ public final class RacewayLoop
 			return null;
 		List<double[]> fine = new ArrayList<double[]>();
 		List<Integer> fineWay = new ArrayList<Integer>();
+		if (spline > 0)
+			return splineLoop(ways, wayPoints, nodes, nodeWay, names, directed, lat0, lon0, defaultWidth, spline);
 		for (int i = 0; i < m; i++)
 		{
 			double[] p0 = nodes.get((i - 1 + m) % m), p1 = nodes.get(i), p2 = nodes.get((i + 1) % m), p3 = nodes.get((i + 2) % m);
@@ -920,6 +1293,49 @@ public final class RacewayLoop
 			if (name == null || e.getValue() > names.get(name))
 				name = e.getKey();
 		return new RacewayLoop(lat0, lon0, x, y, width, tagged, directed, name);
+	}
+
+	/**
+	 * @return the loop through the nodes as a smoothing spline (SmoothingSpline):
+	 *         its points on the spline exactly, SPACING apart along it, each with the
+	 *         width of the way it's on
+	 */
+	private static RacewayLoop splineLoop(List<Raceways.Way> ways, double[][][] wayPoints, List<double[]> nodes, List<Integer> nodeWay,
+		Map<String, Double> names, boolean directed, double lat0, double lon0, double defaultWidth, double spline)
+	{
+		int m = nodes.size();
+		double[] nx = new double[m], ny = new double[m];
+		for (int i = 0; i < m; i++)
+		{
+			nx[i] = nodes.get(i)[0];
+			ny[i] = nodes.get(i)[1];
+		}
+		SmoothingSpline.Curve curve = SmoothingSpline.fit(nx, ny, true, spline);
+		double total = curve.length();
+		int count = (int) Math.max(10, Math.round(total / SPACING));
+		double[] x = new double[count], y = new double[count], width = new double[count], at = new double[count];
+		boolean[] tagged = new boolean[count];
+		for (int k = 0; k < count; k++)
+		{
+			at[k] = total * k / count;
+			double[] point = curve.at(at[k]);
+			x[k] = point[0];
+			y[k] = point[1];
+			// its way's width there: a taper's (width:start, width:end) by how far along it is
+			int way = nodeWay.get(curve.pointAt(at[k]));
+			Raceways.Way w = ways.get(way);
+			tagged[k] = w.hasWidth();
+			width[k] = tagged[k] ? w.widthAt(along(wayPoints[way], point)) : defaultWidth;
+		}
+		String name = null;
+		for (Map.Entry<String, Double> e : names.entrySet())
+			if (name == null || e.getValue() > names.get(name))
+				name = e.getKey();
+		RacewayLoop loop = new RacewayLoop(lat0, lon0, x, y, width, tagged, directed, name);
+		loop.centre = curve;
+		loop.along = at;
+		loop.splineTolerance = spline;
+		return loop;
 	}
 
 	/** @return how far along the line its nearest point to p is, 0 at its first point to 1 at its last */

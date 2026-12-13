@@ -32,6 +32,17 @@ public final class Raceways
 	/** how many times each server is tried before the next one */
 	private static final int		TRIES		= 2;
 
+	/**
+	 * how many times round all the servers before giving up, waiting ROUND_WAIT s,
+	 * then twice that, between: Overpass often fails a first request (busy, or slow
+	 * to start) and answers the same one a little later
+	 */
+	static final int				ROUNDS		= 3;
+	static int						ROUND_WAIT	= 10;
+
+	/** the servers tried (MIRRORS; a test can point them elsewhere) */
+	static String[]					servers		= MIRRORS;
+
 	/** the server that answered last: tried first next time */
 	private static volatile String	answered	= null;
 
@@ -67,7 +78,8 @@ public final class Raceways
 	 * @param received told how much has arrived (the attempt counting on from one
 	 *        server to the next), or null
 	 * @return the answer from service, or when it's OVERPASS and can't be reached,
-	 *         from the first of MIRRORS that can (the one that answered last first)
+	 *         from the first of MIRRORS that can (the one that answered last first),
+	 *         round them all up to ROUNDS times
 	 */
 	public static String overpass(String query, Web.Received received) throws IOException
 	{
@@ -84,28 +96,49 @@ public final class Raceways
 		String form = "data=" + URLEncoder.encode(query, "UTF-8");
 		if (!OVERPASS.equals(service))
 			return answer(Web.text(Web.post(service, form, received)));
-		List<String> servers = new ArrayList<String>(java.util.Arrays.asList(MIRRORS));
-		if (answered != null && servers.remove(answered))
-			servers.add(0, answered);
+		List<String> order = new ArrayList<String>(java.util.Arrays.asList(servers));
+		if (answered != null && order.remove(answered))
+			order.add(0, answered);
 		StringBuilder failed = new StringBuilder();
-		for (int i = 0; i < servers.size(); i++)
+		for (int round = 0; round < ROUNDS; round++)
 		{
-			String server = servers.get(i);
-			final int offset = i * TRIES;
-			try
+			if (round > 0)
+				try
+				{
+					// a little while before round them all again
+					Thread.sleep(1000L * ROUND_WAIT << (round - 1));
+				}
+				catch (InterruptedException e)
+				{
+					Thread.currentThread().interrupt();
+					throw new IOException("cancelled");
+				}
+			failed.setLength(0);
+			boolean refused = true;
+			for (int i = 0; i < order.size(); i++)
 			{
-				String text = answer(Web.text(Web.post(server, form, TRIES, readSeconds, received == null ? null
-					: (bytes, attempt) -> received.received(bytes, offset + attempt))));
-				answered = server;
-				return text;
+				String server = order.get(i);
+				final int offset = (round * order.size() + i) * TRIES;
+				try
+				{
+					String text = answer(Web.text(Web.post(server, form, TRIES, readSeconds, received == null ? null
+						: (bytes, attempt) -> received.received(bytes, offset + attempt))));
+					answered = server;
+					return text;
+				}
+				catch (IOException e)
+				{
+					if ("cancelled".equals(e.getMessage()))
+						throw e;
+					// (a query every server refuses won't do better later)
+					String m = e.getMessage() == null ? "" : e.getMessage();
+					refused &= m.startsWith("HTTP 4") && !m.startsWith("HTTP 429");
+					failed.append(failed.length() == 0 ? "" : "; ").append(new java.net.URL(server).getHost()).append(": ")
+						.append(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+				}
 			}
-			catch (IOException e)
-			{
-				if ("cancelled".equals(e.getMessage()))
-					throw e;
-				failed.append(failed.length() == 0 ? "" : "; ").append(new java.net.URL(server).getHost()).append(": ")
-					.append(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-			}
+			if (refused)
+				break;
 		}
 		throw new IOException("no Overpass server answered (" + failed + ")");
 	}

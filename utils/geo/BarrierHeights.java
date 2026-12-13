@@ -237,7 +237,11 @@ public final class BarrierHeights
 			lat[k] = roadLat[i];
 			lon[k] = roadLon[i];
 		}
-		double[] z = from.heights(lat, lon, progress);
+		// the finest data there is: the source's, or a finer one's where it has only coarser
+		ElevationSource.Sampled got = from.finest(lat, lon, progress);
+		double[] z = got.heights;
+		// (the source stays the one chosen, which kept heights are checked against; the credit is every one used)
+		credit = got.credit();
 		k = 0;
 		for (int l = 0; l < lines.size(); l++)
 		{

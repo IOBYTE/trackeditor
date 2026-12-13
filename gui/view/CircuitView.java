@@ -4370,10 +4370,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return osmKerbs;
 	}
 
+	/** the light blue a kerb's outline is filled with, see-through */
+	private static final Color	KERB_FILL	= new Color(0x66, 0xB8, 0xF0, 150);
+
 	/**
 	 * OpenStreetMap's kerbs: each one's outline (or line, when it's mapped as one) in
-	 * blue, those that give the road a curb (Import features' curbs): the one nearest
-	 * the road's edge, not one beyond it
+	 * blue, an outline filled in light blue, those that give the road a curb (Import
+	 * features' curbs): the one nearest the road's edge, not one beyond it
 	 */
 	private void drawOsmKerbs(Graphics2D g)
 	{
@@ -4388,7 +4391,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 		java.awt.Stroke stroke = g.getStroke();
 		g.setStroke(new BasicStroke(1.5f));
-		g.setColor(new Color(0x00, 0x7A, 0xCC));
+		Color outline = new Color(0x00, 0x7A, 0xCC);
 		for (int i = 0; i < kerbs.length; i++)
 		{
 			if (!used[i])
@@ -4403,7 +4406,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					path.lineTo(q.getX(), q.getY());
 			}
 			if (osmKerbAreas[i])
+			{
 				path.closePath();
+				g.setColor(KERB_FILL);
+				g.fill(path);
+			}
+			g.setColor(outline);
 			g.draw(path);
 		}
 		g.setStroke(stroke);

@@ -168,10 +168,27 @@ public final class Zipper
 		 * barrier between two of them gets their widths, filling the infield (no hole)
 		 */
 		final List<java.util.Set<Long>>		grown		= new ArrayList<java.util.Set<Long>>();
+		/**
+		 * where segment ends must go for the zippers, m along the track: each
+		 * segment ending there joined to the one after it (see free), so the two legs
+		 * of a seam share their corners with no end the other doesn't have
+		 */
+		public final List<Double>			joins		= new ArrayList<Double>();
+		/** for each hand, the segment ends that can be moved or taken out without the track changing (see free), by how far along (to a mm) */
+		final List<java.util.Set<Long>>		free		= new ArrayList<java.util.Set<Long>>();
+		/** how long a seam's segments may be, m: one step each (see align) */
+		double								stepMax		= Double.POSITIVE_INFINITY;
 		/** how many zippers need no cuts: their widths are here */
 		public int							ready;
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
 		public final List<double[]>			failed		= new ArrayList<double[]>();
+		/**
+		 * the zipped stretches with a spiral (a curve whose radius changes along it)
+		 * that has to be split into a segment for each of its steps: the hand, and how
+		 * far along its first and last lines are, m. An import fits arcs there instead
+		 * (TrackFitter.Options.noSpirals)
+		 */
+		public final List<double[]>			spirals		= new ArrayList<double[]>();
 
 		Result()
 		{
@@ -185,6 +202,8 @@ public final class Zipper
 			openings.add(new java.util.HashSet<Long>());
 			grown.add(new java.util.HashSet<Long>());
 			grown.add(new java.util.HashSet<Long>());
+			free.add(new java.util.HashSet<Long>());
+			free.add(new java.util.HashSet<Long>());
 		}
 	}
 
@@ -236,6 +255,9 @@ public final class Zipper
 			onBarrier.get(c.right ? 1 : 0).add(Math.round(alongStart[s + 1] * 1000));
 		}
 		for (int hand = 0; hand < 2; hand++)
+			result.free.set(hand, freeEnds(trackContext, segments, alongStart, plan, hand));
+		result.stepMax = stepMax(trackContext);
+		for (int hand = 0; hand < 2; hand++)
 		{
 			List<ZLine> all = lines(segments, alongStart, hand);
 			if (all.size() < 3)
@@ -246,6 +268,7 @@ public final class Zipper
 				l.rail = Double.isNaN(rail) || rail > REACH ? Double.NaN : rail;
 				l.opening = l.end && opening(l, barriers);
 				l.onBarrier = l.end && onBarrier.get(hand).contains(Math.round(l.along * 1000));
+				
 			}
 			planned(trackContext, segments, plan, all, hand);
 			Edge edge = new Edge(all);
@@ -284,7 +307,8 @@ public final class Zipper
 			// zipper below only where they wouldn't)
 			List<int[]> crossed = crossings(all);
 			for (int[] r : crossed)
-				clipRun(all, r[0], r[1], hand, result, barriers);
+				if (!spiralSteps(all, segments, r[0], r[1], hand, result))
+					clipRun(all, r[0], r[1], hand, result, barriers, clippedMouth(all, r[0], r[1], hand, result, previous, barriers));
 			for (int[] run : runs(all))
 			{
 				int i = run[0], j = run[1];
@@ -305,7 +329,8 @@ public final class Zipper
 				// another part of the track (not a hairpin's other leg): its sides meet halfway as they are
 				if (own * 2 < j - i + 1)
 					continue;
-				zipRun(trackContext, segments, alongStart, all, i, j, hand, result, previous);
+				if (!spiralSteps(all, segments, i, j, hand, result))
+					zipRun(trackContext, segments, alongStart, all, i, j, hand, result, previous);
 			}
 		}
 		Collections.sort(result.cuts);
@@ -378,9 +403,13 @@ public final class Zipper
 					changes[hand].put(segment, c);
 				}
 				c.exact = true;
-				// its widths paired with the other leg's: straight between them
-				c.spline = false;
-				c.startTangent = c.endTangent = Double.NaN;
+				// its widths paired with the other leg's: straight between them (one just
+				// outside, with only an end in the zipper, keeps its curve along its barrier)
+				if (inside || !c.spline)
+				{
+					c.spline = false;
+					c.startTangent = c.endTangent = Double.NaN;
+				}
 				if (start != null)
 					c.startWidth = start;
 				if (end != null)
@@ -462,6 +491,37 @@ public final class Zipper
 	// ------------------------------------------------------------------ the lines
 
 	/** @return the lines at each step's start along the hand's side, the lap round, and the lap's end */
+	/**
+	 * A spiral (a curve whose radius changes) can only be split where its steps meet
+	 * without the road moving (SegmentSplitter), and the zipper needs segment ends
+	 * anywhere: one in the lines i to j is cut where each of its steps ends first,
+	 * which leaves an arc for each step, the road where it was; the zipper then works
+	 * on those.
+	 *
+	 * @return whether there was one (its cuts in the result)
+	 */
+	private static boolean spiralSteps(List<ZLine> all, SegmentVector segments, int i, int j, int hand, Result result)
+	{
+		boolean any = false;
+		for (int k = i; k <= j; k++)
+		{
+			ZLine l = all.get(k);
+			if (l.end || l.added || l.seg < 0 || l.seg >= segments.size() || !(segments.get(l.seg) instanceof Curve))
+				continue;
+			Curve curve = (Curve) segments.get(l.seg);
+			if (curve.getValidRadiusEnd() != curve.getRadiusStart())
+			{
+				result.cuts.add(l.along);
+				any = true;
+			}
+		}
+		if (any)
+			result.spirals.add(new double[] { hand, all.get(i).along, all.get(j).along });
+		if (any && result.noCuts)
+			result.failed.add(new double[] { hand, all.get(i).along, all.get(j).along });
+		return any;
+	}
+
 	static List<ZLine> lines(SegmentVector segments, double[] alongStart, int hand)
 	{
 		List<ZLine> all = new ArrayList<ZLine>();
@@ -792,24 +852,70 @@ public final class Zipper
 	 * segment end then (cuts for the steps), so the sides neither overlap nor leave
 	 * holes.
 	 */
-	private static void clipRun(List<ZLine> all, int i, int j, int hand, Result result, List<BarrierSides.Line> barriers)
+	private static void clipRun(List<ZLine> all, int i, int j, int hand, Result result, List<BarrierSides.Line> barriers, ZLine[] mouth)
 	{
+		// a hairpin's: out to its mouth (see clippedMouth), its two lines in it
+		if (mouth != null)
+		{
+			while (j + 1 < all.size() && all.get(j + 1).along <= mouth[1].along + 1e-9)
+				j++;
+			while (i > 0 && all.get(i - 1).along >= mouth[0].along - 1e-9)
+				i--;
+		}
+		// past a mouth's line out to its own barrier: the lines out to the end of the side
+		// following it (see clippedMouth), each out to its barrier
+		double lo = mouth == null ? 0 : mouth[0].along, hi = mouth == null ? 0 : mouth[1].along;
+		if (mouth != null)
+			for (double[] m : result.mouths)
+				if (m[0] == hand && m[1] == mouth[0].along && m[2] == mouth[1].along && m.length > 4)
+				{
+					// (as far as the mouth's lines at least: they move a little as segments are split)
+					lo = Math.min(m[3], mouth[0].along);
+					hi = Math.max(m[4], mouth[1].along);
+				}
+		while (mouth != null && i > 0 && all.get(i - 1).along >= lo - 1e-9)
+			i--;
+		while (mouth != null && j + 1 < all.size() && all.get(j + 1).along <= hi + 1e-9)
+			j++;
 		List<ZLine> run = new ArrayList<ZLine>(all.subList(i, j + 1));
+		if (mouth != null)
+		{
+			for (ZLine m : mouth)
+				if (!run.contains(m))
+					run.add(m);
+			Collections.sort(run, ALONG);
+			for (int k = run.size() - 1; k >= 0; k--)
+				if (run.get(k).along < lo - 1e-9 || run.get(k).along > hi + 1e-9)
+					run.remove(k);
+		}
 		int n = run.size();
 		// how far out each line goes: target, but a line with no barrier and no seam of its
 		// own between lines at the seam (at an apex, pointing at the curve's centre: the
 		// other leg isn't straight out) as far as it goes before it meets another side
 		double[] targets = new double[n];
+		// a line with no barrier and no seam anywhere near: out to another side only when
+		// it meets one (at a sharp corner's apex, pointing into the infield the other leg's
+		// sides reach across), else as planned (into the open)
+		boolean[] probe = new boolean[n];
 		for (int k = 0; k < n; k++)
 		{
 			targets[k] = target(run.get(k));
 			ZLine l = run.get(k);
 			if (Double.isNaN(l.rail) && !l.atSeam && seamWithin(run, k, -1) && seamWithin(run, k, 1))
 				targets[k] = REACH;
+			else if (Double.isNaN(l.rail) && !l.atSeam && !l.mouth)
+			{
+				targets[k] = REACH;
+				probe[k] = true;
+			}
 		}
+		// the mouth's two lines: out to the corner they share on the barrier
+		for (int k = 0; k < n; k++)
+			if (run.get(k).mouth)
+				targets[k] = run.get(k).seam;
 		double[] w = new double[n];
 		for (int k = 0; k < n; k++)
-			w[k] = Math.min(targets[k], target(run.get(k)));
+			w[k] = run.get(k).mouth ? targets[k] : Math.min(targets[k], target(run.get(k)));
 		for (int grow = 0; grow < GROW_ROUNDS; grow++)
 		{
 			cap(run, w);
@@ -821,7 +927,11 @@ public final class Zipper
 				double target = targets[m];
 				if (target <= w[m] + GROWN)
 					continue;
-				double t = Math.min(target, hit(run, w, m, target));
+				double h = hit(run, w, m, target);
+				// (a probe that meets nothing stays as planned)
+				if (probe[m] && !(h < target))
+					continue;
+				double t = Math.min(target, h);
 				if (t > w[m] + GROWN)
 				{
 					w[m] = t;
@@ -833,13 +943,19 @@ public final class Zipper
 		}
 		cap(run, w);
 		boolean[] closed = closeMouths(run, w);
-		boolean cut = false;
-		for (ZLine l : run)
-			if (!l.end)
+		// the seam between the two legs: their corners shared, one segment end on each
+		// leg for each (see align); the steps there no ends of their own
+		boolean[] seamed = new boolean[n];
+		boolean cut = align(run, w, mouth, hand, result, seamed);
+		for (int k = 0; k < n; k++)
+		{
+			ZLine l = run.get(k);
+			if (!seamed[k] && (!l.end || l.added))
 			{
 				result.cuts.add(l.along);
 				cut = true;
 			}
+		}
 		result.regions.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
 		if (cut)
 		{
@@ -848,6 +964,17 @@ public final class Zipper
 			return;
 		}
 		result.ready++;
+		// no side past its step's curve's center, where the step's two lines meet (the
+		// game would fold it over): where a hairpin's tip is one arc, its sides' corners
+		// would all be there
+		for (int k = 0; k + 1 < n; k++)
+		{
+			double[] x = meet(run.get(k), run.get(k + 1));
+			if (x == null || !(x[2] > TIP_SHORT) || !(x[3] > TIP_SHORT))
+				continue;
+			w[k] = Math.min(w[k], x[2] - TIP_SHORT);
+			w[k + 1] = Math.min(w[k + 1], x[3] - TIP_SHORT);
+		}
 		for (int k = 0; k < n; k++)
 		{
 			result.widths.get(hand).put(run.get(k).along, w[k]);
@@ -859,12 +986,677 @@ public final class Zipper
 			// from where it meets it, but its corner can be beside it
 			result.walled.get(hand).put(l.along, !Double.isNaN(l.rail) && nearest(corner(l, w[k]), barriers) <= ON_BARRIER);
 			if (Double.isNaN(l.rail) && (l.atSeam || targets[k] == REACH) && w[k] > (Double.isNaN(l.planned) ? 0 : l.planned) + GROWN
-				// (a mouth's line too: past its barrier to the corner it shares)
-				|| closed[k])
+				// (a mouth's line too: past its barrier to the corner it shares, or a
+				// hairpin's out to where its seam meets the barrier)
+				|| closed[k] || l.mouth
+				// (and one past it out to its barrier: along the barrier to the side following it)
+				|| mouth != null && (l.along < mouth[0].along - 1e-9 || l.along > mouth[1].along + 1e-9))
 				result.grown.get(hand).add(Math.round(l.along * 1000));
 		}
 		outside(all, new Object[] { run.get(0), w[0] }, false, result.outer.get(hand));
 		outside(all, new Object[] { run.get(n - 1), w[n - 1] }, true, result.outer.get(hand));
+	}
+
+	/** how far apart along the track a line's two legs have to be to face each other across the seam, m */
+	private static final double	FACING_APART	= 20;
+	/** how near along the track the line a seam point faces and the line through it on the other leg are, for the two legs to face each other there, m */
+	private static final double	AGREE		= 2;
+	/** how near a segment end is to where a seam's corner is for it to be that corner's, m (more than the import's SAME_CUT) */
+	private static final double	ALIGN_NEAR	= 0.05;
+	/** how far short of where a line round a seam's apex meets the line beside it it ends, m */
+	private static final double	TIP_SHORT	= 0.02;
+	/** of a seam's segments' length, at most: under the steps' length (stepMax), each is one step */
+	private static final double	ALIGN_STEP	= 0.95;
+
+	/** a corner the seam's two legs share: where on each, m along the track, and where it is */
+	private static final class Corner
+	{
+		double		a, b;
+		double[]	p;
+
+		Corner(double a, double b, double[] p)
+		{
+			this.a = a;
+			this.b = b;
+			this.p = p;
+		}
+	}
+
+	/**
+	 * The seam between a clipped stretch's two legs, where they face each other: one
+	 * set of corners on it, each a segment end on both legs, so the two sides share
+	 * the seam's every corner (no hole between them, no overlap, no corner of one in
+	 * the middle of the other's edge). Its corners: its two ends (the mouth's, and
+	 * the innermost line facing the other leg's), every segment end on either leg that
+	 * can't move (see free: its partner on the other leg through it), and between those,
+	 * evenly, as few as keep each of the segments on both legs less than one step long
+	 * (ALIGN_STEP: a step's corners would be another leg's T joint). Each leg then has
+	 * an end at each: one already there (ALIGN_NEAR), one that can move put there, a
+	 * cut where it has none (moved: cut, and the old end joined); its ends that aren't
+	 * corners joined to the segment after them. All of it is from the road and the
+	 * ends that can't move, so importing again puts the corners where they are.
+	 *
+	 * @param seamed set to which lines are the seam's (theirs no cuts of their own)
+	 * @return whether it needs cuts or joins (added to the result); else the corners'
+	 *         lines given the widths out to where each pair meets
+	 */
+	private static boolean align(List<ZLine> run, double[] w, ZLine[] mouth, int hand, Result result, boolean[] seamed)
+	{
+		int n = run.size();
+		double lo = run.get(0).along, hi = run.get(n - 1).along;
+		// the lines facing the other leg: before the apex, the other leg after it
+		double aIn = Double.NEGATIVE_INFINITY, aOut = Double.POSITIVE_INFINITY, bIn = Double.POSITIVE_INFINITY, bOut = Double.NEGATIVE_INFINITY;
+		ZLine inA = null, inB = null, outA = null, outB = null;
+		for (ZLine l : run)
+		{
+			if (!l.atSeam || Double.isNaN(l.aF) || l.aF < lo - 1 || l.aF > hi + 1 || Math.abs(l.aF - l.along) <= FACING_APART)
+				continue;
+			if (l.aF > l.along)
+			{
+				if (l.along > aIn)
+				{
+					aIn = l.along;
+					inA = l;
+				}
+				if (l.along < aOut)
+				{
+					aOut = l.along;
+					outA = l;
+				}
+			}
+			else
+			{
+				if (l.along < bIn)
+				{
+					bIn = l.along;
+					inB = l;
+				}
+				if (l.along > bOut)
+				{
+					bOut = l.along;
+					outB = l;
+				}
+			}
+		}
+		if (inA == null || inB == null || !(aIn < bIn))
+			return false;
+		double apex = (aIn + bIn) / 2;
+		List<ZLine> legA = new ArrayList<ZLine>(), legB = new ArrayList<ZLine>();
+		for (ZLine l : run)
+			(l.along <= apex ? legA : legB).add(l);
+		double step = result.stepMax * ALIGN_STEP;
+		// its two ends
+		Corner outer, inner;
+		if (mouth != null)
+			outer = new Corner(mouth[0].along, mouth[1].along, corner(mouth[0], mouth[0].seam));
+		else
+		{
+			double[] p = corner(outA, outA.seam);
+			ZLine b = through(legB, p);
+			if (b == null)
+				return false;
+			outer = new Corner(outA.along, b.along, p);
+		}
+		// the innermost where each faces the other: a line's partner through its seam
+		// point the line the seam faces across from it (AGREE), and its own seam there
+		// too (past it, round the apex, the seam branches)
+		inner = null;
+		for (int k = legA.size() - 1; k >= 0 && inner == null; k--)
+		{
+			ZLine l = legA.get(k);
+			if (!l.atSeam || Double.isNaN(l.aF) || !(l.aF > l.along + FACING_APART) || l.along <= outer.a)
+				continue;
+			double[] p = corner(l, l.seam);
+			ZLine b = through(legB, p);
+			if (b == null || Math.abs(b.along - l.aF) > AGREE)
+				continue;
+			ZLine near = null;
+			for (ZLine m : legB)
+				if (m.atSeam && (near == null || Math.abs(m.along - b.along) < Math.abs(near.along - b.along)))
+					near = m;
+			if (near == null || Math.abs(near.aF - l.along) > AGREE)
+				continue;
+			inner = new Corner(l.along, b.along, p);
+		}
+		if (inner == null)
+			return false;
+		if (!(outer.a < inner.a) || !(outer.b > inner.b))
+			return false;
+		// the ends that can't move: each a corner, its partner on the other leg through it
+		java.util.Set<Long> free = result.free.get(hand);
+		// (those whose seam point is past the seam's end)
+		List<ZLine> past = new ArrayList<ZLine>();
+		List<Corner> corners = new ArrayList<Corner>();
+		corners.add(outer);
+		corners.add(inner);
+		for (ZLine l : run)
+		{
+			if (!l.end || l.added || free.contains(Math.round(l.along * 1000)))
+				continue;
+			boolean onA = l.along > outer.a + ALIGN_NEAR && l.along < inner.a - ALIGN_NEAR, onB = l.along > inner.b + ALIGN_NEAR && l.along < outer.b - ALIGN_NEAR;
+			if (!onA && !onB)
+				continue;
+			double[] p = l.atSeam ? corner(l, l.seam) : null;
+			if (p == null)
+				continue;
+			ZLine other = through(onA ? legB : legA, p);
+			if (other == null)
+				continue;
+			// (its partner within the seam too: one past the mouth, or the innermost
+			// corner, is the other leg's line going out to its barrier, or round the apex)
+			double partner = other.along;
+			if (onA ? !(partner > inner.b + ALIGN_NEAR && partner < outer.b - ALIGN_NEAR) : !(partner > outer.a + ALIGN_NEAR && partner < inner.a - ALIGN_NEAR))
+			{
+				past.add(l);
+				continue;
+			}
+			corners.add(onA ? new Corner(l.along, other.along, p) : new Corner(other.along, l.along, p));
+		}
+		Collections.sort(corners, new Comparator<Corner>()
+		{
+			@Override
+			public int compare(Corner x, Corner y)
+			{
+				return Double.compare(x.a, y.a);
+			}
+		});
+		// (in order on both legs: one whose partner is out of order left out, but the ends)
+		List<Corner> kept = new ArrayList<Corner>();
+		for (Corner c : corners)
+		{
+			if (!kept.isEmpty() && c != inner && !(c.b < kept.get(kept.size() - 1).b - ALIGN_NEAR && c.b > inner.b + ALIGN_NEAR))
+				continue;
+			while (c == inner && kept.size() > 1 && !(kept.get(kept.size() - 1).b > inner.b + ALIGN_NEAR))
+				kept.remove(kept.size() - 1);
+			kept.add(c);
+		}
+		corners = kept;
+		// between them, as few more as keep each segment on both legs under a step
+		List<Corner> all = new ArrayList<Corner>();
+		for (int c = 0; c + 1 < corners.size(); c++)
+		{
+			Corner u = corners.get(c), v = corners.get(c + 1);
+			all.add(u);
+			int m = (int) Math.max(1, Math.ceil(Math.max(v.a - u.a, u.b - v.b) / step));
+			for (int tries = 0; tries < 20; tries++)
+			{
+				List<Corner> fill = new ArrayList<Corner>();
+				boolean ok = true;
+				double prevB = u.b;
+				for (int k = 1; k < m && ok; k++)
+				{
+					double a = u.a + (v.a - u.a) * k / m;
+					double[] p = seamAt(legA, a);
+					ZLine b = p == null ? null : through(legB, p);
+					if (b == null || !(b.along < prevB - ALIGN_NEAR) || !(b.along > v.b + ALIGN_NEAR))
+					{
+						ok = false;
+						break;
+					}
+					fill.add(new Corner(a, b.along, p));
+					prevB = b.along;
+				}
+				if (ok)
+				{
+					double last = u.b;
+					for (Corner f : fill)
+					{
+						ok &= last - f.b <= step;
+						last = f.b;
+					}
+					ok &= last - v.b <= step;
+				}
+				if (ok || tries == 19)
+				{
+					all.addAll(fill);
+					break;
+				}
+				m++;
+			}
+		}
+		all.add(corners.get(corners.size() - 1));
+		// each leg's ends at them: those there kept, those that can't move kept (corners
+		// already), the others joined away; a cut where there's none
+		boolean edits = false;
+		for (int leg = 0; leg < 2; leg++)
+		{
+			double from = leg == 0 ? outer.a : inner.b, to = leg == 0 ? inner.a : outer.b;
+			List<ZLine> ends = new ArrayList<ZLine>();
+			for (ZLine l : leg == 0 ? legA : legB)
+				if (l.end && !l.added && l.along >= from - ALIGN_NEAR && l.along <= to + ALIGN_NEAR)
+					ends.add(l);
+			java.util.Set<ZLine> used = java.util.Collections.newSetFromMap(new IdentityHashMap<ZLine, Boolean>());
+			for (Corner c : all)
+			{
+				double at = leg == 0 ? c.a : c.b;
+				ZLine near = null;
+				for (ZLine l : ends)
+					if (!used.contains(l) && Math.abs(l.along - at) <= ALIGN_NEAR && (near == null || Math.abs(l.along - at) < Math.abs(near.along - at)))
+						near = l;
+				if (near != null)
+					used.add(near);
+				else
+				{
+					result.cuts.add(at);
+					edits = true;
+				}
+			}
+			for (ZLine l : ends)
+				if (!used.contains(l) && l.along > from + ALIGN_NEAR && l.along < to - ALIGN_NEAR && free.contains(Math.round(l.along * 1000)))
+				{
+					result.joins.add(l.along);
+					edits = true;
+				}
+			// (the seam's lines: theirs no cuts of their own, the steps between gone with these)
+			for (int k = 0; k < n; k++)
+			{
+				double al = run.get(k).along;
+				if (al >= from - ALIGN_NEAR && al <= to + ALIGN_NEAR && (leg == 0 ? al <= apex : al > apex))
+					seamed[k] = true;
+			}
+		}
+		// (the mouth's lines kept as clipRun has them: cut if they aren't ends)
+		for (int k = 0; k < n; k++)
+			if (run.get(k).mouth)
+				seamed[k] = false;
+		if (edits)
+			return true;
+		// none: each pair of ends out to where they meet
+		boolean[] locked = new boolean[n];
+		// an end that can't move between two of them, its own seam point past the seam's
+		// end (its partner would be outside it): out to the seam's edge between them,
+		// so there's no hole beside it (its corner on the other leg's edge)
+		for (ZLine l : past)
+		{
+			int k = run.indexOf(l), leg = l.along <= apex ? 0 : 1;
+			for (int c = 0; k >= 0 && c + 1 < all.size(); c++)
+			{
+				Corner u = all.get(c), v = all.get(c + 1);
+				double ua = leg == 0 ? u.a : v.b, va = leg == 0 ? v.a : u.b;
+				if (!(l.along > ua && l.along < va))
+					continue;
+				double[] x = crossing(l, u.p, v.p);
+				if (x != null)
+				{
+					w[k] = dist(l.base, x);
+					locked[k] = true;
+				}
+				break;
+			}
+		}
+		for (Corner c : all)
+		{
+			int ka = nearestIndex(run, c.a), kb = nearestIndex(run, c.b);
+			if (ka < 0 || kb < 0)
+				continue;
+			double[] x = meet(run.get(ka), run.get(kb));
+			if (x == null)
+				continue;
+			w[ka] = x[2];
+			w[kb] = x[3];
+			locked[ka] = locked[kb] = true;
+			// a side with no barrier ending at a corner the legs share reaches it too (else
+			// it keeps its own width, a hole between the corners)
+			result.grown.get(hand).add(Math.round(run.get(ka).along * 1000));
+			result.grown.get(hand).add(Math.round(run.get(kb).along * 1000));
+		}
+		// round the apex, past the innermost corner: the lines there all point at about
+		// where the legs meet, each segment's two at its own curve's centre (the tip's
+		// curves' centres scattered round it). Each ended where it first meets another
+		// side they'd leave a hole there; each instead out to the innermost corner (where
+		// it passes nearest it), or to where it meets a line beside it if that's nearer
+		// (past that the side would fold over: a little short of it, TIP_SHORT, so it doesn't
+		// reach the curve's centre). A side with no barrier there grown too.
+		double[] tip = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			ZLine l = run.get(k);
+			tip[k] = Double.NaN;
+			if (locked[k] || l.mouth || !(l.along > inner.a + ALIGN_NEAR && l.along < inner.b - ALIGN_NEAR))
+				continue;
+			double t = (inner.p[0] - l.base[0]) * l.dir[0] + (inner.p[1] - l.base[1]) * l.dir[1];
+			if (t <= 0)
+				continue;
+			for (int o = k - 1; o <= k + 1; o += 2)
+			{
+				if (o < 0 || o >= n)
+					continue;
+				double[] x = meet(l, run.get(o));
+				if (x != null && x[2] > TIP_SHORT)
+					t = Math.min(t, x[2] - TIP_SHORT);
+			}
+			tip[k] = t;
+		}
+		for (int k = 0; k < n; k++)
+		{
+			if (Double.isNaN(tip[k]))
+				continue;
+			w[k] = tip[k];
+			locked[k] = true;
+			result.grown.get(hand).add(Math.round(run.get(k).along * 1000));
+		}
+		capLocked(run, w, locked);
+		return false;
+	}
+
+	/** @return where the line crosses the edge from p to q (between them), null if it doesn't */
+	private static double[] crossing(ZLine l, double[] p, double[] q)
+	{
+		double ex = q[0] - p[0], ey = q[1] - p[1];
+		double den = l.dir[0] * ey - l.dir[1] * ex;
+		if (Math.abs(den) < 1e-12)
+			return null;
+		double wx = p[0] - l.base[0], wy = p[1] - l.base[1];
+		double t = (wx * ey - wy * ex) / den, u = (wx * l.dir[1] - wy * l.dir[0]) / den;
+		if (t <= 0 || u < -1e-9 || u > 1 + 1e-9)
+			return null;
+		return new double[] { l.base[0] + l.dir[0] * t, l.base[1] + l.dir[1] * t };
+	}
+
+	/** @return the line nearest along the track to along, within ALIGN_NEAR, a segment end (-1: none) */
+	private static int nearestIndex(List<ZLine> run, double along)
+	{
+		int best = -1;
+		for (int k = 0; k < run.size(); k++)
+			if (run.get(k).end && Math.abs(run.get(k).along - along) <= ALIGN_NEAR && (best < 0 || Math.abs(run.get(k).along - along) < Math.abs(run.get(best).along - along)))
+				best = k;
+		return best;
+	}
+
+	/** @return where the seam is along a leg at along: between the seam's points of the lines either side; null if one isn't at it */
+	private static double[] seamAt(List<ZLine> leg, double along)
+	{
+		for (int k = 0; k + 1 < leg.size(); k++)
+		{
+			ZLine a = leg.get(k), b = leg.get(k + 1);
+			if (a.along > along || b.along < along)
+				continue;
+			if (!a.atSeam || !b.atSeam)
+				return null;
+			double f = b.along > a.along ? (along - a.along) / (b.along - a.along) : 0;
+			double[] pa = corner(a, a.seam), pb = corner(b, b.seam);
+			return new double[] { pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f };
+		}
+		return null;
+	}
+
+	/**
+	 * After a seam's corners are set: each other line crossing another, short of both
+	 * their corners, ends where it crosses it, the seam's corners (locked) kept where
+	 * they are
+	 */
+	private static void capLocked(List<ZLine> run, double[] w, boolean[] locked)
+	{
+		int n = run.size();
+		for (int round = 0; round < 4 * n; round++)
+		{
+			boolean changed = false;
+			for (int a = 0; a < n; a++)
+			{
+				if (locked[a])
+					continue;
+				for (int b = 0; b < n; b++)
+				{
+					if (b == a)
+						continue;
+					double[] x = meet(run.get(a), run.get(b));
+					if (x == null || x[2] >= w[a] - CROSS || x[3] >= w[b] - CROSS)
+						continue;
+					w[a] = x[2];
+					changed = true;
+				}
+			}
+			if (!changed)
+				break;
+		}
+	}
+
+	/** how far a value at a segment end may be from what the segments either side would give it, joined, m */
+	private static final double	FREE_TOL	= 0.01;
+
+	/**
+	 * @return the steps' length the segments are built in (Segment.getGameSteps):
+	 *         less than that, a segment is one step; infinite for no steps
+	 */
+	private static double stepMax(TrackContext trackContext)
+	{
+		double length = trackContext.getTrackData().getMainTrack().getProfilStepsLength();
+		return length > 0 ? length : Double.POSITIVE_INFINITY;
+	}
+
+	/**
+	 * @return the segment ends that can be moved, or taken out, without the track
+	 *         changing (but for the side of this hand and its barrier, a zipper's):
+	 *         between two pieces of the same shape (two straights, or two curves the
+	 *         same way round with one radius), with the same road, borders, curbs and
+	 *         the other side as each other, each value at the end what joining them
+	 *         would give it (FREE_TOL), no steps and no tangents set there, no pit or
+	 *         camera naming either, and no barrier as planned starting or ending there
+	 *         on the other side; by how far along each is (to a mm)
+	 */
+	static java.util.Set<Long> freeEnds(TrackContext trackContext, SegmentVector segments, double[] alongStart, BarrierSides.Plan plan, int hand)
+	{
+		java.util.Set<Long> free = new java.util.HashSet<Long>();
+		java.util.Set<String> named = new java.util.HashSet<String>();
+		utils.circuit.Pits pits = trackContext.getTrackData().getMainTrack().getPits();
+		if (pits != null)
+			for (String n : new String[] { pits.getEntry(), pits.getStart(), pits.getStartBuildings(), pits.getStopBuildings(), pits.getEnd(), pits.getExit() })
+				if (n != null)
+					named.add(n);
+		for (Camera c : trackContext.getTrackData().getCameras())
+			for (String n : new String[] { c.getSegment(), c.getFovStart(), c.getFovEnd() })
+				if (n != null)
+					named.add(n);
+		Map<Segment, BarrierSides.Change>[] changes = changes(plan);
+		for (int s = 0; s + 1 < segments.size(); s++)
+		{
+			Segment a = segments.get(s), b = segments.get(s + 1);
+			if (named.contains(a.getName()) || named.contains(b.getName()) || !sameShape(a, b))
+				continue;
+			if (!sameSides(a, b, hand))
+				continue;
+			if (!sameChange(changes[1 - hand].get(a), changes[1 - hand].get(b)))
+			{
+				continue;
+			}
+			double f = a.getLength() / (a.getLength() + b.getLength());
+			if (!tangent(a.getProfilStartTangent(), a.getProfilEndTangent(), b.getProfilStartTangent(), b.getProfilEndTangent(), f)
+				|| !tangent(a.getProfilStartTangentLeft(), a.getProfilEndTangentLeft(), b.getProfilStartTangentLeft(), b.getProfilEndTangentLeft(), f)
+				|| !tangent(a.getProfilStartTangentRight(), a.getProfilEndTangentRight(), b.getProfilStartTangentRight(), b.getProfilEndTangentRight(), f))
+				continue;
+			if (!linear(a, b, hand))
+				continue;
+			free.add(Math.round(alongStart[s + 1] * 1000));
+		}
+		return free;
+	}
+
+	/** how far a profile's tangent at a segment end may be from what joining the segments either side would give it */
+	private static final double	TANGENT_TOL	= 0.25;
+
+	/**
+	 * @return whether the profile's tangent at the end between two segments (the
+	 *         first's end, the second's start) is one, and what joining them would
+	 *         give it there (TANGENT_TOL): the joined segment has the first's start
+	 *         and the second's end; none set at all
+	 */
+	private static boolean tangent(double aStart, double aEnd, double bStart, double bEnd, double f)
+	{
+		if (Double.isNaN(aEnd) && Double.isNaN(bStart))
+			return true;
+		if (Double.isNaN(aEnd) || Double.isNaN(bStart) || Math.abs(aEnd - bStart) > 1e-3 || Double.isNaN(aStart) || Double.isNaN(bEnd))
+			return false;
+		return Math.abs(aEnd - (aStart + (bEnd - aStart) * f)) <= TANGENT_TOL;
+	}
+
+	/** @return whether the two are pieces of one shape (as SegmentJoiner.joinable) */
+	private static boolean sameShape(Segment a, Segment b)
+	{
+		if (!java.util.Objects.equals(a.getSurface(), b.getSurface()) || !java.util.Objects.equals(a.getProfil(), b.getProfil()))
+			return false;
+		if (a instanceof Straight && b instanceof Straight)
+			return true;
+		if (!(a instanceof Curve) || !(b instanceof Curve) || !a.getType().equals(b.getType()))
+			return false;
+		Curve ca = (Curve) a, cb = (Curve) b;
+		double r = ca.getRadiusStart();
+		return r > 0 && ca.getValidRadiusEnd() == r && cb.getRadiusStart() == r && cb.getValidRadiusEnd() == r;
+	}
+
+	/** @return whether the two have the same kinds of border, curb, barrier and side (the zipper's hand's side and barrier left out) */
+	private static boolean sameSides(Segment a, Segment b, int hand)
+	{
+		for (int h = 0; h < 2; h++)
+		{
+			SegmentSide x = h == 0 ? a.getLeft() : a.getRight(), y = h == 0 ? b.getLeft() : b.getRight();
+			if (!same(x.getBorderStyle(), y.getBorderStyle()) || !same(x.getBorderSurface(), y.getBorderSurface()) || x.getHasBorder() != y.getHasBorder())
+				return false;
+			if (x.hasCurb() || y.hasCurb())
+				return false;
+			if (h == hand)
+				continue;
+			if (!same(x.getSideSurface(), y.getSideSurface()) || !same(x.getBarrierStyle(), y.getBarrierStyle()) || !same(x.getBarrierSurface(), y.getBarrierSurface())
+				|| x.getHasBarrier() != y.getHasBarrier() || x.getHasSide() != y.getHasSide() || !sameValue(x.getBarrierHeight(), y.getBarrierHeight())
+				|| !sameValue(x.getBarrierWidth(), y.getBarrierWidth()) || !same(x.getSideBankingType(), y.getSideBankingType())
+				|| !same(x.getSideEdgeMode(), y.getSideEdgeMode()) || x.isEdgeSpline() != y.isEdgeSpline())
+				return false;
+		}
+		return true;
+	}
+
+	/** @return whether the second, unset, carries the first's on, or both are the same */
+	private static boolean same(Object a, Object b)
+	{
+		return b == null || b.equals(a);
+	}
+
+	private static boolean sameValue(double a, double b)
+	{
+		return Double.isNaN(b) || a == b;
+	}
+
+	private static boolean sameChange(BarrierSides.Change a, BarrierSides.Change b)
+	{
+		if (a == null || b == null)
+			return a == b;
+		return a.gap == b.gap && java.util.Objects.equals(a.style, b.style) && (a.found > 0) == (b.found > 0) && sameValue(a.height, b.height)
+			&& sameValue(a.barrierWidth, b.barrierWidth);
+	}
+
+	/**
+	 * @return whether, across the end between them, each point of the two segments'
+	 *         cross-sections (the zipper's hand's side and barrier left out) is where
+	 *         joining them would put it (out from the road's middle, and its height):
+	 *         no step there, and in line with their other ends (FREE_TOL)
+	 */
+	private static boolean linear(Segment a, Segment b, int hand)
+	{
+		Point3D[] p = a.getPoints(), q = b.getPoints();
+		if (p == null || q == null || p.length < 28 || q.length < 28)
+			return false;
+		int last = p.length - 28;
+		double la = a.getLength(), lb = b.getLength(), f = la / (la + lb);
+		if (!(la > 0) || !(lb > 0))
+			return false;
+		for (int quad = 0; quad < 7; quad++)
+		{
+			// the road, then the left's border, side and barrier, then the right's
+			int h = quad == 0 ? -1 : quad <= 3 ? 0 : 1;
+			if (h == hand && (quad % 3 == 2 || quad % 3 == 0))
+				continue;
+			int o = quad * 4;
+			// a quad's start corners 0 and 3, its end corners 1 and 2
+			int[][] corners = { { 0, 1 }, { 3, 2 } };
+			for (int[] c : corners)
+			{
+				double[] start = offset(p, 0, o + c[0]), mid = offset(p, last, o + c[1]), mid2 = offset(q, 0, o + c[0]), end = offset(q, q.length - 28, o + c[1]);
+				for (int v = 0; v < 2; v++)
+					if (Math.abs(mid[v] - mid2[v]) > FREE_TOL || Math.abs(mid[v] - (start[v] + (end[v] - start[v]) * f)) > FREE_TOL)
+						return false;
+			}
+		}
+		return true;
+	}
+
+	/** @return how far out from the road's middle a point of a step's cross-section is, and its height */
+	private static double[] offset(Point3D[] p, int step, int i)
+	{
+		boolean start = (i % 4 == 0) || (i % 4 == 3);
+		Point3D l = p[step + (start ? 0 : 1)], r = p[step + (start ? 3 : 2)], x = p[step + i];
+		// (the cross-section's points are in a line: how far along it from the road's middle)
+		double cx = (l.x + r.x) / 2, cy = (l.y + r.y) / 2, len = Math.max(1e-9, Math.hypot(r.x - l.x, r.y - l.y));
+		return new double[] { ((x.x - cx) * (r.x - l.x) + (x.y - cy) * (r.y - l.y)) / len, x.z };
+	}
+
+	/** @return whether a mouth's line ends at its own barrier (its middle, within MOUTH_PAST) */
+	private static boolean atBarrier(ZLine l)
+	{
+		return !Double.isNaN(l.rail) && Math.abs(l.seam - l.rail) <= MOUTH_PAST;
+	}
+
+	/**
+	 * @return the mouth of a clipped stretch that is a hairpin (most of its lines at
+	 *         the seam with its other leg, as zipRun has it): a line on each leg out to
+	 *         where the seam meets the barrier, both ending at that corner (see mouth),
+	 *         so the seam goes on to the barrier and the sides between it and the
+	 *         stretch meet there, not leaving a hole (or a line grown through one to
+	 *         the other leg); null for none (another kind of stretch: a tight corner)
+	 */
+	private static ZLine[] clippedMouth(List<ZLine> all, int i, int j, int hand, Result result, Result previous, List<BarrierSides.Line> barriers)
+	{
+		if (j - i < 4)
+			return null;
+		int own = 0;
+		for (int k = i; k <= j; k++)
+		{
+			ZLine l = all.get(k);
+			if (!Double.isNaN(l.aF) && all.get(i).along - 1 <= l.aF && l.aF <= all.get(j).along + 1)
+				own++;
+		}
+		if (own * 2 < j - i + 1)
+			return null;
+		ZLine[] mouth = previous == null ? null : keptMouth(all, i, j, hand, previous);
+		double[] ext = null;
+		if (mouth != null)
+			for (double[] m : previous.mouths)
+				if (m.length > 4 && m[0] == hand && Math.abs(m[1] - mouth[0].along) < MOUTH_KEPT && Math.abs(m[2] - mouth[1].along) < MOUTH_KEPT)
+					ext = new double[] { m[3], m[4] };
+		if (mouth == null)
+		{
+			mouth = mouth(all, i, j, !result.noCuts, barriers);
+			if (mouth != null)
+				ext = new double[] { outTo(all, mouth[0], -1), outTo(all, mouth[1], 1) };
+		}
+		if (mouth != null)
+			result.mouths.add(new double[] { hand, mouth[0].along, mouth[1].along, ext == null ? mouth[0].along : ext[0], ext == null ? mouth[1].along : ext[1] });
+		return mouth;
+	}
+
+	/**
+	 * @return how far along the track a mouth's line out to its own barrier, not the
+	 *         end of a side that follows it, is to go on that way (-1 or 1): to that
+	 *         end, the lines between each out to its barrier (the side following
+	 *         the barrier round a bend in it, not straight across); its own along
+	 *         else
+	 */
+	private static double outTo(List<ZLine> all, ZLine m, int way)
+	{
+		if (!atBarrier(m) || m.onBarrier)
+			return m.along;
+		int k = 0;
+		while (k < all.size() && (way < 0 ? all.get(k).along < m.along - 1e-9 : all.get(k).along <= m.along + 1e-9))
+			k++;
+		if (way < 0)
+			k--;
+		for (int n = 0; k >= 0 && k < all.size() && n <= MOUTH_OUT + 4; n++, k += way)
+		{
+			ZLine l = all.get(k);
+			if (Double.isNaN(l.rail))
+				return m.along;
+			if (l.onBarrier)
+				return l.along;
+		}
+		return m.along;
 	}
 
 	/** how near a clipped line's corner has to be to the opening it goes through to have stopped there, m */
@@ -951,6 +1743,12 @@ public final class Zipper
 	 */
 	private static void cap(List<ZLine> run, double[] w)
 	{
+		cap(run, w, new boolean[run.size()]);
+	}
+
+	/** As cap(List, double[]), the locked lines (a seam's corners) kept as a mouth's are: the line crossing one ends there */
+	private static void cap(List<ZLine> run, double[] w, boolean[] locked)
+	{
 		int n = run.size();
 		for (int round = 0; round < 4 * n * n; round++)
 		{
@@ -960,6 +1758,9 @@ public final class Zipper
 			for (int a = 0; a < n; a++)
 				for (int b = a + 1; b < n; b++)
 				{
+					// (two of a seam's corners: where they are)
+					if (locked[a] && locked[b])
+						continue;
 					double[] x = meet(run.get(a), run.get(b));
 					if (x == null || x[2] >= w[a] - CROSS || x[3] >= w[b] - CROSS)
 						continue;
@@ -991,7 +1792,7 @@ public final class Zipper
 							continue;
 						double t = along(l, p, q);
 						// (only once no two lines cross)
-						if (t > CROSS && t < w[m] - CROSS && EDGE_LAST + t < cost)
+						if (t > CROSS && t < w[m] - CROSS && EDGE_LAST + t < cost && !l.mouth && !locked[m])
 						{
 							cost = EDGE_LAST + t;
 							ca = m;
@@ -1002,8 +1803,15 @@ public final class Zipper
 				}
 			if (ca < 0)
 				break;
-			w[ca] = wa;
-			if (cb >= 0)
+			// a hairpin's mouth's line stays out to its corner on the barrier: the line
+			// crossing it ends there
+			boolean kA = run.get(ca).mouth || locked[ca], kB = cb >= 0 && (run.get(cb).mouth || locked[cb]);
+			boolean keepA = kA && (cb < 0 || !kB), keepB = kB && !kA;
+			if (keepA && cb < 0)
+				break;
+			if (!keepA)
+				w[ca] = wa;
+			if (cb >= 0 && !keepB)
 				w[cb] = wb;
 		}
 	}
@@ -1161,6 +1969,8 @@ public final class Zipper
 	{
 		List<ZLine> s = new ArrayList<ZLine>(lines);
 		Collections.sort(s, ALONG);
+		ZLine best = null;
+		double far = Double.POSITIVE_INFINITY;
 		for (int i = 0; i + 1 < s.size(); i++)
 		{
 			ZLine a = s.get(i), b = s.get(i + 1);
@@ -1177,16 +1987,15 @@ public final class Zipper
 					lo = m;
 			}
 			ZLine ln = between(a, b, (lo + hi) / 2);
-			if (Math.abs(side(ln, q)) < 1e-6 && (q[0] - ln.base[0]) * ln.dir[0] + (q[1] - ln.base[1]) * ln.dir[1] > 0.05)
+			double out = (q[0] - ln.base[0]) * ln.dir[0] + (q[1] - ln.base[1]) * ln.dir[1];
+			// (the nearest of those through it: not one across a hairpin, behind the other leg)
+			if (Math.abs(side(ln, q)) < 1e-6 && out > 0.05 && out < far)
 			{
-				if (Math.abs(ln.along - a.along) < 1e-6)
-					return a;
-				if (Math.abs(ln.along - b.along) < 1e-6)
-					return b;
-				return ln;
+				far = out;
+				best = Math.abs(ln.along - a.along) < 1e-6 ? a : Math.abs(ln.along - b.along) < 1e-6 ? b : ln;
 			}
 		}
-		return null;
+		return best;
 	}
 
 	private static final Comparator<ZLine>	ALONG	= new Comparator<ZLine>()
@@ -1449,8 +2258,18 @@ public final class Zipper
 	 */
 	private static ZLine[] mouth(List<ZLine> all, int i, int j, boolean cutting)
 	{
+		return mouth(all, i, j, cutting, null);
+	}
+
+	/**
+	 * @param barriers the barriers, for how far out a line put between two others
+	 *        meets one (else its neighbours' nearer, see between: too near where the
+	 *        barrier slants across them); null for that
+	 */
+	private static ZLine[] mouth(List<ZLine> all, int i, int j, boolean cutting, List<BarrierSides.Line> barriers)
+	{
 		// the one needing no cuts (the lines there already) first: the same each time
-		ZLine[] s = mouthFrom(all, i, j, true), e = mouthFrom(all, i, j, false);
+		ZLine[] s = mouthFrom(all, i, j, true, barriers), e = mouthFrom(all, i, j, false, barriers);
 		if (!cutting)
 		{
 			s = s != null && cuts(s) ? null : s;
@@ -1517,7 +2336,7 @@ public final class Zipper
 		return m[0].added || !m[0].end || m[1].added || !m[1].end;
 	}
 
-	private static ZLine[] mouthFrom(List<ZLine> all, int i, int j, boolean fromStart)
+	private static ZLine[] mouthFrom(List<ZLine> all, int i, int j, boolean fromStart, List<BarrierSides.Line> barriers)
 	{
 		// from the first line outside the run out to a barrier (past those with none, a
 		// gap in the barrier, within MOUTH_OUT) inward, the first line there already
@@ -1525,11 +2344,15 @@ public final class Zipper
 		// the same lines each time the zipper is worked out, as the segments are split
 		int way = fromStart ? 1 : -1;
 		int outside = fromStart ? i - 1 : j + 1;
+		// (and past those at the seam with the other leg: it goes on out to a barrier)
+		while (outside >= 0 && outside < all.size() && !mouthLine(all.get(outside)) && seamOn(all, outside, i, j))
+			outside -= way;
 		for (int n = 0; n < MOUTH_OUT && outside >= 0 && outside < all.size() && !mouthLine(all.get(outside)); n++)
 			outside -= way;
 		if (outside < 0 || outside >= all.size() || !mouthLine(all.get(outside)))
 			return null;
 		int other0 = fromStart ? j : i;
+		ZLine[] found = null;
 		for (int k = outside; k >= 0 && k < all.size() && (fromStart ? k <= i + MOUTH_LEFT : k >= j - MOUTH_LEFT); k += way)
 		{
 			ZLine a = all.get(k);
@@ -1538,12 +2361,19 @@ public final class Zipper
 			double[] q = corner(a, limit(a));
 			// the run's lines at its other end, and those past it
 			List<ZLine> other = new ArrayList<ZLine>();
-			for (int o = Math.max(0, other0 - 12); o < Math.min(all.size(), other0 + 12); o++)
+			int wide = 12 + Math.abs(k - (fromStart ? i : j));
+			for (int o = Math.max(0, other0 - wide); o < Math.min(all.size(), other0 + wide); o++)
 				if (Math.abs(all.get(o).along - a.along) > 4 && (fromStart ? all.get(o).along > a.along : all.get(o).along < a.along))
 					other.add(all.get(o));
 			ZLine b = through(other, q);
 			if (b == null)
 				continue;
+			// a line put between two: how far out it meets a barrier itself
+			if (barriers != null && b.added && !other.contains(b))
+			{
+				double rail = crossing(b, barriers);
+				b.rail = Double.isNaN(rail) || rail > REACH ? Double.NaN : rail;
+			}
 			// (one there already, within MOUTH_NEAR: that one, through where they meet, as
 			// far out as the barriers' middles)
 			double[] x = null;
@@ -1571,9 +2401,23 @@ public final class Zipper
 					left++;
 			if (left > MOUTH_LEFT)
 				continue;
-			return a.along < b.along ? new ZLine[] { a, b } : new ZLine[] { b, a };
+			// (the one nearest the run: where the seam meets the barrier, not one further
+			// out, whose corner the seam would have to come back out to)
+			found = a.along < b.along ? new ZLine[] { a, b } : new ZLine[] { b, a };
 		}
-		return null;
+		return found;
+	}
+
+	/**
+	 * @return whether the line just outside the run is at the seam with the run's
+	 *         other leg (past it): the seam going on there, to its barrier further out
+	 */
+	private static boolean seamOn(List<ZLine> all, int k, int i, int j)
+	{
+		ZLine l = all.get(k);
+		if (Double.isNaN(l.aF))
+			return false;
+		return k < i ? l.aF > all.get(j).along - 1 : l.aF < all.get(i).along + 1;
 	}
 
 	/** @return how far out a mouth's line may end: its barrier's middle, else REACH */

@@ -1067,6 +1067,11 @@ public class XmlWriter
 		if (trackContext.getGameType().hasDisabledPenalties())
 			addContent(header, "disabled penalties", trackContext.getTrackData().getHeader().getDisabledPenalties());
 		addContent(header, "version", null, trackContext.getTrackData().getHeader().getVersion());
+		// CSR: the precision its track loader builds the track in. Only set with the
+		// experimental preference on, but kept whenever a track has it: dropping it
+		// would build the track in floats again, away from its 3D model
+		if (trackContext.getCarsSportsRacing() && trackContext.getTrackData().getHeader().getLoaderPrecision() != null)
+			addContent(header, "loader precision", trackContext.getTrackData().getHeader().getLoaderPrecision());
 
 		if (trackContext.getTrackData().getHeader().getAuthor() != null)
 		{

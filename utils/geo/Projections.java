@@ -74,4 +74,34 @@ public final class Projections
 			return new double[] { x, south ? y + 10000000 : y };
 		};
 	}
+
+	/**
+	 * @return Transverse Mercator on the GRS80 ellipsoid (ETRS89, which GPS's WGS84
+	 *         matches to well under a meter in Europe), as Snyder has it, with its
+	 *         origin at lat0, lon0 (degrees), scale k0 there, and false easting and
+	 *         northing (m): Portugal's PT-TM06 (EPSG:3763) is tm(39.66825833, -8.13310833, 1, 0, 0)
+	 */
+	public static Projection tm(double lat0deg, double lon0deg, final double k0, final double falseEast, final double falseNorth)
+	{
+		final double a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+		final double lon0 = Math.toRadians(lon0deg), m0 = meridian(Math.toRadians(lat0deg), a, e2);
+		return (lat, lon) -> {
+			double phi = Math.toRadians(lat), lam = Math.toRadians(lon);
+			double sin = Math.sin(phi), cos = Math.cos(phi), tan = Math.tan(phi);
+			double n = a / Math.sqrt(1 - e2 * sin * sin);
+			double t = tan * tan, c = ep2 * cos * cos, A = cos * (lam - lon0);
+			double x = k0 * n * (A + (1 - t + c) * A * A * A / 6 + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * Math.pow(A, 5) / 120);
+			double y = k0 * (meridian(phi, a, e2) - m0 + n * tan * (A * A / 2 + (5 - t + 9 * c + 4 * c * c) * Math.pow(A, 4) / 24
+				+ (61 - 58 * t + t * t + 600 * c - 330 * ep2) * Math.pow(A, 6) / 720));
+			return new double[] { falseEast + x, falseNorth + y };
+		};
+	}
+
+	/** @return the distance along the meridian from the equator to latitude phi (radians), m */
+	private static double meridian(double phi, double a, double e2)
+	{
+		return a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi
+			- (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 * e2 * e2 / 1024) * Math.sin(2 * phi)
+			+ (15 * e2 * e2 / 256 + 45 * e2 * e2 * e2 / 1024) * Math.sin(4 * phi) - (35 * e2 * e2 * e2 / 3072) * Math.sin(6 * phi));
+	}
 }

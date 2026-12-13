@@ -69,6 +69,164 @@ public abstract class ElevationSource
 		this.spacing = spacing;
 	}
 
+	/**
+	 * Heights with how fine the data each came from is (sample): a source filling in
+	 * where it has none from a coarser one (fillIn) says so here, by the point's index
+	 * in the heights asked for.
+	 */
+	private static final ThreadLocal<double[]>	RESOLUTIONS	= new ThreadLocal<double[]>();
+
+	/** Says the height at point i came from data resolution m apart (see RESOLUTIONS). */
+	protected static void fellBack(int i, double resolution)
+	{
+		double[] r = RESOLUTIONS.get();
+		if (r != null && i < r.length)
+			r[i] = resolution;
+	}
+
+	/** @return heights from another source within this one's (filling in): its fill-ins said by index into its own points, not this one's */
+	double[] inner(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+	{
+		double[] outer = RESOLUTIONS.get();
+		RESOLUTIONS.set(null);
+		try
+		{
+			return heights(lat, lon, progress);
+		}
+		finally
+		{
+			RESOLUTIONS.set(outer);
+		}
+	}
+
+	/** Heights, and how far apart the data each came from has its samples, m (NaN where none). */
+	public static final class Sampled
+	{
+		public final double[]		heights, resolution;
+		/** the sources the heights came from, the finest first */
+		public final List<ElevationSource>	sources	= new ArrayList<ElevationSource>();
+
+		Sampled(double[] heights, double[] resolution)
+		{
+			this.heights = heights;
+			this.resolution = resolution;
+		}
+
+		/** @return how far apart the coarsest data any height came from has its samples, m; NaN when there are none */
+		public double coarsest()
+		{
+			double worst = Double.NaN;
+			for (int i = 0; i < heights.length; i++)
+				if (!Double.isNaN(heights[i]) && !(resolution[i] <= worst))
+					worst = resolution[i];
+			return worst;
+		}
+
+		/** @return the credits of the sources the heights came from */
+		public String credit()
+		{
+			StringBuilder b = new StringBuilder();
+			for (ElevationSource s : sources)
+				b.append(b.length() == 0 ? "" : "; ").append(s.credit);
+			return b.toString();
+		}
+
+		/** @return the sources' names */
+		public String names()
+		{
+			StringBuilder b = new StringBuilder();
+			for (ElevationSource s : sources)
+				b.append(b.length() == 0 ? "" : ", ").append(s.name);
+			return b.toString();
+		}
+	}
+
+	/** @return the heights at the points (heights), with how fine the data each came from is */
+	public Sampled sample(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+	{
+		double[] r = new double[lat.length];
+		Arrays.fill(r, resolution);
+		double[] outer = RESOLUTIONS.get();
+		RESOLUTIONS.set(r);
+		double[] z;
+		try
+		{
+			z = heights(lat, lon, progress);
+		}
+		finally
+		{
+			RESOLUTIONS.set(outer);
+		}
+		for (int i = 0; i < z.length; i++)
+			if (Double.isNaN(z[i]))
+				r[i] = Double.NaN;
+		Sampled s = new Sampled(z, r);
+		s.sources.add(this);
+		return s;
+	}
+
+	/**
+	 * @return the heights at the points from the finest data there is: this source's,
+	 *         and where it has none, or only coarser data (it filled in from a coarser
+	 *         one), any finer source that covers the place, GeoTIFF or points, finest
+	 *         first. A finer source that doesn't answer is passed over.
+	 */
+	public Sampled finest(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+	{
+		return finest(lat, lon, progress, ALL);
+	}
+
+	/** @param others the sources that may be finer (finest's: ALL) */
+	Sampled finest(double[] lat, double[] lon, EdgeHeights.Progress progress, List<ElevationSource> others) throws IOException
+	{
+		Sampled s = sample(lat, lon, progress);
+		List<ElevationSource> finer = new ArrayList<ElevationSource>(others);
+		finer.sort((a, b) -> Double.compare(a.resolution, b.resolution));
+		for (ElevationSource other : finer)
+		{
+			if (other == this)
+				continue;
+			List<Integer> rest = new ArrayList<Integer>();
+			for (int i = 0; i < lat.length; i++)
+				if ((Double.isNaN(s.heights[i]) || s.resolution[i] > other.resolution) && valid(lat[i], lon[i]) && other.covers(lat[i], lon[i]))
+					rest.add(i);
+			if (rest.isEmpty())
+				continue;
+			double[] rl = new double[rest.size()], ro = new double[rest.size()];
+			for (int k = 0; k < rl.length; k++)
+			{
+				rl[k] = lat[rest.get(k)];
+				ro[k] = lon[rest.get(k)];
+			}
+			Sampled o;
+			try
+			{
+				o = other.sample(rl, ro, progress);
+			}
+			catch (IOException e)
+			{
+				if ("cancelled".equals(e.getMessage()))
+					throw e;
+				// (no answer: what there is stays)
+				continue;
+			}
+			boolean used = false;
+			for (int k = 0; k < rl.length; k++)
+			{
+				int i = rest.get(k);
+				if (!Double.isNaN(o.heights[k]) && (Double.isNaN(s.heights[i]) || o.resolution[k] < s.resolution[i]))
+				{
+					s.heights[i] = o.heights[k];
+					s.resolution[i] = o.resolution[k];
+					used = true;
+				}
+			}
+			if (used)
+				s.sources.add(0, other);
+		}
+		return s;
+	}
+
 	/** @return whether the source may have terrain there (a rough test) */
 	public abstract boolean covers(double lat, double lon);
 
@@ -1434,7 +1592,12 @@ public abstract class ElevationSource
 			{
 				if (valid(lat[i], lon[i]) && Math.abs(lat[i]) < 85)
 					for (int k = 0; k < LAYERS.length && Double.isNaN(z[i]); k++)
+					{
 						z[i] = height(LAYERS[k], ZOOMS[k], lat[i], lon[i]);
+						// (the 10 m layer where there's no 5 m one)
+						if (!Double.isNaN(z[i]) && LAYERS[k].equals("dem"))
+							fellBack(i, 10);
+					}
 				if (progress != null && (i % 50 == 49 || i == lat.length - 1) && !progress.done(i + 1, lat.length))
 					throw new IOException("cancelled");
 			}
@@ -1627,6 +1790,1109 @@ public abstract class ElevationSource
 		{ 47.55, 9.70 }, { 47.60, 9.35 }, { 47.55, 9.00 }, { 47.55, 8.60 }, { 47.55, 8.25 },
 		{ 47.55, 7.80 }, { 47.65, 7.55 }, { 47.85, 7.55 }, { 48.05, 7.60 }, { 48.30, 7.55 },
 		{ 48.55, 7.55 }, { 48.80, 7.60 }, { 49.05, 7.55 }, { 49.30, 7.55 }, { 49.55, 7.55 } };
+
+	/** Flanders' terrain model's coverage service (DHMV II DTM, 1 m, ETRS89 latitude and longitude) */
+	public static String	flandersDtm		= "https://geo.api.vlaanderen.be/el-dtm/wcs";
+	/** Wallonia's terrain model's map service (MNT 2021-2022, 0.5 m), asked for a height at a time */
+	public static String	walloniaMnt		= "https://geoservices.wallonie.be/arcgis/rest/services/RELIEF/WALLONIE_MNT_2021_2022/MapServer/identify";
+
+	/**
+	 * Belgium's regions' LIDAR terrain models: Flanders' DHMV II (1 m) from its
+	 * coverage service, a piece of about 450 m at a time; and Wallonia's MNT
+	 * 2021-2022 (0.5 m), which its map service only gives a height at a time
+	 * (identify), so a few are asked at once. A point in Flanders' model's extent is
+	 * asked of it first; one it has no height for (in Wallonia, or across the
+	 * language border) of Wallonia's. Brussels has neither: no height there.
+	 * What's downloaded is kept between sessions (see kept), and not asked for again.
+	 */
+	public static final ElevationSource			BELGIUM		= new ElevationSource("Flanders DHMV II 1 m, Wallonia LIDAR 0.5 m (Belgium)",
+		"Digitaal Hoogtemodel Vlaanderen II DTM (Digitaal Vlaanderen) via its WCS; Relief de la Wallonie MNT 2021-2022 (Service public de Wallonie) via its map service",
+		0.5, 2)
+	{
+		/** a piece of Flanders' model asked for, degrees: about 450 m by 420 m */
+		private static final double	TILE_LAT	= 0.004, TILE_LON = 0.006;
+		/** Flanders' model's extent (its coverage's), degrees */
+		private static final double	FLANDERS_SOUTH	= 50.6275, FLANDERS_NORTH = 51.5595, FLANDERS_WEST = 2.4612, FLANDERS_EAST = 6.0122;
+		/** how many heights are asked of Wallonia's map service at once */
+		private static final int	AT_ONCE		= 6;
+		/** a cell of Wallonia's heights as kept: about its model's pixel, m */
+		private static final double	CELL		= 0.5;
+		/** a block of kept cells, one file each, degrees: about 1.1 km by 0.7 km */
+		private static final double	BLOCK		= 0.01;
+		/** how many of Wallonia's heights are got before the new ones are kept (a stop doesn't lose them all) */
+		private static final int	KEEP_EVERY	= 200;
+
+		/**
+		 * where downloads are kept between sessions: Flanders' pieces as downloaded
+		 * (GeoTIFFs), and Wallonia's heights in blocks (text: each cell and its
+		 * height, NaN where there's none). The models don't change, so they're kept
+		 * until deleted
+		 */
+		private final java.io.File	kept		= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "belgium");
+		/** Wallonia's kept heights read this session, by block, then cell */
+		private final java.util.Map<String, java.util.Map<Long, Double>>	blocks	= new java.util.HashMap<String, java.util.Map<Long, Double>>();
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, BELGIUM_OUTLINE);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			// Flanders' model: the points in its extent, by the piece they're in
+			java.util.Map<Long, List<Integer>> tiles = new java.util.TreeMap<Long, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]) || lat[i] < FLANDERS_SOUTH || lat[i] > FLANDERS_NORTH
+					|| lon[i] < FLANDERS_WEST || lon[i] > FLANDERS_EAST)
+					continue;
+				long key = ((long) Math.floor(lon[i] / TILE_LON) << 32) ^ ((long) Math.floor(lat[i] / TILE_LAT) & 0xffffffffL);
+				List<Integer> points = tiles.get(key);
+				if (points == null)
+					tiles.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				int first = points.get(0);
+				GeoTiff tiff = flandersPiece((long) Math.floor(lon[first] / TILE_LON), (long) Math.floor(lat[first] / TILE_LAT));
+				for (int i : points)
+					z[i] = tiff.at(lon[i], lat[i]);
+				asked += points.size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+
+			// Wallonia's: the rest in Belgium, kept ones from where they're kept, the
+			// others a few at once
+			final List<Integer> rest = new ArrayList<Integer>();
+			for (int i = 0; i < lat.length; i++)
+				if (Double.isNaN(z[i]) && valid(lat[i], lon[i]) && covers(lat[i], lon[i]))
+				{
+					Double had = keptHeight(lat[i], lon[i]);
+					if (had != null)
+						z[i] = had;
+					else
+						rest.add(i);
+				}
+			int done = lat.length - rest.size();
+			if (progress != null && !progress.done(done, lat.length))
+				throw new IOException("cancelled");
+			if (rest.isEmpty())
+				return z;
+			// the heights got and not kept yet: latitude, longitude, height
+			List<double[]> got = new ArrayList<double[]>();
+			java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(AT_ONCE);
+			try
+			{
+				List<java.util.concurrent.Future<Double>> answers = new ArrayList<java.util.concurrent.Future<Double>>();
+				for (final int i : rest)
+				{
+					final double a = lat[i], o = lon[i];
+					answers.add(pool.submit(() -> wallonia(a, o)));
+				}
+				for (int k = 0; k < rest.size(); k++)
+				{
+					try
+					{
+						int i = rest.get(k);
+						z[i] = answers.get(k).get();
+						got.add(new double[] { lat[i], lon[i], z[i] });
+						if (got.size() >= KEEP_EVERY)
+						{
+							keepHeights(got);
+							got.clear();
+						}
+					}
+					catch (java.util.concurrent.ExecutionException e)
+					{
+						Throwable cause = e.getCause();
+						throw cause instanceof IOException ? (IOException) cause : new IOException("Wallonia MNT: " + cause, cause);
+					}
+					catch (InterruptedException e)
+					{
+						Thread.currentThread().interrupt();
+						throw new IOException("cancelled");
+					}
+					if (progress != null && !progress.done(++done, lat.length))
+						throw new IOException("cancelled");
+				}
+			}
+			finally
+			{
+				pool.shutdownNow();
+				keepHeights(got);
+			}
+			return z;
+		}
+
+		/** @return Flanders' piece i across and j up (TILE_LON by TILE_LAT), as kept, else downloaded and kept */
+		private GeoTiff flandersPiece(long i, long j) throws IOException
+		{
+			java.io.File file = new java.io.File(kept, "flanders-" + i + "-" + j + ".tif");
+			if (file.isFile())
+				try
+				{
+					return GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath()));
+				}
+				catch (IOException | RuntimeException spoiled)
+				{
+					file.delete();
+				}
+			pause(200);
+			byte[] tif = flanders(j * TILE_LAT, i * TILE_LON, (j + 1) * TILE_LAT, (i + 1) * TILE_LON);
+			GeoTiff tiff = GeoTiff.read(tif);
+			write(file, tif);
+			return tiff;
+		}
+
+		/** @return the block a point's in: its name (the file it's kept in) */
+		private String block(double lat, double lon)
+		{
+			return "wallonia-" + (long) Math.floor(lat / BLOCK) + "-" + (long) Math.floor(lon / BLOCK);
+		}
+
+		/**
+		 * @return the cell a point's in, about CELL m across, numbered in its block
+		 *         (its east-west size from the block's middle latitude, so a block's
+		 *         cells are the same however a point in it is reached)
+		 */
+		private long cell(double lat, double lon)
+		{
+			double middle = (Math.floor(lat / BLOCK) + 0.5) * BLOCK;
+			long y = (long) Math.floor(lat * RacewayFit.EARTH_RADIUS * Math.PI / 180 / CELL);
+			long x = (long) Math.floor(lon * RacewayFit.EARTH_RADIUS * Math.PI / 180 * Math.cos(Math.toRadians(middle)) / CELL);
+			return (y << 32) ^ (x & 0xffffffffL);
+		}
+
+		/** @return the height kept for the cell a point's in (NaN: Wallonia's has none), or null when none is kept */
+		private synchronized Double keptHeight(double lat, double lon)
+		{
+			return heightsIn(block(lat, lon)).get(cell(lat, lon));
+		}
+
+		/** @return a block's kept heights, read from its file the first time */
+		private synchronized java.util.Map<Long, Double> heightsIn(String block)
+		{
+			java.util.Map<Long, Double> cells = blocks.get(block);
+			if (cells != null)
+				return cells;
+			cells = new java.util.HashMap<Long, Double>();
+			blocks.put(block, cells);
+			java.io.File file = new java.io.File(kept, block + ".txt");
+			if (file.isFile())
+				try
+				{
+					for (String line : java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.US_ASCII))
+					{
+						String[] parts = line.trim().split(" ");
+						if (parts.length == 2)
+							cells.put(Long.parseLong(parts[0]), Double.parseDouble(parts[1]));
+					}
+				}
+				catch (IOException | RuntimeException spoiled)
+				{
+					// what was read is used; the rest is asked for again
+				}
+			return cells;
+		}
+
+		/** Keeps heights got (latitude, longitude, height each), adding them to their blocks' files. */
+		private synchronized void keepHeights(List<double[]> got)
+		{
+			java.util.Map<String, StringBuilder> lines = new java.util.TreeMap<String, StringBuilder>();
+			for (double[] g : got)
+			{
+				String block = block(g[0], g[1]);
+				long cell = cell(g[0], g[1]);
+				java.util.Map<Long, Double> cells = heightsIn(block);
+				if (cells.containsKey(cell))
+					continue;
+				cells.put(cell, g[2]);
+				StringBuilder text = lines.get(block);
+				if (text == null)
+					lines.put(block, text = new StringBuilder());
+				text.append(cell).append(' ').append(Double.isNaN(g[2]) ? "NaN" : String.format(Locale.US, "%.3f", g[2])).append('\n');
+			}
+			for (java.util.Map.Entry<String, StringBuilder> e : lines.entrySet())
+				try
+				{
+					kept.mkdirs();
+					java.nio.file.Files.write(new java.io.File(kept, e.getKey() + ".txt").toPath(),
+						e.getValue().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII), java.nio.file.StandardOpenOption.CREATE,
+						java.nio.file.StandardOpenOption.APPEND);
+				}
+				catch (IOException | RuntimeException notKept)
+				{
+					// asked for again next time
+				}
+		}
+
+		/** Writes a downloaded piece where it's kept (through a temporary file, so a stop doesn't leave half a one). */
+		private void write(java.io.File file, byte[] bytes)
+		{
+			try
+			{
+				kept.mkdirs();
+				java.io.File part = new java.io.File(kept, file.getName() + ".part");
+				java.nio.file.Files.write(part.toPath(), bytes);
+				java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// downloaded again next time
+			}
+		}
+
+		/**
+		 * @return a piece of Flanders' model, its GeoTIFF: latitude and longitude
+		 *         (ETRS89), the service's own axes (a request in another frame is
+		 *         turned away by its firewall)
+		 */
+		private byte[] flanders(double south, double west, double north, double east) throws IOException
+		{
+			String url = flandersDtm + "?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=EL.GridCoverage.DTM&FORMAT=image/tiff"
+				+ String.format(Locale.US, "&SUBSET=y(%.6f,%.6f)&SUBSET=x(%.6f,%.6f)", south, north, west, east);
+			byte[] bytes = Web.get(url);
+			// the answer is multipart: its description, then the GeoTIFF
+			for (int i = 0; i + 3 < bytes.length; i++)
+				if (bytes[i] == 'I' && bytes[i + 1] == 'I' && bytes[i + 2] == 42 && bytes[i + 3] == 0
+					|| bytes[i] == 'M' && bytes[i + 1] == 'M' && bytes[i + 2] == 0 && bytes[i + 3] == 42)
+					return Arrays.copyOfRange(bytes, i, bytes.length);
+			String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+			throw new IOException("Flanders DHMV: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+		}
+
+		/** @return Wallonia's model's height at a point (its map service's identify), NaN where it has none */
+		private double wallonia(double lat, double lon) throws IOException
+		{
+			String url = walloniaMnt + String.format(Locale.US,
+				"?f=json&geometryType=esriGeometryPoint&sr=4326&layers=all&tolerance=0&returnGeometry=false&imageDisplay=100,100,96"
+					+ "&geometry=%.7f,%.7f&mapExtent=%.7f,%.7f,%.7f,%.7f",
+				lon, lat, lon - 0.001, lat - 0.001, lon + 0.001, lat + 0.001);
+			Object answer = Json.parse(Web.text(Web.get(url)));
+			Object error = Json.object(answer, "error");
+			if (error != null)
+				throw new IOException("Wallonia MNT: " + Json.string(error, "message"));
+			for (Object result : Json.array(answer, "results"))
+			{
+				java.util.Map<String, Object> attributes = Json.object(result, "attributes");
+				if (attributes == null)
+					continue;
+				// the raster's value: "Pixel Value" ("Stretch.Pixel Value" as it's drawn), NoData where it has none
+				for (java.util.Map.Entry<String, Object> a : attributes.entrySet())
+					if (a.getKey().endsWith("Pixel Value"))
+					{
+						try
+						{
+							return Double.parseDouble(String.valueOf(a.getValue()).trim());
+						}
+						catch (NumberFormatException e)
+						{
+							return Double.NaN;
+						}
+					}
+			}
+			return Double.NaN;
+		}
+	};
+
+	/** Belgium, roughly (latitude, longitude, degrees): a little generous along its borders and coast */
+	private static final double[][]	BELGIUM_OUTLINE	= { { 51.37, 3.36 }, { 51.12, 2.52 }, { 50.82, 2.58 }, { 50.70, 2.88 }, { 50.69, 3.22 },
+		{ 50.52, 3.38 }, { 50.47, 3.65 }, { 50.33, 3.78 }, { 50.29, 4.03 }, { 50.12, 4.18 }, { 49.96, 4.12 }, { 49.97, 4.48 },
+		{ 50.16, 4.86 }, { 49.78, 4.84 }, { 49.78, 5.12 }, { 49.53, 5.45 }, { 49.48, 5.83 }, { 49.65, 5.92 }, { 49.86, 5.76 },
+		{ 50.14, 6.15 }, { 50.34, 6.42 }, { 50.51, 6.35 }, { 50.65, 6.29 }, { 50.77, 6.05 }, { 50.79, 5.71 }, { 50.86, 5.65 },
+		{ 51.04, 5.81 }, { 51.16, 5.86 }, { 51.28, 5.58 }, { 51.46, 5.06 }, { 51.51, 4.79 }, { 51.45, 4.55 }, { 51.38, 4.25 },
+		{ 51.39, 4.21 }, { 51.28, 3.95 }, { 51.22, 3.56 }, { 51.27, 3.38 } };
+
+	/** Emilia-Romagna's coverage services: the region's 0.5 m LIDAR terrain models, newest first */
+	public static String	emiliaRomagnaWcs	= "https://servizigis.regione.emilia-romagna.it/wcs/";
+	/** the surveys, newest first: the services' names */
+	public static final String[]	EMILIA_ROMAGNA_SURVEYS	= { "dtmrer2025_26", "dtmrer2023_24", "dtmrer2022" };
+
+	/**
+	 * Emilia-Romagna's LIDAR terrain models, 0.5 m (RER 2022, 2023-24 and 2025-26,
+	 * each covering part of the region: Imola and Faenza in 2022), from its coverage
+	 * services, a piece of about 330 m at a time: at each point the newest survey
+	 * with a height there. Where none has one, EU-DEM's (25 m). What's downloaded is
+	 * kept between sessions (pieces with no data too), and not asked for again.
+	 */
+	public static final ElevationSource			EMILIA_ROMAGNA	= new ElevationSource("Emilia-Romagna LIDAR DTM, 0.5 m (Italy)",
+		"DTM 0,5x0,5m RER 2022, 2023-24 and 2025-26 (Regione Emilia-Romagna, CC BY 4.0) via its WCS; elsewhere EU-DEM", 0.5, 2)
+	{
+		/** a piece asked for, degrees: about 320 m by 330 m */
+		private static final double	TILE_LAT	= 0.003, TILE_LON = 0.004;
+		/** its pixels, m */
+		private static final double	PIXEL		= 0.5;
+		/** where downloads are kept between sessions: the pieces as downloaded (GeoTIFFs), by survey and place */
+		private final java.io.File	kept		= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "emilia-romagna");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, EMILIA_ROMAGNA_OUTLINE);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			java.util.Map<Long, List<Integer>> tiles = new java.util.TreeMap<Long, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				long key = ((long) Math.floor(lon[i] / TILE_LON) << 32) ^ ((long) Math.floor(lat[i] / TILE_LAT) & 0xffffffffL);
+				List<Integer> points = tiles.get(key);
+				if (points == null)
+					tiles.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (List<Integer> points : tiles.values())
+			{
+				int first = points.get(0);
+				long i = (long) Math.floor(lon[first] / TILE_LON), j = (long) Math.floor(lat[first] / TILE_LAT);
+				// the newest survey first; an older one only for the points it left without
+				List<Integer> left = points;
+				for (String survey : EMILIA_ROMAGNA_SURVEYS)
+				{
+					if (left.isEmpty())
+						break;
+					GeoTiff tiff = piece(survey, i, j);
+					List<Integer> still = new ArrayList<Integer>();
+					for (int p : left)
+					{
+						z[p] = tiff.at(lon[p], lat[p]);
+						if (Double.isNaN(z[p]))
+							still.add(p);
+					}
+					left = still;
+				}
+				asked += points.size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+
+			// where no survey reaches: EU-DEM's
+			List<Integer> rest = new ArrayList<Integer>();
+			for (int i = 0; i < lat.length; i++)
+				if (Double.isNaN(z[i]) && valid(lat[i], lon[i]))
+					rest.add(i);
+			if (!rest.isEmpty())
+			{
+				double[] rl = new double[rest.size()], ro = new double[rest.size()];
+				for (int k = 0; k < rl.length; k++)
+				{
+					rl[k] = lat[rest.get(k)];
+					ro[k] = lon[rest.get(k)];
+				}
+				double[] rz = EU_DEM.inner(rl, ro, progress == null ? null : (count, of) -> progress.done(lat.length - rest.size() + count, lat.length));
+				for (int k = 0; k < rz.length; k++)
+				{
+					z[rest.get(k)] = rz[k];
+					fellBack(rest.get(k), EU_DEM.resolution);
+				}
+			}
+			return z;
+		}
+
+		/** @return a survey's piece i across and j up (TILE_LON by TILE_LAT), as kept, else downloaded and kept */
+		private GeoTiff piece(String survey, long i, long j) throws IOException
+		{
+			java.io.File file = new java.io.File(kept, survey + "-" + i + "-" + j + ".tif");
+			if (file.isFile())
+				try
+				{
+					return GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath()));
+				}
+				catch (IOException | RuntimeException spoiled)
+				{
+					file.delete();
+				}
+			double south = j * TILE_LAT, west = i * TILE_LON, north = south + TILE_LAT, east = west + TILE_LON;
+			double metersPerDegree = RacewayFit.EARTH_RADIUS * Math.PI / 180;
+			int width = (int) Math.round(TILE_LON * metersPerDegree * Math.cos(Math.toRadians((south + north) / 2)) / PIXEL);
+			int height = (int) Math.round(TILE_LAT * metersPerDegree / PIXEL);
+			String url = emiliaRomagnaWcs + survey + String.format(Locale.US,
+				"?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=1&CRS=EPSG:4326&BBOX=%.6f,%.6f,%.6f,%.6f&WIDTH=%d&HEIGHT=%d&FORMAT=GeoTIFF",
+				west, south, east, north, width, height);
+			pause(200);
+			byte[] bytes = Web.get(url);
+			if (bytes.length < 4 || !(bytes[0] == 'I' && bytes[1] == 'I' || bytes[0] == 'M' && bytes[1] == 'M'))
+			{
+				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				throw new IOException("Emilia-Romagna DTM: " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+			}
+			GeoTiff tiff = GeoTiff.read(bytes);
+			try
+			{
+				kept.mkdirs();
+				java.io.File part = new java.io.File(kept, file.getName() + ".part");
+				java.nio.file.Files.write(part.toPath(), bytes);
+				java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// downloaded again next time
+			}
+			return tiff;
+		}
+	};
+
+	/** Emilia-Romagna, roughly (latitude, longitude, degrees): a little generous along its borders and coast */
+	private static final double[][]	EMILIA_ROMAGNA_OUTLINE	= { { 44.62, 9.16 }, { 45.02, 9.45 }, { 45.16, 9.85 }, { 45.08, 10.45 }, { 44.97, 10.90 },
+		{ 45.00, 11.45 }, { 44.97, 12.05 }, { 44.85, 12.45 }, { 44.40, 12.38 }, { 44.10, 12.50 }, { 43.93, 12.80 }, { 43.82, 12.55 },
+		{ 43.70, 12.15 }, { 43.88, 11.75 }, { 44.07, 11.40 }, { 44.17, 10.95 }, { 44.10, 10.30 }, { 44.38, 9.75 }, { 44.50, 9.25 } };
+
+	/** INGV's WCS (2.0.1) of TINITALY, see TINITALY */
+	public static String	tinitalyWcs		= "https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs";
+
+	/**
+	 * Italy's TINITALY/1.1 DEM (INGV, 10 m, CC BY 4.0, cited as its doi asks): from
+	 * the WCS, squares SQUARE across in its grid (UTM zone 32N, WGS84, 10 m cells
+	 * from easting 312500 and northing 3930000), as GeoTIFFs kept between sessions;
+	 * where it has none (the sea, across a border), EU-DEM's.
+	 */
+	public static final ElevationSource			TINITALY	= new ElevationSource("TINITALY, 10 m (Italy)",
+		"TINITALY/1.1 (Tarquini et al. 2023, INGV, CC BY 4.0, doi:10.13127/tinitaly/1.1) via its WCS; elsewhere EU-DEM", 10, 10)
+	{
+		/** a square asked for, m (in the DEM's grid: 200 by 200 of its 10 m cells) */
+		private static final double		SQUARE		= 2000;
+		/** the coverage, and the names the WCS may give its grid's axes (tried in turn, the one that works kept) */
+		private static final String		COVERAGE	= "TINItaly_1_1__tinitaly_dem";
+		private final String[][]		AXES		= { { "E", "N" }, { "x", "y" }, { "Easting", "Northing" } };
+		private volatile int			axes		= 0;
+		private final Projections.Projection	utm			= Projections.utm(32, false);
+		/** where downloads are kept between sessions: the squares as downloaded (GeoTIFFs), by place */
+		private final java.io.File		kept		= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "tinitaly");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, ITALY) || inside(lat, lon, SICILY) || inside(lat, lon, SARDINIA);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			// the points by the square they're in, in the DEM's grid
+			double[][] xy = new double[lat.length][];
+			java.util.Map<Long, List<Integer>> squares = new java.util.TreeMap<Long, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				xy[i] = utm.project(lat[i], lon[i]);
+				long key = ((long) Math.floor(xy[i][0] / SQUARE) << 32) ^ ((long) Math.floor(xy[i][1] / SQUARE) & 0xffffffffL);
+				List<Integer> points = squares.get(key);
+				if (points == null)
+					squares.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (List<Integer> points : squares.values())
+			{
+				int first = points.get(0);
+				GeoTiff tiff = square((long) Math.floor(xy[first][0] / SQUARE), (long) Math.floor(xy[first][1] / SQUARE));
+				for (int p : points)
+					z[p] = tiff == null ? Double.NaN : tiff.at(xy[p][0], xy[p][1]);
+				asked += points.size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+
+			// where it has none: EU-DEM's
+			List<Integer> rest = new ArrayList<Integer>();
+			for (int i = 0; i < lat.length; i++)
+				if (Double.isNaN(z[i]) && valid(lat[i], lon[i]))
+					rest.add(i);
+			if (!rest.isEmpty())
+			{
+				double[] rl = new double[rest.size()], ro = new double[rest.size()];
+				for (int k = 0; k < rl.length; k++)
+				{
+					rl[k] = lat[rest.get(k)];
+					ro[k] = lon[rest.get(k)];
+				}
+				double[] rz = EU_DEM.inner(rl, ro, progress == null ? null : (count, of) -> progress.done(lat.length - rest.size() + count, lat.length));
+				for (int k = 0; k < rz.length; k++)
+				{
+					z[rest.get(k)] = rz[k];
+					fellBack(rest.get(k), EU_DEM.resolution);
+				}
+			}
+			return z;
+		}
+
+		/** @return the square i across and j up (SQUARE), as kept, else downloaded and kept; null outside the DEM's grid */
+		private GeoTiff square(long i, long j) throws IOException
+		{
+			double x0 = i * SQUARE, y0 = j * SQUARE, x1 = x0 + SQUARE, y1 = y0 + SQUARE;
+			// the DEM's grid: 312500 to 1320000 east, 3930000 to 5222500 north
+			x0 = Math.max(x0, 312500);
+			y0 = Math.max(y0, 3930000);
+			x1 = Math.min(x1, 1320000);
+			y1 = Math.min(y1, 5222500);
+			if (x1 <= x0 || y1 <= y0)
+				return null;
+			java.io.File file = new java.io.File(kept, i + "-" + j + ".tif");
+			if (file.isFile())
+				try
+				{
+					return noData(GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath())));
+				}
+				catch (IOException | RuntimeException spoiled)
+				{
+					file.delete();
+				}
+			byte[] bytes = null;
+			String problem = null;
+			// the axes' names as the WCS has them: the ones that worked before first
+			for (int n = 0; n < AXES.length; n++)
+			{
+				int a = (axes + n) % AXES.length;
+				String url = tinitalyWcs + String.format(Locale.US,
+					"?service=WCS&version=2.0.1&request=GetCoverage&coverageId=%s&format=image/tiff&subset=%s(%.0f,%.0f)&subset=%s(%.0f,%.0f)",
+					COVERAGE, AXES[a][0], x0, x1, AXES[a][1], y0, y1);
+				pause(200);
+				byte[] answer;
+				String text;
+				try
+				{
+					answer = Web.get(url);
+					text = null;
+				}
+				catch (IOException e)
+				{
+					// a WCS's exception comes as an error (HTTP 400 or 404), its text after
+					if (e.getMessage() == null || !e.getMessage().startsWith("HTTP 4") || e.getMessage().startsWith("HTTP 429"))
+						throw e;
+					answer = new byte[0];
+					text = e.getMessage();
+				}
+				if (answer.length >= 4 && (answer[0] == 'I' && answer[1] == 'I' || answer[0] == 'M' && answer[1] == 'M'))
+				{
+					bytes = answer;
+					axes = a;
+					break;
+				}
+				if (text == null)
+					text = Web.text(answer).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+				if (problem == null)
+					problem = text;
+				// another axis name only where the WCS says the name was wrong
+				if (!text.toLowerCase(Locale.ROOT).contains("axis"))
+					break;
+			}
+			if (bytes == null)
+				throw new IOException("TINITALY: " + (problem == null ? "no answer" : problem.length() > 300 ? problem.substring(0, 300) + "..." : problem));
+			GeoTiff tiff = noData(GeoTiff.read(bytes));
+			try
+			{
+				kept.mkdirs();
+				java.io.File part = new java.io.File(kept, file.getName() + ".part");
+				java.nio.file.Files.write(part.toPath(), bytes);
+				java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// downloaded again next time
+			}
+			return tiff;
+		}
+
+		/** @return the DEM with its no-data cells (-9999) as NaN */
+		private GeoTiff noData(GeoTiff tiff)
+		{
+			for (int k = 0; k < tiff.values.length; k++)
+				if (!(tiff.values[k] > -1000) || tiff.values[k] == tiff.noData)
+					tiff.values[k] = Float.NaN;
+			return tiff;
+		}
+	};
+
+	/**
+	 * Italy's mainland, roughly (latitude, longitude, degrees): a little generous
+	 * along the coasts (and Elba), close along the borders, Switzerland's Ticino left out
+	 */
+	private static final double[][]	ITALY		= { { 43.75, 7.48 }, { 44.13, 7.66 }, { 44.36, 6.88 }, { 44.68, 6.93 }, { 45.10, 6.62 }, { 45.45, 7.08 },
+		{ 45.83, 6.78 }, { 45.93, 7.05 }, { 45.92, 7.88 }, { 46.47, 8.42 }, { 46.10, 8.70 }, { 45.98, 8.92 }, { 45.82, 9.03 }, { 46.02, 9.05 },
+		{ 46.42, 9.28 }, { 46.50, 9.95 }, { 46.85, 10.45 }, { 46.88, 11.00 }, { 47.01, 11.50 }, { 47.10, 12.20 }, { 46.70, 12.90 },
+		{ 46.56, 13.72 }, { 46.35, 13.62 }, { 45.95, 13.65 }, { 45.58, 13.92 }, { 45.62, 13.45 }, { 45.75, 13.10 }, { 45.45, 12.65 },
+		{ 44.90, 12.70 }, { 44.15, 12.70 }, { 43.65, 13.70 }, { 42.95, 14.05 }, { 42.45, 14.40 }, { 42.05, 15.30 }, { 42.05, 16.30 },
+		{ 41.30, 16.80 }, { 40.75, 18.05 }, { 40.20, 18.70 }, { 39.70, 18.55 }, { 40.30, 17.30 }, { 39.95, 16.80 }, { 39.40, 17.35 },
+		{ 38.80, 17.40 }, { 37.82, 16.15 }, { 37.85, 15.55 }, { 38.30, 15.50 }, { 38.80, 15.70 }, { 39.45, 15.85 }, { 40.00, 15.45 },
+		{ 40.50, 14.70 }, { 40.65, 13.75 }, { 41.20, 12.90 }, { 41.65, 12.10 }, { 42.30, 10.90 }, { 42.70, 9.95 }, { 43.50, 10.05 },
+		{ 44.00, 9.65 }, { 44.25, 9.05 }, { 44.25, 8.40 }, { 43.80, 7.95 } };
+
+	/** Sicily, roughly: a little generous along the coasts */
+	private static final double[][]	SICILY		= { { 38.40, 12.20 }, { 37.60, 12.30 }, { 37.40, 12.80 }, { 36.90, 14.00 }, { 36.55, 15.05 },
+		{ 37.00, 15.45 }, { 37.60, 15.35 }, { 38.35, 15.75 }, { 38.35, 14.50 }, { 38.30, 13.20 } };
+
+	/** Sardinia, roughly: a little generous along the coasts */
+	private static final double[][]	SARDINIA	= { { 41.35, 9.05 }, { 41.30, 9.60 }, { 40.90, 9.85 }, { 40.20, 9.80 }, { 39.40, 9.75 },
+		{ 39.00, 9.65 }, { 38.80, 8.85 }, { 39.00, 8.30 }, { 39.40, 8.25 }, { 40.20, 8.30 }, { 40.60, 8.05 }, { 41.00, 8.10 }, { 41.15, 8.60 } };
+
+	/** NRCan's coverage service for its HRDEM mosaic (CanElevation series): the LIDAR terrain model, "dtm" */
+	public static String	canadaWcs		= "https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic";
+	/** the pixels across a square asked for from it, each about 1 m on the ground */
+	public static int		canadaPixels	= 512;
+
+	/**
+	 * Canada's HRDEM mosaic (Natural Resources Canada, 1 m, from airborne LIDAR,
+	 * Open Government Licence - Canada): squares of about 512 m around the track from
+	 * its WCS, in Web Mercator with pixels of about a meter on the ground (the
+	 * scale for the latitude to the nearest degree, so squares at the same place
+	 * are the same), kept in ~/.trackeditor/canada. Where it has no data (it covers
+	 * the populated south, not all the north): SRTM, or Copernicus north of 60.
+	 */
+	public static final ElevationSource			CANADA		= new ElevationSource("HRDEM, 1 m (Canada)",
+		"HRDEM Mosaic, CanElevation Series (Natural Resources Canada, Open Government Licence - Canada) via its WCS; elsewhere SRTM", 1, 2)
+	{
+		private final java.io.File	kept	= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "canada");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inCanada(lat, lon);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			int pixels = canadaPixels;
+			// the points by square: the latitude's degree (the scale), and the square across and up
+			double[][] xy = new double[lat.length][];
+			java.util.Map<String, List<Integer>> squares = new java.util.TreeMap<String, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				xy[i] = Projections.WEB_MERCATOR.project(lat[i], lon[i]);
+				long band = Math.round(lat[i]);
+				double size = pixels / Math.cos(Math.toRadians(band));
+				String key = band + " " + (long) Math.floor(xy[i][0] / size) + " " + (long) Math.floor(xy[i][1] / size);
+				List<Integer> points = squares.get(key);
+				if (points == null)
+					squares.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (java.util.Map.Entry<String, List<Integer>> square : squares.entrySet())
+			{
+				String[] k = square.getKey().split(" ");
+				GeoTiff tiff = square(Long.parseLong(k[0]), Long.parseLong(k[1]), Long.parseLong(k[2]), pixels);
+				for (int p : square.getValue())
+					z[p] = tiff.at(xy[p][0], xy[p][1]);
+				asked += square.getValue().size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+			fillIn(z, lat, lon, progress);
+			return z;
+		}
+
+		/** @return the square i across and j up (in the band's scale), as kept, else downloaded and kept */
+		private GeoTiff square(long band, long i, long j, int pixels) throws IOException
+		{
+			double pixel = 1 / Math.cos(Math.toRadians(band)), size = pixels * pixel;
+			double x0 = i * size, y0 = j * size;
+			// WCS 1.1's box runs between the corner pixels' centers
+			String url = canadaWcs + String.format(Locale.US,
+				"?service=WCS&version=1.1.1&request=GetCoverage&identifier=dtm&format=image/geotiff"
+					+ "&BoundingBox=%.4f,%.4f,%.4f,%.4f,urn:ogc:def:crs:EPSG::3857&GridBaseCRS=urn:ogc:def:crs:EPSG::3857&GridOffsets=%.7f,%.7f",
+				x0 + pixel / 2, y0 + pixel / 2, x0 + size - pixel / 2, y0 + size - pixel / 2, pixel, -pixel);
+			return withoutNoData(keptTiff(new java.io.File(kept, band + "_" + i + "_" + j + "_" + pixels + ".tif"), url, "HRDEM"));
+		}
+	};
+
+	/** Geoscience Australia's coverage service for its 5 m terrain model from LIDAR */
+	public static String	australiaWcs	= "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer";
+	/** the model's cells across a square asked for from it */
+	public static int		australiaCells	= 400;
+
+	/**
+	 * Australia's 5 m terrain model derived from LIDAR (Geoscience Australia, CC BY
+	 * 4.0): squares of 400 of its cells (about 2 km) on its own grid in GDA94
+	 * latitude and longitude, so it sends its cells as they are, from its WCS, kept
+	 * in ~/.trackeditor/australia. GDA94 is about 2 m from GPS's WGS84 now (the
+	 * continent has moved), under half a cell, so the two are taken as one. It covers
+	 * the populated coast and the larger towns; where it has no data (its no data is
+	 * 0, so the sea and rivers are none too): SRTM.
+	 */
+	public static final ElevationSource			AUSTRALIA	= new ElevationSource("GA LIDAR DEM, 5 m (Australia)",
+		"Digital Elevation Model (DEM) of Australia derived from LiDAR 5 Metre Grid (Geoscience Australia, CC BY 4.0) via its WCS; elsewhere SRTM", 5, 4)
+	{
+		/** the model's grid: the top left corner, and the cells' size (degrees) */
+		private static final double	WEST	= 114.098579728147413 - 5.5063478185957097e-05 / 2, NORTH = -9.86610996464120404 + 5.16012325277870332e-05 / 2;
+		private static final double	DX		= 5.5063478185957097e-05, DY = 5.16012325277870332e-05;
+		private final java.io.File	kept	= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "australia");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, AUSTRALIA_MAINLAND) || inside(lat, lon, TASMANIA);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			int cells = australiaCells;
+			java.util.Map<String, List<Integer>> squares = new java.util.TreeMap<String, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				String key = (long) Math.floor((lon[i] - WEST) / (cells * DX)) + " " + (long) Math.floor((NORTH - lat[i]) / (cells * DY));
+				List<Integer> points = squares.get(key);
+				if (points == null)
+					squares.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (java.util.Map.Entry<String, List<Integer>> square : squares.entrySet())
+			{
+				String[] k = square.getKey().split(" ");
+				long i = Long.parseLong(k[0]), j = Long.parseLong(k[1]);
+				double west = WEST + i * cells * DX, north = NORTH - j * cells * DY;
+				String url = australiaWcs + String.format(Locale.US,
+					"?service=WCS&version=1.0.0&request=GetCoverage&coverage=1&format=GeoTIFF&crs=EPSG:4283&bbox=%.9f,%.9f,%.9f,%.9f&width=%d&height=%d",
+					west, north - cells * DY, west + cells * DX, north, cells, cells);
+				GeoTiff tiff = keptTiff(new java.io.File(kept, i + "_" + j + "_" + cells + ".tif"), url, "Geoscience Australia");
+				// its no data is 0 (there's no tag for it)
+				for (int v = 0; v < tiff.values.length; v++)
+					if (tiff.values[v] == 0)
+						tiff.values[v] = Float.NaN;
+				withoutNoData(tiff);
+				for (int p : square.getValue())
+					z[p] = tiff.at(lon[p], lat[p]);
+				asked += square.getValue().size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+			fillIn(z, lat, lon, progress);
+			return z;
+		}
+	};
+
+	/** the PT-TM06 grid (EPSG:3763) the DGT's terrain models are on */
+	private static final Projections.Projection	PT_TM06	= Projections.tm(39.6682583333333, -8.13310833333333, 1, 0, 0);
+
+	/**
+	 * Portugal's mainland LIDAR terrain model (DGT, MDT 50 cm, CC BY 4.0), from the
+	 * DGT's data centre (Dgt): its 1 km tiles on the PT-TM06 grid, found in its
+	 * catalogue and downloaded whole (about 16 MB each: its download addresses answer
+	 * once, so a part can't be read), with the free account the user gives; kept in
+	 * ~/.trackeditor/portugal. Where there's no tile (the north-west wasn't published
+	 * yet when this was written; a tile found missing is looked for again after a
+	 * month): EU-DEM.
+	 */
+	public static final ElevationSource			PORTUGAL	= new ElevationSource("DGT LIDAR MDT, 0.5 m (Portugal)",
+		"MDT 50 cm (Direção-Geral do Território, CC BY 4.0) via the DGT data centre; elsewhere EU-DEM", 0.5, 2)
+	{
+		private static final double	TILE	= 1000;
+		private final java.io.File	kept	= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "portugal");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, PORTUGAL_MAINLAND);
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[][] xy = new double[lat.length][];
+			java.util.Map<String, List<Integer>> tiles = new java.util.TreeMap<String, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				xy[i] = PT_TM06.project(lat[i], lon[i]);
+				String key = (long) Math.floor(xy[i][0] / TILE) + "_" + (long) Math.floor(xy[i][1] / TILE);
+				List<Integer> points = tiles.get(key);
+				if (points == null)
+					tiles.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (java.util.Map.Entry<String, List<Integer>> tile : tiles.entrySet())
+			{
+				GeoTiff tiff = tile(tile.getKey(), tile.getValue(), lat, lon);
+				if (tiff != null)
+					for (int p : tile.getValue())
+						z[p] = tiff.at(xy[p][0], xy[p][1]);
+				asked += tile.getValue().size();
+				if (progress != null && !progress.done(asked, lat.length))
+					throw new IOException("cancelled");
+			}
+			fillIn(z, lat, lon, progress, EU_DEM, SRTM);
+			return z;
+		}
+
+		/** @return the tile (its key: the km across and up), as kept, else found and downloaded; null where there's none */
+		private GeoTiff tile(String key, List<Integer> points, double[] lat, double[] lon) throws IOException
+		{
+			java.io.File file = new java.io.File(kept, key + ".tif"), none = new java.io.File(kept, key + ".none");
+			if (file.isFile())
+				try
+				{
+					return noData(GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath())));
+				}
+				catch (IOException | RuntimeException spoiled)
+				{
+					file.delete();
+				}
+			if (none.isFile() && System.currentTimeMillis() - none.lastModified() < 30L * 24 * 3600 * 1000)
+				return null;
+			String[] k = key.split("_");
+			long tx = Long.parseLong(k[0]), ty = Long.parseLong(k[1]);
+			byte[] bytes = null;
+			for (int attempt = 0; attempt < 2 && bytes == null; attempt++)
+			{
+				String href = find(tx, ty, points, lat, lon);
+				if (href == null)
+				{
+					kept.mkdirs();
+					try
+					{
+						java.nio.file.Files.write(none.toPath(), new byte[0]);
+					}
+					catch (IOException e)
+					{
+						// looked for again next time
+					}
+					return null;
+				}
+				pause(200);
+				bytes = Dgt.download(href);
+			}
+			if (bytes == null)
+				throw new IOException("DGT: the download of tile " + key + " gave a page, not the file");
+			GeoTiff tiff = noData(GeoTiff.read(bytes));
+			try
+			{
+				kept.mkdirs();
+				java.io.File part = new java.io.File(kept, file.getName() + ".part");
+				java.nio.file.Files.write(part.toPath(), bytes);
+				java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				none.delete();
+			}
+			catch (IOException | RuntimeException e)
+			{
+				// downloaded again next time
+			}
+			return tiff;
+		}
+
+		/** @return the download address of the newest MDT 50 cm item that is the tile tx, ty, or null if there's none */
+		private String find(long tx, long ty, List<Integer> points, double[] lat, double[] lon) throws IOException
+		{
+			double south = 90, west = 180, north = -90, east = -180;
+			for (int p : points)
+			{
+				south = Math.min(south, lat[p]);
+				north = Math.max(north, lat[p]);
+				west = Math.min(west, lon[p]);
+				east = Math.max(east, lon[p]);
+			}
+			pause(200);
+			Object answer = Json.parse(Dgt.find("MDT-50cm", west - 1e-5, south - 1e-5, east + 1e-5, north + 1e-5));
+			String best = null, bestDate = "";
+			List<Object> features = Json.array(answer, "features");
+			if (features != null)
+				for (Object feature : features)
+				{
+					// the tile it is: the middle of its outline, on the grid
+					List<Object> rings = Json.array(Json.object(feature, "geometry"), "coordinates");
+					if (rings == null || rings.isEmpty() || !(rings.get(0) instanceof List))
+						continue;
+					double sx = 0, sy = 0;
+					int n = 0;
+					for (Object corner : (List<?>) rings.get(0))
+					{
+						List<?> c = (List<?>) corner;
+						double[] g = PT_TM06.project(((Number) c.get(1)).doubleValue(), ((Number) c.get(0)).doubleValue());
+						sx += g[0];
+						sy += g[1];
+						n++;
+					}
+					if (n == 0 || (long) Math.floor(sx / n / TILE) != tx || (long) Math.floor(sy / n / TILE) != ty)
+						continue;
+					String href = Json.string(Json.object(Json.object(feature, "assets"), "data"), "href");
+					String date = Json.string(Json.object(feature, "properties"), "datetime");
+					if (href != null && (best == null || date != null && date.compareTo(bestDate) > 0))
+					{
+						best = href;
+						bestDate = date == null ? "" : date;
+					}
+				}
+			return best;
+		}
+
+		/** @return the tile with its no data (-999) as NaN */
+		private GeoTiff noData(GeoTiff tiff)
+		{
+			for (int v = 0; v < tiff.values.length; v++)
+				if (tiff.values[v] <= -998)
+					tiff.values[v] = Float.NaN;
+			return withoutNoData(tiff);
+		}
+	};
+
+	/** Portugal's mainland, roughly (latitude, longitude, degrees): close along the Spanish border, generous along the coast */
+	private static final double[][]	PORTUGAL_MAINLAND	= { { 41.87, -8.88 }, { 42.05, -8.65 }, { 42.15, -8.20 }, { 41.95, -8.05 }, { 41.82, -7.90 },
+		{ 41.92, -7.45 }, { 41.88, -7.15 }, { 41.99, -6.95 }, { 41.95, -6.55 }, { 41.66, -6.19 }, { 41.38, -6.40 }, { 41.03, -6.80 },
+		{ 40.85, -6.82 }, { 40.33, -6.80 }, { 40.25, -7.00 }, { 39.87, -7.00 }, { 39.66, -7.53 }, { 39.40, -7.30 }, { 39.03, -7.03 },
+		{ 38.85, -7.05 }, { 38.70, -7.25 }, { 38.43, -7.30 }, { 38.20, -7.08 }, { 37.95, -6.95 }, { 37.55, -7.50 }, { 37.18, -7.40 },
+		{ 36.90, -7.40 }, { 36.90, -9.10 }, { 37.95, -9.00 }, { 38.40, -9.35 }, { 38.70, -9.60 }, { 39.50, -9.50 }, { 40.50, -8.85 },
+		{ 41.30, -8.80 } };
+
+	/**
+	 * Fills in the heights a national source has none for (outside its surveys): from
+	 * SRTM, or Copernicus north of 60 where SRTM ends
+	 */
+	static void fillIn(double[] z, double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+	{
+		fillIn(z, lat, lon, progress, SRTM, COPERNICUS);
+	}
+
+	/** Fills in the heights a source has none for from others, the first that covers each point */
+	static void fillIn(double[] z, double[] lat, double[] lon, EdgeHeights.Progress progress, ElevationSource... sources) throws IOException
+	{
+		for (ElevationSource source : sources)
+		{
+			List<Integer> rest = new ArrayList<Integer>();
+			for (int i = 0; i < z.length; i++)
+				if (Double.isNaN(z[i]) && valid(lat[i], lon[i]) && source.covers(lat[i], lon[i]))
+					rest.add(i);
+			if (rest.isEmpty())
+				continue;
+			double[] rl = new double[rest.size()], ro = new double[rest.size()];
+			for (int k = 0; k < rl.length; k++)
+			{
+				rl[k] = lat[rest.get(k)];
+				ro[k] = lon[rest.get(k)];
+			}
+			int before = z.length - rest.size();
+			double[] rz = source.inner(rl, ro, progress == null ? null : (count, of) -> progress.done(before + count, z.length));
+			for (int k = 0; k < rz.length; k++)
+			{
+				z[rest.get(k)] = rz[k];
+				fellBack(rest.get(k), source.resolution);
+			}
+		}
+	}
+
+	/**
+	 * @return a GeoTIFF as kept in file, else downloaded from url and kept (a square
+	 *         with no data at all is kept too: it's small, and asking again won't help)
+	 */
+	static GeoTiff keptTiff(java.io.File file, String url, String who) throws IOException
+	{
+		if (file.isFile())
+			try
+			{
+				return GeoTiff.read(java.nio.file.Files.readAllBytes(file.toPath()));
+			}
+			catch (IOException | RuntimeException spoiled)
+			{
+				file.delete();
+			}
+		pause(200);
+		byte[] bytes = Web.get(url);
+		if (bytes.length < 4 || !(bytes[0] == 'I' && bytes[1] == 'I' || bytes[0] == 'M' && bytes[1] == 'M'))
+		{
+			String text = Web.text(bytes).replaceAll("(?s)<style.*?</style>", " ").replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+			throw new IOException(who + ": " + (text.length() > 300 ? text.substring(0, 300) + "..." : text));
+		}
+		GeoTiff tiff = GeoTiff.read(bytes);
+		try
+		{
+			file.getParentFile().mkdirs();
+			java.io.File part = new java.io.File(file.getParentFile(), file.getName() + ".part");
+			java.nio.file.Files.write(part.toPath(), bytes);
+			java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		}
+		catch (IOException | RuntimeException e)
+		{
+			// downloaded again next time
+		}
+		return tiff;
+	}
+
+	/** @return the DEM with its no-data cells (the file's value, or anything below -1000 m) as NaN */
+	static GeoTiff withoutNoData(GeoTiff tiff)
+	{
+		for (int k = 0; k < tiff.values.length; k++)
+			if (!(tiff.values[k] > -1000) || tiff.values[k] == tiff.noData)
+				tiff.values[k] = Float.NaN;
+		return tiff;
+	}
+
+	/**
+	 * @return whether a place is in Canada, roughly: close along the border with the
+	 *         United States (the lakes and rivers it follows, Windsor south of Detroit,
+	 *         Alaska's panhandle left out), generous along the coasts and in the north
+	 */
+	public static boolean inCanada(double lat, double lon)
+	{
+		return inside(lat, lon, CANADA_OUTLINE);
+	}
+
+	/** Canada, roughly (latitude, longitude, degrees): see inCanada */
+	private static final double[][]	CANADA_OUTLINE		= {
+		// Juan de Fuca and Haro Straits, then the 49th parallel to the Lake of the Woods
+		{ 48.48, -124.80 }, { 48.27, -123.40 }, { 48.45, -123.22 }, { 48.75, -123.20 }, { 48.80, -123.00 }, { 49.00, -123.30 }, { 49.00, -95.15 },
+		// the Lake of the Woods, the Rainy River and the lakes to Lake Superior
+		{ 49.35, -95.15 }, { 49.32, -94.82 }, { 48.84, -94.70 }, { 48.72, -94.60 }, { 48.61, -93.40 }, { 48.63, -93.00 }, { 48.45, -92.50 },
+		{ 48.25, -91.00 }, { 48.10, -90.00 }, { 48.00, -89.57 },
+		// Lake Superior (Isle Royale on the American side), the St Marys River, Lake Huron
+		{ 48.30, -88.40 }, { 47.80, -86.50 }, { 47.00, -85.00 }, { 46.51, -84.55 }, { 46.505, -84.30 }, { 46.45, -84.12 }, { 46.25, -84.10 }, { 46.03, -83.55 }, { 45.33, -82.50 },
+		{ 43.00, -82.42 },
+		// the St Clair River, Lake St Clair, the Detroit River
+		{ 42.60, -82.52 }, { 42.40, -82.70 }, { 42.34, -82.95 }, { 42.32, -83.06 }, { 42.28, -83.12 }, { 42.03, -83.14 },
+		// Lake Erie (Pelee Island on the Canadian side), the Niagara River, Lake Ontario
+		{ 41.70, -82.95 }, { 41.67, -82.40 }, { 42.10, -81.00 }, { 42.70, -79.30 }, { 42.87, -78.92 }, { 42.90, -78.905 }, { 43.00, -79.00 }, { 43.08, -79.065 },
+		{ 43.16, -79.05 }, { 43.27, -79.06 },
+		{ 43.55, -78.00 }, { 43.65, -77.00 }, { 44.10, -76.45 },
+		// the St Lawrence, the 45th parallel, Maine
+		{ 44.20, -76.15 }, { 44.35, -75.90 }, { 44.70, -75.50 }, { 44.99, -74.75 }, { 45.00, -71.50 }, { 45.25, -71.10 }, { 45.85, -70.40 },
+		{ 46.40, -70.05 }, { 46.70, -70.00 }, { 47.45, -69.22 }, { 47.35, -68.40 }, { 47.25, -68.00 }, { 47.07, -67.79 }, { 45.95, -67.78 },
+		{ 45.60, -67.45 }, { 45.15, -67.28 }, { 44.80, -66.95 },
+		// the Atlantic, Labrador, Baffin Bay and Nares Strait (Greenland left out)
+		{ 44.55, -66.90 }, { 43.20, -66.30 }, { 42.80, -65.00 }, { 43.00, -60.00 }, { 44.50, -57.00 }, { 46.30, -52.30 }, { 47.60, -52.40 },
+		{ 52.00, -55.00 }, { 56.00, -60.00 }, { 60.50, -64.50 }, { 63.50, -64.00 }, { 66.50, -61.50 }, { 70.00, -66.00 }, { 72.00, -68.00 },
+		{ 74.50, -77.00 }, { 76.00, -76.50 }, { 78.30, -74.00 }, { 80.00, -69.50 }, { 81.50, -64.00 }, { 82.50, -60.00 }, { 84.00, -60.00 },
+		// the Arctic, the 141st meridian, Alaska's panhandle, the Pacific
+		{ 84.00, -141.00 }, { 60.30, -141.00 }, { 60.00, -139.10 }, { 59.45, -136.40 }, { 59.62, -135.20 }, { 58.85, -133.45 }, { 56.70, -131.80 },
+		{ 56.10, -130.10 }, { 55.93, -130.02 }, { 54.70, -130.65 }, { 54.60, -132.00 }, { 54.35, -133.50 }, { 51.50, -131.50 } };
+
+	/** Australia's mainland, roughly (latitude, longitude, degrees): generous along the coasts, New Guinea left out */
+	private static final double[][]	AUSTRALIA_MAINLAND	= { { -11.00, 130.00 }, { -10.80, 132.60 }, { -11.00, 136.50 }, { -12.00, 137.00 },
+		{ -15.00, 135.60 }, { -17.40, 140.80 }, { -10.50, 141.50 }, { -10.00, 142.80 }, { -14.00, 144.00 }, { -16.00, 145.80 }, { -19.00, 147.50 },
+		{ -23.50, 151.50 }, { -28.00, 154.00 }, { -33.00, 152.50 }, { -37.60, 150.40 }, { -39.30, 146.50 }, { -39.20, 143.50 }, { -38.60, 140.50 },
+		{ -36.50, 136.50 }, { -35.80, 135.40 }, { -33.00, 133.00 }, { -31.80, 129.00 }, { -33.80, 124.50 }, { -35.30, 117.80 }, { -34.60, 114.80 },
+		{ -31.00, 114.60 }, { -26.00, 112.80 }, { -21.50, 113.60 }, { -20.00, 118.50 }, { -16.50, 121.80 }, { -13.80, 126.00 }, { -14.00, 128.80 },
+		{ -12.00, 130.00 } };
+
+	/** Tasmania and the Bass Strait islands, roughly */
+	private static final double[][]	TASMANIA			= { { -39.40, 143.70 }, { -43.80, 145.80 }, { -43.80, 148.50 }, { -39.40, 148.50 } };
 
 	/** BEV's downloads of the ALS terrain model (cloud-optimised GeoTIFF tiles, see BEV) */
 	public static String	bevDownload		= "https://data.bev.gv.at/download/ALS/DTM";
@@ -1866,9 +3132,10 @@ public abstract class ElevationSource
 		}
 	};
 
-	/** the sources, best first where they overlap */
+	/** the sources, best first where they overlap (Belgium before the Netherlands, whose rough box takes in Flanders and Brussels) */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, BW_DGM1, BEV, EU_DEM, SRTM, COPERNICUS)));
+		Arrays.asList(USGS, CANADA, BELGIUM, AHN, IGN, EA, NORWAY, SPAIN, JAPAN, NZ_DEM, BW_DGM1, BEV, EMILIA_ROMAGNA, TINITALY, AUSTRALIA, PORTUGAL, EU_DEM, SRTM,
+			COPERNICUS)));
 
 	/** @return the best source there: the finest that covers it */
 	public static ElevationSource best(double lat, double lon)

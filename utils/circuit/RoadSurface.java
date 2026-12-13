@@ -355,6 +355,22 @@ public final class RoadSurface
 	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, 
 			List<Kerb> kerbs, List<Runoff> runoffs, List<Wall> walls)
 	{
+		return plan(trackContext, kerbOutline, null, kerbs, runoffs, walls);
+	}
+
+	/**
+	 * As plan, the widths from the outline's edges as smoothing splines
+	 * (utils.geo.RacewaySplines, the import's): at each segment's end, how far out
+	 * along the square to the track each edge's spline is, exactly
+	 *
+	 * @param edgeSplines the outline's edges' splines in the editor's frame, or null
+	 *            for the outline's lines (kerbOutline)
+	 */
+	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, utils.geo.SmoothingSpline.Index edgeSplines,
+			List<Kerb> kerbs, List<Runoff> runoffs, List<Wall> walls)
+	{
+		if (edgeSplines != null && edgeSplines.isEmpty())
+			edgeSplines = null;
 		Plan plan = new Plan();
 		plan.walls.addAll(walls);
 		SegmentVector segments = trackContext.getTrackData().getSegments();
@@ -373,10 +389,10 @@ public final class RoadSurface
 				along += stepLength(p, k * stride);
 		}
 		plan.alongStart[count] = along;
-		plan.hasKerbOutline = kerbOutline != null && !kerbOutline.isEmpty();
+		plan.hasKerbOutline = kerbOutline != null && !kerbOutline.isEmpty() || edgeSplines != null;
 		plan.hasKerbs = kerbs != null && !kerbs.isEmpty();
 		if (plan.hasKerbOutline)
-			widths(trackContext, segments, kerbOutline, plan);
+			widths(trackContext, segments, kerbOutline, edgeSplines, plan);
 		if (plan.hasKerbs)
 			for (int hand = 0; hand < 2; hand++)
 				curbs(trackContext, segments, hand == 1, kerbs, plan, !trackContext.getVariableBorderWidth());
@@ -1324,8 +1340,13 @@ public final class RoadSurface
 		return Math.hypot(ex - sx, ey - sy);
 	}
 
-	/** The half widths at each segment's start (and the lap's end) from the outline. */
-	private static void widths(TrackContext trackContext, SegmentVector segments, List<double[][]> outline, Plan plan)
+	/**
+	 * The half widths at each segment's start (and the lap's end) from the outline:
+	 * from its edges' splines when there are some, square to the track at the end
+	 * exactly, else from its lines, the middle of five places around the end.
+	 */
+	private static void widths(TrackContext trackContext, SegmentVector segments, List<double[][]> outline, utils.geo.SmoothingSpline.Index splines,
+		Plan plan)
 	{
 		int count = segments.size();
 		plan.halves = new double[count + 1][];
@@ -1362,6 +1383,18 @@ public final class RoadSurface
 			{
 				// to the left (side 0) and the right, each at five places around the end, the middle one used
 				double dx = side == 0 ? -nx : nx, dy = side == 0 ? -ny : ny;
+				if (splines != null)
+				{
+					// the edge's spline, where the square to the track meets it
+					double h = splines.ray(cx, cy, dx, dy, MIN_HALF, MAX_HALF);
+					if (!Double.isNaN(h) && Math.abs(h - (side == 0 ? nowLeft : nowRight)) > MAX_CHANGE)
+					{
+						plan.refused++;
+						h = Double.NaN;
+					}
+					half[side] = Double.isNaN(h) ? Double.NaN : Math.round(h * 1000) / 1000.0;
+					continue;
+				}
 				List<Double> found = new ArrayList<Double>();
 				for (int k = -2; k <= 2; k++)
 				{

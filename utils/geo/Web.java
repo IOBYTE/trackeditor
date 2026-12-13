@@ -82,6 +82,27 @@ public final class Web
 		return lastBusy;
 	}
 
+	/** @return the start of an error answer's text, without markup; empty when there's none */
+	private static String errorText(HttpURLConnection c)
+	{
+		try (InputStream in = c.getErrorStream())
+		{
+			if (in == null)
+				return "";
+			byte[] buffer = new byte[4096];
+			int n = 0, r;
+			while (n < buffer.length && (r = in.read(buffer, n, buffer.length - n)) > 0)
+				n += r;
+			String text = new String(buffer, 0, n, StandardCharsets.UTF_8).replaceAll("(?s)<(script|style)[^>]*>.*?</\\1>", " ")
+				.replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+			return text.length() > 300 ? text.substring(0, 300) + "..." : text;
+		}
+		catch (IOException | RuntimeException e)
+		{
+			return "";
+		}
+	}
+
 	/** @return a 429 answer's rate limit headers and the start of its text, without markup */
 	private static String busyDetail(HttpURLConnection c)
 	{
@@ -413,8 +434,10 @@ public final class Web
 		}
 		if (code != 200)
 		{
+			// and what the server says went wrong, after (the message still starts "HTTP code")
+			String said = errorText(c);
 			c.disconnect();
-			throw new IOException("HTTP " + code + " from " + new URL(url).getHost());
+			throw new IOException("HTTP " + code + " from " + new URL(url).getHost() + (said.isEmpty() ? "" : ": " + said));
 		}
 		InputStream in = c.getInputStream();
 		try
