@@ -243,7 +243,7 @@ public class SegmentSlider extends JPanel
 								// typed, so the value stays as it is (writing the default in
 								// would change the segment and the text being typed); leaving
 								// the field puts the value back (see the focus listener)
-								if (s.equals("-") || s.equals(""))
+								if (s.equals("") || partial(s))
 								{
 									return;
 								}
@@ -264,8 +264,8 @@ public class SegmentSlider extends JPanel
 									}
 									catch (Exception ex)
 									{
-										// restore the old value
-										setTextQuietly(nf.format(value));
+										// not a number: the box says so, and leaving it puts the value back
+										showRefused("not a number");
 									}
 								}
 							}
@@ -287,7 +287,7 @@ public class SegmentSlider extends JPanel
 				public void focusLost(java.awt.event.FocusEvent e)
 				{
 					String s = textField.getText();
-					boolean cleared = s.equals("") || s.equals("-");
+					boolean cleared = s.equals("") || partial(s.trim());
 					if (cleared && optional && refusedText == null && !Double.isNaN(value) && textField.isEnabled() && link != null)
 					{
 						checkBox.setSelected(false);
@@ -304,8 +304,17 @@ public class SegmentSlider extends JPanel
 				{
 					char c = e.getKeyChar();
 
-					// check for valid digit or a single decimal point or a single minus when negative number allowed
-					if (!(Character.isDigit(c) || (min < 0 && c == '-' && !textField.getText().contains("-")) || (!integerFormat && (c == '.' && !textField.getText().contains(".")))))
+					// editing keys (backspace, delete, enter...) do what they do
+					if (Character.isISOControl(c))
+						return;
+					// a digit, a point or a minus (when it can be negative) where the text
+					// has none, once the selection it replaces is gone
+					String text = textField.getText();
+					int from = Math.min(textField.getSelectionStart(), textField.getSelectionEnd());
+					int to = Math.max(textField.getSelectionStart(), textField.getSelectionEnd());
+					String rest = text.substring(0, from) + text.substring(to);
+					if (!(Character.isDigit(c) || (min < 0 && c == '-' && !rest.contains("-") && from == 0)
+						|| (!integerFormat && c == '.' && !rest.contains("."))))
 					{
 						e.consume();
 						return;
@@ -511,6 +520,17 @@ public class SegmentSlider extends JPanel
 	 * @param value the value used, NaN to show none
 	 * @param tip why it is used, for the box's tool tip
 	 */
+	/**
+	 * Sets the value ticking the box starts from when the inherited one is 0, "none"
+	 * (a wall's width, a fence's height): a useful one instead of nothing
+	 */
+	public void setStartWhenNone(double value)
+	{
+		startWhenNone = value;
+	}
+
+	private double			startWhenNone	= Double.NaN;
+
 	public void setInherited(double value, String tip)
 	{
 		inherited = value;
@@ -721,8 +741,13 @@ public class SegmentSlider extends JPanel
 				System.out.println("Increasing slider minimum to " + newMinimum + " was " + getMin());
 				setMin(newMinimum);
 			}
-			setTextQuietly(valueText());
-			getTextField().setCaretPosition(0);
+			// being typed and already this value ("1." is 1): the text and the caret
+			// stay as they are, so the typing goes on where it was
+			if (!typing(value))
+			{
+				setTextQuietly(valueText());
+				getTextField().setCaretPosition(0);
+			}
 			showText();
 			if (isEnabled())
 			{
@@ -733,6 +758,30 @@ public class SegmentSlider extends JPanel
 					checkBox.setSelected(true);
 			}
 		}
+	}
+
+	/** @return whether the value is being typed in the box: it has the focus, and its text is the value */
+	private boolean typing(double val)
+	{
+		if (textField == null || !textField.isFocusOwner() || showsFileText())
+			return false;
+		String s = textField.getText().trim();
+		if (s.isEmpty() || partial(s))
+			return false;
+		try
+		{
+			return Math.abs(Double.parseDouble(s) - val) < 1e-9;
+		}
+		catch (NumberFormatException e)
+		{
+			return false;
+		}
+	}
+
+	/** @return whether the text is a number only begun: a minus, a point, or both */
+	private static boolean partial(String s)
+	{
+		return s.equals("-") || s.equals(".") || s.equals("-.");
 	}
 
 	/**
@@ -816,7 +865,8 @@ public class SegmentSlider extends JPanel
 		if (textDiffers)
 		{
 			setTextQuietly(nf.format(value));
-			getTextField().setCaretPosition(0);
+			// being typed: on at the end, not before what was typed
+			getTextField().setCaretPosition(getTextField().isFocusOwner() ? getTextField().getText().length() : 0);
 		}
 		// every new value is the segment's, typed or dragged
 		if (textDiffers || Double.compare(before, value) != 0)
@@ -901,8 +951,9 @@ public class SegmentSlider extends JPanel
 			{
 				if (Double.isNaN(value))
 				{
-					// from what the game used without it
-					value = Double.isNaN(inherited) ? defaultValue : inherited;
+					// from what the game used without it (or, where that's none, the
+					// value given for that: setStartWhenNone)
+					value = Double.isNaN(inherited) ? defaultValue : inherited == 0 && !Double.isNaN(startWhenNone) ? startWhenNone : inherited;
 				}
 				if (oldValue != value)
 				{

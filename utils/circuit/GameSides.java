@@ -79,18 +79,11 @@ public final class GameSides
 		public String	borderSurface;
 		public String	borderStyle;
 		/**
-		 * CSR, experimental: the curb inside a plan border, at its inner edge (the
-		 * road's side): its widths and heights (at its outer edge) at the segment's
-		 * start and end, and its surface, as the segment sets them or carries them on
-		 * (a start not set is the side before's end, an end not set is the start). Used
-		 * only on a plan border (see runoffCurbStartWidth); 0 wide without the
-		 * experimental preference (TrackContext.getVariableBorderWidth).
+		 * CSR, experimental: the border's strips past its own slice out to its edge
+		 * (BorderStrip), the segment's own (not carried on); empty without the
+		 * experimental preference (TrackContext.getVariableBorderWidth)
 		 */
-		public double	curbStartWidth;
-		public double	curbEndWidth;
-		public double	curbStartHeight;
-		public double	curbEndHeight;
-		public String	curbSurface;
+		public java.util.List<BorderStrip>	borderStrips	= java.util.Collections.<BorderStrip> emptyList();
 
 		public double	barrierWidth;
 		public double	barrierHeight;
@@ -112,25 +105,49 @@ public final class GameSides
 				sideEndTangent / 100.0 * length, t);
 		}
 
+		/** @return whether the border has strips (CSR, experimental) */
+		public boolean hasBorderStrips()
+		{
+			return !borderStrips.isEmpty();
+		}
+
+		/** @return the border's width a fraction t of the way along the segment */
+		public double borderWidthAt(double t)
+		{
+			return borderStartWidth + (borderEndWidth - borderStartWidth) * t;
+		}
+
 		/**
-		 * @return whether the border is a plan one with a curb inside it (CSR,
-		 *         experimental): a runoff with a curb
+		 * @return where each of the border's strips is a fraction t of the way along:
+		 *         {inner, outer} in from the border's inner edge (BorderStrip.across)
 		 */
-		public boolean hasRunoffCurb()
+		public double[][] borderStripsAcross(double t)
 		{
-			return runoffCurbStartWidth() > 0 || runoffCurbEndWidth() > 0;
+			return BorderStrip.across(borderStrips, t, borderWidthAt(t));
 		}
 
-		/** @return the width of the curb inside a plan border at the segment's start, no wider than the border; 0 for none */
-		public double runoffCurbStartWidth()
+		/** @return how wide the border's own slice is a fraction t of the way along: to where its first strip starts */
+		public double borderOwnWidthAt(double t)
 		{
-			return "plan".equals(borderStyle) ? Math.max(0, Math.min(curbStartWidth, borderStartWidth)) : 0;
+			return BorderStrip.ownWidth(borderStrips, t, borderWidthAt(t));
 		}
 
-		/** @return the width of the curb inside a plan border at the segment's end, no wider than the border; 0 for none */
-		public double runoffCurbEndWidth()
+		/** @return whether one of the border's strips is a wall */
+		public boolean hasBorderWall()
 		{
-			return "plan".equals(borderStyle) ? Math.max(0, Math.min(curbEndWidth, borderEndWidth)) : 0;
+			for (BorderStrip b : borderStrips)
+				if (b.isWall())
+					return true;
+			return false;
+		}
+
+		/** @return whether a fence stands on the border: a wall's or a standalone one */
+		public boolean hasBorderFence()
+		{
+			for (BorderStrip b : borderStrips)
+				if (b.hasFence())
+					return true;
+			return false;
 		}
 
 		State copy()
@@ -201,6 +218,17 @@ public final class GameSides
 		return state;
 	}
 
+	/**
+	 * @return the Main Track's side surface for that side, as the games default it
+	 *         (grass when it has none): what a side strip that fills the gap to the
+	 *         barrier gets when OpenStreetMap doesn't say (SideStrip)
+	 */
+	public static String mainSideSurface(TrackContext trackContext, boolean right)
+	{
+		MainTrack main = trackContext.getTrackData() == null ? null : trackContext.getTrackData().getMainTrack();
+		return text(main == null ? null : (right ? main.getRight() : main.getLeft()).getSideSurface(), "grass");
+	}
+
 	private static State start(SegmentSide main, GameType game, boolean version3)
 	{
 		State s = new State();
@@ -218,13 +246,6 @@ public final class GameSides
 		s.borderEndHeight = s.borderHeight;
 		s.borderSurface = text(main.getBorderSurface(), "grass");
 		setBorderStyle(s, text(main.getBorderStyle(), "plan"), game);
-		// no curb inside a plan border until a segment sets one (the Main Track has none)
-		s.curbStartWidth = 0.0;
-		s.curbEndWidth = 0.0;
-		s.curbStartHeight = SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
-		s.curbEndHeight = SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
-		s.curbSurface = main.isRight() ? SegmentSide.DEFAULT_BORDER_CURB_RIGHT_SURFACE : SegmentSide.DEFAULT_BORDER_CURB_LEFT_SURFACE;
-
 		s.barrierSurface = text(main.getBarrierSurface(), "barrier");
 		// the version 3 loaders make it 1 m high
 		s.barrierHeight = number(main.getBarrierHeight(), version3 ? 1.0 : 0.6);
@@ -305,23 +326,9 @@ public final class GameSides
 			s.borderHeightsFromWidths = true;
 		}
 
-		// CSR, experimental: the curb inside a plan border, the way the border's start
-		// and end values go: a start not set is the side before's end, an end not set
-		// is the start. Carried on whatever the border's style (it's used only on a plan
-		// one); without the preference there's none
-		if (variable)
-		{
-			s.curbStartWidth = number(side.getCurbStartWidth(), s.curbEndWidth);
-			s.curbEndWidth = number(side.getCurbEndWidth(), s.curbStartWidth);
-			s.curbStartHeight = number(side.getCurbStartHeight(), s.curbEndHeight);
-			s.curbEndHeight = number(side.getCurbEndHeight(), s.curbStartHeight);
-			s.curbSurface = text(side.getCurbSurface(), s.curbSurface);
-		}
-		else
-		{
-			s.curbStartWidth = 0.0;
-			s.curbEndWidth = 0.0;
-		}
+		// CSR, experimental: the border's strips, the segment's own; without the
+		// preference there are none
+		s.borderStrips = variable ? side.getBorderStrips() : java.util.Collections.<BorderStrip> emptyList();
 
 		// the version 3 loaders read the barrier only from the Main Track
 		if (version3)
@@ -421,7 +428,7 @@ public final class GameSides
 	/** What the game makes differently of a side's own value: the field is the value's name */
 	public static final class Problem
 	{
-		/** side start width, side end width, border style, border height, barrier style, barrier width or barrier height */
+		/** side start width, side end width, width, border style, border height, barrier style, barrier width or barrier height */
 		public final String	field;
 		/** what the game does, starting with the field's name */
 		public final String	text;
@@ -595,6 +602,64 @@ public final class GameSides
 		return "make the track narrower";
 	}
 
+	/**
+	 * A side's widths, a wall barrier's width, the track's half widths (CSR's
+	 * variable track width), a border's width, its height (a curb or wall
+	 * border's) can't be less than 0, but a track file can have them (a border
+	 * strip's are the checker's, checkBorderStrips):
+	 * reported on the segment that sets them, the first one of each kind. A curb
+	 * that sinks below the road (an FIA "negative" kerb) is the exception in CSR's
+	 * experimental track (version 4, with the preference on), which builds it whole:
+	 * a curb border's height.
+	 * TORCS' trackgen leaves a gap behind one; Speed Dreams' isn't checked for it.
+	 */
+	private static void negatives(java.util.List<Problem> problems, SegmentSide side, State state, TrackContext trackContext)
+	{
+		boolean negativeCurbs = trackContext.getVariableBorderWidth();
+		problems.addAll(negativeWidths(side, state.barrierStyle));
+		negative(problems, "border width", new String[] { "border width", "border start width", "border end width" },
+			new double[] { side.getBorderWidth(), side.getBorderStartWidth(), side.getBorderEndWidth() },
+			"The game builds the border back across the track. Set 0 for no border");
+		if (state.borderStyle.equals("wall"))
+			negative(problems, "border height", new String[] { "border height", "border start height", "border end height" },
+				new double[] { side.getBorderHeight(), side.getBorderStartHeight(), side.getBorderEndHeight() },
+				"The wall border is built below the road instead of standing on it");
+		else if (state.borderStyle.equals("curb") && !negativeCurbs)
+			negative(problems, "border height", new String[] { "border height", "border start height", "border end height" },
+				new double[] { side.getBorderHeight(), side.getBorderStartHeight(), side.getBorderEndHeight() },
+				"The curb would sink below the road, which only CSR's experimental track (version 4, with \"CSR: variable-width track and borders (experimental)\" on) builds properly");
+	}
+
+	/**
+	 * @return a side's widths and its barrier's (a wall's) set less than 0, as
+	 *         negatives reports them: for a segment's side, or the Main Track's
+	 * @param barrierStyle the barrier's style there (a fence has no width)
+	 */
+	public static java.util.List<Problem> negativeWidths(SegmentSide side, String barrierStyle)
+	{
+		java.util.List<Problem> problems = new ArrayList<Problem>();
+		// each on its own, as the segment's side shows each one's in red
+		String why = "The game builds the side back over the border and the track. Set 0 for no side";
+		negative(problems, "side start width", new String[] { "side start width" }, new double[] { side.getSideStartWidth() }, why);
+		negative(problems, "side end width", new String[] { "side end width" }, new double[] { side.getSideEndWidth() }, why);
+		if ("wall".equals(barrierStyle))
+			negative(problems, "barrier width", new String[] { "barrier width" }, new double[] { side.getBarrierWidth() },
+				"The game builds the wall back over the side, towards the track");
+		return problems;
+	}
+
+	private static void negative(java.util.List<Problem> problems, String field, String[] names, double[] values, String what)
+	{
+		for (int i = 0; i < names.length; i++)
+		{
+			if (values[i] < 0)
+			{
+				problems.add(new Problem(field, names[i] + " is " + number(values[i]) + " m, less than 0. " + what));
+				return;
+			}
+		}
+	}
+
 	/** @return the radius that leaves room for what reaches that far in */
 	private static String larger(String radius, double reach)
 	{
@@ -630,6 +695,12 @@ public final class GameSides
 				}
 			}
 		}
+
+		negatives(problems, side, state, trackContext);
+		// and the track's half width on this side (CSR, experimental: "width start left" and the others)
+		negative(problems, "width", right ? new String[] { "width start right", "width end right" } : new String[] { "width start left", "width end left" },
+			right ? new double[] { segment.getWidthStartRight(), segment.getWidthEndRight() } : new double[] { segment.getWidthStartLeft(), segment.getWidthEndLeft() },
+			"The game builds that half of the road back across its center line");
 
 		// barrier
 		String barrierStyle = side.getBarrierStyle();
@@ -713,8 +784,8 @@ public final class GameSides
 		if (border.borderSurface == null || !border.borderSurface.equals(after.borderSurface))
 			return null;
 		double width = border.borderEndWidth, nextWidth = after.borderStartWidth;
-		// no border on either side of the joint
-		if (width < TAPER_TOLERANCE && nextWidth < TAPER_TOLERANCE)
+		// no border on either side of the joint (or one less than 0 wide, reported as that: see negatives)
+		if (width < TAPER_TOLERANCE && nextWidth < TAPER_TOLERANCE || width < 0 || nextWidth < 0)
 			return null;
 		double height = border.borderEndHeight, nextHeight = after.borderStartHeight;
 		boolean widthSteps = Math.abs(width - nextWidth) >= TAPER_TOLERANCE;

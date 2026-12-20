@@ -1,0 +1,7 @@
+oval/oval.xml: Segment front Right Border strip 1 has a negative distance (-0.5 m to 0.5 m). Distances are measured out from the road's edge, so they can't be less than 0.
+oval/oval.xml: Segment front Right Border strip 1 has a negative width (-1 m to 1 m).
+oval/oval.xml: Segment front Right Border strip 2 has a negative height (-1 m to -1 m).
+oval/oval.xml: Segment front Right Border strip 2 sets fence keys, but its fence height is not set: the wall has no fence.
+oval/oval.xml: Segment front Right Border strip 3's fence is -2 m high: the game builds none.
+1 track checked: 5 messages (closure not checked: add --trackgen)
+exit 1

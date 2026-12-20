@@ -1,0 +1,4 @@
+oval/oval.xml:135: Main Track/Track Segments/front/Right Border/curb start width: only CSR's version 4 track builds a curb inside a plan border: TORCS doesn't, so saving removes it
+oval/oval.xml:136: Main Track/Track Segments/front/Right Border/wall start width: only CSR's version 4 track builds a wall inside a plan border: TORCS doesn't, so saving removes it
+1 track checked: 2 messages (closure not checked: add --trackgen)
+exit 1

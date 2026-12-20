@@ -101,6 +101,47 @@ public class ElevationCheck
 
 	static final ElevationSource	HILL_FINE	= hillSource("hill, 1 m", 1), HILL_COARSE = hillSource("hill, 5 m", 5);
 
+	/** whether a point is under the deck: 5 m either side of the circle's east point (see main) */
+	static boolean underDeck(double lat, double lon)
+	{
+		return Math.abs(lat - 0.5) * RacewayFit.EARTH_RADIUS * Math.PI / 180 < 5 && lon > -150;
+	}
+
+	/** 25 m data on the hill, 0.2 m off it (another terrain's, a gentle step) */
+	static final ElevationSource	HILL_OFF	= new ElevationSource("hill, 25 m", "hill, 25 m", 25, 8)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return true;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress)
+		{
+			double[] z = new double[lat.length];
+			for (int i = 0; i < z.length; i++)
+				z[i] = hill(lat[i]) + 0.2;
+			return z;
+		}
+	};
+
+	/** 1 m data on the hill with a hole under a deck (a terrain model's), filled from HILL_OFF */
+	static final ElevationSource	DECKED	= new ElevationSource("decked, 1 m", "decked", 1, 2)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return false;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			for (int i = 0; i < z.length; i++)
+				z[i] = underDeck(lat[i], lon[i]) ? Double.NaN : hill(lat[i]);
+			fillIn(z, lat, lon, null, HILL_OFF);
+			return z;
+		}
+	};
+
 	public static void main(String[] args) throws Exception
 	{
 		double[] lat = { 0.1, 0.2, 0.3, 0.4 }, lon = { -150, -150, -150, -150 };
@@ -120,6 +161,21 @@ public class ElevationCheck
 		ElevationSource.Sampled none = COARSE.finest(lat, lon, null, Arrays.asList(COARSE, DOWN));
 		check(none.coarsest() == 25 && none.names().equals("coarse"), "no finer data: the chosen source's", String.format(Locale.US, "%s m", none.coarsest()));
 
+		// MASE's Lombardy LIDAR: its map service's answers as it sends them, read; Monza's
+		// park covered; TINITALY the best source there (an elevation map's), MASE's
+		// finer for the edges (finest)
+		double got = ElevationSource.maseHeight("@2 Stretched value;Pixel Value;objectid;count; 183;183;184;243213157; @3 Stretched value;Pixel Value; 27;183.115997; ");
+		double noData = ElevationSource.maseHeight("@2 Pixel Value; NoData; @3 Pixel Value; NoData; ");
+		double outside = ElevationSource.maseHeight("");
+		check(got == 183.115997 && Double.isNaN(noData) && Double.isNaN(outside), "MASE LiDAR: the terrain model's height read from its answer, none where it says NoData",
+			String.format(Locale.US, "%s, %s, %s", got, noData, outside));
+		ElevationSource m = ElevationSource.MASE_LOMBARDY;
+		boolean covers = m.covers(45.6189, 9.2812) && m.covers(45.4642, 9.19) && !m.covers(45.07, 7.69) && !m.covers(44.49, 11.34) && !m.covers(46.0, 8.95);
+		int tinitaly = ElevationSource.ALL.indexOf(ElevationSource.TINITALY), mase = ElevationSource.ALL.indexOf(m);
+		check(covers && ElevationSource.best(45.6189, 9.2812) == ElevationSource.TINITALY && mase > tinitaly && m.resolution < ElevationSource.TINITALY.resolution
+			&& m.asksNothing(), "MASE LiDAR: covers Monza and Milan (not Turin, Bologna or Lugano); TINITALY the best source there, MASE's finer for the edges",
+			"covers " + covers + ", best at Monza " + ElevationSource.best(45.6189, 9.2812).name);
+
 		double[][] level = EdgeHeights.level(new double[] { 10, 12 }, new double[] { 11, 16 });
 		check(Arrays.equals(level[0], new double[] { 10.5, 14 }) && Arrays.equals(level[1], level[0]),
 			"level across (no banking): each end the middle of its edges, the climb kept", Arrays.toString(level[0]));
@@ -138,8 +194,8 @@ public class ElevationCheck
 		}
 		// (in the Pacific, where no real source finer than these covers: nothing is downloaded)
 		RacewayFit fit = RacewayFit.exact(0.5, -150);
-		EdgeHeights fine = EdgeHeights.edges(x, y, wr, wl, fit, 0.5, 0, HILL_FINE, null);
-		EdgeHeights coarse = EdgeHeights.edges(x, y, wr, wl, fit, 0.5, 0, HILL_COARSE, null);
+		EdgeHeights fine = EdgeHeights.edges(x, y, wr, wl, null, fit, 0.5, 0, HILL_FINE, null);
+		EdgeHeights coarse = EdgeHeights.edges(x, y, wr, wl, null, fit, 0.5, 0, HILL_COARSE, null);
 		double worst = 0, banked = 0;
 		for (int i = 0; i < n; i++)
 		{
@@ -150,6 +206,33 @@ public class ElevationCheck
 		check(fine.centre == null && coarse.centre != null && worst < 1e-6 && banked > 0.1,
 			"data 5 m apart or coarser: the center line's heights sampled too (finer: not)",
 			String.format(Locale.US, "the center line's within %.1g m of the hill's there; the edges differ by up to %.2f m", worst, banked));
+
+		// a bridge whose deck the 1 m data has a hole under, filled from 25 m data a
+		// gentle step off: the bridge's span takes in the filled points, and the heights
+		// straightened across them, they aren't counted (recount)
+		EdgeHeights decked = EdgeHeights.edges(x, y, wr, wl, null, fit, 0.5, 0, DECKED, null);
+		double[] at = EdgeHeights.along(x, y, null), z = new double[n];
+		for (int i = 0; i < n; i++)
+			z[i] = (decked.left[i] + decked.right[i]) / 2;
+		int[] plain = EdgeHeights.bridgeSpan(z, at, 0, 0, false), span = EdgeHeights.bridgeSpan(z, at, 0, 0, false, decked.resolutions);
+		boolean covered = span != null;
+		boolean[] replaced = new boolean[n];
+		if (covered)
+			for (int i = (span[0] + 1) % n; i != span[1]; i = (i + 1) % n)
+				replaced[i] = true;
+		int under = 0;
+		for (int i = 0; i < n; i++)
+			if (decked.resolutions[i] > 1)
+			{
+				under++;
+				covered &= replaced[i];
+			}
+		double before = decked.resolution;
+		decked.recount(replaced);
+		check(before == 25 && plain == null && under > 0 && covered && decked.resolution == 1,
+			"a bridge: the points filled from coarser data under its deck taken into its span, and not counted once straightened",
+			String.format(Locale.US, "%d points filled, the data %s m apart before and %s m after, the span %s (without the data's spacings: %s)", under, before,
+				decked.resolution, span == null ? "none" : span[0] + " to " + span[1], plain == null ? "none" : plain[0] + " to " + plain[1]));
 
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);

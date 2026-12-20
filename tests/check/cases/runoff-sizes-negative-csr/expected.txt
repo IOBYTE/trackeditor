@@ -1,0 +1,5 @@
+oval/oval.xml: Segment front Right border curb start width is -0.5 m, less than 0. The game uses 0, so there's no curb there.
+oval/oval.xml: Segment front Right border wall start width is -1 m, less than 0. The game uses 0, so there's no wall there.
+oval/oval.xml: Segment front Right border fence height is -2 m, less than 0. The game builds no catch fence.
+1 track checked: 3 messages (closure not checked: add --trackgen)
+exit 1

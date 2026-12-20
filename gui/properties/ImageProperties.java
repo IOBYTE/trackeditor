@@ -207,7 +207,7 @@ public class ImageProperties extends PropertyPanel
 			}
 		}
 		fc.setAcceptAllFileFilterUsed(false);
-		FileNameExtensionFilter filter = new FileNameExtensionFilter("PNG images", "png");
+		FileNameExtensionFilter filter = new FileNameExtensionFilter("PNG and JPG images", "png", "jpg", "jpeg");
 		fc.addChoosableFileFilter(filter);
 		int result = fc.showOpenDialog(this);
 		UIManager.put("FileChooser.readOnly", old);
@@ -222,6 +222,17 @@ public class ImageProperties extends PropertyPanel
 			}
 
 			pathTextField.setText(selectedFile.toString());
+			// a JPEG that keeps where it goes (saved from the editor before): its scale and place
+			double[] placed = getEditorFrame().backgroundFromImage(fc.getSelectedFile());
+			if (placed != null)
+			{
+				setTextField(imageScaleTextField, placed[0]);
+				if (!Double.isNaN(placed[1]))
+				{
+					setTextField(imageOffsetXTextField, placed[1]);
+					setTextField(imageOffsetYTextField, placed[2]);
+				}
+			}
 		}
 	}
 

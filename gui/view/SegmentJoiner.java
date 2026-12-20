@@ -108,7 +108,44 @@ public class SegmentJoiner
 		to.setSideStartTangent(from.getSideStartTangent());
 		to.setBorderStartWidth(from.getBorderStartWidth());
 		to.setBorderStartHeight(from.getBorderStartHeight());
-		to.setCurbStartWidth(from.getCurbStartWidth());
-		to.setCurbStartHeight(from.getCurbStartHeight());
+		// and its strips (CSR, experimental): where both have the same strips (their
+		// surfaces in the same order, each with distances and widths or without in both),
+		// the first's start distances and widths and the other's end ones; otherwise the
+		// other keeps its own
+		java.util.List<utils.circuit.SideStrip> a = from.getStrips(), b = to.getStrips();
+		boolean same = a.size() == b.size() && !a.isEmpty();
+		for (int i = 0; same && i < a.size(); i++)
+			same = java.util.Objects.equals(a.get(i).getSurface(), b.get(i).getSurface())
+				&& a.get(i).hasDistance() == b.get(i).hasDistance() && a.get(i).hasWidth() == b.get(i).hasWidth();
+		if (same)
+		{
+			java.util.List<utils.circuit.SideStrip> joined = new java.util.ArrayList<utils.circuit.SideStrip>();
+			for (int i = 0; i < a.size(); i++)
+				joined.add(new utils.circuit.SideStrip(a.get(i).getStartDistance(), b.get(i).getEndDistance(),
+					a.get(i).getStartWidth(), b.get(i).getEndWidth(), b.get(i).getSurface()));
+			to.setStrips(joined);
+		}
+		// and the border's strips the same way: where both have the same strips (their
+		// styles, surfaces and fences in the same order, each with distances and widths or
+		// without in both), the first's start distances, widths and heights and the
+		// other's end ones
+		java.util.List<utils.circuit.BorderStrip> c = from.getBorderStrips(), d = to.getBorderStrips();
+		boolean sameBorder = c.size() == d.size() && !c.isEmpty();
+		for (int i = 0; sameBorder && i < c.size(); i++)
+		{
+			utils.circuit.BorderStrip x = c.get(i), y = d.get(i);
+			sameBorder = x.style().equals(y.style()) && java.util.Objects.equals(x.getSurface(), y.getSurface())
+				&& x.hasDistance() == y.hasDistance() && x.hasWidth() == y.hasWidth()
+				&& x.withDistances(0, 0).withWidths(0, 0).withHeights(0, 0).equals(y.withDistances(0, 0).withWidths(0, 0).withHeights(0, 0));
+		}
+		if (sameBorder)
+		{
+			java.util.List<utils.circuit.BorderStrip> joined = new java.util.ArrayList<utils.circuit.BorderStrip>();
+			for (int i = 0; i < c.size(); i++)
+				joined.add(d.get(i).withDistances(c.get(i).getStartDistance(), d.get(i).getEndDistance())
+					.withWidths(c.get(i).getStartWidth(), d.get(i).getEndWidth())
+					.withHeights(c.get(i).getStartHeight(), d.get(i).getEndHeight()));
+			to.setBorderStrips(joined);
+		}
 	}
 }

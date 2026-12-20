@@ -67,7 +67,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			"barrier2", "barrier-turn", "barrier-grille", "wall", "wall2", "tire-wall"};
 	private Vector<String>		borderSurfaceVector		= new Vector<String>();
 	// CSR, experimental: the surfaces for the curb inside a plan border
-	private Vector<String>		curbSurfaceVector		= new Vector<String>();
 	private String[]			sideSurfaceItems		=
 														{"grass", "grass3", "grass5", "grass6", "grass7", "gravel",
 			"sand3", "sand", "asphalt-lines", "asphalt-l-left", "asphalt-l-right", "asphalt-l-both", "asphalt-pits",
@@ -87,6 +86,26 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	private boolean				updatingBarrierStyle	= false;
 	// true while setSide fills in the controls: that isn't an edit
 	private boolean				filling					= false;
+	// CSR, experimental: the side's column's tabs, one for the side itself, one for
+	// each of its strips (SideStrip) and one to add a strip, in the order the slices
+	// are across the side as seen from above: on the left side the side's own surface
+	// is at the right, next to the border, on the right side at the left
+	private javax.swing.JTabbedPane	sliceTabs				= null;
+	// while the tabs are being filled in (choosing one then isn't the user's)
+	private boolean					fillingTabs				= false;
+	// the strip whose tab is shown, its index in the side's strips; -1 for the side
+	private int						shownStrip				= -1;
+	// the strip shown: its widths, surface, and buttons to remove it and move it
+	private SegmentSlider			stripStartDistanceSlider	= null;
+	private SegmentSlider			stripEndDistanceSlider		= null;
+	private SegmentSlider			stripStartWidthSlider	= null;
+	private SegmentSlider			stripEndWidthSlider		= null;
+	private JLabel					stripSurfaceLabel		= null;
+	private SurfaceComboBox			stripSurfaceComboBox	= null;
+	private Vector<String>			stripSurfaceVector		= new Vector<String>();
+	private javax.swing.JButton		stripRemoveButton		= null;
+	private javax.swing.JButton		stripAddButton			= null;
+	/** the title of the tab that adds a strip */
 	// the segment the side belongs to, for its problems
 	private Segment				segment					= null;
 	private String[]			barrierSurfaceItems		=
@@ -128,14 +147,31 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	// and its start and end heights, the same way
 	private SegmentSlider		borderStartHeightSlider	= null;
 	private SegmentSlider		borderEndHeightSlider	= null;
-	// CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth), its
-	// heights and widths at the segment's start and end, and its surface
-	private SegmentSlider		curbStartHeightSlider	= null;
-	private SegmentSlider		curbEndHeightSlider		= null;
-	private SegmentSlider		curbStartWidthSlider	= null;
-	private SegmentSlider		curbEndWidthSlider		= null;
-	private JLabel				curbSurfaceLabel		= null;
-	private SurfaceComboBox		curbSurfaceComboBox		= null;
+	// CSR, experimental: the border's strips (BorderStrip), shown one at a time in the
+	// Border column's tabs: its distances (the first only), widths, heights and fence
+	// height; its surface and style, its fence's surface, style and position; and the
+	// buttons that move or remove it
+	private javax.swing.JTabbedPane	borderSliceTabs		= null;
+	private int					shownBorderStrip		= OWN;
+	private boolean				fillingBorderTabs		= false;
+	private SegmentSlider		bStripStartDistanceSlider	= null;
+	private SegmentSlider		bStripEndDistanceSlider		= null;
+	private SegmentSlider		bStripStartWidthSlider		= null;
+	private SegmentSlider		bStripEndWidthSlider		= null;
+	private SegmentSlider		bStripStartHeightSlider		= null;
+	private SegmentSlider		bStripEndHeightSlider		= null;
+	private SegmentSlider		bStripFenceHeightSlider		= null;
+	private JLabel				bStripSurfaceLabel			= null;
+	private JLabel				bStripFenceLabel			= null;
+	private SurfaceComboBox		bStripSurfaceComboBox		= null;
+	private Vector<String>		bStripSurfaceVector			= new Vector<String>();
+	private JComboBox<String>	bStripStyleComboBox			= null;
+	private SurfaceComboBox		bStripFenceSurfaceComboBox	= null;
+	private Vector<String>		bStripFenceSurfaceVector	= new Vector<String>();
+	private JComboBox<String>	bStripFenceStyleComboBox	= null;
+	private JComboBox<String>	bStripFencePositionComboBox	= null;
+	private javax.swing.JButton	bStripRemoveButton			= null;
+	private javax.swing.JButton	bStripAddButton				= null;
 	// CSR, experimental: how high the side's outer edge is raised
 	private SegmentSlider		sideStartHeightSlider	= null;
 	private SegmentSlider		sideEndHeightSlider		= null;
@@ -162,8 +198,9 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		// add new surfaces from Surfaces
 		addDefaultSurfaces(sideSurfaceVector, sideSurfaceItems);
 		addDefaultSurfaces(borderSurfaceVector, borderSurfaceItems);
-		addDefaultSurfaces(curbSurfaceVector, borderSurfaceItems);
 		addDefaultSurfaces(barrierSurfaceVector, barrierSurfaceItems);
+		addDefaultSurfaces(bStripSurfaceVector, borderSurfaceItems);
+		addDefaultSurfaces(bStripFenceSurfaceVector, barrierSurfaceItems);
 		
 		// the dialog shows the segment again once its panels exist, with the fixes
 		setSide(segment, side, false);
@@ -212,21 +249,28 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		borderSurfaceComboBox = null;
 		panel.add(getBorderSurfaceComboBox(), null);
 
-		curbSurfaceVector.clear();
-		addDefaultSurfaces(curbSurfaceVector, borderSurfaceItems);
-		boolean curbShown = curbSurfaceComboBox != null && curbSurfaceComboBox.isVisible();
-		if (curbSurfaceComboBox != null)
-			panel.remove(curbSurfaceComboBox);
-		curbSurfaceComboBox = null;
-		panel.add(getCurbSurfaceComboBox(), null);
-		getCurbSurfaceComboBox().setVisible(curbShown);
-		showCurb();
+		// a border strip's and its fence's, the same way
+		bStripSurfaceVector.clear();
+		addDefaultSurfaces(bStripSurfaceVector, borderSurfaceItems);
+		bStripFenceSurfaceVector.clear();
+		addDefaultSurfaces(bStripFenceSurfaceVector, barrierSurfaceItems);
+		if (bStripSurfaceComboBox != null)
+			panel.remove(bStripSurfaceComboBox);
+		if (bStripFenceSurfaceComboBox != null)
+			panel.remove(bStripFenceSurfaceComboBox);
+		bStripSurfaceComboBox = null;
+		bStripFenceSurfaceComboBox = null;
+		panel.add(getBStripSurfaceComboBox(), null);
+		panel.add(getBStripFenceSurfaceComboBox(), null);
 
 		barrierSurfaceVector.clear();
 		addDefaultSurfaces(barrierSurfaceVector, barrierSurfaceItems);
 		panel.remove(barrierSurfaceComboBox);
 		barrierSurfaceComboBox = null;
 		panel.add(getBarrierSurfaceComboBox(), null);
+		// the side's or a strip's, as its tab says (the side's new surface box shows), and the border's
+		showSlice(shownStrip);
+		showBorderSlice(shownBorderStrip);
 		// the new boxes where the old ones were
 		arrange();
 	}
@@ -272,7 +316,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(barrierStyleLabel, null);
 			panel.add(barrierSurfaceLabel, null);
 			panel.setLocation(3, 35);
-			panel.setSize(823, 431);
+			panel.setSize(823, 461);
 			sideLabel.setText("Side");
 			sideLabel.setSize(45, 23);
 			sideLabel.setLocation(401, 2);
@@ -299,21 +343,47 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			panel.add(getBorderEndWidthSlider(), null);
 			panel.add(getBorderStartHeightSlider(), null);
 			panel.add(getBorderEndHeightSlider(), null);
-			panel.add(getCurbStartHeightSlider(), null);
-			panel.add(getCurbEndHeightSlider(), null);
-			panel.add(getCurbStartWidthSlider(), null);
-			panel.add(getCurbEndWidthSlider(), null);
-			curbSurfaceLabel = new JLabel("Curb surface");
-			curbSurfaceLabel.setBounds(0, 325, 80, 23);
-			curbSurfaceLabel.setVisible(false);
-			panel.add(curbSurfaceLabel, null);
-			panel.add(getCurbSurfaceComboBox(), null);
+			panel.add(getBorderSliceTabs(), null);
+			panel.add(getBStripStartDistanceSlider(), null);
+			panel.add(getBStripEndDistanceSlider(), null);
+			panel.add(getBStripStartWidthSlider(), null);
+			panel.add(getBStripEndWidthSlider(), null);
+			panel.add(getBStripStartHeightSlider(), null);
+			panel.add(getBStripEndHeightSlider(), null);
+			panel.add(getBStripFenceHeightSlider(), null);
+			bStripSurfaceLabel = new JLabel("Surface / style");
+			bStripSurfaceLabel.setBounds(0, 325, 120, 23);
+			bStripSurfaceLabel.setVisible(false);
+			panel.add(bStripSurfaceLabel, null);
+			bStripFenceLabel = new JLabel("Fence");
+			bStripFenceLabel.setBounds(0, 375, 40, 23);
+			bStripFenceLabel.setVisible(false);
+			panel.add(bStripFenceLabel, null);
+			panel.add(getBStripSurfaceComboBox(), null);
+			panel.add(getBStripStyleComboBox(), null);
+			panel.add(getBStripFenceSurfaceComboBox(), null);
+			panel.add(getBStripFenceStyleComboBox(), null);
+			panel.add(getBStripFencePositionComboBox(), null);
+			panel.add(getBStripRemoveButton(), null);
+			panel.add(getBStripAddButton(), null);
 			panel.add(getSideStartHeightSlider(), null);
 			panel.add(getSideEndHeightSlider(), null);
 			edgeLabel = new JLabel("Edge");
 			edgeLabel.setBounds(tangentX() + 38, 375, 55, 23);
 			panel.add(edgeLabel, null);
 			panel.add(getEdgeComboBox(), null);
+			panel.add(getSliceTabs(), null);
+			panel.add(getStripStartDistanceSlider(), null);
+			panel.add(getStripEndDistanceSlider(), null);
+			panel.add(getStripStartWidthSlider(), null);
+			panel.add(getStripEndWidthSlider(), null);
+			stripSurfaceLabel = new JLabel("Surface");
+			stripSurfaceLabel.setBounds(391, 325, 55, 23);
+			stripSurfaceLabel.setVisible(false);
+			panel.add(stripSurfaceLabel, null);
+			panel.add(getStripSurfaceComboBox(), null);
+			panel.add(getStripRemoveButton(), null);
+			panel.add(getStripAddButton(), null);
 			panel.add(getSideStartTangentSlider(), null);
 			panel.add(getSideEndTangentSlider(), null);
 			panel.add(getBarrierLockCheckBox(), null);
@@ -998,146 +1068,504 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	}
 
 	/**
-	 * CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth), at
-	 * its inner edge: its heights (at its outer edge) and widths at the segment's
-	 * start and end. Not set, a start is the previous segment's end and an end the
-	 * start (GameSides).
+	 * CSR, experimental: the border's slice tabs, over the Border column (as the Side
+	 * column's): the border's own (Border), each strip (BorderStrip), and + to add one,
+	 * left to right as the border is seen from above
 	 */
-	private SegmentSlider getCurbStartHeightSlider()
+	private javax.swing.JTabbedPane getBorderSliceTabs()
 	{
-		if (curbStartHeightSlider == null)
+		if (borderSliceTabs == null)
 		{
-			curbStartHeightSlider = new SegmentSlider(0, 1, 0, 0.001, side.getCurbStartHeight(), "Curb h", "Start", "CurbStartHeight", true, false);
-			curbStartHeightSlider.setBounds(0, 25, 50, 290);
-			curbStartHeightSlider.addSliderListener(this);
-			curbStartHeightSlider.setVisible(false);
-		}
-		return curbStartHeightSlider;
-	}
-
-	private SegmentSlider getCurbEndHeightSlider()
-	{
-		if (curbEndHeightSlider == null)
-		{
-			curbEndHeightSlider = new SegmentSlider(0, 1, 0, 0.001, side.getCurbEndHeight(), "Curb h", "End", "CurbEndHeight", true, false);
-			curbEndHeightSlider.setBounds(0, 25, 50, 290);
-			curbEndHeightSlider.addSliderListener(this);
-			curbEndHeightSlider.setVisible(false);
-		}
-		return curbEndHeightSlider;
-	}
-
-	private SegmentSlider getCurbStartWidthSlider()
-	{
-		if (curbStartWidthSlider == null)
-		{
-			curbStartWidthSlider = new SegmentSlider(0, 10, 0, 0.001, side.getCurbStartWidth(), "Curb w", "Start", "CurbStartWidth", true, false);
-			curbStartWidthSlider.setBounds(0, 25, 50, 290);
-			curbStartWidthSlider.addSliderListener(this);
-			curbStartWidthSlider.setVisible(false);
-		}
-		return curbStartWidthSlider;
-	}
-
-	private SegmentSlider getCurbEndWidthSlider()
-	{
-		if (curbEndWidthSlider == null)
-		{
-			curbEndWidthSlider = new SegmentSlider(0, 10, 0, 0.001, side.getCurbEndWidth(), "Curb w", "End", "CurbEndWidth", true, false);
-			curbEndWidthSlider.setBounds(0, 25, 50, 290);
-			curbEndWidthSlider.addSliderListener(this);
-			curbEndWidthSlider.setVisible(false);
-		}
-		return curbEndWidthSlider;
-	}
-
-	/** CSR, experimental: the surface of the curb inside a plan border */
-	private SurfaceComboBox getCurbSurfaceComboBox()
-	{
-		if (curbSurfaceComboBox == null)
-		{
-			curbSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, curbSurfaceVector);
-			curbSurfaceComboBox.setBounds(0, 350, 200, 23);
-			curbSurfaceComboBox.setVisible(false);
-			curbSurfaceComboBox.addActionListener(new ActionListener()
+			borderSliceTabs = new javax.swing.JTabbedPane(javax.swing.JTabbedPane.TOP, javax.swing.JTabbedPane.SCROLL_TAB_LAYOUT)
 			{
-				public void actionPerformed(ActionEvent e)
+				@Override
+				public java.awt.Dimension getPreferredSize()
 				{
-					// a choice is an edit (undo, save, redraw); filling in the shown value isn't
-					if (filling || curbSurfaceComboBox.getSelectedItem() == null)
-						return;
-					String surface = curbSurfaceComboBox.getSelectedItem() + "";
-					if (surface.equals(side.getCurbSurface()))
-						return;
-					side.setCurbSurface(surface);
-					parent.sideChanged();
+					int w = 6;
+					for (int i = 0; i < getTabCount(); i++)
+					{
+						java.awt.Rectangle r = getUI().getTabBounds(this, i);
+						if (r != null)
+							w += r.width;
+					}
+					return new java.awt.Dimension(w, 25);
 				}
+			};
+			borderSliceTabs.setBounds(618, 0, 200, 25);
+			borderSliceTabs.setVisible(false);
+			borderSliceTabs.addChangeListener(e -> {
+				if (fillingBorderTabs || filling || side == null)
+					return;
+				int i = borderSliceTabs.getSelectedIndex();
+				if (i < 0)
+					return;
+				showBorderSlice(borderSliceOrder()[i]);
 			});
 		}
-		return curbSurfaceComboBox;
+		return borderSliceTabs;
 	}
 
 	/**
-	 * @return whether the curb inside a plan border is shown: CSR's experimental
-	 *         variable borders, and the border is plan here (set or carried on)
+	 * @return what each border tab is, left to right: OWN or a strip's index. As
+	 *         the border is seen from above: outwards from the track to the left on the
+	 *         left side, to the right on the right side
 	 */
-	private boolean curbShown()
+	private int[] borderSliceOrder()
 	{
-		if (!variableBorder())
-			return false;
-		String style = side.getBorderStyle();
-		if ((style == null || style.isEmpty()) && segment != null)
-			style = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame).borderStyle;
-		return "plan".equals(style);
+		int n = side == null ? 0 : side.getBorderStrips().size();
+		int[] order = new int[n + 1];
+		for (int i = 0; i < n + 1; i++)
+			order[side != null && side.isRight() ? i : n - i] = i == 0 ? OWN : i - 1;
+		return order;
 	}
 
-	/**
-	 * Shows the curb inside a plan border, its values set or carried on (greyed
-	 * out), or hides it where the border can't have one.
-	 */
-	private void showCurb()
+	/** Fills in the border's tabs and shows the slice shown before, or the border's own when it hasn't that many strips */
+	private void showBorderSlices()
 	{
-		if (curbStartHeightSlider == null)
+		if (panel == null || side == null)
 			return;
-		boolean shown = curbShown();
-		for (java.awt.Component c : new java.awt.Component[] { getCurbStartHeightSlider(), getCurbEndHeightSlider(), getCurbStartWidthSlider(),
-			getCurbEndWidthSlider(), getCurbSurfaceComboBox() })
-			c.setVisible(shown);
-		if (curbSurfaceLabel != null)
-			curbSurfaceLabel.setVisible(shown);
-		if (!shown)
-			return;
-		if (segment != null)
-		{
-			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
-			getCurbStartHeightSlider().setInherited(state.curbStartHeight,
-				"Not set: the curb starts as high as the previous segment's curb ends. Check the box to set it.");
-			getCurbEndHeightSlider().setInherited(state.curbEndHeight, "Not set: the curb ends as high as it starts. Check the box to set it.");
-			getCurbStartWidthSlider().setInherited(state.curbStartWidth,
-				"Not set: the curb starts as wide as the previous segment's curb ends (0: no curb). Check the box to set it.");
-			getCurbEndWidthSlider().setInherited(state.curbEndWidth, "Not set: the curb ends as wide as it starts. Check the box to set it.");
-		}
-		getCurbStartHeightSlider().setValue(side.getCurbStartHeight());
-		getCurbEndHeightSlider().setValue(side.getCurbEndHeight());
-		getCurbStartWidthSlider().setValue(side.getCurbStartWidth());
-		getCurbEndWidthSlider().setValue(side.getCurbEndWidth());
-		String surface = side.getCurbSurface();
-		addSurface(curbSurfaceVector, surface);
-		boolean was = filling;
-		filling = true;
+		int n = side.getBorderStrips().size();
+		if (shownBorderStrip >= n)
+			shownBorderStrip = OWN;
+		fillingBorderTabs = true;
 		try
 		{
-			if (surface != null && !surface.isEmpty())
-				getCurbSurfaceComboBox().setSelectedItem(surface);
-			else
-				getCurbSurfaceComboBox().setSelectedIndex(-1);
+			javax.swing.JTabbedPane tabs = getBorderSliceTabs();
+			tabs.removeAll();
+			int selected = 0;
+			int[] order = borderSliceOrder();
+			for (int i = 0; i < order.length; i++)
+			{
+				int slice = order[i];
+				JPanel empty = new JPanel();
+				empty.setPreferredSize(new java.awt.Dimension(0, 0));
+				if (slice == OWN)
+					tabs.addTab("Border", null, empty, "<html>The border's own slice: its style, height and surface; with strips, from the road's edge<br>"
+						+ "to where the first strip starts (CSR, experimental)</html>");
+				else
+					tabs.addTab("Strip " + (slice + 1), null, empty, "<html>A strip of the border, laid out from the road's edge: the first starts at its distances,<br>"
+						+ "each after it where the one before ends; the last reaches the border's outer edge (CSR, experimental)</html>");
+				if (slice == shownBorderStrip)
+					selected = i;
+			}
+			tabs.setSelectedIndex(selected);
+			tabs.setSize(tabs.getPreferredSize().width, tabs.getHeight());
 		}
 		finally
 		{
-			filling = was;
+			fillingBorderTabs = false;
 		}
+		showBorderSlice(shownBorderStrip);
 	}
 
+	/**
+	 * Shows the border's own sliders and boxes (OWN), or a strip's in their place: the
+	 * ones its style uses, its values in them, and its buttons
+	 */
+	private void showBorderSlice(int slice)
+	{
+		if (panel == null || bStripStartWidthSlider == null)
+			return;
+		shownBorderStrip = slice;
+		boolean variable = variableBorder();
+		java.util.List<utils.circuit.BorderStrip> strips = side == null ? java.util.Collections.<utils.circuit.BorderStrip> emptyList() : side.getBorderStrips();
+		boolean strip = variable && slice >= 0 && slice < strips.size();
+		utils.circuit.BorderStrip s = strip ? strips.get(slice) : null;
+		borderLabel.setVisible(!variable);
+		getBorderSliceTabs().setVisible(variable);
+		getBorderHeightSlider().setVisible(!variable);
+		getBorderWidthSlider().setVisible(!variable);
+		getBorderStartHeightSlider().setVisible(variable && !strip);
+		getBorderEndHeightSlider().setVisible(variable && !strip);
+		getBorderStartWidthSlider().setVisible(variable && !strip);
+		getBorderEndWidthSlider().setVisible(variable && !strip);
+		borderSurfaceLabel.setVisible(!strip);
+		getBorderSurfaceComboBox().setVisible(!strip);
+		borderStyleLabel.setVisible(!strip);
+		getBorderStyleComboBox().setVisible(!strip);
+		boolean fence = strip && s.isFence(), wall = strip && s.isWall();
+		getBStripStartDistanceSlider().setVisible(strip && slice == 0);
+		getBStripEndDistanceSlider().setVisible(strip && slice == 0);
+		getBStripStartWidthSlider().setVisible(strip && !fence);
+		getBStripEndWidthSlider().setVisible(strip && !fence);
+		getBStripStartHeightSlider().setVisible(strip && s.hasHeight());
+		getBStripEndHeightSlider().setVisible(strip && s.hasHeight());
+		getBStripFenceHeightSlider().setVisible(fence || wall);
+		bStripSurfaceLabel.setVisible(strip);
+		bStripSurfaceLabel.setText(fence ? "Style" : "Surface / style");
+		bStripFenceLabel.setVisible(fence || wall);
+		// a wall's fence's surface, style and position only once it has a fence height
+		boolean hasFence = fence || (wall && s.fenceHeight() > 0);
+		bStripFenceLabel.setEnabled(hasFence);
+		getBStripFenceSurfaceComboBox().setEnabled(hasFence);
+		getBStripFenceStyleComboBox().setEnabled(hasFence);
+		getBStripFencePositionComboBox().setEnabled(hasFence);
+		getBStripSurfaceComboBox().setVisible(strip && !fence);
+		getBStripStyleComboBox().setVisible(strip);
+		getBStripFenceSurfaceComboBox().setVisible(fence || wall);
+		getBStripFenceStyleComboBox().setVisible(fence || wall);
+		getBStripFencePositionComboBox().setVisible(wall);
+		getBStripAddButton().setVisible(variable);
+		getBStripRemoveButton().setVisible(variable);
+		getBStripRemoveButton().setEnabled(strip);
+		if (strip)
+		{
+			boolean was = filling;
+			filling = true;
+			try
+			{
+				getBStripStartDistanceSlider().setValue(s.getStartDistance());
+				getBStripEndDistanceSlider().setValue(s.getEndDistance());
+				getBStripStartWidthSlider().setValue(s.getStartWidth());
+				getBStripEndWidthSlider().setValue(s.getEndWidth());
+				getBStripStartHeightSlider().setValue(s.getStartHeight());
+				getBStripEndHeightSlider().setValue(s.getEndHeight());
+				getBStripFenceHeightSlider().setValue(s.getFenceHeight());
+				// what's used for a value not set, greyed out: an end is its start; a height or
+				// a fence's height its style's default
+				getBStripEndDistanceSlider().setInherited(s.getStartDistance(),
+					"Not set: the strip ends as far out as it starts. Check the box to set it.");
+				getBStripStartWidthSlider().setInherited(s.getEndWidth(), Double.isNaN(s.getEndWidth())
+					? "Not set: the strip reaches the border's outer edge (only the last one can). Check the box to set it."
+					: "Not set: the strip starts as wide as it ends. Check the box to set it.");
+				getBStripEndWidthSlider().setInherited(s.getStartWidth(), Double.isNaN(s.getStartWidth())
+					? "Not set: the strip reaches the border's outer edge (only the last one can). Check the box to set it."
+					: "Not set: the strip ends as wide as it starts. Check the box to set it.");
+				getBStripStartHeightSlider().setInherited(Double.isNaN(s.getEndHeight()) ? s.heightAt(0) : s.getEndHeight(),
+					"Not set: " + (Double.isNaN(s.getEndHeight()) ? "the " + s.style() + "'s default height" : "as high as it ends") + ". Check the box to set it.");
+				getBStripEndHeightSlider().setInherited(Double.isNaN(s.getStartHeight()) ? s.heightAt(1) : s.getStartHeight(),
+					"Not set: " + (Double.isNaN(s.getStartHeight()) ? "the " + s.style() + "'s default height" : "as high as it starts") + ". Check the box to set it.");
+				getBStripFenceHeightSlider().setInherited(s.fenceHeight(),
+					s.isFence() ? "Not set: a fence's default height. Check the box to set it." : "Not set: the wall has no fence. Check the box to give it one.");
+				getBStripStyleComboBox().setSelectedItem(s.style());
+				// a surface, a fence's surface, style or position not set shows what's used
+				String border = segment != null ? utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame).borderSurface : side.getBorderSurface();
+				String surface = s.surface(side.isRight(), border);
+				addSurface(bStripSurfaceVector, surface);
+				getBStripSurfaceComboBox().setModel(new DefaultComboBoxModel<String>(bStripSurfaceVector));
+				getBStripSurfaceComboBox().setSelectedItem(surface);
+				addSurface(bStripFenceSurfaceVector, s.fenceSurface());
+				getBStripFenceSurfaceComboBox().setModel(new DefaultComboBoxModel<String>(bStripFenceSurfaceVector));
+				getBStripFenceSurfaceComboBox().setSelectedItem(s.fenceSurface());
+				getBStripFenceStyleComboBox().setSelectedItem(s.fenceStyle());
+				getBStripFencePositionComboBox().setSelectedItem(s.fencePosition());
+			}
+			finally
+			{
+				filling = was;
+			}
+		}
+		arrange();
+	}
+
+	/**
+	 * @return the border's strips as the editor keeps them: ending with one without widths
+	 *         that reaches its outer edge (in the Main Track's side surface when one is
+	 *         added), and the first taking the distances (a first moved or removed hands
+	 *         them on); empty stays empty
+	 */
+	private java.util.List<utils.circuit.BorderStrip> borderKept(java.util.List<utils.circuit.BorderStrip> strips)
+	{
+		if (strips.isEmpty())
+			return strips;
+		java.util.List<utils.circuit.BorderStrip> r = new java.util.ArrayList<utils.circuit.BorderStrip>(strips);
+		utils.circuit.BorderStrip last = r.get(r.size() - 1);
+		if (last.isFence() || !Double.isNaN(last.getStartWidth()))
+			r.add(new utils.circuit.BorderStrip(null, Double.NaN, Double.NaN, utils.circuit.GameSides.mainSideSurface(parent.editorFrame, side.isRight())));
+		return r;
+	}
+
+	/** puts the strip shown in place of what it was, and redraws */
+	private void setShownBorderStrip(utils.circuit.BorderStrip strip)
+	{
+		if (shownBorderStrip < 0 || shownBorderStrip >= side.getBorderStrips().size())
+			return;
+		java.util.List<utils.circuit.BorderStrip> strips = new java.util.ArrayList<utils.circuit.BorderStrip>(side.getBorderStrips());
+		if (strip.equals(strips.get(shownBorderStrip)))
+			return;
+		strips.set(shownBorderStrip, strip);
+		int n = strips.size();
+		side.setBorderStrips(borderKept(strips));
+		if (side.getBorderStrips().size() != n)
+			showBorderSlices();
+		else
+			showBorderSlice(shownBorderStrip);
+		parent.sideChanged();
+	}
+
+	/**
+	 * Adds a 0.5 m plan strip in the border's surface before the last one (the last
+	 * fills out to the border's outer edge: one in the Main Track's side surface when
+	 * there were none), and shows it. A first strip on a curb border starts where its
+	 * curb ends (at most half the border's width).
+	 */
+	private void addBorderStrip()
+	{
+		java.util.List<utils.circuit.BorderStrip> strips = new java.util.ArrayList<utils.circuit.BorderStrip>(side.getBorderStrips());
+		utils.circuit.BorderStrip plan = new utils.circuit.BorderStrip(null, utils.circuit.BorderStrip.DEFAULT_PLAN_WIDTH,
+			utils.circuit.BorderStrip.DEFAULT_PLAN_WIDTH, null);
+		int at = strips.isEmpty() ? 0 : strips.size() - 1;
+		if (at == 0 && segment != null)
+		{
+			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame);
+			if ("curb".equals(state.borderStyle))
+			{
+				double d0 = Math.min(utils.circuit.BorderStrip.DEFAULT_CURB_WIDTH, state.borderStartWidth / 2);
+				double d1 = Math.min(utils.circuit.BorderStrip.DEFAULT_CURB_WIDTH, state.borderEndWidth / 2);
+				plan = plan.withDistances(Math.round(d0 * 1000) / 1000.0, Math.round(d1 * 1000) / 1000.0);
+			}
+			// (the first one already there hands its distances on to the new first)
+			if (!strips.isEmpty() && strips.get(0).hasDistance())
+			{
+				plan = plan.withDistances(strips.get(0).getStartDistance(), strips.get(0).getEndDistance());
+				strips.set(0, strips.get(0).withDistances(Double.NaN, Double.NaN));
+			}
+		}
+		strips.add(at, plan);
+		shownBorderStrip = at;
+		side.setBorderStrips(borderKept(strips));
+		showBorderSlices();
+		parent.sideChanged();
+	}
+
+	/** the strips with the first strip's distances on whichever is first now (after a move or a removal) */
+	private static java.util.List<utils.circuit.BorderStrip> firstTakesDistances(java.util.List<utils.circuit.BorderStrip> strips)
+	{
+		utils.circuit.BorderStrip withDistances = null;
+		for (int i = 0; i < strips.size(); i++)
+			if (strips.get(i).hasDistance())
+			{
+				withDistances = strips.get(i);
+				strips.set(i, withDistances.withDistances(Double.NaN, Double.NaN));
+			}
+		if (withDistances != null && !strips.isEmpty())
+			strips.set(0, strips.get(0).withDistances(withDistances.getStartDistance(), withDistances.getEndDistance()));
+		return strips;
+	}
+
+	private SegmentSlider borderStripSlider(double min, double max, String section, String attr, String method, String tip)
+	{
+		SegmentSlider slider = new SegmentSlider(min, max, 0, 0.001, Double.NaN, section, attr, method, true, false);
+		slider.setBounds(0, 25, 50, 290);
+		slider.setToolTipText(tip);
+		slider.addSliderListener(this);
+		slider.setVisible(false);
+		return slider;
+	}
+
+	private SegmentSlider getBStripStartDistanceSlider()
+	{
+		if (bStripStartDistanceSlider == null)
+			bStripStartDistanceSlider = borderStripSlider(0, 50, "Distance", "Start", "BStripStartDistance",
+				"<html>How far out from the road's edge the first strip starts at the segment's start:<br>the border's own slice (its curb) is that wide</html>");
+		return bStripStartDistanceSlider;
+	}
+
+	private SegmentSlider getBStripEndDistanceSlider()
+	{
+		if (bStripEndDistanceSlider == null)
+			bStripEndDistanceSlider = borderStripSlider(0, 50, "Distance", "End", "BStripEndDistance",
+				"<html>How far out from the road's edge the first strip starts at the segment's end:<br>the border's own slice (its curb) is that wide</html>");
+		return bStripEndDistanceSlider;
+	}
+
+	private SegmentSlider getBStripStartWidthSlider()
+	{
+		if (bStripStartWidthSlider == null)
+			bStripStartWidthSlider = borderStripSlider(0, 50, "Width", "Start", "BStripStartWidth",
+				"<html>How wide the strip is at the segment's start. The last strip has none:<br>it reaches the border's outer edge</html>");
+		return bStripStartWidthSlider;
+	}
+
+	private SegmentSlider getBStripEndWidthSlider()
+	{
+		if (bStripEndWidthSlider == null)
+			bStripEndWidthSlider = borderStripSlider(0, 50, "Width", "End", "BStripEndWidth",
+				"<html>How wide the strip is at the segment's end. The last strip has none:<br>it reaches the border's outer edge</html>");
+		return bStripEndWidthSlider;
+	}
+
+	private SegmentSlider getBStripStartHeightSlider()
+	{
+		if (bStripStartHeightSlider == null)
+			bStripStartHeightSlider = borderStripSlider(0, 5, "Height", "Start", "BStripStartHeight",
+				"<html>A curb's height at its outer edge, or a wall's, at the segment's start<br>(not set: 0.05 m for a curb, 1 m for a wall)</html>");
+		return bStripStartHeightSlider;
+	}
+
+	private SegmentSlider getBStripEndHeightSlider()
+	{
+		if (bStripEndHeightSlider == null)
+			bStripEndHeightSlider = borderStripSlider(0, 5, "Height", "End", "BStripEndHeight",
+				"<html>A curb's height at its outer edge, or a wall's, at the segment's end<br>(not set: as at its start)</html>");
+		return bStripEndHeightSlider;
+	}
+
+	private SegmentSlider getBStripFenceHeightSlider()
+	{
+		if (bStripFenceHeightSlider == null)
+			bStripFenceHeightSlider = borderStripSlider(0, 20, "Fence", "", "BStripFenceHeight",
+				"<html>A fence's height (not set: 4 m), or the height of the fence on a wall's top<br>(not set or 0: the wall has none)</html>");
+		return bStripFenceHeightSlider;
+	}
+
+	private SurfaceComboBox getBStripSurfaceComboBox()
+	{
+		if (bStripSurfaceComboBox == null)
+		{
+			bStripSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, bStripSurfaceVector);
+			bStripSurfaceComboBox.setBounds(0, 350, 150, 23);
+			bStripSurfaceComboBox.setVisible(false);
+			bStripSurfaceComboBox.setToolTipText("The strip's surface (not set: a curb's, a wall's, or a plan's the border's)");
+			bStripSurfaceComboBox.addActionListener(e -> {
+				if (filling || side == null || shownBorderStrip < 0 || bStripSurfaceComboBox.getSelectedItem() == null)
+					return;
+				setShownBorderStrip(side.getBorderStrips().get(shownBorderStrip).withSurface(bStripSurfaceComboBox.getSelectedItem() + ""));
+			});
+		}
+		return bStripSurfaceComboBox;
+	}
+
+	private JComboBox<String> getBStripStyleComboBox()
+	{
+		if (bStripStyleComboBox == null)
+		{
+			bStripStyleComboBox = new JComboBox<String>(utils.circuit.BorderStrip.STYLES);
+			bStripStyleComboBox.setBounds(0, 350, 80, 23);
+			bStripStyleComboBox.setVisible(false);
+			bStripStyleComboBox.setToolTipText("<html>plan: flat; curb: rises to its height, then drops back; wall: a block the cars hit,<br>"
+				+ "with a fence on its top if it has a fence height; fence: no width, standing where it is</html>");
+			bStripStyleComboBox.addActionListener(e -> {
+				if (filling || side == null || shownBorderStrip < 0 || bStripStyleComboBox.getSelectedItem() == null)
+					return;
+				utils.circuit.BorderStrip s = side.getBorderStrips().get(shownBorderStrip);
+				String style = bStripStyleComboBox.getSelectedItem() + "";
+				if (style.equals(s.style()))
+					return;
+				// (what the new style doesn't use left out)
+				s = s.withStyle(utils.circuit.BorderStrip.PLAN.equals(style) ? null : style);
+				if (!s.hasHeight())
+					s = s.withHeights(Double.NaN, Double.NaN);
+				if (s.isFence())
+					s = s.withWidths(Double.NaN, Double.NaN).withSurface(null).withFence(s.getFenceStyle(), s.getFenceHeight(), s.getFenceSurface(), null);
+				else if (!s.isWall())
+					s = s.withFence(null, Double.NaN, null, null);
+				setShownBorderStrip(s);
+			});
+		}
+		return bStripStyleComboBox;
+	}
+
+	private SurfaceComboBox getBStripFenceSurfaceComboBox()
+	{
+		if (bStripFenceSurfaceComboBox == null)
+		{
+			bStripFenceSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, bStripFenceSurfaceVector);
+			bStripFenceSurfaceComboBox.setBounds(0, 375, 120, 23);
+			bStripFenceSurfaceComboBox.setVisible(false);
+			bStripFenceSurfaceComboBox.setToolTipText("The fence's surface (not set: barrier-grille)");
+			bStripFenceSurfaceComboBox.addActionListener(e -> {
+				if (filling || side == null || shownBorderStrip < 0 || bStripFenceSurfaceComboBox.getSelectedItem() == null)
+					return;
+				utils.circuit.BorderStrip s = side.getBorderStrips().get(shownBorderStrip);
+				setShownBorderStrip(s.withFence(s.getFenceStyle(), s.getFenceHeight(), bStripFenceSurfaceComboBox.getSelectedItem() + "", s.getFencePosition()));
+			});
+		}
+		return bStripFenceSurfaceComboBox;
+	}
+
+	private JComboBox<String> getBStripFenceStyleComboBox()
+	{
+		if (bStripFenceStyleComboBox == null)
+		{
+			String[] items = new String[utils.circuit.BorderStrip.FENCE_STYLES.length + 1];
+			items[0] = "";
+			System.arraycopy(utils.circuit.BorderStrip.FENCE_STYLES, 0, items, 1, utils.circuit.BorderStrip.FENCE_STYLES.length);
+			bStripFenceStyleComboBox = new JComboBox<String>(items);
+			bStripFenceStyleComboBox.setBounds(0, 375, 70, 23);
+			bStripFenceStyleComboBox.setVisible(false);
+			bStripFenceStyleComboBox.setToolTipText("The fence's style, drawn as a barrier of that style is (not set: fence)");
+			bStripFenceStyleComboBox.addActionListener(e -> {
+				if (filling || side == null || shownBorderStrip < 0)
+					return;
+				Object v = bStripFenceStyleComboBox.getSelectedItem();
+				utils.circuit.BorderStrip s = side.getBorderStrips().get(shownBorderStrip);
+				setShownBorderStrip(s.withFence(v == null || "".equals(v) ? null : v + "", s.getFenceHeight(), s.getFenceSurface(), s.getFencePosition()));
+			});
+		}
+		return bStripFenceStyleComboBox;
+	}
+
+	private JComboBox<String> getBStripFencePositionComboBox()
+	{
+		if (bStripFencePositionComboBox == null)
+		{
+			String[] items = new String[utils.circuit.BorderStrip.FENCE_POSITIONS.length + 1];
+			items[0] = "";
+			System.arraycopy(utils.circuit.BorderStrip.FENCE_POSITIONS, 0, items, 1, utils.circuit.BorderStrip.FENCE_POSITIONS.length);
+			bStripFencePositionComboBox = new JComboBox<String>(items);
+			bStripFencePositionComboBox.setBounds(0, 375, 75, 23);
+			bStripFencePositionComboBox.setVisible(false);
+			bStripFencePositionComboBox.setToolTipText("Where the fence stands on the wall's top: front (the road's side), middle or rear (not set: middle)");
+			bStripFencePositionComboBox.addActionListener(e -> {
+				if (filling || side == null || shownBorderStrip < 0)
+					return;
+				Object v = bStripFencePositionComboBox.getSelectedItem();
+				utils.circuit.BorderStrip s = side.getBorderStrips().get(shownBorderStrip);
+				setShownBorderStrip(s.withFence(s.getFenceStyle(), s.getFenceHeight(), s.getFenceSurface(), v == null || "".equals(v) ? null : v + ""));
+			});
+		}
+		return bStripFencePositionComboBox;
+	}
+
+	private javax.swing.JButton getBStripAddButton()
+	{
+		if (bStripAddButton == null)
+		{
+			bStripAddButton = new javax.swing.JButton("Add Strip");
+			bStripAddButton.setBounds(0, 430, 110, 23);
+			bStripAddButton.setVisible(false);
+			bStripAddButton.setToolTipText("<html>Add a 0.5 m plan strip before the last one; the strips always end with one<br>"
+				+ "without widths that reaches the border's outer edge (CSR, experimental)</html>");
+			bStripAddButton.addActionListener(e -> {
+				if (side != null)
+					addBorderStrip();
+			});
+		}
+		return bStripAddButton;
+	}
+
+	private javax.swing.JButton getBStripRemoveButton()
+	{
+		if (bStripRemoveButton == null)
+		{
+			bStripRemoveButton = new javax.swing.JButton("Delete Strip");
+			bStripRemoveButton.setBounds(0, 430, 110, 23);
+			bStripRemoveButton.setVisible(false);
+			bStripRemoveButton.setToolTipText("<html>Delete the strip shown: the strips after it move in. The strips still end with one that reaches<br>"
+				+ "the border's outer edge (the Main Track's side surface if this was it); the last one left goes with it</html>");
+			bStripRemoveButton.addActionListener(e -> {
+				if (side == null || shownBorderStrip < 0 || shownBorderStrip >= side.getBorderStrips().size())
+					return;
+				// asked first, as everywhere else in the editor: the segment editor has no undo
+				if (JOptionPane.showConfirmDialog(this, "Delete border strip " + (shownBorderStrip + 1) + "?", "Delete Strip",
+					JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+					return;
+				java.util.List<utils.circuit.BorderStrip> strips = new java.util.ArrayList<utils.circuit.BorderStrip>(side.getBorderStrips());
+				strips.remove(shownBorderStrip);
+				shownBorderStrip = shownBorderStrip - 1;
+				// all of them gone but a fill: that goes too
+				boolean onlyFill = strips.size() == 1 && strips.get(0).isPlan() && !strips.get(0).hasDistance()
+					&& Double.isNaN(strips.get(0).getStartWidth());
+				side.setBorderStrips(onlyFill ? new java.util.ArrayList<utils.circuit.BorderStrip>() : borderKept(firstTakesDistances(strips)));
+				if (onlyFill || side.getBorderStrips().isEmpty())
+					shownBorderStrip = OWN;
+				showBorderSlices();
+				parent.sideChanged();
+			});
+		}
+		return bStripRemoveButton;
+	}
 	private SegmentSlider getSideStartHeightSlider()
 	{
 		if (sideStartHeightSlider == null)
@@ -1167,6 +1595,343 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	 *         height sliders on the left side, past its width sliders on the right
 	 *         (between the side's sliders and the barrier's)
 	 */
+	/**
+	 * CSR, experimental: the tabs over the side's column, one for the side itself and
+	 * one for each of its strips with surfaces of their own (SideStrip), and one to add
+	 * a strip. Only the tabs show: what each is about shows under them in the column.
+	 */
+	private javax.swing.JTabbedPane getSliceTabs()
+	{
+		if (sliceTabs == null)
+		{
+			// in one row, as wide as its tabs
+			sliceTabs = new javax.swing.JTabbedPane(javax.swing.JTabbedPane.TOP, javax.swing.JTabbedPane.SCROLL_TAB_LAYOUT)
+			{
+				@Override
+				public java.awt.Dimension getPreferredSize()
+				{
+					int w = 6;
+					for (int i = 0; i < getTabCount(); i++)
+					{
+						java.awt.Rectangle r = getUI().getTabBounds(this, i);
+						if (r != null)
+							w += r.width;
+					}
+					return new java.awt.Dimension(w, 25);
+				}
+			};
+			sliceTabs.setBounds(311, 0, 200, 25);
+			sliceTabs.setVisible(false);
+			sliceTabs.addChangeListener(e -> {
+				if (fillingTabs || filling || side == null)
+					return;
+				int i = sliceTabs.getSelectedIndex();
+				if (i < 0)
+					return;
+				showSlice(sliceOrder()[i]);
+			});
+		}
+		return sliceTabs;
+	}
+
+	/** in sliceOrder: the side's own tab */
+	private static final int	OWN	= -1;
+
+	/**
+	 * @return what each tab is, left to right: OWN or a strip's index. As the
+	 *         side is seen from above: outwards from the track to the left on the left
+	 *         side, to the right on the right side
+	 */
+	private int[] sliceOrder()
+	{
+		int n = side == null ? 0 : side.getStrips().size();
+		int[] order = new int[n + 1];
+		for (int i = 0; i < n + 1; i++)
+			order[side != null && side.isRight() ? i : n - i] = i == 0 ? OWN : i - 1;
+		return order;
+	}
+
+	/**
+	 * Fills in the tabs for the side's strips and shows the strip shown before, or the
+	 * side when it hasn't that many
+	 */
+	private void showSlices()
+	{
+		if (panel == null || side == null)
+			return;
+		int n = side.getStrips().size();
+		if (shownStrip >= n)
+			shownStrip = OWN;
+		fillingTabs = true;
+		try
+		{
+			javax.swing.JTabbedPane tabs = getSliceTabs();
+			tabs.removeAll();
+			int selected = 0;
+			int[] order = sliceOrder();
+			for (int i = 0; i < order.length; i++)
+			{
+				int slice = order[i];
+				JPanel empty = new JPanel();
+				empty.setPreferredSize(new java.awt.Dimension(0, 0));
+				if (slice == OWN)
+					tabs.addTab("Side", null, empty, "<html>The side's own surface: from the border out to the first strip,<br>"
+						+ "and any gaps the strips leave (CSR, experimental)</html>");
+				else
+					tabs.addTab("Strip " + (slice + 1), null, empty, "<html>A strip with a surface of its own, laid out from the border: it starts at its distances,<br>"
+						+ "or without them where the strip before it ends; the last one without widths reaches the barrier (CSR, experimental)</html>");
+				if (slice == shownStrip)
+					selected = i;
+			}
+			tabs.setSelectedIndex(selected);
+			tabs.setSize(tabs.getPreferredSize().width, tabs.getHeight());
+		}
+		finally
+		{
+			fillingTabs = false;
+		}
+		showSlice(shownStrip);
+	}
+
+	/**
+	 * Shows the side's own sliders and surface (OWN), or a strip's widths, surface
+	 * and buttons in their place
+	 */
+	private void showSlice(int slice)
+	{
+		shownStrip = slice;
+		boolean variable = variableBorder();
+		// (only with variable borders: a side's strips are CSR's version 4 only)
+		boolean strip = variable && slice >= 0 && side != null && slice < side.getStrips().size();
+		sideLabel.setVisible(!variable);
+		getSliceTabs().setVisible(variable);
+		getSideStartHeightSlider().setVisible(variable && !strip);
+		getSideEndHeightSlider().setVisible(variable && !strip);
+		getSideStartTangentSlider().setVisible(variable && !strip);
+		getSideEndTangentSlider().setVisible(variable && !strip);
+		edgeLabel.setVisible(variable && !strip);
+		getEdgeComboBox().setVisible(variable && !strip);
+		getSideStartWidthSlider().setVisible(!strip);
+		getSideEndWidthSlider().setVisible(!strip);
+		sideSurfaceLabel.setVisible(!strip);
+		getSideSurfaceComboBox().setVisible(!strip);
+		getStripStartDistanceSlider().setVisible(strip);
+		getStripEndDistanceSlider().setVisible(strip);
+		getStripStartWidthSlider().setVisible(strip);
+		getStripEndWidthSlider().setVisible(strip);
+		stripSurfaceLabel.setVisible(strip);
+		getStripSurfaceComboBox().setVisible(strip);
+		// add and delete at the bottom, as in the rest of the editor: delete for a strip only
+		getStripAddButton().setVisible(variable);
+		getStripRemoveButton().setVisible(variable);
+		getStripRemoveButton().setEnabled(strip);
+		if (strip)
+		{
+			utils.circuit.SideStrip s = side.getStrips().get(slice);
+			boolean was = filling;
+			filling = true;
+			try
+			{
+				getStripStartDistanceSlider().setValue(s.getStartDistance());
+				getStripEndDistanceSlider().setValue(s.getEndDistance());
+				getStripStartWidthSlider().setValue(s.getStartWidth());
+				getStripEndWidthSlider().setValue(s.getEndWidth());
+				// the side's surfaces, and this strip's if it isn't one of them
+				stripSurfaceVector.clear();
+				stripSurfaceVector.addAll(sideSurfaceVector);
+				addSurface(stripSurfaceVector, s.getSurface());
+				getStripSurfaceComboBox().setModel(new DefaultComboBoxModel<String>(stripSurfaceVector));
+				if (s.getSurface() != null)
+					getStripSurfaceComboBox().setSelectedItem(s.getSurface());
+				else
+					getStripSurfaceComboBox().setSelectedIndex(-1);
+			}
+			finally
+			{
+				filling = was;
+			}
+		}
+		arrange();
+	}
+
+	/**
+	 * @return the strips ending with one that reaches the barrier, when the side's barrier
+	 *         is locked (its outer edge is the barrier's): as they are when the last has no
+	 *         widths, else with one without widths in the Main Track's side surface added
+	 *         (as the fitters end them). Empty stays empty, and with the barrier not locked
+	 *         they're as they are (the side's own surface may show past them)
+	 */
+	private java.util.List<utils.circuit.SideStrip> withFill(java.util.List<utils.circuit.SideStrip> strips)
+	{
+		if (strips.isEmpty() || !side.isBarrierLocked() || !strips.get(strips.size() - 1).hasWidth())
+			return strips;
+		java.util.List<utils.circuit.SideStrip> r = new java.util.ArrayList<utils.circuit.SideStrip>(strips);
+		r.add(new utils.circuit.SideStrip(Double.NaN, Double.NaN, utils.circuit.GameSides.mainSideSurface(parent.editorFrame, side.isRight())));
+		return r;
+	}
+
+	/**
+	 * Adds a strip 1 m wide in the side's surface as it shows, after the last strip with
+	 * widths (before the one that fills out to the barrier, which the strips then end
+	 * with: one in the Main Track's side surface when they had none), and shows it
+	 */
+	private void addStrip()
+	{
+		java.util.List<utils.circuit.SideStrip> strips = new java.util.ArrayList<utils.circuit.SideStrip>(side.getStrips());
+		// the side's surface as the game has it (one not set is the previous segment's)
+		String surface = segment != null ? utils.circuit.GameSides.of(segment, side.isRight(), parent.editorFrame).sideSurface : side.getSideSurface();
+		if (surface == null)
+			surface = side.getSideSurface();
+		if (surface == null && !sideSurfaceVector.isEmpty())
+			surface = sideSurfaceVector.get(0);
+		int at = strips.isEmpty() || strips.get(strips.size() - 1).hasWidth() ? strips.size() : strips.size() - 1;
+		strips.add(at, new utils.circuit.SideStrip(1, 1, surface));
+		shownStrip = at;
+		side.setStrips(withFill(strips));
+		showSlices();
+		parent.sideChanged();
+	}
+
+	/** puts the strip shown in the side's strips in place of what it was, and redraws */
+	private void setShownStrip(utils.circuit.SideStrip strip)
+	{
+		if (shownStrip < 0 || shownStrip >= side.getStrips().size())
+			return;
+		java.util.List<utils.circuit.SideStrip> strips = new java.util.ArrayList<utils.circuit.SideStrip>(side.getStrips());
+		if (strip.equals(strips.get(shownStrip)))
+			return;
+		strips.set(shownStrip, strip);
+		int n = strips.size();
+		side.setStrips(withFill(strips));
+		if (side.getStrips().size() != n)
+			showSlices();
+		parent.sideChanged();
+	}
+
+	private SegmentSlider getStripStartDistanceSlider()
+	{
+		if (stripStartDistanceSlider == null)
+		{
+			stripStartDistanceSlider = new SegmentSlider(0, 100, 0, 0.001, 0, "Distance", "Start", "StripStartDistance", true, false);
+			stripStartDistanceSlider.setBounds(248, 25, 50, 290);
+			stripStartDistanceSlider.setToolTipText("<html>How far out from the border the strip starts at the segment's start.<br>"
+				+ "Without distances it starts where the strip before it ends (the first at the border).</html>");
+			stripStartDistanceSlider.addSliderListener(this);
+			stripStartDistanceSlider.setVisible(false);
+		}
+		return stripStartDistanceSlider;
+	}
+
+	private SegmentSlider getStripEndDistanceSlider()
+	{
+		if (stripEndDistanceSlider == null)
+		{
+			stripEndDistanceSlider = new SegmentSlider(0, 100, 0, 0.001, 0, "Distance", "End", "StripEndDistance", true, false);
+			stripEndDistanceSlider.setBounds(303, 25, 50, 290);
+			stripEndDistanceSlider.setToolTipText("<html>How far out from the border the strip starts at the segment's end.<br>"
+				+ "Without distances it starts where the strip before it ends (the first at the border).</html>");
+			stripEndDistanceSlider.addSliderListener(this);
+			stripEndDistanceSlider.setVisible(false);
+		}
+		return stripEndDistanceSlider;
+	}
+
+	private SegmentSlider getStripStartWidthSlider()
+	{
+		if (stripStartWidthSlider == null)
+		{
+			stripStartWidthSlider = new SegmentSlider(0, 100, 0, 0.001, 1, "Width", "Start", "StripStartWidth", true, false);
+			stripStartWidthSlider.setBounds(358, 25, 50, 290);
+			stripStartWidthSlider.addSliderListener(this);
+			stripStartWidthSlider.setVisible(false);
+		}
+		return stripStartWidthSlider;
+	}
+
+	private SegmentSlider getStripEndWidthSlider()
+	{
+		if (stripEndWidthSlider == null)
+		{
+			stripEndWidthSlider = new SegmentSlider(0, 100, 0, 0.001, 1, "Width", "End", "StripEndWidth", true, false);
+			stripEndWidthSlider.setBounds(413, 25, 50, 290);
+			stripEndWidthSlider.addSliderListener(this);
+			stripEndWidthSlider.setVisible(false);
+		}
+		return stripEndWidthSlider;
+	}
+
+	private SurfaceComboBox getStripSurfaceComboBox()
+	{
+		if (stripSurfaceComboBox == null)
+		{
+			stripSurfaceComboBox = new SurfaceComboBox(parent.editorFrame, stripSurfaceVector);
+			stripSurfaceComboBox.setBounds(311, 350, 200, 23);
+			stripSurfaceComboBox.setVisible(false);
+			stripSurfaceComboBox.addActionListener(new ActionListener()
+			{
+				public void actionPerformed(ActionEvent e)
+				{
+					if (filling || side == null || shownStrip < 0 || stripSurfaceComboBox.getSelectedItem() == null)
+						return;
+					utils.circuit.SideStrip s = side.getStrips().get(shownStrip);
+					setShownStrip(s.withSurface(stripSurfaceComboBox.getSelectedItem() + ""));
+				}
+			});
+		}
+		return stripSurfaceComboBox;
+	}
+
+	private javax.swing.JButton getStripAddButton()
+	{
+		if (stripAddButton == null)
+		{
+			stripAddButton = new javax.swing.JButton("Add Strip");
+			stripAddButton.setBounds(0, 430, 110, 23);
+			stripAddButton.setVisible(false);
+			stripAddButton.setToolTipText("<html>Add a 1 m strip after the last one that has widths; with the barrier locked,<br>"
+				+ "the strips still end with one without widths that reaches the barrier (CSR, experimental)</html>");
+			stripAddButton.addActionListener(e -> {
+				if (side != null)
+					addStrip();
+			});
+		}
+		return stripAddButton;
+	}
+
+	private javax.swing.JButton getStripRemoveButton()
+	{
+		if (stripRemoveButton == null)
+		{
+			stripRemoveButton = new javax.swing.JButton("Delete Strip");
+			stripRemoveButton.setBounds(361, 430, 110, 23);
+			stripRemoveButton.setVisible(false);
+			stripRemoveButton.setToolTipText("<html>Delete the strip shown: the strips after it without distances move in. With the barrier locked,<br>"
+				+ "the strips still end with one without widths that reaches the barrier (the Main Track's side surface if this was it)</html>");
+			stripRemoveButton.addActionListener(e -> {
+				if (side == null || shownStrip < 0 || shownStrip >= side.getStrips().size())
+					return;
+				// asked first, as everywhere else in the editor: the segment editor has no undo
+				if (JOptionPane.showConfirmDialog(this, "Delete side strip " + (shownStrip + 1) + "?", "Delete Strip",
+					JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+					return;
+				java.util.List<utils.circuit.SideStrip> strips = new java.util.ArrayList<utils.circuit.SideStrip>(side.getStrips());
+				strips.remove(shownStrip);
+				// the tab next to it, towards the side's own surface
+				shownStrip = shownStrip - 1;
+				// all of them gone but the fill the segment editor added (no distances or widths, in the
+				// Main Track's side surface): that goes too
+				boolean onlyFill = strips.size() == 1 && !strips.get(0).hasWidth() && !strips.get(0).hasDistance()
+					&& java.util.Objects.equals(strips.get(0).getSurface(), utils.circuit.GameSides.mainSideSurface(parent.editorFrame, side.isRight()));
+				side.setStrips(onlyFill ? new java.util.ArrayList<utils.circuit.SideStrip>() : withFill(strips));
+				if (onlyFill)
+					shownStrip = OWN;
+				showSlices();
+				parent.sideChanged();
+			});
+		}
+		return stripRemoveButton;
+	}
+
 	private int tangentX()
 	{
 		return side.isRight() ? 523 : 193;
@@ -1377,12 +2142,8 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderEndWidthSlider().setVisible(variable);
 		// the side's outer edge's start and end heights go before its widths, the
 		// four centred where the two widths are without them
-		getSideStartHeightSlider().setVisible(variable);
-		getSideEndHeightSlider().setVisible(variable);
-		edgeLabel.setVisible(variable);
-		getEdgeComboBox().setVisible(variable);
-		getSideStartTangentSlider().setVisible(variable);
-		getSideEndTangentSlider().setVisible(variable);
+		// (and with variable borders, the side's or a strip's, as its tab says)
+		showSlices();
 		getSideStartWidthSlider().setLocation(variable ? 413 : 358, getSideStartWidthSlider().getY());
 		getSideEndWidthSlider().setLocation(variable ? 468 : 413, getSideEndWidthSlider().getY());
 		boolean enabled = getBorderWidthSlider().isEnabled();
@@ -1393,7 +2154,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		getBorderStartHeightSlider().setEnabled(heights);
 		getBorderEndHeightSlider().setEnabled(heights);
 		showBorderWidths();
-		showCurb();
+		showBorderSlices();
 		arrange();
 	}
 
@@ -1414,37 +2175,43 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	{
 		if (panel == null || titleLabel == null)
 			return;
+		// the columns' controls back in the panel to lay them out
+		unhost(sideHosted());
+		unhost(borderHosted());
 		boolean right = side.isRight();
 		java.util.List<java.awt.Component> barrierSliders = shown(getBarrierHeightSlider(), getBarrierWidthSlider());
 		java.util.List<java.awt.Component> sideSliders = right
 			? shown(getSideStartHeightSlider(), getSideEndHeightSlider(), getSideStartWidthSlider(), getSideEndWidthSlider(),
-				getSideStartTangentSlider(), getSideEndTangentSlider())
+				getSideStartTangentSlider(), getSideEndTangentSlider(), getStripStartDistanceSlider(), getStripEndDistanceSlider(),
+				getStripStartWidthSlider(), getStripEndWidthSlider())
 			: shown(getSideStartTangentSlider(), getSideEndTangentSlider(), getSideStartHeightSlider(), getSideEndHeightSlider(),
-				getSideStartWidthSlider(), getSideEndWidthSlider());
+				getSideStartWidthSlider(), getSideEndWidthSlider(), getStripStartWidthSlider(), getStripEndWidthSlider(),
+				getStripStartDistanceSlider(), getStripEndDistanceSlider());
 		java.util.List<java.awt.Component> borderSliders = shown(getBorderStartHeightSlider(), getBorderEndHeightSlider(),
 			getBorderStartWidthSlider(), getBorderEndWidthSlider(), getBorderHeightSlider(), getBorderWidthSlider());
-		// the curb inside a plan border (CSR, experimental), next to the track as it is:
-		// to the border's right on the left side, to its left on the right side
-		java.util.List<java.awt.Component> curbSliders = shown(getCurbStartHeightSlider(), getCurbEndHeightSlider(),
-			getCurbStartWidthSlider(), getCurbEndWidthSlider());
-		int borderOwn = borderSliders.size();
-		if (right)
-			borderSliders.addAll(0, curbSliders);
-		else
-			borderSliders.addAll(curbSliders);
+		// or a border strip's (CSR, experimental), out from the track as the side's are
+		borderSliders.addAll(right
+			? shown(getBStripStartDistanceSlider(), getBStripEndDistanceSlider(), getBStripStartWidthSlider(), getBStripEndWidthSlider(),
+				getBStripStartHeightSlider(), getBStripEndHeightSlider(), getBStripFenceHeightSlider())
+			: shown(getBStripFenceHeightSlider(), getBStripStartHeightSlider(), getBStripEndHeightSlider(), getBStripStartWidthSlider(),
+				getBStripEndWidthSlider(), getBStripStartDistanceSlider(), getBStripEndDistanceSlider()));
 		java.util.List<java.util.List<java.awt.Component>> columns = new java.util.ArrayList<java.util.List<java.awt.Component>>();
 		columns.add(barrierSliders);
 		columns.add(sideSliders);
 		columns.add(borderSliders);
-		java.awt.Component[][] titles = { { barrierLabel, getBarrierLockCheckBox() }, { sideLabel }, { borderLabel } };
+		java.awt.Component[][] titles = { { barrierLabel, getBarrierLockCheckBox() }, { sideLabel, getSliceTabs() }, { borderLabel, getBorderSliceTabs() } };
 		java.awt.Component[][] below = { { barrierSurfaceLabel, getBarrierSurfaceComboBox(), barrierStyleLabel, getBarrierStyleComboBox() },
-			{ sideSurfaceLabel, getSideSurfaceComboBox() }, { borderSurfaceLabel, getBorderSurfaceComboBox(), borderStyleLabel, getBorderStyleComboBox() } };
+			{ sideSurfaceLabel, getSideSurfaceComboBox(), stripSurfaceLabel, getStripSurfaceComboBox() },
+			{ borderSurfaceLabel, getBorderSurfaceComboBox(), borderStyleLabel, getBorderStyleComboBox(), bStripSurfaceLabel } };
 		// each column's width: its sliders, title or widest box
 		int[] width = new int[3];
 		int total = 0;
 		for (int c = 0; c < 3; c++)
 		{
 			width[c] = Math.max(columns.get(c).size() * PITCH - (PITCH - SLIDER), titleWidth(titles[c]));
+			// (a column with tabs as wide whichever tab is shown: as its widest, seven sliders: a wall strip with a fence)
+			if (c > 0 && (c == 1 ? getSliceTabs() : getBorderSliceTabs()).isVisible())
+				width[c] = Math.max(width[c], TABBED_WIDTH);
 			for (java.awt.Component b : below[c])
 				width[c] = Math.max(width[c], b.getWidth());
 			total += width[c];
@@ -1455,7 +2222,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		titleLabel.setLocation(panel.getX() + (room - titleLabel.getWidth()) / 2, titleLabel.getY());
 		int gap = (room - total) / 4;
 		int[] order = right ? new int[] { 2, 1, 0 } : new int[] { 0, 1, 2 };
-		int x = gap, sideCentre = 0;
+		int x = gap, sideCentre = 0, borderCentre = 0;
 		for (int c : order)
 		{
 			int centre = x + width[c] / 2;
@@ -1475,18 +2242,9 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 					part.setLocation(t, part.getY());
 					t += part.getWidth() + 5;
 				}
-			// with a curb in the border, the border's surface and style under its own
-			// sliders, and the curb's surface under the curb's
 			int belowCentre = centre;
-			if (c == 2 && !curbSliders.isEmpty())
-			{
-				int curbFirst = right ? 0 : borderOwn, ownFirst = right ? curbSliders.size() : 0;
-				belowCentre = left + ownFirst * PITCH + (borderOwn * PITCH - (PITCH - SLIDER)) / 2;
-				int curbCentre = left + curbFirst * PITCH + (curbSliders.size() * PITCH - (PITCH - SLIDER)) / 2;
-				curbSurfaceLabel.setSize(curbSurfaceLabel.getPreferredSize().width, curbSurfaceLabel.getHeight());
-				curbSurfaceLabel.setLocation(curbCentre - curbSurfaceLabel.getWidth() / 2, curbSurfaceLabel.getY());
-				getCurbSurfaceComboBox().setLocation(curbCentre - getCurbSurfaceComboBox().getWidth() / 2, getCurbSurfaceComboBox().getY());
-			}
+			if (c == 2)
+				borderCentre = centre;
 			for (java.awt.Component b : below[c])
 			{
 				if (b instanceof JLabel)
@@ -1499,7 +2257,179 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		edgeLabel.setSize(edgeLabel.getPreferredSize().width, edgeLabel.getHeight());
 		edgeLabel.setLocation(sideCentre - edgeLabel.getWidth() / 2, edgeLabel.getY());
 		getEdgeComboBox().setLocation(sideCentre - getEdgeComboBox().getWidth() / 2, getEdgeComboBox().getY());
+		// add and delete at the bottom
+		row(sideCentre, getStripAddButton(), getStripRemoveButton());
+		// a border strip's boxes under its sliders, side by side: its surface and style, its fence's surface, style and
+		// position
+		row(borderCentre, getBStripSurfaceComboBox(), getBStripStyleComboBox());
+		if (bStripFenceLabel != null)
+			bStripFenceLabel.setSize(bStripFenceLabel.getPreferredSize().width, bStripFenceLabel.getHeight());
+		row(borderCentre, bStripFenceLabel, getBStripFenceSurfaceComboBox(), getBStripFenceStyleComboBox(), getBStripFencePositionComboBox());
+		row(borderCentre, getBStripAddButton(), getBStripRemoveButton());
+		// with the tabs (CSR, experimental), each column's controls in the tab pane's panel, its add and delete buttons under
+		// it, as the rest of the editor has them
+		host(getSliceTabs(), sideContent(), sideHosted(), getStripAddButton(), getStripRemoveButton());
+		host(getBorderSliceTabs(), borderContent(), borderHosted(), getBStripAddButton(), getBStripRemoveButton());
 		panel.repaint();
+	}
+
+	/** the Side and Border tab panes' panels: the shown tab's controls, moved to whichever tab is shown */
+	private JPanel									sideContent, borderContent;
+	/** the controls in those panels, and where each is in the panel without them (its y), px */
+	private final java.util.Map<java.awt.Component, Integer>	hostedY		= new java.util.IdentityHashMap<java.awt.Component, Integer>();
+	/** the top of a column's sliders and the bottom of its lowest controls, in the panel without tab panes, px */
+	private static final int						HOSTED_TOP	= 25, HOSTED_BOTTOM = 423;
+	/** the widest a column with tabs gets, whichever tab: seven sliders (a wall strip with a fence), px */
+	private static final int						TABBED_WIDTH	= 7 * PITCH - (PITCH - SLIDER);
+
+	private JPanel sideContent()
+	{
+		if (sideContent == null)
+			sideContent = contentPanel();
+		return sideContent;
+	}
+
+	private JPanel borderContent()
+	{
+		if (borderContent == null)
+			borderContent = contentPanel();
+		return borderContent;
+	}
+
+	private static JPanel contentPanel()
+	{
+		JPanel content = new JPanel();
+		content.setLayout(null);
+		return content;
+	}
+
+	/** @return the Side column's controls that go in its tab pane: all but its title and its add and delete buttons */
+	private java.awt.Component[] sideHosted()
+	{
+		return new java.awt.Component[] { getSideStartHeightSlider(), getSideEndHeightSlider(), getSideStartWidthSlider(), getSideEndWidthSlider(),
+			getSideStartTangentSlider(), getSideEndTangentSlider(), getStripStartDistanceSlider(), getStripEndDistanceSlider(),
+			getStripStartWidthSlider(), getStripEndWidthSlider(), sideSurfaceLabel, getSideSurfaceComboBox(), stripSurfaceLabel,
+			getStripSurfaceComboBox(), edgeLabel, getEdgeComboBox() };
+	}
+
+	/** @return the Border column's controls that go in its tab pane */
+	private java.awt.Component[] borderHosted()
+	{
+		return new java.awt.Component[] { getBorderStartHeightSlider(), getBorderEndHeightSlider(), getBorderStartWidthSlider(),
+			getBorderEndWidthSlider(), getBorderHeightSlider(), getBorderWidthSlider(), getBStripStartDistanceSlider(),
+			getBStripEndDistanceSlider(), getBStripStartWidthSlider(), getBStripEndWidthSlider(), getBStripStartHeightSlider(),
+			getBStripEndHeightSlider(), getBStripFenceHeightSlider(), borderSurfaceLabel, getBorderSurfaceComboBox(), borderStyleLabel,
+			getBorderStyleComboBox(), bStripSurfaceLabel, bStripFenceLabel, getBStripSurfaceComboBox(), getBStripStyleComboBox(),
+			getBStripFenceSurfaceComboBox(), getBStripFenceStyleComboBox(), getBStripFencePositionComboBox() };
+	}
+
+	/**
+	 * Puts a column's controls back in the panel, where arrange lays them out: across where it put them, down where they
+	 * were made (in the tab pane's panel they're placed from its corner)
+	 */
+	private void unhost(java.awt.Component[] controls)
+	{
+		for (java.awt.Component c : controls)
+		{
+			Integer y = hostedY.remove(c);
+			if (y == null)
+				continue;
+			java.awt.Point at = c.getLocation();
+			if (c.getParent() != null)
+				at = javax.swing.SwingUtilities.convertPoint(c.getParent(), at, panel);
+			panel.add(c);
+			c.setLocation(at.x, y);
+		}
+	}
+
+	/**
+	 * With its tab pane shown (CSR, experimental): the column's tab pane round its controls, which go in the pane's panel
+	 * (in the tab shown), where arrange put them; its add and delete buttons under the pane. Else they stay in the panel.
+	 */
+	private void host(javax.swing.JTabbedPane tabs, JPanel content, java.awt.Component[] controls, java.awt.Component add,
+		java.awt.Component delete)
+	{
+		if (!tabs.isVisible() || tabs.getTabCount() == 0)
+		{
+			unhost(controls);
+			return;
+		}
+		// across: the controls shown, and the tabs
+		int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+		for (java.awt.Component c : controls)
+		{
+			if (c == null || !c.isVisible())
+				continue;
+			// (where arrange put it in the panel)
+			java.awt.Point at = c.getParent() != null && c.getParent() != panel
+				? javax.swing.SwingUtilities.convertPoint(c.getParent(), c.getLocation(), panel) : c.getLocation();
+			minX = Math.min(minX, at.x);
+			maxX = Math.max(maxX, at.x + c.getWidth());
+		}
+		if (minX > maxX)
+		{
+			unhost(controls);
+			return;
+		}
+		int pad = 8, strip = tabs.getPreferredSize().width;
+		// as wide whichever tab is shown (TABBED_WIDTH), round the column's centre
+		int w = Math.max(Math.max(maxX - minX, TABBED_WIDTH) + 2 * pad, strip), x = (minX + maxX) / 2 - w / 2;
+		// the pane's panel in the tab shown, to measure the pane's insets
+		putContent(tabs, content);
+		tabs.setBounds(x, 0, w, 500);
+		tabs.validate();
+		java.awt.Rectangle area = content.getBounds();
+		int bottomInset = 500 - (area.y + area.height);
+		int down = Math.max(0, area.y + 3 - HOSTED_TOP);
+		int h = HOSTED_BOTTOM + down + 3 + bottomInset;
+		tabs.setSize(w, h);
+		// the controls in the pane's panel, from its corner
+		for (java.awt.Component c : controls)
+		{
+			if (c == null)
+				continue;
+			int y = hostedY.containsKey(c) ? hostedY.get(c) : c.getY();
+			java.awt.Point at = c.getParent() != null && c.getParent() != panel
+				? javax.swing.SwingUtilities.convertPoint(c.getParent(), c.getLocation(), panel) : c.getLocation();
+			hostedY.put(c, y);
+			if (c.getParent() != content)
+				content.add(c);
+			c.setLocation(at.x - x - area.x, y + down - area.y);
+		}
+		tabs.validate();
+		content.repaint();
+		// the add and delete buttons under the pane
+		for (java.awt.Component b : new java.awt.Component[] { add, delete })
+			b.setLocation(b.getX(), h + 4);
+		if (panel.getHeight() < h + 4 + add.getHeight() + 4)
+			panel.setSize(panel.getWidth(), h + 4 + add.getHeight() + 4);
+	}
+
+	/** puts the pane's panel in the tab shown, an empty panel in each of the others */
+	private static void putContent(javax.swing.JTabbedPane tabs, JPanel content)
+	{
+		int selected = tabs.getSelectedIndex();
+		// (out of the tab it was in first: a pane takes a component in a tab out of the tab it's in, tab and all)
+		for (int i = 0; i < tabs.getTabCount(); i++)
+			if (i != selected && tabs.getComponentAt(i) == content)
+				tabs.setComponentAt(i, new JPanel());
+		if (selected >= 0 && tabs.getComponentAt(selected) != content)
+			tabs.setComponentAt(selected, content);
+	}
+
+	/** puts the components that are shown side by side, 5 px apart, centred on centre */
+	private static void row(int centre, java.awt.Component... components)
+	{
+		java.util.List<java.awt.Component> list = shown(components);
+		int w = -5;
+		for (java.awt.Component c : list)
+			w += c.getWidth() + 5;
+		int x = centre - w / 2;
+		for (java.awt.Component c : list)
+		{
+			c.setLocation(x, c.getY());
+			x += c.getWidth() + 5;
+		}
 	}
 
 	/** @return the components that are shown, in order */
@@ -1507,7 +2437,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	{
 		java.util.List<java.awt.Component> list = new java.util.ArrayList<java.awt.Component>();
 		for (java.awt.Component c : components)
-			if (c.isVisible())
+			if (c != null && c.isVisible())
 				list.add(c);
 		return list;
 	}
@@ -2343,6 +3273,38 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	 */
 	public void sliderChanged(SegmentSlider slider)
 	{
+		// a border strip's (CSR, experimental): in place of the strip shown, both sliders of a pair as they show
+		if (slider == bStripStartDistanceSlider || slider == bStripEndDistanceSlider || slider == bStripStartWidthSlider
+			|| slider == bStripEndWidthSlider || slider == bStripStartHeightSlider || slider == bStripEndHeightSlider || slider == bStripFenceHeightSlider)
+		{
+			if (filling || side == null || shownBorderStrip < 0 || shownBorderStrip >= side.getBorderStrips().size())
+				return;
+			utils.circuit.BorderStrip s = side.getBorderStrips().get(shownBorderStrip);
+			if (slider == bStripStartDistanceSlider || slider == bStripEndDistanceSlider)
+				s = s.withDistances(bStripStartDistanceSlider.getValue(), bStripEndDistanceSlider.getValue());
+			else if (slider == bStripStartWidthSlider || slider == bStripEndWidthSlider)
+				s = s.withWidths(bStripStartWidthSlider.getValue(), bStripEndWidthSlider.getValue());
+			else if (slider == bStripStartHeightSlider || slider == bStripEndHeightSlider)
+				s = s.withHeights(bStripStartHeightSlider.getValue(), bStripEndHeightSlider.getValue());
+			else
+				s = s.withFence(s.getFenceStyle(), bStripFenceHeightSlider.getValue(), s.getFenceSurface(), s.getFencePosition());
+			setShownBorderStrip(s);
+			return;
+		}
+		// a strip's distances and widths (CSR, experimental): in place of the strip shown
+		if (slider == stripStartWidthSlider || slider == stripEndWidthSlider || slider == stripStartDistanceSlider || slider == stripEndDistanceSlider)
+		{
+			if (filling || side == null || shownStrip < 0 || shownStrip >= side.getStrips().size())
+				return;
+			utils.circuit.SideStrip s = side.getStrips().get(shownStrip);
+			// both sliders as they show: one left blank is the other all along, both blank none
+			// (a strip without distances starts where the one before it ends; the last without widths reaches the barrier)
+			if (slider == stripStartWidthSlider || slider == stripEndWidthSlider)
+				setShownStrip(s.withWidths(stripStartWidthSlider.getValue(), stripEndWidthSlider.getValue()));
+			else
+				setShownStrip(s.withDistances(stripStartDistanceSlider.getValue(), stripEndDistanceSlider.getValue()));
+			return;
+		}
 		Interpreter line = new Interpreter();
 		String command = "";
 
@@ -2369,9 +3331,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			// a width or tangent changes the tangents a side's not set ones show
 			if (method.startsWith("Side"))
 				showSideTangents();
-			// a curb value changes what its not set ones show
-			if (method.startsWith("Curb"))
-				showCurb();
 
 			// a start or end width takes the place of the width, which was both; the same
 			// at both ends is the width again (SegmentSide keeps one or the other)

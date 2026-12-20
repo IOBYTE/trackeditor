@@ -616,6 +616,7 @@ public class XmlReader
         trackContext.getTrackData().getHeader().setDescription(getAttrStrValue(header, "description"));
         trackContext.getTrackData().getHeader().setDisabledPenalties(getAttrStrValue(header, "disabled penalties"));
         trackContext.getTrackData().getHeader().setLoaderPrecision(getAttrStrValue(header, "loader precision"));
+        trackContext.getTrackData().getHeader().setWallWidth(getAttrStrValue(header, "wall width"));
     }
 
     /**
@@ -1496,6 +1497,11 @@ public class XmlReader
 			// kept where it is, and how its width goes along the segment
 			if (!mainTrack)
 				readSideExtras(el, part);
+			// CSR's version 4 track, experimental: the side's strips with surfaces of their
+			// own, kept like the border's start and end values, saved only with the
+			// experimental preference on
+			if (!mainTrack && trackContext.getCarsSportsRacing() && trackContext.getTrackData().getHeader().getVersion() == 4)
+				readStrips(el, part);
 			// the games only read the Main Track's banking type, not a segment's
 			if (mainTrack)
 				part.setSideBankingType(getAttrStrValue(el, "banking type"));
@@ -1532,13 +1538,9 @@ public class XmlReader
 				{
 					ignoreKeys(el, "start height", "end height", "CSR doesn't use it, because the border has a height, so saving removes it");
 				}
-				// and a curb inside a plan border (SegmentSide.curbStartWidth): kept like the
-				// start and end values, saved only with the experimental preference on
-				part.setCurbStartWidth(getAttrNumValue(el, "curb start width", "m"));
-				part.setCurbEndWidth(getAttrNumValue(el, "curb end width", "m"));
-				part.setCurbStartHeight(getAttrNumValue(el, "curb start height", "m"));
-				part.setCurbEndHeight(getAttrNumValue(el, "curb end height", "m"));
-				part.setCurbSurface(getAttrStrValue(el, "curb surface"));
+				// and its strips (BorderStrip), kept like the side's; saved only with the
+				// experimental preference on
+				readBorderStrips(el, part);
 			}
             part.setBorderSurface(getAttrStrValue(el, "surface"));
             part.setBorderStyle(getAttrStrValue(el, "style"));
@@ -1557,13 +1559,100 @@ public class XmlReader
 	/** Reports the keys as ignored (found without reading them, so they stay unread) */
 	private void ignoreKeys(Element section, String first, String second, String why)
 	{
+		ignoredKeys(section, why, first, second);
+	}
+
+	/** Reports the keys named as ignored, with why (see ignoreKeys) */
+	private void ignoredKeys(Element section, String why, String... names)
+	{
+		java.util.List<String> list = java.util.Arrays.asList(names);
 		for (Object o : section.getChildren())
 		{
 			Element key = (Element) o;
-			String name = key.getAttributeValue("name");
-			if (first.equals(name) || second.equals(name))
+			if (list.contains(key.getAttributeValue("name")))
 				ignoredKeys.put(key, why);
 		}
+	}
+
+	/**
+	 * CSR's version 4 track, experimental: a border's strips (BorderStrip), the
+	 * numbered sections of its "Strips" section in order; one with a key it doesn't
+	 * know is read without it (reported, not saved)
+	 */
+	private void readBorderStrips(Element border, SegmentSide part)
+	{
+		Element strips = getChildWithName(border, "Strips");
+		if (strips == null)
+			return;
+		java.util.List<utils.circuit.BorderStrip> list = new java.util.ArrayList<utils.circuit.BorderStrip>();
+		for (String name : numberedSections(strips))
+		{
+			Element strip = getChildWithName(strips, name);
+			list.add(new utils.circuit.BorderStrip(getAttrStrValue(strip, "style"), getAttrNumValue(strip, "start distance", "m"),
+				getAttrNumValue(strip, "end distance", "m"), getAttrNumValue(strip, "start width", "m"),
+				getAttrNumValue(strip, "end width", "m"), getAttrNumValue(strip, "start height", "m"), getAttrNumValue(strip, "end height", "m"),
+				getAttrStrValue(strip, "surface"), getAttrStrValue(strip, "fence style"), getAttrNumValue(strip, "fence height", "m"),
+				getAttrStrValue(strip, "fence surface"), getAttrStrValue(strip, "fence position")));
+		}
+		part.setBorderStrips(list);
+	}
+
+	/** @return a "Strips" section's numbered sections' names, in their numbers' order */
+	private static java.util.Collection<String> numberedSections(Element strips)
+	{
+		java.util.TreeMap<Integer, String> numbered = new java.util.TreeMap<Integer, String>();
+		for (Object o : strips.getChildren())
+		{
+			Element child = (Element) o;
+			String name = child.getAttributeValue("name");
+			if (!child.getName().equals("section") || name == null)
+				continue;
+			try
+			{
+				numbered.putIfAbsent(Integer.parseInt(name.trim()), name);
+			}
+			catch (NumberFormatException e)
+			{
+				// not a numbered strip: not read, so reported and not saved
+			}
+		}
+		return numbered.values();
+	}
+
+	/**
+	 * Reads a side's "Strips" section (SideStrip): its numbered sections in number
+	 * order, each with its start and end distances and widths and its surface
+	 */
+	private void readStrips(Element side, SegmentSide part)
+	{
+		Element strips = getChildWithName(side, "Strips");
+		if (strips == null)
+			return;
+		java.util.TreeMap<Integer, String> numbered = new java.util.TreeMap<Integer, String>();
+		for (Object o : strips.getChildren())
+		{
+			Element child = (Element) o;
+			String name = child.getAttributeValue("name");
+			if (!child.getName().equals("section") || name == null)
+				continue;
+			try
+			{
+				numbered.putIfAbsent(Integer.parseInt(name.trim()), name);
+			}
+			catch (NumberFormatException e)
+			{
+				// not a numbered strip: not read, so reported and not saved
+			}
+		}
+		java.util.List<utils.circuit.SideStrip> list = new java.util.ArrayList<utils.circuit.SideStrip>();
+		for (String name : numbered.values())
+		{
+			Element strip = getChildWithName(strips, name);
+			list.add(new utils.circuit.SideStrip(getAttrNumValue(strip, "start distance", "m"), getAttrNumValue(strip, "end distance", "m"),
+				getAttrNumValue(strip, "start width", "m"), getAttrNumValue(strip, "end width", "m"),
+				getAttrStrValue(strip, "surface")));
+		}
+		part.setStrips(list);
 	}
 
 	/**

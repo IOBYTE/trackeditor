@@ -327,12 +327,10 @@ public final class RacewayLoop
 
 	/**
 	 * @param start the point the track starts at
-	 * @param reverse the other way round
-	 * @return the center line's spline as the importer's data has it (data's start
-	 *         and reverse): from the start, the way the track goes; null when there's
-	 *         no spline
+	 * @return the center line's spline as the importer's data has it (data's start):
+	 *         from the start, the way the track goes; null when there's no spline
 	 */
-	public utils.TrackFitter.CentreLine centreLine(final int start, final boolean reverse)
+	public utils.TrackFitter.CentreLine centreLine(final int start)
 	{
 		if (centre == null)
 			return null;
@@ -342,15 +340,15 @@ public final class RacewayLoop
 		final double[] data = new double[n];
 		for (int k = 0; k < n; k++)
 		{
-			int i = reverse ? ((start - k) % n + n) % n : (start + k) % n;
-			double d = reverse ? from - along[i] : along[i] - from;
+			int i = (start + k) % n;
+			double d = along[i] - from;
 			data[k] = k == 0 ? 0 : ((d % total) + total) % total;
 		}
 		return new utils.TrackFitter.CentreLine()
 		{
 			private double on(double s)
 			{
-				return reverse ? from - s : from + s;
+				return from + s;
 			}
 
 			public double length()
@@ -365,8 +363,7 @@ public final class RacewayLoop
 
 			public double[] tangent(double s)
 			{
-				double[] t = curve.tangent(on(s));
-				return reverse ? new double[] { -t[0], -t[1] } : t;
+				return curve.tangent(on(s));
 			}
 
 			public double[] dataAlong()
@@ -692,11 +689,10 @@ public final class RacewayLoop
 
 	/**
 	 * @param start the point the track starts at
-	 * @param reverse the other way round
 	 * @return the importer's data from the start round (TrackFitter.importData):
 	 *         x, y, the widths to the right and left (half each), and no heights
 	 */
-	public double[][] data(int start, boolean reverse)
+	public double[][] data(int start)
 	{
 		int n = x.length;
 		double[][] c = new double[6][];
@@ -706,12 +702,11 @@ public final class RacewayLoop
 		c[3] = new double[n];
 		for (int k = 0; k < n; k++)
 		{
-			int i = reverse ? ((start - k) % n + n) % n : (start + k) % n;
+			int i = (start + k) % n;
 			c[0][k] = x[i];
 			c[1][k] = y[i];
-			// (the other way round, the right edge is the left)
-			c[2][k] = halfWidths()[reverse ? 1 : 0][i];
-			c[3][k] = halfWidths()[reverse ? 0 : 1][i];
+			c[2][k] = halfWidths()[0][i];
+			c[3][k] = halfWidths()[1][i];
 		}
 		return c;
 	}

@@ -33,7 +33,8 @@ public class SegmentSide implements Cloneable
 	public static final String	DEFAULT_SIDE_SURFACE				= "grass";
 	public static final String	DEFAULT_SIDE_BANKING_TYPE			= null;
 
-	public static final double	DEFAULT_BARRIER_FENCE_HEIGHT		= 2.0;
+	// (a fence as high as TORCS' track tools make a new track's)
+	public static final double	DEFAULT_BARRIER_FENCE_HEIGHT		= 4.0;
 	public static final double	DEFAULT_BARRIER_WALL_HEIGHT			= 1.0;
 	public static final double	DEFAULT_BARRIER_FENCE_WIDTH			= 0.0;
 	public static final double	DEFAULT_BARRIER_WALL_WIDTH			= 0.25;
@@ -142,18 +143,14 @@ public class SegmentSide implements Cloneable
 	protected double			borderEndHeight				= Double.NaN;
 	protected String			borderSurface				= null;
 	protected String			borderStyle					= null;
-	// CSR, experimental: a curb inside a plan border, at its inner edge (next to the
-	// road), so the border is road | curb | flat runoff: its widths and heights at the
-	// segment's start and end, and its surface ("curb start width", "curb end width",
-	// "curb start height", "curb end height" and "curb surface" in the Border). Like
-	// the border's start and end values, a start not set is the previous segment's
-	// end, and an end not set is the start (GameSides). A game that doesn't read them
-	// builds a plain plan border.
-	protected double			curbStartWidth				= Double.NaN;
-	protected double			curbEndWidth				= Double.NaN;
-	protected double			curbStartHeight				= Double.NaN;
-	protected double			curbEndHeight				= Double.NaN;
-	protected String			curbSurface					= null;
+	// CSR, experimental: the border's strips (BorderStrip: the "Strips" section of the
+	// border), past its own slice outwards to its edge: plans, curbs, walls, fenced
+	// walls and fences; null for none. Not carried on to the next segment
+	protected java.util.List<BorderStrip>	borderStrips		= null;
+	// CSR, experimental: the side's strips with surfaces of their own, laid out from its
+	// inner edge (SideStrip: the "Strips" section of the side), null for none. Not
+	// carried on to the next segment
+	protected java.util.List<SideStrip>	strips					= null;
 
 	private boolean				isRight;
 	/**
@@ -178,11 +175,8 @@ public class SegmentSide implements Cloneable
 		borderEndWidth = side.borderEndWidth;
 		borderStartHeight = side.borderStartHeight;
 		borderEndHeight = side.borderEndHeight;
-		curbStartWidth = side.curbStartWidth;
-		curbEndWidth = side.curbEndWidth;
-		curbStartHeight = side.curbStartHeight;
-		curbEndHeight = side.curbEndHeight;
-		curbSurface = side.curbSurface;
+		borderStrips = side.borderStrips == null ? null : new java.util.ArrayList<BorderStrip>(side.borderStrips);
+		strips = side.strips == null ? null : new java.util.ArrayList<SideStrip>(side.strips);
 		sideBankingType = side.sideBankingType;
 		sideEndWidth = side.sideEndWidth;
 		sideStartWidth = side.sideStartWidth;
@@ -342,80 +336,45 @@ public class SegmentSide implements Cloneable
 				    !Double.isNaN(borderEndWidth) ||
 				    (borderSurface != null && !borderSurface.isEmpty()) ||
 				    (borderStyle != null && !borderStyle.isEmpty()) ||
-				    hasCurb();
+				    hasBorderStrips();
 	}
 
-	/** @return whether any of the curb inside a plan border's values is set (CSR, experimental) */
-	public boolean hasCurb()
+	/** @return the side's strips, laid out from its inner edge (CSR, experimental: SideStrip): empty for none */
+	public java.util.List<SideStrip> getStrips()
 	{
-		return !Double.isNaN(curbStartWidth) || !Double.isNaN(curbEndWidth) || !Double.isNaN(curbStartHeight)
-			|| !Double.isNaN(curbEndHeight) || (curbSurface != null && !curbSurface.isEmpty());
+		return strips == null ? java.util.Collections.<SideStrip> emptyList() : java.util.Collections.unmodifiableList(strips);
 	}
 
-	/** @return the width of the curb inside a plan border at the segment's start (CSR, experimental), or NaN when not set */
-	public double getCurbStartWidth()
+	/** @param strips the side's strips, laid out from its inner edge; null or empty for none */
+	public void setStrips(java.util.List<SideStrip> strips)
 	{
-		return curbStartWidth;
+		this.strips = strips == null || strips.isEmpty() ? null : new java.util.ArrayList<SideStrip>(strips);
+		checkHasSide();
 	}
 
-	public void setCurbStartWidth(double curbStartWidth)
+	/** @return whether the side has strips (CSR, experimental) */
+	public boolean hasStrips()
 	{
-		this.curbStartWidth = curbStartWidth;
+		return strips != null && !strips.isEmpty();
+	}
+
+	/** @return the border's strips, outwards to its outer edge, past its own slice (CSR, experimental): empty for none */
+	public java.util.List<BorderStrip> getBorderStrips()
+	{
+		return borderStrips == null ? java.util.Collections.<BorderStrip> emptyList() : java.util.Collections.unmodifiableList(borderStrips);
+	}
+
+	/** @param strips the border's strips, outwards to its outer edge; null or empty for none */
+	public void setBorderStrips(java.util.List<BorderStrip> strips)
+	{
+		this.borderStrips = strips == null || strips.isEmpty() ? null : new java.util.ArrayList<BorderStrip>(strips);
 		checkHasBorder();
 	}
 
-	/** @return the width of the curb inside a plan border at the segment's end (CSR, experimental), or NaN when not set */
-	public double getCurbEndWidth()
+	/** @return whether the border has strips (CSR, experimental) */
+	public boolean hasBorderStrips()
 	{
-		return curbEndWidth;
-	}
-
-	public void setCurbEndWidth(double curbEndWidth)
-	{
-		this.curbEndWidth = curbEndWidth;
-		checkHasBorder();
-	}
-
-	/**
-	 * @return the height of the curb inside a plan border at the segment's start, at its
-	 *         outer edge (CSR, experimental), or NaN when not set
-	 */
-	public double getCurbStartHeight()
-	{
-		return curbStartHeight;
-	}
-
-	public void setCurbStartHeight(double curbStartHeight)
-	{
-		this.curbStartHeight = curbStartHeight;
-		checkHasBorder();
-	}
-
-	/**
-	 * @return the height of the curb inside a plan border at the segment's end, at its
-	 *         outer edge (CSR, experimental), or NaN when not set
-	 */
-	public double getCurbEndHeight()
-	{
-		return curbEndHeight;
-	}
-
-	public void setCurbEndHeight(double curbEndHeight)
-	{
-		this.curbEndHeight = curbEndHeight;
-		checkHasBorder();
-	}
-
-	/** @return the surface of the curb inside a plan border (CSR, experimental), or null when not set */
-	public String getCurbSurface()
-	{
-		return curbSurface;
-	}
-
-	public void setCurbSurface(String curbSurface)
-	{
-		this.curbSurface = curbSurface;
-		checkHasBorder();
+		return borderStrips != null && !borderStrips.isEmpty();
 	}
 
 	/**
@@ -572,7 +531,8 @@ public class SegmentSide implements Cloneable
 					!Double.isNaN(sideStartTangent) ||
 					!Double.isNaN(sideEndTangent) ||
 					!Double.isNaN(sideStartHeight) ||
-					!Double.isNaN(sideEndHeight);
+					!Double.isNaN(sideEndHeight) ||
+					strips != null && !strips.isEmpty();
 	}
 
 	/** @return whether the barrier is kept where it is, the side's widths following the border's and the track's (CSR, experimental) */
@@ -776,6 +736,8 @@ public class SegmentSide implements Cloneable
 			s.hasBorder = this.hasBorder;
 			s.hasBarrier = this.hasBarrier;
 			s.isRight = this.isRight;
+			// its own list of strips (a strip is never changed, only replaced)
+			s.strips = this.strips == null ? null : new java.util.ArrayList<SideStrip>(this.strips);
 			
 		} catch (CloneNotSupportedException e)
 		{

@@ -123,6 +123,8 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	/** the dialog's width without the half widths, and the room they take */
 	private static final int		DIALOG_WIDTH				= 1180;
 	private static final int		MAIN_WIDTHS_ROOM			= 4 * 55;
+	/** how high the editor opens when it hasn't been sized: room for the sides' tab panes and their buttons, px */
+	private static final int		DIALOG_HEIGHT				= 620;
 
 	private SegmentSideProperties	rightPanel					= null;
 	private SegmentSideProperties	leftPanel					= null;
@@ -271,8 +273,9 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		SegmentSlider[] sliders = { getWidthStartLeftSlider(), getWidthEndLeftSlider(), getWidthStartRightSlider(), getWidthEndRightSlider() };
 		for (SegmentSlider slider : sliders)
 			slider.setVisible(variable);
+		// (wider when it's narrower than they need; else as it was sized)
 		int width = DIALOG_WIDTH + (variable ? MAIN_WIDTHS_ROOM : 0);
-		if (getWidth() != width)
+		if (getWidth() < width)
 			setSize(width, getHeight());
 		if (!variable || shape == null)
 			return;
@@ -335,11 +338,29 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	 */
 	private void initialize()
 	{
-		this.setSize(DIALOG_WIDTH + (editorFrame.getVariableTrackWidth() ? MAIN_WIDTHS_ROOM : 0), 536);
+		// the size it was last left at (no narrower than its sliders need), else its own
+		int needed = DIALOG_WIDTH + (editorFrame.getVariableTrackWidth() ? MAIN_WIDTHS_ROOM : 0);
+		int width = editorFrame.getProject().getSegmentEditorWidth(), height = editorFrame.getProject().getSegmentEditorHeight();
+		this.setSize(Math.max(needed, width), height > 0 ? height : DIALOG_HEIGHT);
 		Point p = editorFrame.getLocation();
 		p.x = editorFrame.getProject().getSegmentEditorX();
 		p.y = editorFrame.getProject().getSegmentEditorY();
 		this.setLocation(p);
+		// kept as it's moved or sized, so however it's closed (or the editor is) it opens the same next time
+		this.addComponentListener(new java.awt.event.ComponentAdapter()
+		{
+			@Override
+			public void componentMoved(java.awt.event.ComponentEvent e)
+			{
+				exit();
+			}
+
+			@Override
+			public void componentResized(java.awt.event.ComponentEvent e)
+			{
+				exit();
+			}
+		});
 		this.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
 		this.setContentPane(getJContentPane());
 	}
@@ -1985,6 +2006,8 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 	{
 		editorFrame.getProject().setSegmentEditorX(this.getX());
 		editorFrame.getProject().setSegmentEditorY(this.getY());
+		editorFrame.getProject().setSegmentEditorWidth(this.getWidth());
+		editorFrame.getProject().setSegmentEditorHeight(this.getHeight());
 	}
 } //  @jve:decl-index=0:visual-constraint="10,10"
 

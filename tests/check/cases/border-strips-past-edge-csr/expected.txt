@@ -1,0 +1,4 @@
+oval/oval.xml: Segment front Right Border strip 1 reaches 3.5 m out at the segment's end, past the border's outer edge (2 m), and is cut off there. Make it narrower or the border wider.
+oval/oval.xml: Segment front Right Border has a wall or fence strip, but no side beyond it: the game builds the barrier there instead.
+1 track checked: 2 messages (closure not checked: add --trackgen)
+exit 1

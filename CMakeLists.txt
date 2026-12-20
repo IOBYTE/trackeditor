@@ -13,6 +13,8 @@ set(_JAVA_SRC
       gui/AlignImageDialog.java
       gui/BackgroundImageDialog.java
       gui/OsmFeaturesDialog.java
+      gui/OsmPitsDialog.java
+      gui/PitLaneFit.java
       gui/BorderTapering.java
       gui/CheckDialog.java
       gui/DefaultObjectsDialog.java
@@ -57,6 +59,7 @@ set(_JAVA_SRC
       gui/segment/ProfileButton.java
       gui/segment/SegmentEditorDlg.java
       gui/segment/SegmentSideProperties.java
+      gui/segment/SideStripsDialog.java
       gui/segment/SegmentSlider.java
       gui/segment/SliderListener.java
       gui/splash/SplashPanel.java
@@ -90,6 +93,7 @@ set(_JAVA_SRC
       plugin/torcs/XmlWriter.java
       utils/AppName.java
       utils/AtomicFile.java
+      utils/BackgroundImageInfo.java
       utils/FileProblem.java
       utils/CustomFileFilter.java
       utils/DoubleValue.java
@@ -101,6 +105,7 @@ set(_JAVA_SRC
       utils/MutableString.java
       utils/Project.java
       utils/ImportRecord.java
+      utils/SavedLogin.java
       utils/ProjectFile.java
       utils/Properties.java
       utils/SegmentSliderLayout.java
@@ -139,6 +144,8 @@ set(_JAVA_SRC
       utils/geo/InvisibleBarriers.java
       utils/geo/Imagery.java
       utils/geo/Json.java
+      utils/geo/OsmPits.java
+      utils/geo/RacewayCrossings.java
       utils/geo/RacewayFit.java
       utils/geo/RacewayLoop.java
       utils/geo/SmoothingSpline.java
@@ -189,6 +196,8 @@ set(_JAVA_SRC
       utils/circuit/Segment.java
       utils/circuit/SegmentListener.java
       utils/circuit/SegmentSide.java
+      utils/circuit/BorderStrip.java
+      utils/circuit/SideStrip.java
       utils/circuit/SegmentSideListener.java
       utils/circuit/StartingGrid.java
       utils/circuit/Straight.java

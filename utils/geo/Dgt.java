@@ -40,13 +40,29 @@ public final class Dgt
 		 * @return { e-mail, password }, or null
 		 */
 		String[] ask(String problem);
+
+		/** Told the account the DGT has just accepted (to save it, when the user asked to). */
+		default void accepted(String email, String password)
+		{
+		}
+
+		/** @return whether an account is saved on this computer, signed in with without asking */
+		default boolean hasSaved()
+		{
+			return false;
+		}
 	}
 
 	/** set by the editor's window; null (the track checker, say): no downloads */
 	public static volatile Login	login;
 
-	/** the account this run, once given */
-	private static String[]		account;
+	/**
+	 * the account this run, once the DGT has accepted it (a file came after signing in
+	 * with it): kept only in memory, for the rest of the run, never written anywhere
+	 */
+	private static volatile String[]	account;
+	/** the account given but not accepted yet (signing in with it), or null */
+	private static String[]				given;
 	/** the session's cookies, by host and name */
 	private static final Map<String, Map<String, String>>	cookies	= new HashMap<String, Map<String, String>>();
 
@@ -93,7 +109,18 @@ public final class Dgt
 			if (code != 200)
 				throw new IOException("DGT: HTTP " + code + " from " + new URL(url).getHost() + ": " + shortText(bytes));
 			if (bytes.length >= 4 && (bytes[0] == 'I' && bytes[1] == 'I' || bytes[0] == 'M' && bytes[1] == 'M'))
+			{
+				// signed in with it: the account's kept for the run
+				if (signedIn && given != null)
+				{
+					account = given;
+					given = null;
+					Login l = login;
+					if (l != null)
+						l.accepted(account[0], account[1]);
+				}
 				return bytes;
+			}
 			String page = Web.text(bytes);
 			String action = signInAction(page, url);
 			if (action == null)
@@ -101,8 +128,9 @@ public final class Dgt
 				return null;
 			if (signedIn)
 			{
-				// the account was refused
+				// the account was refused: neither kept
 				account = null;
+				given = null;
 				String why = signInError(page);
 				String[] again = ask(why == null ? "The e-mail or password was refused." : why);
 				form = signInForm(again);
@@ -110,8 +138,8 @@ public final class Dgt
 				method = "POST";
 				continue;
 			}
-			String[] given = account != null ? account : ask(null);
-			form = signInForm(given);
+			String[] using = account != null ? account : given != null ? given : ask(null);
+			form = signInForm(using);
 			url = action;
 			method = "POST";
 			signedIn = true;
@@ -119,7 +147,30 @@ public final class Dgt
 		throw new IOException("DGT: too many redirects signing in");
 	}
 
-	/** @return the account, asked for (and kept for the run) */
+	/**
+	 * @return whether the account's been given this run (and not refused since): the
+	 *         DGT's tiles can then be downloaded without asking the user anything
+	 */
+	public static boolean hasAccount()
+	{
+		return account != null;
+	}
+
+	/** @return whether it can sign in without asking the user: the account's been accepted this run, or one's saved on this computer */
+	public static boolean signsInQuietly()
+	{
+		Login l = login;
+		return account != null || l != null && l.hasSaved();
+	}
+
+	/** @return the e-mail of the account given this run (accepted, or being signed in with), for the sign-in dialog; null for none */
+	public static String email()
+	{
+		String[] a = account != null ? account : given;
+		return a == null ? null : a[0];
+	}
+
+	/** @return the account, asked for (kept for the run once the DGT accepts it) */
 	private static String[] ask(String problem) throws IOException
 	{
 		Login l = login;
@@ -127,8 +178,8 @@ public final class Dgt
 		if (given == null || given[0] == null || given[0].trim().isEmpty() || given[1] == null || given[1].isEmpty())
 			throw new IOException("Portugal's LIDAR terrain needs a free DGT account (register at " + REGISTER
 				+ "); or choose another elevation source");
-		account = new String[] { given[0].trim(), given[1] };
-		return account;
+		Dgt.given = new String[] { given[0].trim(), given[1] };
+		return Dgt.given;
 	}
 
 	private static String signInForm(String[] given) throws IOException

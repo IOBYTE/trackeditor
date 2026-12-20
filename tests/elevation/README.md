@@ -11,7 +11,15 @@ data is and what it's used for:
 - a track level across (no banking) keeps its climbs and dips;
 - data coarser than 5 m isn't used for banking (at 5 m it's the user's choice);
 - with data 5 m apart or coarser, the center line's heights are sampled too: a track
-  level across has them at both its edges.
+  level across has them at both its edges;
+- MASE's Lombardy LIDAR (1 m, a height at a time): its map service's answer is read
+  (its height, none where it says NoData), it covers Monza and Milan but not Turin,
+  Bologna or Lugano, and TINITALY stays the best source there (an elevation map's)
+  while MASE's is the finer one the edges take;
+- at a bridge whose deck the fine data has a hole under (filled from coarser data a
+  gentle step off), the bridge's span takes in the filled points, and once the heights
+  are straightened across them they aren't counted: the data's spacing is the fine
+  data's again.
 
 The check fails when any of these doesn't hold.
 

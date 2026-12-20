@@ -609,45 +609,50 @@ public class Segment implements Cloneable
 				g.drawPolygon(xToDraw, yToDraw, 4);
 			}
 		}
-		// CSR, experimental: the curbs inside the plan borders
+		// CSR, experimental: the borders' strips
 		if ((parts & DRAW_CURBS) != 0)
-			drawRunoffCurbs(g);
+			drawBorderStrips(g);
 	}
 
 	/**
-	 * CSR, experimental: the curb inside each plan border, as the segment's shape was
-	 * last worked out: left then right, the curb's width at the segment's start and
-	 * end, then the border's; null where neither side has one
+	 * CSR, experimental: each border's strips (BorderStrip) as the segment's shape was
+	 * last worked out, left then right, and its widths at the segment's start and end;
+	 * null where neither side has any
 	 */
-	private double[]			runoffCurbs;
+	private java.util.List<BorderStrip>[]	borderStrips;
+	private double[]						borderStripWidths;
 
-	/** Keeps the curbs inside the sides' plan borders (GameSides.State.runoffCurbStartWidth), for drawing them */
-	protected void setRunoffCurbs(GameSides.State left, GameSides.State right)
+	/** Keeps the borders' strips (GameSides.State.borderStrips), for drawing them */
+	@SuppressWarnings("unchecked")
+	protected void setBorderStrips(GameSides.State left, GameSides.State right)
 	{
-		if (!left.hasRunoffCurb() && !right.hasRunoffCurb())
+		if (!left.hasBorderStrips() && !right.hasBorderStrips())
 		{
-			runoffCurbs = null;
+			borderStrips = null;
 			return;
 		}
-		runoffCurbs = new double[] { left.runoffCurbStartWidth(), left.runoffCurbEndWidth(), left.borderStartWidth, left.borderEndWidth,
-			right.runoffCurbStartWidth(), right.runoffCurbEndWidth(), right.borderStartWidth, right.borderEndWidth };
+		borderStrips = new java.util.List[] { left.borderStrips, right.borderStrips };
+		borderStripWidths = new double[] { left.borderStartWidth, left.borderEndWidth, right.borderStartWidth, right.borderEndWidth };
 	}
 
 	/**
-	 * Draws the curbs inside the plan borders (CSR, experimental): each step's curb is
-	 * the part of its border quad from the road's edge out to the curb's width there.
+	 * Draws the borders' strips (CSR, experimental): each step's slice of its border
+	 * quad, across from where the strip starts to where it ends at the step's ends:
+	 * each outlined in the segment's lines, a fence a line where it stands (a fenced
+	 * wall's on its top, at its front, center or back)
 	 */
-	private void drawRunoffCurbs(Graphics g)
+	private void drawBorderStrips(Graphics g)
 	{
-		if (runoffCurbs == null || nbSteps <= 0 || points.length % nbSteps != 0)
+		if (borderStrips == null || nbSteps <= 0 || points.length % nbSteps != 0)
 			return;
 		int stride = points.length / nbSteps;
 		Rectangle clipBound = g.getClipBounds();
 		for (int hand = 0; hand < 2; hand++)
 		{
-			double cs = runoffCurbs[hand * 4], ce = runoffCurbs[hand * 4 + 1], bs = runoffCurbs[hand * 4 + 2], be = runoffCurbs[hand * 4 + 3];
-			if (!(cs > 0 || ce > 0))
+			java.util.List<BorderStrip> strips = borderStrips[hand];
+			if (strips.isEmpty())
 				continue;
+			double bs = borderStripWidths[hand * 2], be = borderStripWidths[hand * 2 + 1];
 			// the border quad's corners: inner (the road's edge) and outer, at the step's start and end
 			int innerStart = hand == 0 ? LEFT_BORDER_START_RIGHT : RIGHT_BORDER_START_LEFT;
 			int innerEnd = hand == 0 ? LEFT_BORDER_END_RIGHT : RIGHT_BORDER_END_LEFT;
@@ -657,29 +662,43 @@ public class Segment implements Cloneable
 			{
 				int o = k * stride;
 				double t0 = k / (double) nbSteps, t1 = (k + 1) / (double) nbSteps;
-				double f0 = fraction(cs + (ce - cs) * t0, bs + (be - bs) * t0), f1 = fraction(cs + (ce - cs) * t1, bs + (be - bs) * t1);
-				if (f0 <= 0 && f1 <= 0)
-					continue;
+				double b0 = bs + (be - bs) * t0, b1 = bs + (be - bs) * t1;
+				double[][] a0 = BorderStrip.across(strips, t0, b0), a1 = BorderStrip.across(strips, t1, b1);
 				Point2D.Double is = trPoints[o + innerStart], ie = trPoints[o + innerEnd], os = trPoints[o + outerStart], oe = trPoints[o + outerEnd];
-				xToDraw[0] = (int) is.x;
-				yToDraw[0] = (int) is.y;
-				xToDraw[1] = (int) (is.x + (os.x - is.x) * f0);
-				yToDraw[1] = (int) (is.y + (os.y - is.y) * f0);
-				xToDraw[2] = (int) (ie.x + (oe.x - ie.x) * f1);
-				yToDraw[2] = (int) (ie.y + (oe.y - ie.y) * f1);
-				xToDraw[3] = (int) ie.x;
-				yToDraw[3] = (int) ie.y;
-				int minX = Math.min(Math.min(xToDraw[0], xToDraw[1]), Math.min(xToDraw[2], xToDraw[3]));
-				int maxX = Math.max(Math.max(xToDraw[0], xToDraw[1]), Math.max(xToDraw[2], xToDraw[3]));
-				int minY = Math.min(Math.min(yToDraw[0], yToDraw[1]), Math.min(yToDraw[2], yToDraw[3]));
-				int maxY = Math.max(Math.max(yToDraw[0], yToDraw[1]), Math.max(yToDraw[2], yToDraw[3]));
-				if (clipBound == null || clipBound.intersects(minX, minY, maxX - minX + 1, maxY - minY + 1))
+				for (int q = 0; q < strips.size(); q++)
+				{
+					BorderStrip strip = strips.get(q);
+					double i0 = fraction(a0[q][0], b0), i1 = fraction(a1[q][0], b1), u0 = fraction(a0[q][1], b0), u1 = fraction(a1[q][1], b1);
+					if (strip.hasFence())
+					{
+						// the fence, a line where it stands at the step's ends
+						double f = strip.fenceAcross(), f0 = i0 + (u0 - i0) * f, f1 = i1 + (u1 - i1) * f;
+						g.drawLine((int) (is.x + (os.x - is.x) * f0), (int) (is.y + (os.y - is.y) * f0), (int) (ie.x + (oe.x - ie.x) * f1),
+							(int) (ie.y + (oe.y - ie.y) * f1));
+					}
+					if (strip.isFence() || i0 >= u0 && i1 >= u1)
+						continue;
+					xToDraw[0] = (int) (is.x + (os.x - is.x) * u0);
+					yToDraw[0] = (int) (is.y + (os.y - is.y) * u0);
+					xToDraw[1] = (int) (is.x + (os.x - is.x) * i0);
+					yToDraw[1] = (int) (is.y + (os.y - is.y) * i0);
+					xToDraw[2] = (int) (ie.x + (oe.x - ie.x) * i1);
+					yToDraw[2] = (int) (ie.y + (oe.y - ie.y) * i1);
+					xToDraw[3] = (int) (ie.x + (oe.x - ie.x) * u1);
+					yToDraw[3] = (int) (ie.y + (oe.y - ie.y) * u1);
+					int minX = Math.min(Math.min(xToDraw[0], xToDraw[1]), Math.min(xToDraw[2], xToDraw[3]));
+					int maxX = Math.max(Math.max(xToDraw[0], xToDraw[1]), Math.max(xToDraw[2], xToDraw[3]));
+					int minY = Math.min(Math.min(yToDraw[0], yToDraw[1]), Math.min(yToDraw[2], yToDraw[3]));
+					int maxY = Math.max(Math.max(yToDraw[0], yToDraw[1]), Math.max(yToDraw[2], yToDraw[3]));
+					if (clipBound != null && !clipBound.intersects(minX, minY, maxX - minX + 1, maxY - minY + 1))
+						continue;
 					g.drawPolygon(xToDraw, yToDraw, 4);
+				}
 			}
 		}
 	}
 
-	/** @return how far across the border the curb reaches, 0 to 1 */
+	/** @return how far across the border a point in from its inner edge is, 0 to 1 */
 	private static double fraction(double curb, double border)
 	{
 		return border > 0 ? Math.max(0, Math.min(1, curb / border)) : 0;
@@ -771,6 +790,79 @@ public class Segment implements Cloneable
 	}
 
 	/**
+	 * CSR, experimental: the outlines of a side's strips (SideStrip), each step's
+	 * piece of each strip, where SideStrip.slices puts it out from the side's inner
+	 * edge where the step starts and ends (the side's own surface is the rest). Its
+	 * points must be worked out.
+	 *
+	 * @return one path per strip, in the side's order; empty when it has none
+	 */
+	public java.util.List<java.awt.geom.Path2D.Double> stripOutlines(boolean right)
+	{
+		java.util.List<SideStrip> strips = (right ? getRight() : getLeft()).getStrips();
+		java.util.List<java.awt.geom.Path2D.Double> outlines = new java.util.ArrayList<java.awt.geom.Path2D.Double>();
+		if (strips.isEmpty() || points == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return outlines;
+		for (int k = 0; k < strips.size(); k++)
+			outlines.add(new java.awt.geom.Path2D.Double());
+		int stride = points.length / nbSteps;
+		// the side's corners: its inner edge (the border's outer edge) and outer edge, at the step's start and end
+		int outerStart = right ? RIGHT_SIDE_START_RIGHT : LEFT_SIDE_START_LEFT, outerEnd = right ? RIGHT_SIDE_END_RIGHT : LEFT_SIDE_END_LEFT;
+		int innerStart = right ? RIGHT_SIDE_START_LEFT : LEFT_SIDE_START_RIGHT, innerEnd = right ? RIGHT_SIDE_END_LEFT : LEFT_SIDE_END_RIGHT;
+		for (int step = 0; step < nbSteps; step++)
+		{
+			int base = step * stride;
+			if (base + Math.max(outerStart, Math.max(outerEnd, Math.max(innerStart, innerEnd))) >= points.length)
+				break;
+			double t0 = (double) step / nbSteps, t1 = (double) (step + 1) / nbSteps;
+			Point3D i0 = points[base + innerStart], o0 = points[base + outerStart], i1 = points[base + innerEnd], o1 = points[base + outerEnd];
+			double w0 = Math.hypot(o0.x - i0.x, o0.y - i0.y), w1 = Math.hypot(o1.x - i1.x, o1.y - i1.y);
+			double[][] at0 = SideStrip.slices(strips, t0, w0), at1 = SideStrip.slices(strips, t1, w1);
+			for (int k = 0; k < strips.size(); k++)
+			{
+				double a0 = at0[2 * k + 1][0], b0 = at0[2 * k + 1][1], a1 = at1[2 * k + 1][0], b1 = at1[2 * k + 1][1];
+				if (b0 > a0 || b1 > a1)
+				{
+					java.awt.geom.Path2D.Double path = outlines.get(k);
+					path.moveTo(along(i0, o0, w0, a0)[0], along(i0, o0, w0, a0)[1]);
+					path.lineTo(along(i1, o1, w1, a1)[0], along(i1, o1, w1, a1)[1]);
+					path.lineTo(along(i1, o1, w1, b1)[0], along(i1, o1, w1, b1)[1]);
+					path.lineTo(along(i0, o0, w0, b0)[0], along(i0, o0, w0, b0)[1]);
+					path.closePath();
+				}
+			}
+		}
+		return outlines;
+	}
+
+	/**
+	 * @return how wide a side is at the segment's start and end, from its points
+	 *         (which must be worked out), or null when they aren't
+	 */
+	public double[] sideWidthsAtEnds(boolean right)
+	{
+		if (points == null || nbSteps <= 0 || points.length % nbSteps != 0)
+			return null;
+		int stride = points.length / nbSteps, last = (nbSteps - 1) * stride;
+		int outerStart = right ? RIGHT_SIDE_START_RIGHT : LEFT_SIDE_START_LEFT, outerEnd = right ? RIGHT_SIDE_END_RIGHT : LEFT_SIDE_END_LEFT;
+		int innerStart = right ? RIGHT_SIDE_START_LEFT : LEFT_SIDE_START_RIGHT, innerEnd = right ? RIGHT_SIDE_END_LEFT : LEFT_SIDE_END_RIGHT;
+		if (last + Math.max(Math.max(outerStart, outerEnd), Math.max(innerStart, innerEnd)) >= points.length)
+			return null;
+		Point3D i0 = points[innerStart], o0 = points[outerStart], i1 = points[last + innerEnd], o1 = points[last + outerEnd];
+		if (i0 == null || o0 == null || i1 == null || o1 == null)
+			return null;
+		return new double[] { Math.hypot(o0.x - i0.x, o0.y - i0.y), Math.hypot(o1.x - i1.x, o1.y - i1.y) };
+	}
+
+	/** @return the point d out from inner towards outer, w apart */
+	private static double[] along(Point3D inner, Point3D outer, double w, double d)
+	{
+		if (w <= 0)
+			return new double[] { inner.x, inner.y };
+		return new double[] { inner.x + (outer.x - inner.x) * d / w, inner.y + (outer.y - inner.y) * d / w };
+	}
+
+	/**
 	 * Adds those parts' quads (DRAW_CURBS and DRAW_SIDES, say), each step's, to
 	 * path as closed polygons all wound the same way, so that with the non-zero
 	 * rule the path is all of them together. Its points must be worked out.
@@ -783,7 +875,7 @@ public class Segment implements Cloneable
 		for (int i = 0; i + 3 < points.length; i += 4)
 		{
 			int part = partOf(i % stride);
-			if (part == 0 || (part & parts) == 0)
+			if (part == 0 || (part & parts) == 0 || pitBuildingBarrier(i / stride, i % stride))
 				continue;
 			double area = 0;
 			for (int j = 0; j < 4; j++)
@@ -838,7 +930,7 @@ public class Segment implements Cloneable
 			for (int q : quads)
 		{
 			int first = step + q;
-			if (q + 4 > stride)
+			if (q + 4 > stride || pitBuildingBarrier(step / stride, q))
 				continue;
 			for (int j = 0; j < 4; j++)
 			{
@@ -863,10 +955,40 @@ public class Segment implements Cloneable
 	/** @return whether the quad of points from first is drawn with those parts: the arrow always is */
 	protected boolean drawsQuad(int first, int parts)
 	{
-		if (parts == DRAW_ALL || nbSteps <= 0 || points.length % nbSteps != 0)
+		if (nbSteps <= 0 || points.length % nbSteps != 0)
 			return true;
-		int part = partOf(first % (points.length / nbSteps));
+		int stride = points.length / nbSteps;
+		if (pitBuildingBarrier(first / stride, first % stride))
+			return false;
+		if (parts == DRAW_ALL)
+			return true;
+		int part = partOf(first % stride);
 		return part == 0 || (part & parts) != 0;
+	}
+
+	/**
+	 * the steps whose barrier is the pit buildings, as the game has it (GameTrack's
+	 * TR_PITBUILDING), which trackgen doesn't build: bit step * 2 for the left, + 1
+	 * for the right; null for none
+	 */
+	private java.util.BitSet	pitBuildingBarriers;
+
+	/** Keeps which steps' barriers are the pit buildings (see pitBuildingBarriers), for drawing them as the game builds them: not at all */
+	public void setPitBuildingBarriers(java.util.BitSet steps)
+	{
+		pitBuildingBarriers = steps == null || steps.isEmpty() ? null : steps;
+	}
+
+	/** @return whether a step's quad (its first point's place in the step) is a barrier that's the pit buildings */
+	private boolean pitBuildingBarrier(int step, int quad)
+	{
+		if (pitBuildingBarriers == null)
+			return false;
+		if (quad == LEFT_BARRIER_START_LEFT)
+			return pitBuildingBarriers.get(step * 2);
+		if (quad == RIGHT_BARRIER_START_RIGHT)
+			return pitBuildingBarriers.get(step * 2 + 1);
+		return false;
 	}
 
 	public void drag(Point2D.Double dragDelta)

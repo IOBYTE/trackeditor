@@ -609,6 +609,20 @@ public class SegmentSplitter
 			side2.setSideEndWidth(endWidth);
 		}
 
+		// CSR, experimental: its strips' distances and widths change linearly along the segment
+		// too, so each strip in the first piece ends where it's split and starts there in the second
+		if (side.hasStrips())
+		{
+			java.util.List<utils.circuit.SideStrip> first = new java.util.ArrayList<utils.circuit.SideStrip>(), second = new java.util.ArrayList<utils.circuit.SideStrip>();
+			for (utils.circuit.SideStrip strip : side.getStrips())
+			{
+				first.add(strip.between(0, t));
+				second.add(strip.between(t, 1));
+			}
+			side1.setStrips(first);
+			side2.setStrips(second);
+		}
+
 		// CSR, experimental: the outer edge's heights change linearly along the segment,
 		// so the first piece ends where it is split and the second ends at the original's end
 		double outsideStart = side.getSideStartHeight(), outsideEnd = side.getSideEndHeight();
@@ -684,12 +698,21 @@ public class SegmentSplitter
 		side2.setBorderEndWidth(side.getBorderEndWidth());
 		side2.setBorderStartHeight(side.getBorderStartHeight());
 		side2.setBorderEndHeight(side.getBorderEndHeight());
-		// the curb inside a plan border (CSR, experimental), as the original sets it
-		side2.setCurbStartWidth(side.getCurbStartWidth());
-		side2.setCurbEndWidth(side.getCurbEndWidth());
-		side2.setCurbStartHeight(side.getCurbStartHeight());
-		side2.setCurbEndHeight(side.getCurbEndHeight());
-		side2.setCurbSurface(side.getCurbSurface());
+		// its strips (CSR, experimental): their distances, widths and heights change
+		// linearly along the segment, so each strip in the first piece ends where it's
+		// split and starts there in the second
+		if (side.hasBorderStrips())
+		{
+			java.util.List<utils.circuit.BorderStrip> first = new java.util.ArrayList<utils.circuit.BorderStrip>(),
+				second = new java.util.ArrayList<utils.circuit.BorderStrip>();
+			for (utils.circuit.BorderStrip strip : side.getBorderStrips())
+			{
+				first.add(strip.between(0, t));
+				second.add(strip.between(t, 1));
+			}
+			side1.setBorderStrips(first);
+			side2.setBorderStrips(second);
+		}
 		if (!editorFrame.getVariableBorderWidth())
 			return;
 
@@ -713,24 +736,6 @@ public class SegmentSplitter
 			side2.setBorderHeight(Double.NaN);
 			side2.setBorderStartHeight(height);
 			side2.setBorderEndHeight(state.borderEndHeight);
-		}
-		// the curb inside a plan border the same way: where its width or height changes,
-		// each piece has its part of the change
-		if (differ(state.curbStartWidth, state.curbEndWidth))
-		{
-			double width = state.curbStartWidth + (state.curbEndWidth - state.curbStartWidth) * t;
-			side1.setCurbStartWidth(state.curbStartWidth);
-			side1.setCurbEndWidth(round(width));
-			side2.setCurbStartWidth(round(width));
-			side2.setCurbEndWidth(state.curbEndWidth);
-		}
-		if (differ(state.curbStartHeight, state.curbEndHeight))
-		{
-			double height = state.curbStartHeight + (state.curbEndHeight - state.curbStartHeight) * t;
-			side1.setCurbStartHeight(state.curbStartHeight);
-			side1.setCurbEndHeight(round(height));
-			side2.setCurbStartHeight(round(height));
-			side2.setCurbEndHeight(state.curbEndHeight);
 		}
 	}
 }

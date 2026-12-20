@@ -1,0 +1,5 @@
+oval/oval.xml: Segment front Right border wall start distance is -1 m, less than 0. The game stands the wall against the curb, or the road's edge, instead.
+oval/oval.xml:138: Main Track/Track Segments/front/Right Border/wall fence height: the editor doesn't read it, so saving removes it
+oval/oval.xml:139: Main Track/Track Segments/front/Right Border/wall fence surface: the editor doesn't read it, so saving removes it
+1 track checked: 3 messages (closure not checked: add --trackgen)
+exit 1

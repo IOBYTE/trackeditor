@@ -40,13 +40,25 @@ public class SceneCsrSd extends TrackScene
 	@Override
 	protected void generate()
 	{
+		runs.clear();
+		// CSR: the pit box textures start at pit 1, one tile a pit (TrackScene.pitBox)
+		pitTexStart = pitTexLen = 0;
+		GameTrack.PitLayout pits = sd ? null : track.pitPlaces();
+		if (pits != null && pits.len > 0)
+		{
+			GameTrack.LocalPos first = pits.pits.get(0);
+			pitTexStart = first.seg.lgfromstart + first.toStart;
+			pitTexLen = pits.len;
+		}
 		mainTrack();
 		border(TR_SIDE_RGT);
-		runoffCurb(TR_SIDE_RGT);
+		borderStrips(TR_SIDE_RGT);
 		side(TR_SIDE_RGT);
+		sideStrips(TR_SIDE_RGT);
 		border(TR_SIDE_LFT);
-		runoffCurb(TR_SIDE_LFT);
+		borderStrips(TR_SIDE_LFT);
 		side(TR_SIDE_LFT);
+		sideStrips(TR_SIDE_LFT);
 		rightBarrier();
 		leftBarrier();
 		furniture();
@@ -69,7 +81,8 @@ public class SceneCsrSd extends TrackScene
 			{
 				Seg mseg = track.segs.get(i);
 				Seg seg = mseg.side(side);
-				if (seg == null || seg.type2 != borderType)
+				// (CSR, experimental: a border with strips is borderStrips')
+				if (seg == null || seg.type2 != borderType || !sd && seg.strips != null)
 				{
 					startNeeded = true;
 					lastSeg = null;
@@ -179,153 +192,280 @@ public class SceneCsrSd extends TrackScene
 	}
 
 	/**
-	 * CSR, experimental: the curbs inside plan borders, at their inner edge (the
-	 * road's side), in the curb's surface: its top, rising from the road to the curb's
-	 * height at its outer edge (j 0), then the face down to the run-off (j 1).
+	 * CSR, experimental: the borders with strips (BorderStrip), as trackgen builds them:
+	 * each slice across the border where BorderStrip.slices puts it, the border's own
+	 * first (in its style, height and surface) then each strip, on the border's plane
+	 * (ground: a curb's profile is the slice's own, not RtTrackHeightL's), one display
+	 * list per slice and part a step:
+	 * <ul>
+	 * <li>a plan: flat in its surface;</li>
+	 * <li>a curb: its top, rising from its inner edge to its height at its outer edge,
+	 * then its face down to the plane, capped where it starts and ends;</li>
+	 * <li>a wall: its face to the road, its top and its face away from it, capped at its
+	 * ends; with a fence, the fence on its top where its position puts it;</li>
+	 * <li>a fence: standing on the plane where it is.</li>
+	 * </ul>
+	 * border() leaves these borders out.
 	 */
-	private void runoffCurb(int side)
+	private void borderStrips(int side)
 	{
 		if (sd)
 			return;
 		part = Part.BORDER;
 		boolean right = side == TR_SIDE_RGT;
 		int borderType = right ? TR_RBORDER : TR_LBORDER;
-		for (int j = 0; j < 2; j++)
+		String hand = right ? "R" : "L";
+		for (int i = 0; i < track.segs.size(); i++)
 		{
-			prevTexId = 0;
-			startNeeded = true;
-			String sname = "t" + j + (right ? "RC" : "LC");
-			Seg last = null;
-			for (int i = 0; i < track.segs.size(); i++)
+			Seg mseg = track.segs.get(i);
+			Seg seg = mseg.side(side);
+			if (seg == null || seg.type2 != borderType || seg.strips == null)
+				continue;
+			// the positions along it: its ends and trackgen's steps between
+			float end = endToStart(seg);
+			float[] between = steps(seg, mseg);
+			float[] ts = new float[between.length + 2];
+			System.arraycopy(between, 0, ts, 1, between.length);
+			ts[ts.length - 1] = end;
+			double[][][] at = new double[ts.length][][];
+			for (int p = 0; p < ts.length; p++)
+				at[p] = utils.circuit.BorderStrip.slices(seg.strips, GameTrack.fraction(seg, ts[p]), GameTrack.width(seg, ts[p]));
+			for (int q = 0; q <= seg.strips.size(); q++)
 			{
-				Seg mseg = track.segs.get(i);
-				Seg seg = mseg.side(side);
-				if (seg == null || seg.type2 != borderType || seg.style != TR_PLAN || !(seg.curbStartWidth > 0 || seg.curbEndWidth > 0))
+				utils.circuit.BorderStrip strip = q == 0 ? null : seg.strips.get(q - 1);
+				String style = q > 0 ? strip.style() : seg.style == TR_CURB ? utils.circuit.BorderStrip.CURB
+					: seg.style == TR_WALL ? utils.circuit.BorderStrip.WALL : utils.circuit.BorderStrip.PLAN;
+				String surface = q > 0 ? strip.surface(right, seg.surface) : seg.surface;
+				float[] heights = new float[ts.length];
+				boolean any = false;
+				for (int p = 0; p < ts.length; p++)
 				{
-					startNeeded = true;
-					last = null;
+					heights[p] = q == 0 ? GameTrack.height(seg, ts[p]) : (float) strip.heightAt(GameTrack.fraction(seg, ts[p]));
+					any |= at[p][q][1] - at[p][q][0] > 0.001;
+				}
+				String name = "t" + hand + "BS" + q + "_";
+				if (utils.circuit.BorderStrip.FENCE.equals(style))
+				{
+					fence(seg, right, i, mseg, ts, at, q, 0, 0, strip, name);
 					continue;
 				}
-				// a new strip where the curb doesn't carry on from the step before
-				if (last == null || last.curbEndWidth != seg.curbStartWidth || last.curbEndHeight != seg.curbStartHeight)
-					startNeeded = true;
-				checkDispList(seg.curbSurface, sname, i, mseg.lgfromstart);
-				float curTexSeg = (curTexLink ? mseg.lgfromstart : 0) + curTexOffset;
-				float texLen = curTexSeg / curTexSize;
-				if (startNeeded)
+				if (!any)
+					continue;
+				if (utils.circuit.BorderStrip.PLAN.equals(style))
+					sliceParts(seg, right, i, mseg, ts, at, q, heights, surface, name, 1);
+				else if (utils.circuit.BorderStrip.CURB.equals(style))
 				{
-					newDispList(false, sname, i);
-					// the start cap, where the curb starts with a width (else it starts as a point)
-					if (j == 0 && seg.curbStartWidth > 0)
-						curbCap(seg, right, texLen, 0, true);
-					curbSection(seg, right, j, texLen, 0);
+					sliceParts(seg, right, i, mseg, ts, at, q, heights, surface, name, 2);
+					curDoubleSided = true;
+					for (int e = 0; e < 2; e++)
+					{
+						int p = e == 0 ? 0 : ts.length - 1;
+						float[] in = groundAt(seg, ts[p], right, at[p][q][0]), out = groundAt(seg, ts[p], right, at[p][q][1]);
+						checkDispList(surface, name + "c" + e, i, mseg.lgfromstart);
+						startNeeded = true;
+						newDispList(false, name + "c" + e, i);
+						float u = along(seg, mseg, ts[p]), v = texMaxT((float) (at[p][q][1] - at[p][q][0]));
+						setPoint(u, 0, in, 0);
+						setPoint(u, 0, in, 0);
+						setPoint(u, v, out, 0);
+						setPoint(u, v, out, heights[p]);
+					}
+					curDoubleSided = false;
 				}
-				float texStep = texStep(seg, mseg);
-				texLen += texStep;
-				for (float ts : steps(seg, mseg))
+				else
 				{
-					curbSection(seg, right, j, texLen, ts);
-					texLen += texStep;
+					sliceParts(seg, right, i, mseg, ts, at, q, heights, surface, name, 3);
+					curDoubleSided = true;
+					for (int e = 0; e < 2; e++)
+					{
+						int p = e == 0 ? 0 : ts.length - 1;
+						float[] in = groundAt(seg, ts[p], right, at[p][q][0]), out = groundAt(seg, ts[p], right, at[p][q][1]);
+						checkDispList(surface, name + "c" + e, i, mseg.lgfromstart);
+						startNeeded = true;
+						newDispList(false, name + "c" + e, i);
+						float u = along(seg, mseg, ts[p]);
+						setPoint(u, 0, in, 0);
+						setPoint(u, 0.33f, in, heights[p]);
+						setPoint(u + 0.1f, 0, out, 0);
+						setPoint(u + 0.1f, 0.33f, out, heights[p]);
+					}
+					curDoubleSided = false;
+					if (q > 0 && strip.hasFence())
+						fence(seg, right, i, mseg, ts, at, q, (float) strip.fenceAcross(), 1, strip, name);
 				}
-				float endLen = (curTexSeg + mseg.length) / curTexSize;
-				curbSection(seg, right, j, endLen, endToStart(seg));
-				// the end cap, where the curb doesn't carry on into the next step as it ends
-				Seg next = mseg.next == null ? null : mseg.next.side(side);
-				boolean carriesOn = next != null && next.type2 == borderType && next.style == TR_PLAN
-					&& (next.curbStartWidth > 0 || next.curbEndWidth > 0) && next.curbStartWidth == seg.curbEndWidth
-					&& next.curbStartHeight == seg.curbEndHeight;
-				if (j == 0 && !carriesOn && seg.curbEndWidth > 0)
-					curbCap(seg, right, endLen, endToStart(seg), false);
-				startNeeded = false;
-				last = seg;
+			}
+			// the next part starts a strip of its own
+			prevTexId = 0;
+			startNeeded = true;
+		}
+	}
+
+	/**
+	 * @return how far along its texture a point toStart along a border step is, by the
+	 *         texture of the display list just started (its size, link and offset), as
+	 *         trackgen has it
+	 */
+	private float along(Seg seg, Seg mseg, float toStart)
+	{
+		float curTexSeg = (curTexLink ? mseg.lgfromstart : 0) + curTexOffset;
+		return (curTexSeg + (seg.type == GameTrack.TR_STR ? toStart : toStart * mseg.radius)) / curTexSize;
+	}
+
+	/** @return a point of a border step on its plane, toStart along it and in from its inner edge (the road's) */
+	private float[] groundAt(Seg seg, float toStart, boolean right, double in)
+	{
+		float w = GameTrack.width(seg, toStart);
+		return ground(seg, toStart, (float) (right ? w - in : in));
+	}
+
+	/**
+	 * The parts of slice q of a border step along it (see borderStrips), one display
+	 * list each: parts 1, a plan; 2, a curb's top and face; 3, a wall's face to the
+	 * road, top and face away from it; its points left to right as the border's are
+	 */
+	private void sliceParts(Seg seg, boolean right, int i, Seg mseg, float[] ts, double[][][] at, int q, float[] heights, String surface,
+		String name, int parts)
+	{
+		for (int j = 0; j < parts; j++)
+		{
+			startNeeded = true;
+			checkDispList(surface, name + j, i, mseg.lgfromstart);
+			carryOn(name + j, surface, i, at[0][q], at[ts.length - 1][q], 0.001);
+			startNeeded = true;
+			newDispList(false, name + j, i);
+			for (int p = 0; p < ts.length; p++)
+			{
+				double a = at[p][q][0], b = at[p][q][1];
+				float[] in = groundAt(seg, ts[p], right, a), out = groundAt(seg, ts[p], right, b);
+				// across: a plan as the border's plan is, its texture laid across the whole
+				// border; a curb from 0 at its inner edge to its texture's width at its outer
+				// edge, as a curb border is (trackgen's texMaxT)
+				float w = GameTrack.width(seg, ts[p]), tm = texMaxT(w), h = heights[p], u = along(seg, mseg, ts[p]);
+				float v0 = parts == 1 ? (w > 0 ? (float) (tm * a / w) : 0) : 0;
+				float v1 = parts == 1 ? (w > 0 ? (float) (tm * b / w) : tm) : texMaxT((float) (b - a));
+				if (parts == 1)
+				{
+					setPoint(u, right ? v0 : v1, right ? in : out, 0);
+					setPoint(u, right ? v1 : v0, right ? out : in, 0);
+				}
+				else if (parts == 2 && j == 0)
+				{
+					// the curb's top, rising to its outer edge
+					if (right)
+					{
+						setPoint(u, v0, in, 0);
+						setPoint(u, v1, out, h);
+					}
+					else
+					{
+						setPoint(u, v1, out, h);
+						setPoint(u, v0, in, 0);
+					}
+				}
+				else if (parts == 2)
+				{
+					// its face down to the plane
+					if (right)
+					{
+						setPoint(u, v1, out, h);
+						setPoint(u, v1, out, 0);
+					}
+					else
+					{
+						setPoint(u, v1, out, 0);
+						setPoint(u, v1, out, h);
+					}
+				}
+				else if (j == 0)
+				{
+					// a wall's face to the road
+					if (right)
+					{
+						setPoint(u, 0, in, 0);
+						setPoint(u, 0.33f, in, h);
+					}
+					else
+					{
+						setPoint(u, 0.33f, in, h);
+						setPoint(u, 0, in, 0);
+					}
+				}
+				else if (j == 1)
+				{
+					// its top
+					if (right)
+					{
+						setPoint(u, 0.33f, in, h);
+						setPoint(u, 0.66f, out, h);
+					}
+					else
+					{
+						setPoint(u, 0.66f, out, h);
+						setPoint(u, 0.33f, in, h);
+					}
+				}
+				else
+				{
+					// its face away from the road
+					if (right)
+					{
+						setPoint(u, 0.66f, out, h);
+						setPoint(u, 1, out, 0);
+					}
+					else
+					{
+						setPoint(u, 1, out, 0);
+						setPoint(u, 0.66f, out, h);
+					}
+				}
 			}
 		}
 	}
 
 	/**
-	 * The cap closing a curb's wedge where it starts or ends (the triangle from the
-	 * road's edge to its outer edge's top and foot), as trackgen caps a curb border:
-	 * two points before the strip's first section, or after its last, at the road's
-	 * edge and the outer edge's foot: with the section's, the triangle (and a
-	 * triangle with no area, which nothing shows).
+	 * A fence along a border step (see borderStrips): a fence strip's, standing on the
+	 * plane where it is (onWall 0), or a wall strip's on its top, across a fraction of
+	 * it from its road side (onWall 1); drawn as trackgen draws a barrier of its style:
+	 * fence one face shown from both sides, fence1 a face to the road and one away from
+	 * it with the whole texture, fence2 the same with its top half on the face to the
+	 * road and its bottom half on the other
 	 */
-	private void curbCap(Seg seg, boolean right, float texLen, float toStart, boolean atStart)
+	private void fence(Seg seg, boolean right, int i, Seg mseg, float[] ts, double[][][] at, int q, float across, int onWall,
+		utils.circuit.BorderStrip strip, String name)
 	{
-		float end = endToStart(seg);
-		float t = end > 0 ? toStart / end : 0;
-		float w = GameTrack.width(seg, toStart);
-		float cw = Math.min(w, seg.curbStartWidth + (seg.curbEndWidth - seg.curbStartWidth) * t);
-		float[] inner = point(seg, toStart, right ? w : 0);
-		float[] outer = point(seg, toStart, right ? w - cw : cw);
-		float texMaxT = texMaxT(cw);
-		if (right)
+		float fh = (float) strip.fenceHeight();
+		if (!(fh > 0))
+			return;
+		String style = strip.fenceStyle();
+		int st = "fence1".equals(style) ? 1 : "fence2".equals(style) ? 2 : 0;
+		for (int k = 0; k < (st == 0 ? 1 : 2); k++)
 		{
-			setPoint(texLen, 0, inner, 0);
-			setPoint(texLen, texMaxT, outer, 0);
-		}
-		else
-		{
-			setPoint(texLen, texMaxT, outer, 0);
-			setPoint(texLen, 0, inner, 0);
-		}
-	}
-
-	/**
-	 * @return how wide the curb inside a plan border is toStart along it, as trackgen's
-	 *         runoffCurbWidthAt finds it (see runoffCurb); 0 for none
-	 */
-	private float runoffCurbWidth(Seg seg, float toStart, boolean right)
-	{
-		if (seg.type2 != (right ? TR_RBORDER : TR_LBORDER) || seg.style != TR_PLAN || seg.curbSurface == null
-			|| !(seg.curbStartWidth > 0 || seg.curbEndWidth > 0))
-			return 0;
-		float end = endToStart(seg);
-		float t = end > 0 ? toStart / end : 0;
-		float w = GameTrack.width(seg, toStart);
-		return Math.max(0, Math.min(w, seg.curbStartWidth + (seg.curbEndWidth - seg.curbStartWidth) * t));
-	}
-
-	/** One cross-section of a curb inside a plan border, toStart along it (see runoffCurb) */
-	private void curbSection(Seg seg, boolean right, int j, float texLen, float toStart)
-	{
-		float end = endToStart(seg);
-		float t = end > 0 ? toStart / end : 0;
-		float w = GameTrack.width(seg, toStart);
-		float cw = Math.min(w, seg.curbStartWidth + (seg.curbEndWidth - seg.curbStartWidth) * t);
-		float h = seg.curbStartHeight + (seg.curbEndHeight - seg.curbStartHeight) * t;
-		// toRight is measured from the border's right edge: the road is at its left on
-		// the right side, at its right on the left side
-		float[] inner = point(seg, toStart, right ? w : 0);
-		float[] outer = point(seg, toStart, right ? w - cw : cw);
-		float texMaxT = texMaxT(cw);
-		if (j == 0)
-		{
-			// the top, as the two points left to right
-			if (right)
+			curDoubleSided = st == 0;
+			curBackToBack = st > 0;
+			checkDispList(strip.fenceSurface(), name + "f" + k, i, mseg.lgfromstart);
+			startNeeded = true;
+			newDispList(false, name + "f" + k, i);
+			for (int p = 0; p < ts.length; p++)
 			{
-				setPoint(texLen, 0, inner, 0);
-				setPoint(texLen, texMaxT, outer, h);
-			}
-			else
-			{
-				setPoint(texLen, texMaxT, outer, h);
-				setPoint(texLen, 0, inner, 0);
+				double a = at[p][q][0], b = at[p][q][1];
+				float[] foot = groundAt(seg, ts[p], right, a + (b - a) * across);
+				float base = onWall == 1 ? (float) strip.heightAt(GameTrack.fraction(seg, ts[p])) : 0;
+				float v0 = st == 2 ? (k == 0 ? 0.5f : 0) : 0, v1 = st == 2 ? (k == 0 ? 1 : 0.5f) : 1;
+				float u = st == 1 && k == 1 ? -along(seg, mseg, ts[p]) : along(seg, mseg, ts[p]);
+				if (right == (k == 0))
+				{
+					setPoint(u, v0, foot, base);
+					setPoint(u, v1, foot, base + fh);
+				}
+				else
+				{
+					setPoint(u, v1, foot, base + fh);
+					setPoint(u, v0, foot, base);
+				}
 			}
 		}
-		else
-		{
-			// the face at its outer edge, down to the run-off
-			if (right)
-			{
-				setPoint(texLen, texMaxT, outer, h);
-				setPoint(texLen, texMaxT, outer, 0);
-			}
-			else
-			{
-				setPoint(texLen, texMaxT, outer, 0);
-				setPoint(texLen, texMaxT, outer, h);
-			}
-		}
+		curDoubleSided = false;
+		curBackToBack = false;
 	}
 
 	/**
@@ -391,21 +531,8 @@ public class SceneCsrSd extends TrackScene
 		case TR_PLAN:
 			if (j == 0)
 			{
-				// from the curb's outer edge, when there's one inside it (trackgen's
-				// runoffCurbWidthAt): nothing under the curb to fight it for the pixels
-				float cw = runoffCurbWidth(seg, toStart, right);
-				float inner = 0;
-				if (cw > 0)
-				{
-					float w = GameTrack.width(seg, toStart);
-					inner = w > 0 ? texMaxT * cw / w : 0;
-					if (right)
-						l = point(seg, toStart, w - cw);
-					else
-						r = point(seg, toStart, cw);
-				}
-				setPoint(texLen, right ? inner : texMaxT, l, 0);
-				setPoint(texLen, right ? texMaxT : inner, r, 0);
+				setPoint(texLen, right ? 0 : texMaxT, l, 0);
+				setPoint(texLen, right ? texMaxT : 0, r, 0);
 			}
 			break;
 		case TR_CURB:
@@ -490,6 +617,7 @@ public class SceneCsrSd extends TrackScene
 		float running = 0;
 		boolean hasBorder = false;
 		Seg lastSeg = null;
+		lastStripsAtEnd = 0;
 		for (int i = 0; i < track.segs.size(); i++)
 		{
 			Seg mseg = track.segs.get(i);
@@ -519,6 +647,12 @@ public class SceneCsrSd extends TrackScene
 				if (distance(lastSeg.vertex[TR_EL], seg.vertex[TR_SL]) > 0.01f || distance(lastSeg.vertex[TR_ER], seg.vertex[TR_SR]) > 0.01f)
 					startNeeded = true;
 			}
+			// CSR, experimental: with the editor's strips this draws the side's own surface only from its inner edge to
+			// the first strip (sideStrips draws the strips and the rest of the own surface)
+			java.util.List<utils.circuit.SideStrip> strips = seg != first || first.type2 == sideType ? strips(mseg, side) : null;
+			float stripsAtStart = strips == null ? 0 : stripsWidth(strips, mseg, seg, 0);
+			if (Math.abs(stripsAtStart - lastStripsAtEnd) > 0.001f)
+				startNeeded = true;
 			checkDispList(seg.surface, name, i, mseg.lgfromstart);
 			float curTexSeg = (curTexLink ? mseg.lgfromstart : 0) + curTexOffset;
 			float texLen = curTexSeg / curTexSize;
@@ -527,8 +661,13 @@ public class SceneCsrSd extends TrackScene
 				newDispList(false, name, i);
 				running = 0;
 				float texMaxT = texMaxT(GameTrack.width(seg, 0));
-				setPoint(texLen, right ? 0 : texMaxT, seg.vertex[TR_SL], 0);
-				setPoint(texLen, right ? texMaxT : 0, seg.vertex[TR_SR], 0);
+				if (strips == null)
+				{
+					setPoint(texLen, right ? 0 : texMaxT, seg.vertex[TR_SL], 0);
+					setPoint(texLen, right ? texMaxT : 0, seg.vertex[TR_SR], 0);
+				}
+				else
+					sidePoints(seg, 0, texLen, texMaxT, stripsAtStart, right);
 			}
 			float texStep = texStep(seg, mseg);
 			texLen += texStep;
@@ -536,18 +675,209 @@ public class SceneCsrSd extends TrackScene
 			{
 				float w = GameTrack.width(seg, ts);
 				float texMaxT = texMaxT(w);
-				setPoint(texLen, right ? 0 : texMaxT, point(seg, ts, w), 0);
-				setPoint(texLen, right ? texMaxT : 0, point(seg, ts, 0), 0);
+				if (strips == null)
+				{
+					setPoint(texLen, right ? 0 : texMaxT, point(seg, ts, w), 0);
+					setPoint(texLen, right ? texMaxT : 0, point(seg, ts, 0), 0);
+				}
+				else
+					sidePoints(seg, ts, texLen, texMaxT, stripsWidth(strips, mseg, seg, ts), right);
 				texLen += texStep;
 			}
 			texLen = (curTexSeg + mseg.length) / curTexSize;
-			float texMaxT = texMaxT(GameTrack.width(seg, endToStart(seg)));
-			setPoint(texLen, right ? 0 : texMaxT, seg.vertex[TR_EL], 0);
-			setPoint(texLen, right ? texMaxT : 0, seg.vertex[TR_ER], 0);
+			float end = endToStart(seg);
+			float texMaxT = texMaxT(GameTrack.width(seg, end));
+			if (strips == null)
+			{
+				setPoint(texLen, right ? 0 : texMaxT, seg.vertex[TR_EL], 0);
+				setPoint(texLen, right ? texMaxT : 0, seg.vertex[TR_ER], 0);
+			}
+			else
+				sidePoints(seg, end, texLen, texMaxT, stripsWidth(strips, mseg, seg, end), right);
+			lastStripsAtEnd = strips == null ? 0 : stripsWidth(strips, mseg, seg, end);
 			startNeeded = false;
 			running += seg.length;
 			lastSeg = seg;
 		}
+	}
+
+	/** how much of the side the editor's strips and the own surface past the first one covered where the last side segment ended, m */
+	private float								lastStripsAtEnd;
+	/** the editor's sides with strips, by segment name: [0] right, [1] left (null till worked out) */
+	private java.util.Map<String, utils.circuit.SegmentSide>[]	stripSides;
+	/** for each game segment, where along its editor segment it starts, and that one's length (its steps') */
+	private java.util.Map<GameTrack.Seg, float[]>			stripSpans;
+
+	/**
+	 * @return the editor's strips across the side of the game segment's editor
+	 *         segment (CSR, experimental: utils.circuit.SideStrip), or null for none
+	 */
+	@SuppressWarnings("unchecked")
+	private java.util.List<utils.circuit.SideStrip> strips(Seg mseg, int side)
+	{
+		if (stripSides == null)
+		{
+			stripSides = new java.util.Map[] { new java.util.HashMap<String, utils.circuit.SegmentSide>(),
+				new java.util.HashMap<String, utils.circuit.SegmentSide>() };
+			stripSpans = new java.util.IdentityHashMap<GameTrack.Seg, float[]>();
+			if (trackContext.getTrackData() != null)
+				for (utils.circuit.Segment segment : trackContext.getTrackData().getSegments())
+				{
+					if (segment.getRight().hasStrips())
+						stripSides[0].put(segment.getName(), segment.getRight());
+					if (segment.getLeft().hasStrips())
+						stripSides[1].put(segment.getName(), segment.getLeft());
+				}
+			// the game's segments of an editor segment's name in a row are its steps
+			for (int i = 0; i < track.segs.size();)
+			{
+				Seg first = track.segs.get(i);
+				int j = i;
+				float total = 0;
+				while (j < track.segs.size() && java.util.Objects.equals(track.segs.get(j).name, first.name))
+					total += track.segs.get(j++).length;
+				float at = 0;
+				for (int k = i; k < j; k++)
+				{
+					stripSpans.put(track.segs.get(k), new float[] { at, total });
+					at += track.segs.get(k).length;
+				}
+				i = j;
+			}
+		}
+		utils.circuit.SegmentSide s = mseg.name == null ? null : stripSides[side == TR_SIDE_RGT ? 0 : 1].get(mseg.name);
+		return s == null || stripSpans.get(mseg) == null ? null : s.getStrips();
+	}
+
+	/** @return how far along its editor segment a point of a game segment is, as a fraction */
+	private double stripFraction(Seg mseg, Seg seg, float toStart)
+	{
+		float[] where = stripSpans.get(mseg);
+		float along = where[0] + (seg.type == GameTrack.TR_STR ? toStart : toStart * mseg.radius);
+		return where[1] > 0 ? Math.max(0, Math.min(1, along / where[1])) : 0;
+	}
+
+	/**
+	 * @return how much of the side is past the start of its first strip there, in from its
+	 *         outer edge (sideStrips draws it: the strips and the own surface between and past them)
+	 */
+	private float stripsWidth(java.util.List<utils.circuit.SideStrip> strips, Seg mseg, Seg seg, float toStart)
+	{
+		float w = GameTrack.width(seg, toStart);
+		return (float) (w - utils.circuit.SideStrip.slices(strips, stripFraction(mseg, seg, toStart), w)[0][1]);
+	}
+
+	/**
+	 * the side's two points across it there: its own surface's first slice, from its inner
+	 * edge to where the first strip starts
+	 */
+	private void sidePoints(Seg seg, float toStart, float u, float texMaxT, float covered, boolean right)
+	{
+		float w = GameTrack.width(seg, toStart), own = w - covered;
+		// toRight: a right side's inner edge is its left one (w), a left side's its right one (0)
+		float edge = right ? covered : own;
+		float vEdge = own / curTexSize;
+		setPoint(u, right ? 0 : vEdge, point(seg, toStart, right ? w : edge), 0);
+		setPoint(u, right ? vEdge : 0, point(seg, toStart, right ? edge : 0), 0);
+	}
+
+	/**
+	 * CSR, experimental: the editor's side strips (utils.circuit.SideStrip): each a
+	 * strip of its surface's texture where SideStrip.slices puts it along the editor's
+	 * segment (whose steps the game's segments are), out from the side's inner edge,
+	 * as the 2D view draws them; and the side's own surface in the gaps between them
+	 * and past the last one. side() draws the own surface's first slice, inside them.
+	 */
+	private void sideStrips(int side)
+	{
+		if (trackContext.getTrackData() == null)
+			return;
+		boolean right = side == TR_SIDE_RGT;
+		part = Part.SIDE;
+		String name = right ? "tkRSs" : "tkLSs";
+		boolean any = false;
+		for (int i = 0; i < track.segs.size(); i++)
+		{
+			Seg mseg = track.segs.get(i);
+			java.util.List<utils.circuit.SideStrip> strips = strips(mseg, side);
+			Seg seg = outermost(mseg, side);
+			Seg first = mseg.side(side);
+			if (strips == null || seg == mseg || first == null || first.type2 != (right ? TR_RSIDE : TR_LSIDE) && first.side(side) == null)
+				continue;
+			any = true;
+			float[] where = stripSpans.get(mseg);
+			// the positions along it: its ends and trackgen's steps between
+			float end = endToStart(seg);
+			float[] between = steps(seg, mseg);
+			float[] ts = new float[between.length + 2];
+			ts[0] = 0;
+			System.arraycopy(between, 0, ts, 1, between.length);
+			ts[ts.length - 1] = end;
+			// the slices across it at each position: 0 is side()'s
+			double[][][] at = new double[ts.length][][];
+			for (int p = 0; p < ts.length; p++)
+				at[p] = utils.circuit.SideStrip.slices(strips, stripFraction(mseg, seg, ts[p]), GameTrack.width(seg, ts[p]));
+			for (int k = 1; k < at[0].length; k++)
+			{
+				// a gap of the own surface that's nowhere wider than a millimetre: none
+				boolean strip = k % 2 == 1, empty = true;
+				for (double[][] a : at)
+					empty &= a[k][1] - a[k][0] < 0.001;
+				if (!strip && empty)
+					continue;
+				String surface = strip ? strips.get(k / 2).getSurface() : seg.surface;
+				String list = name + (strip ? (k / 2) + "_" : "o" + (k / 2) + "_");
+				startNeeded = true;
+				checkDispList(surface, list, i, mseg.lgfromstart);
+				carryOn(list, surface, i, at[0][k], at[ts.length - 1][k], 0.01);
+				startNeeded = true;
+				newDispList(false, list, i);
+				for (int p = 0; p < ts.length; p++)
+				{
+					float t = ts[p], w = GameTrack.width(seg, t);
+					float a = (float) at[p][k][0], b = (float) at[p][k][1];
+					float inner = right ? w - a : a, outer = right ? w - b : b;
+					float along = (seg.type == GameTrack.TR_STR ? t : t * mseg.radius);
+					float u = ((curTexLink ? mseg.lgfromstart : 0) + curTexOffset + along) / curTexSize;
+					setPoint(u, a / curTexSize, point(seg, t, inner), 0);
+					setPoint(u, b / curTexSize, point(seg, t, outer), 0);
+				}
+			}
+		}
+		if (any)
+		{
+			// the next part starts a strip of its own
+			prevTexId = 0;
+			startNeeded = true;
+		}
+	}
+
+	/**
+	 * Per strip display list name (one per slice of a side's or border's strips): the
+	 * surface its last step had, that step's segment, its texture offset and where its
+	 * end was across. Trackgen draws a slice along all the segments it carries on
+	 * through as one strip, its texture going on across them (as a curb's does); the
+	 * editor draws them a segment at a time, slice after slice, so every step would
+	 * start its texture again where its surface starts it on a boundary.
+	 */
+	private final java.util.Map<String, Object[]>	runs	= new java.util.HashMap<>();
+
+	/**
+	 * Carries the texture of the strip display list just started on from the step
+	 * before, where that step was in the segment before with the same surface and
+	 * ended where this one starts across (within within, m, as trackgen tells it);
+	 * else it starts where checkDispList started it
+	 *
+	 * @param start the slice's inner and outer edge at the step's start, m
+	 * @param end   at its end
+	 */
+	private void carryOn(String list, String surface, int i, double[] start, double[] end, double within)
+	{
+		Object[] run = runs.get(list);
+		if (run != null && !pitRestart && (Integer) run[0] == i - 1 && java.util.Objects.equals(run[1], surface)
+			&& Math.abs((Double) run[3] - start[0]) <= within && Math.abs((Double) run[4] - start[1]) <= within)
+			curTexOffset = (Float) run[2];
+		runs.put(list, new Object[] { i, surface, curTexOffset, end[0], end[1] });
 	}
 
 	private static float distance(float[] a, float[] b)
@@ -642,7 +972,7 @@ public class SceneCsrSd extends TrackScene
 					xprev = seg.vertex[TR_SR][0];
 					yprev = seg.vertex[TR_SR][1];
 					float[] edge = seg.vertex[TR_SR];
-					float[] out = withZ(GameTrack.local2Global(seg, 0, -w), edge[2]);
+					float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_RGT, 0, bar), edge[2]);
 					Barrier prevBar = mseg.prev.barrier[TR_SIDE_RGT];
 					boolean cap = prevBar.style != TR_WALL || prevBar.height != h || prevBar.width != w || startPolygonNeeded;
 					rightBarrierSection(bar, j, texLen, edge, out, cap ? -1 : 0);
@@ -657,7 +987,7 @@ public class SceneCsrSd extends TrackScene
 					xprev = xy[0];
 					yprev = xy[1];
 					float[] edge = { xy[0], xy[1], curHeight };
-					float[] out = withZ(GameTrack.local2Global(seg, ts, -w), curHeight);
+					float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_RGT, ts, bar), curHeight);
 					rightBarrierSection(bar, j, texLen, edge, out, 0);
 				}
 				float[] er = seg.vertex[TR_ER];
@@ -665,7 +995,7 @@ public class SceneCsrSd extends TrackScene
 				texLen += texStep;
 				xprev = er[0];
 				yprev = er[1];
-				float[] out = withZ(GameTrack.local2Global(seg, endToStart(seg), -w), er[2]);
+				float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_RGT, endToStart(seg), bar), er[2]);
 				Seg nextSide = outermost(mseg.next, TR_SIDE_RGT);
 				boolean endPolygonNeeded = Math.abs(xprev - nextSide.vertex[TR_SR][0]) > 0.001f || Math.abs(yprev - nextSide.vertex[TR_SR][1]) > 0.001f;
 				Barrier nextBar = mseg.next.barrier[TR_SIDE_RGT];
@@ -815,7 +1145,7 @@ public class SceneCsrSd extends TrackScene
 					xprev = seg.vertex[TR_SR][0];
 					yprev = seg.vertex[TR_SR][1];
 					float[] edge = seg.vertex[TR_SL];
-					float[] out = withZ(GameTrack.local2Global(seg, 0, w + GameTrack.width(seg, 0)), edge[2]);
+					float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_LFT, 0, bar), edge[2]);
 					Barrier prevBar = mseg.prev.barrier[TR_SIDE_LFT];
 					boolean cap = prevBar.style != TR_WALL || prevBar.height != h || prevBar.width != w || startPolygonNeeded;
 					leftBarrierSection(bar, j, texLen, edge, out, cap ? -1 : 0);
@@ -831,7 +1161,7 @@ public class SceneCsrSd extends TrackScene
 					xprev = xy[0];
 					yprev = xy[1];
 					float[] edge = { xy[0], xy[1], curHeight };
-					float[] out = withZ(GameTrack.local2Global(seg, ts, w + tr), curHeight);
+					float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_LFT, ts, bar), curHeight);
 					leftBarrierSection(bar, j, texLen, edge, out, 0);
 				}
 				// and measures the last piece to the right corner too
@@ -842,7 +1172,7 @@ public class SceneCsrSd extends TrackScene
 				yprev = er[1];
 				float[] el = seg.vertex[TR_EL];
 				float endTs = endToStart(seg);
-				float[] out = withZ(GameTrack.local2Global(seg, endTs, w + GameTrack.width(seg, endTs)), el[2]);
+				float[] out = withZ(track.wallOuter(mseg, seg, TR_SIDE_LFT, endTs, bar), el[2]);
 				Seg nextSide = outermost(mseg.next, TR_SIDE_LFT);
 				boolean endPolygonNeeded = apart(el, nextSide.vertex[TR_SL]);
 				Barrier nextBar = mseg.next.barrier[TR_SIDE_LFT];

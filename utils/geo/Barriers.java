@@ -33,6 +33,8 @@ public final class Barriers
 		/** m, NaN when OpenStreetMap doesn't say (its width tag) */
 		public final double		width;
 		public final double[]	lat, lon;
+		/** OpenStreetMap's tags on it, by name; empty when not known */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
 
 		Barrier(long id, String style, String kind, double height, double width, double[] lat, double[] lon)
 		{
@@ -119,6 +121,8 @@ public final class Barriers
 		/** its width tag, m, NaN when it has none */
 		public final double		width;
 		public final double[]	lat, lon;
+		/** its tags, as OpenStreetMap has them */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
 
 		Kerb(long id, boolean area, double width, double[] lat, double[] lon)
 		{
@@ -152,6 +156,29 @@ public final class Barriers
 		 * null when it has none (surface is then asphalt)
 		 */
 		public String surfaceTag;
+		/** whether it's an OpenStreetMap relation (a multipolygon), else a way */
+		public boolean relation;
+		/** its tags, as OpenStreetMap has them */
+		public final Map<String, String> tags = new java.util.TreeMap<String, String>();
+
+		/** the games' surface for asphalt painted red (the red run-offs) */
+		public static final String	RED_ASPHALT	= "asphalt-red";
+
+		/** @return whether it's painted red (paint(colour) is red) */
+		public boolean isRed()
+		{
+			return "red".equals(paint(colour));
+		}
+
+		/**
+		 * @param has whether the game has a surface
+		 * @return the games' surface for it: asphalt painted its colour (paintedAsphalt)
+		 *         when it's an asphalt run-off painted (and the game has that), else its surface
+		 */
+		public String gameSurface(java.util.function.Predicate<String> has)
+		{
+			return paintedAsphalt(surface, colour, has);
+		}
 
 		/** @return whether OpenStreetMap tags it asphalt, tarmac or concrete: a run-off that can be a border */
 		public boolean isPaved()
@@ -257,10 +284,14 @@ public final class Barriers
 	 *         (CSR, experimental) the kerbs and the outline of the track's
 	 *         surface (relations with their members: out tags leaves them out), and
 	 *         the marshal posts (motorsport=marshal_post, a point or an outline). Also,
-	 *         kept in the download (nothing reads them yet): the motorsport features
+	 *         the lines painted on the ground (motorsport=marking: the 2D view shows
+	 *         them), and kept in the download (nothing reads them yet): the motorsport features
 	 *         with a colour (a painted raceway area: motorsport=*, colour=*), and the
 	 *         raceways mapped as areas (highway=raceway, area=yes) with a motorsport tag,
-	 *         and the chequered lines and areas painted on the track (stroke=chequered)
+	 *         the chequered lines and areas painted on the track (stroke=chequered), and
+	 *         near the raceways the areas round the pits: the ground mapped as areas
+	 *         (area:highway=*, with a surface or not), car parks (amenity=parking), and
+	 *         every way with a motorsport or raceway tag
 	 */
 	public static String query(double latitude, double longitude, double radius)
 	{
@@ -301,6 +332,13 @@ public final class Barriers
 			// painted motorsport areas and raceway areas, with their colour (kept, not used yet)
 			+ ";way[\"motorsport\"][\"colour\"]" + around + ";way[\"highway\"=\"raceway\"][\"area\"=\"yes\"][\"motorsport\"]" + around
 			+ ";way[\"stroke\"=\"chequered\"]" + around
+			// the lines painted on the ground, with a colour or not (the 2D view shows them)
+			+ ";way[\"motorsport\"=\"marking\"]" + around
+			// the areas round the pits near the raceways, kept (nothing reads them yet): the ground between the pit lane
+			// and the garages (area:highway=*, with a surface or not: service, footway...), car parks, and everything with
+			// a motorsport or raceway tag (pit boxes, garages, the paddock, as mappers tag them)
+			+ ";way[\"area:highway\"](around.rw:" + SERVICE_REACH + ");way[\"amenity\"=\"parking\"](around.rw:" + SERVICE_REACH + ")"
+			+ ";way[\"motorsport\"](around.rw:" + SERVICE_REACH + ");way[\"raceway\"](around.rw:" + SERVICE_REACH + ")"
 			// the buildings, when asked for
 			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around
 				// open grandstands, and bridges near the raceways: made as buildings (see parseBuildings)
@@ -1112,8 +1150,12 @@ public final class Barriers
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
 			String kind = kind(value, Json.string(tags, "wall"), Json.string(tags, "material"), Json.string(tags, "fence_type"));
-			barriers.add(new Barrier((long) Json.number(element, "id"), profile(kind).style, kind, height(Json.string(tags, "height")),
-				height(Json.string(tags, "width")), lat, lon));
+			Barrier barrier = new Barrier((long) Json.number(element, "id"), profile(kind).style, kind, height(Json.string(tags, "height")),
+				height(Json.string(tags, "width")), lat, lon);
+			for (Map.Entry<String, Object> tag : tags.entrySet())
+				if (tag.getValue() != null)
+					barrier.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
+			barriers.add(barrier);
 		}
 		return barriers;
 	}
@@ -1195,6 +1237,23 @@ public final class Barriers
 		public final String			surface;
 		/** its ways: their latitudes and longitudes */
 		public final List<double[]>	lat	= new ArrayList<double[]>(), lon = new ArrayList<double[]>();
+		/** whether it's an OpenStreetMap relation (a multipolygon), else a way */
+		public boolean				relation;
+		/** its tags, as OpenStreetMap has them */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
+		/** the color its surface is painted (surface:colour, else colour), as OpenStreetMap has it; null for none */
+		public String				colour;
+
+		/**
+		 * @param has whether the game has a surface
+		 * @return the games' surface for it: asphalt painted its colour (paintedAsphalt)
+		 *         when it's asphalt painted (a raceway's red strip, area:highway=raceway,
+		 *         surface:colour=red, say) and the game has that, else its surface
+		 */
+		public String gameSurface(java.util.function.Predicate<String> has)
+		{
+			return paintedAsphalt(surface, colour, has);
+		}
 
 		SurfaceArea(long id, String surface)
 		{
@@ -1275,11 +1334,18 @@ public final class Barriers
 			// line, closed or not, unless it's said to be an area
 			if (tags.containsKey("highway") && !"yes".equals(Json.string(tags, "area")))
 				continue;
+			// a car park (downloaded with the areas round the pits) gives no side its
+			// surface, unless it's an area with a surface the download had before
+			if ("parking".equals(Json.string(tags, "amenity")) && !"yes".equals(Json.string(tags, "area")) && !tags.containsKey("area:highway"))
+				continue;
 			String surface = surface(tags);
 			if (surface == null)
 				continue;
 			SurfaceArea area = new SurfaceArea((long) Json.number(element, "id"), surface);
+			copyTags(area.tags, tags);
+			area.colour = colourTag(tags);
 			String type = Json.string(element, "type");
+			area.relation = "relation".equals(type);
 			if ("way".equals(type))
 			{
 				// an area: its way closed
@@ -1369,6 +1435,60 @@ public final class Barriers
 		return ways;
 	}
 
+	/** a line painted on the ground (motorsport=marking): a pit lane's lines, a grid box, the start line */
+	public static final class Marking
+	{
+		/** OpenStreetMap way id */
+		public final long		id;
+		/** its colour= value as mapped (a name or #rrggbb), null for none */
+		public final String		colour;
+		/** whether it's chequered (stroke=chequered) */
+		public final boolean	chequered;
+		public final double[]	lat, lon;
+
+		Marking(long id, String colour, boolean chequered, double[] lat, double[] lon)
+		{
+			this.id = id;
+			this.colour = colour;
+			this.chequered = chequered;
+			this.lat = lat;
+			this.lon = lon;
+		}
+
+		/** @return whether it's a ring (its first and last points the same): drawn as an outline */
+		public boolean isClosed()
+		{
+			int n = lat.length;
+			return n > 3 && lat[0] == lat[n - 1] && lon[0] == lon[n - 1];
+		}
+	}
+
+	/** @return the markings (motorsport=marking ways) in an Overpass answer */
+	public static List<Marking> parseMarkings(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Marking> markings = new ArrayList<Marking>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			if (!"way".equals(Json.string(element, "type")))
+				continue;
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !"marking".equals(Json.string(tags, "motorsport")))
+				continue;
+			List<Object> geometry = Json.array(element, "geometry");
+			if (geometry == null || geometry.size() < 2)
+				continue;
+			double[] lat = new double[geometry.size()], lon = new double[geometry.size()];
+			for (int i = 0; i < lat.length; i++)
+			{
+				lat[i] = Json.number(geometry.get(i), "lat");
+				lon[i] = Json.number(geometry.get(i), "lon");
+			}
+			markings.add(new Marking((long) Json.number(element, "id"), Json.string(tags, "colour"), "chequered".equals(Json.string(tags, "stroke")), lat, lon));
+		}
+		return markings;
+	}
+
 	/** the raceway= and motorsport= values a pit lane is mapped with */
 	static final String	PIT_LANE	= "pitlane|pit_lane";
 
@@ -1397,6 +1517,10 @@ public final class Barriers
 		public final List<double[]>	lat	= new ArrayList<double[]>(), lon = new ArrayList<double[]>();
 		/** whether it's an area (a closed way, or a multipolygon), not a line */
 		public final boolean		area;
+		/** whether it's an OpenStreetMap relation (a multipolygon), else a way */
+		public boolean				relation;
+		/** its tags, as OpenStreetMap has them */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
 
 		PitLane(long id, boolean area)
 		{
@@ -1443,6 +1567,7 @@ public final class Barriers
 					&& Json.number(first, "lat") == Json.number(last, "lat") && Json.number(first, "lon") == Json.number(last, "lon")
 					&& !"no".equals(Json.string(tags, "area"));
 				PitLane lane = new PitLane(id, closed);
+				copyTags(lane.tags, tags);
 				lane.name = Json.string(tags, "name");
 				lane.road = road;
 				addWay(lane, geometry);
@@ -1451,6 +1576,9 @@ public final class Barriers
 			else if ("relation".equals(type))
 			{
 				PitLane lane = new PitLane(id, true);
+				copyTags(lane.tags, tags);
+				lane.relation = true;
+				lane.name = Json.string(tags, "name");
 				List<Object> members = Json.array(element, "members");
 				if (members != null)
 					for (Object member : members)
@@ -1477,7 +1605,9 @@ public final class Barriers
 				if (raceway != null && raceway.matches(PIT_LANE) || motorsport != null && motorsport.matches(PIT_LANE))
 					continue; // already a pit lane
 				PitLane outline = new PitLane((long) Json.number(element, "id"), true);
+				copyTags(outline.tags, tags);
 				String type = Json.string(element, "type");
+				outline.relation = "relation".equals(type);
 				if ("way".equals(type))
 				{
 					List<Object> geometry = Json.array(element, "geometry");
@@ -1543,6 +1673,78 @@ public final class Barriers
 	}
 
 	/** @return paved run-off outlines in an Overpass answer; never returns kerbs */
+	/** Keeps a run-off's tags as OpenStreetMap has them. */
+	/**
+	 * the paints the games' painted asphalt comes in: asphalt-red, asphalt-white
+	 * and so on (data/tracks/surfaces.xml)
+	 */
+	public static final String[]	PAINTS	= { "red", "white", "blue", "green", "yellow", "orange", "grey" };
+
+	/**
+	 * @return the paint (PAINTS) an OpenStreetMap colour is nearest: a name the
+	 *         paints have (gray and silver are grey), else by its hue, or by how
+	 *         light it is when it has little colour (white, grey); null when it's
+	 *         about as dark as asphalt (black, a dark grey), or isn't a colour
+	 */
+	public static String paint(String colour)
+	{
+		if (colour == null)
+			return null;
+		String name = colour.trim().toLowerCase(Locale.ROOT);
+		for (String p : PAINTS)
+			if (p.equals(name))
+				return p;
+		if ("gray".equals(name) || "silver".equals(name) || "light_grey".equals(name) || "lightgrey".equals(name))
+			return "grey";
+		java.awt.Color c = colour(colour);
+		if (c == null)
+			return null;
+		float[] hsb = java.awt.Color.RGBtoHSB(c.getRed(), c.getGreen(), c.getBlue(), null);
+		if (hsb[2] < 0.45f)
+			return null;
+		if (hsb[1] < 0.2f)
+			return hsb[2] > 0.88f ? "white" : "grey";
+		float hue = hsb[0] * 360;
+		if (hue < 15 || hue >= 330)
+			return "red";
+		if (hue < 40)
+			return "orange";
+		if (hue < 70)
+			return "yellow";
+		if (hue < 170)
+			return "green";
+		return hue < 265 ? "blue" : "red";
+	}
+
+	/**
+	 * @param has whether the game has a surface
+	 * @return asphalt painted the colour (asphalt-red and the like: its paint) when
+	 *         the surface is asphalt, it's painted, and the game has that surface;
+	 *         else the surface as it is
+	 */
+	public static String paintedAsphalt(String surface, String colour, java.util.function.Predicate<String> has)
+	{
+		if (!"asphalt".equals(surface) || has == null)
+			return surface;
+		String paint = paint(colour);
+		return paint != null && has.test("asphalt-" + paint) ? "asphalt-" + paint : surface;
+	}
+
+	/** Copies an element's tags as OpenStreetMap has them. */
+	private static void copyTags(Map<String, String> to, Map<String, Object> tags)
+	{
+		for (Map.Entry<String, Object> tag : tags.entrySet())
+			if (tag.getValue() != null)
+				to.put(tag.getKey(), String.valueOf(tag.getValue()));
+	}
+
+	private static void runoffTags(Runoff runoff, Map<String, Object> tags)
+	{
+		for (Map.Entry<String, Object> tag : tags.entrySet())
+			if (tag.getValue() != null)
+				runoff.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
+	}
+
 	public static List<Runoff> parseRunoffs(String json) throws IOException
 	{
 		Object root = Json.parse(json);
@@ -1576,6 +1778,7 @@ public final class Barriers
 				{
 					Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, true, lat, lon); runoff.surfaceTag = Json.string(tags, "surface");
 					runoff.colour = colourTag(tags);
+					runoffTags(runoff, tags);
 					runoffs.add(runoff);
 				}
 			}
@@ -1600,6 +1803,8 @@ public final class Barriers
 							boolean closed = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
 							Runoff runoff = new Runoff((long) Json.number(element, "id"), surface, closed, lat, lon); runoff.surfaceTag = Json.string(tags, "surface");
 							runoff.colour = colourTag(tags);
+							runoff.relation = true;
+							runoffTags(runoff, tags);
 							runoffs.add(runoff);
 						}
 					}
@@ -1645,8 +1850,12 @@ public final class Barriers
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
 			boolean closed = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1];
-			kerbs.add(new Kerb((long) Json.number(element, "id"), closed && !"no".equals(Json.string(tags, "area")), height(Json.string(tags, "width")),
-				lat, lon));
+			Kerb kerb = new Kerb((long) Json.number(element, "id"), closed && !"no".equals(Json.string(tags, "area")), height(Json.string(tags, "width")),
+				lat, lon);
+			for (Map.Entry<String, Object> tag : tags.entrySet())
+				if (tag.getValue() != null)
+					kerb.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
+			kerbs.add(kerb);
 		}
 		return kerbs;
 	}

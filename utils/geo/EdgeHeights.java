@@ -6,6 +6,7 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -48,6 +49,84 @@ public final class EdgeHeights
 	/** the center line's heights, m, sampled where the edges' are, when the data is too coarse for banking (BANKING_SPACING); else null */
 	public double[]	centre;
 
+	/**
+	 * how far apart the data each point's heights came from has its samples, m: the
+	 * coarser of its edges' at the samples either side of it (NaN where none)
+	 */
+	public double[]	resolutions;
+	/** the points the edges were sampled at (sampleIndex), each sample's data spacing and source: the left edge's, then the right's */
+	private int[]					sampleIndex;
+	private double[]				sampleResolution;
+	private ElevationSource[]		sampleFrom;
+	/** the sources as they were credited, the finest first */
+	private List<ElevationSource>	order;
+
+	/** @return each of the n points' data spacing: the coarser of the left and right samples' either side of it (see resolutions) */
+	static double[] resolutions(double[] sampled, int[] index, int n)
+	{
+		int m = index.length;
+		double[] r = new double[n];
+		java.util.Arrays.fill(r, Double.NaN);
+		for (int k = 0; k < m; k++)
+		{
+			int a = index[k], b = k + 1 < m ? index[k + 1] : index[0] + n;
+			double worst = Double.NaN;
+			for (double v : new double[] { sampled[k], sampled[m + k], sampled[(k + 1) % m], sampled[m + (k + 1) % m] })
+				if (!Double.isNaN(v) && !(v <= worst))
+					worst = v;
+			for (int i = a; i <= b && i < a + n; i++)
+			{
+				double had = r[i % n];
+				r[i % n] = Double.isNaN(had) || worst > had ? worst : had;
+			}
+		}
+		return r;
+	}
+
+	/**
+	 * The data spacing, sources and credit again, without the samples at points whose
+	 * heights were replaced (straightened across a bridge or tunnel): their data isn't
+	 * in the track. Unchanged when every sample was replaced.
+	 *
+	 * @param replaced for each point, whether its heights were replaced
+	 */
+	public void recount(boolean[] replaced)
+	{
+		if (sampleIndex == null)
+			return;
+		int m = sampleIndex.length;
+		double worst = Double.NaN;
+		java.util.Set<ElevationSource> used = new java.util.HashSet<ElevationSource>();
+		boolean any = false;
+		for (int k = 0; k < m; k++)
+		{
+			if (replaced[sampleIndex[k]])
+				continue;
+			for (int side = 0; side < 2; side++)
+			{
+				int j = side * m + k;
+				if (sampleFrom[j] == null)
+					continue;
+				any = true;
+				used.add(sampleFrom[j]);
+				if (!(sampleResolution[j] <= worst))
+					worst = sampleResolution[j];
+			}
+		}
+		if (!any)
+			return;
+		resolution = worst;
+		StringBuilder names = new StringBuilder(), credits = new StringBuilder();
+		for (ElevationSource s : order)
+			if (used.contains(s))
+			{
+				names.append(names.length() == 0 ? "" : ", ").append(s.name);
+				credits.append(credits.length() == 0 ? "" : "; ").append(s.credit);
+			}
+		sources = names.toString();
+		credit = credits.toString();
+	}
+
 	/** @return the heights level across the track (no banking), each the middle of its edges', the climbs and dips along it kept */
 	public static double[][] level(double[] left, double[] right)
 	{
@@ -64,24 +143,16 @@ public final class EdgeHeights
 	/**
 	 * @param x, y the center line, m, in the fit's frame
 	 * @param wr, wl the widths to the right and left, m
+	 * @param centre the center line as a curve (the import's spline: x and y its points
+	 *            from the first), or null for the points: the edges are square to it
+	 *            and the samples spaced along it
 	 * @param inset sample this far inside each edge, m
 	 * @param spacing sample about this far apart along each edge, m (the points
 	 *            between get heights interpolated); 0 for every point
 	 * @param source where the heights come from
 	 */
-	public static EdgeHeights edges(double[] x, double[] y, double[] wr, double[] wl, RacewayFit fit, double inset, double spacing,
-									ElevationSource source, Progress progress) throws IOException
-	{
-		return edges(x, y, wr, wl, null, fit, inset, spacing, source, progress);
-	}
-
-	/**
-	 * @param centre the center line as a curve (the import's spline: x and y its points
-	 *            from the first), or null for the points: the edges are square to it
-	 *            and the samples spaced along it
-	 */
 	public static EdgeHeights edges(double[] x, double[] y, double[] wr, double[] wl, utils.TrackFitter.CentreLine centre, RacewayFit fit,
-									double inset, double spacing, ElevationSource source, Progress progress) throws IOException
+            double inset, double spacing, ElevationSource source, Progress progress) throws IOException
 	{
 		int n = x.length;
 		double[] at = along(x, y, centre);
@@ -112,8 +183,10 @@ public final class EdgeHeights
 		}
 		int count = 0;
 		for (boolean p : pick)
+		{
 			if (p)
 				count++;
+		}
 		int[] index = new int[count];
 		double[] lat = new double[2 * count], lon = new double[2 * count];
 		for (int i = 0, k = 0; i < n; i++)
@@ -136,12 +209,20 @@ public final class EdgeHeights
 		h.sources = got.names();
 		h.credit = got.credit();
 		h.sampled = 2 * count;
+		// each sample's data, for recount (after the heights are straightened across bridges)
+		h.sampleIndex = index;
+		h.sampleResolution = got.resolution.clone();
+		h.sampleFrom = got.from.clone();
+		h.order = new java.util.ArrayList<ElevationSource>(got.sources);
+		h.resolutions = resolutions(got.resolution, index, n);
 		double[] zl = new double[count], zr = new double[count];
 		System.arraycopy(z, 0, zl, 0, count);
 		System.arraycopy(z, count, zr, 0, count);
 		for (double v : z)
+		{
 			if (Double.isNaN(v))
 				h.missing++;
+		}
 		if (h.missing == z.length)
 			throw new IOException("no heights: " + source.name + " has no terrain here");
 		h.left = spread(fill(zl), index, at);
@@ -168,7 +249,7 @@ public final class EdgeHeights
 	}
 
 	/** @return how far along the center line each point is, and (last) the lap's length: along its curve, else straight between them */
-	static double[] along(double[] x, double[] y, utils.TrackFitter.CentreLine centre)
+	public static double[] along(double[] x, double[] y, utils.TrackFitter.CentreLine centre)
 	{
 		int n = x.length;
 		double[] at = new double[n + 1];
@@ -458,5 +539,175 @@ public final class EdgeHeights
 		}
 		if (out.checkError())
 			throw new IOException("can't write " + file);
+	}
+
+	/**
+	 * steeper than any track climbs, as a grade: where a profile steps this much between
+	 * its points next to a bridge, the elevation data has the terrain under the bridge
+	 * (a terrain model's gap), or a deck over the track (a surface model's bump)
+	 */
+	public static final double	BRIDGE_GRADE	= 0.25;
+	/** how far past a crossing (or a bridge's mapped ends) the gap's edges are looked for, m */
+	public static final double	BRIDGE_SEARCH	= 60;
+	/** how far past the gap's edges the straight line starts, m: the gap's lips are often part of it */
+	public static final double	BRIDGE_MARGIN	= 4;
+
+	/**
+	 * The stretch of the track where the elevation data has something other than the
+	 * track at a bridge or tunnel: from the crossing (or the bridge's mapped ends) out to
+	 * the last step steeper than BRIDGE_GRADE within BRIDGE_SEARCH either side, and
+	 * BRIDGE_MARGIN further.
+	 *
+	 * @param z the profile, a height at each point of the lap
+	 * @param at how far along the center line each point is, and (last) the lap's length
+	 * @param from the first point known to be on the bridge (the crossing's, for a crossing)
+	 * @param to the last (the crossing's again for a crossing), from from forward around the lap
+	 * @param known whether from to to is a mapped bridge or tunnel, to be straightened even
+	 *            without a steep step in the data
+	 * @return the points either side of the stretch (whose heights stay: the ones between
+	 *         get the straight line between them), or null when the data has no gap there
+	 */
+	public static int[] bridgeSpan(double[] z, double[] at, int from, int to, boolean known)
+	{
+		return bridgeSpan(z, at, from, to, known, null);
+	}
+
+	/** how far apart points filled from coarser data can be and still be one gap at a bridge, m (see bridgeSpan) */
+	public static final double	BRIDGE_JOIN		= 8;
+
+	/**
+	 * As bridgeSpan above, and where the finest data has none at the bridge (a terrain
+	 * model has a hole where a deck was taken out, or under one), the points filled
+	 * from coarser data there (resolutions): from the crossing out while they go on,
+	 * BRIDGE_JOIN apart at most, within BRIDGE_SEARCH. Their heights are another
+	 * terrain's, which needn't step steeply to be wrong.
+	 *
+	 * @param resolutions how far apart the data each point's heights came from has
+	 *            its samples, m (EdgeHeights.resolutions), or null
+	 */
+	public static int[] bridgeSpan(double[] z, double[] at, int from, int to, boolean known, double[] resolutions)
+	{
+		int n = z.length;
+		double total = at[n];
+		int first = from, last = to;
+		boolean steep = false;
+		// the finest data's spacing, and the points filled from coarser data either side of the crossing
+		double fine = Double.NaN;
+		if (resolutions != null)
+			for (double r : resolutions)
+				if (!Double.isNaN(r) && !(r >= fine))
+					fine = r;
+		if (!Double.isNaN(fine))
+		{
+			for (int i = from; ; i = (i + 1) % n)
+			{
+				steep |= coarser(resolutions, i, fine);
+				if (i == to)
+					break;
+			}
+			int reach = from;
+			for (int k = 1; k < n / 2; k++)
+			{
+				int p = (from - k + n) % n;
+				if (forward(at, total, p, from) > BRIDGE_SEARCH || forward(at, total, p, reach) > BRIDGE_JOIN)
+					break;
+				if (coarser(resolutions, p, fine))
+				{
+					reach = p;
+					first = p;
+					steep = true;
+				}
+			}
+			reach = to;
+			for (int k = 1; k < n / 2; k++)
+			{
+				int q = (to + k) % n;
+				if (forward(at, total, to, q) > BRIDGE_SEARCH || forward(at, total, reach, q) > BRIDGE_JOIN)
+					break;
+				if (coarser(resolutions, q, fine))
+				{
+					reach = q;
+					last = q;
+					steep = true;
+				}
+			}
+		}
+		// back from the bridge's start: the farthest steep step's outer point
+		for (int k = 1; k < n / 2; k++)
+		{
+			int p = (from - k + n) % n, q = (p + 1) % n;
+			if (forward(at, total, p, from) > BRIDGE_SEARCH)
+				break;
+			double run = forward(at, total, p, q);
+			if (run > 0 && Math.abs(z[q] - z[p]) / run > BRIDGE_GRADE)
+			{
+				if (forward(at, total, p, from) > forward(at, total, first, from))
+					first = p;
+				steep = true;
+			}
+		}
+		// on from the bridge's end
+		for (int k = 1; k < n / 2; k++)
+		{
+			int q = (to + k) % n, p = (q - 1 + n) % n;
+			if (forward(at, total, to, q) > BRIDGE_SEARCH)
+				break;
+			double run = forward(at, total, p, q);
+			if (run > 0 && Math.abs(z[q] - z[p]) / run > BRIDGE_GRADE)
+			{
+				if (forward(at, total, to, q) > forward(at, total, to, last))
+					last = q;
+				steep = true;
+			}
+		}
+		// within a mapped bridge too
+		for (int i = from; i != to && !steep; i = (i + 1) % n)
+		{
+			int q = (i + 1) % n;
+			double run = forward(at, total, i, q);
+			steep = run > 0 && Math.abs(z[q] - z[i]) / run > BRIDGE_GRADE;
+		}
+		if (!steep && !known)
+			return null;
+		// the margin, then a point either side of the stretch to keep
+		int a = first, b = last;
+		for (int k = 0; k < n / 2 && forward(at, total, a, first) < BRIDGE_MARGIN; k++)
+			a = (a - 1 + n) % n;
+		for (int k = 0; k < n / 2 && forward(at, total, last, b) < BRIDGE_MARGIN; k++)
+			b = (b + 1) % n;
+		a = (a - 1 + n) % n;
+		b = (b + 1) % n;
+		return new int[] { a, b };
+	}
+
+	/**
+	 * The heights between a and b (not theirs) on the straight line between theirs,
+	 * spaced as the points are along the center line: a bridge's deck.
+	 *
+	 * @param at how far along the center line each point is, and (last) the lap's length
+	 */
+	public static void bridge(double[] v, double[] at, int a, int b)
+	{
+		if (v == null)
+			return;
+		int n = v.length;
+		double total = at[n], span = forward(at, total, a, b);
+		if (span <= 0)
+			return;
+		for (int i = (a + 1) % n; i != b; i = (i + 1) % n)
+			v[i] = v[a] + (v[b] - v[a]) * forward(at, total, a, i) / span;
+	}
+
+	/** @return whether a point's heights came from data coarser than fine (resolutions) */
+	private static boolean coarser(double[] resolutions, int i, double fine)
+	{
+		return !Double.isNaN(resolutions[i]) && resolutions[i] > fine + 1e-9;
+	}
+
+	/** @return how far it is from point p forward around the lap to point q, m */
+	static double forward(double[] at, double total, int p, int q)
+	{
+		double d = at[q] - at[p];
+		return d < 0 ? d + total : d;
 	}
 }

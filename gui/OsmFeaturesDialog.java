@@ -102,6 +102,8 @@ public class OsmFeaturesDialog extends JDialog
 	private List<Barriers.Kerb>		kerbs				= new ArrayList<Barriers.Kerb>();
 	/** the marshal posts OpenStreetMap has (motorsport=marshal_post) */
 	private List<Barriers.MarshalPost>	marshalPosts		= new ArrayList<Barriers.MarshalPost>();
+	/** the features' download as read (readRoad), for the pits' buildings and wall */
+	private String					featuresJson;
 	private List<Raceways.Outline>	outlines			= new ArrayList<Raceways.Outline>();
 	/** what the outline and the kerbs give the track, null when they can't (not CSR, experimental) */
 	private RoadSurface.Plan		road;
@@ -255,6 +257,14 @@ public class OsmFeaturesDialog extends JDialog
 		guardRailFenceCheck.setAlignmentX(0);
 		wallRow.setAlignmentX(0);
 		wallOptions.add(guardRailFenceCheck);
+		combineCheck.setAlignmentX(0);
+		wallOptions.add(combineCheck);
+		// (a wall inside the border: CSR's experimental variable widths)
+		combineCheck.setVisible(editorFrame.getVariableBorderWidth());
+		combineCheck.setToolTipText("<html>Where OpenStreetMap has a wall and a fence touching (the fence within " + COMBINE_TOUCH + " m of the wall's face) off the road's edge,<br>"
+			+ "and another barrier further out: the border is a run-off out to past the wall, the wall in it with the fence on its back,<br>"
+			+ "and the side goes on to the barrier beyond. Stretches " + (int) COMBINE_LENGTH + " m long at least.</html>");
+		combineCheck.addActionListener(e -> match());
 		wallOptions.add(javax.swing.Box.createVerticalStrut(4));
 		wallOptions.add(wallRow);
 		options.add(wallOptions, c);
@@ -396,8 +406,10 @@ public class OsmFeaturesDialog extends JDialog
 		c.gridy = 10;
 		options.add(surfacesCheck, c);
 		surfacesCheck.setToolTipText("<html>Each side gets the surface of the ground most of it is on, where OpenStreetMap maps it (grass, sand, gravel, asphalt, concrete, dirt:<br>"
-			+ "an area's surface tag, else landuse=grass, natural=sand and the like; the smallest area at each place, a gravel trap in a field of grass),<br>"
-			+ "when at least half of the side is on such ground, once the barriers have given the sides their widths. Downloads from before need downloading again.</html>");
+			+ "an area's or a run-off's surface tag, else landuse=grass, natural=sand and the like, a run-off with none asphalt; the smallest area at each place,<br>"
+			+ "a gravel trap in a field of grass), when at least half of the side is on such ground, once the barriers have given the sides their widths.<br>"
+			+ "With CSR's experimental preference on, the side gets the surfaces across it: the innermost is the side's own, the others strips out from<br>"
+			+ "its inner edge, the last reaching the barrier (none narrower than " + utils.circuit.RoadSurface.NARROWEST_STRIP + " m). Downloads from before need downloading again.</html>");
 		surfacesCheck.addActionListener(e -> match());
 		c.gridy = 11;
 		options.add(runoffsCheck, c);
@@ -1041,7 +1053,7 @@ public class OsmFeaturesDialog extends JDialog
 						points[i] = frame.xy(outline[i][0], outline[i][1]);
 					lines.add(points);
 				}
-				buildings.add(new gui.view.CircuitView.OsmBuilding(b.part, lines, b.inner, b.kind, b.name, b.height, b.minHeight, b.heightFrom));
+				buildings.add(new gui.view.CircuitView.OsmBuilding(b, lines));
 			}
 		}
 		catch (IOException e)
@@ -1170,6 +1182,7 @@ public class OsmFeaturesDialog extends JDialog
 	{
 		try
 		{
+			featuresJson = json;
 			kerbs = Barriers.parseKerbs(json);
 			outlines = Raceways.parseOutlines(json);
 			splinesDone = false;
@@ -1218,9 +1231,11 @@ public class OsmFeaturesDialog extends JDialog
 			{
 				List<double[][]> ways = new ArrayList<double[][]>();
 				ways.add(xy(r.lat, r.lon));
-				RoadSurface.Runoff near = new RoadSurface.Runoff(r.surface, ways, r.area, r.width);
+				// painted: asphalt painted its colour, when the game has it (a border of it isn't the track's asphalt)
+				String surface = r.gameSurface(this::hasSurface);
+				RoadSurface.Runoff near = new RoadSurface.Runoff(surface, ways, r.area, r.width);
 				near.paved = r.isPaved();
-				near.likeTrack = r.isLikeTrack();
+				near.likeTrack = r.isLikeTrack() && surface.equals(r.surface);
 				nearRunoffs.add(near);
 			}
 		}
@@ -1366,11 +1381,29 @@ public class OsmFeaturesDialog extends JDialog
 				List<double[][]> ways = new ArrayList<double[][]>();
 				for (int i = 0; i < a.lat.size(); i++)
 					ways.add(xy(a.lat.get(i), a.lon.get(i)));
-				list.add(new RoadSurface.Ground(a.surface, ways));
+				list.add(new RoadSurface.Ground(a.gameSurface(this::hasSurface), ways));
 			}
+			// and the run-offs' areas, with their surfaces (asphalt when they have no
+			// surface tag): beside a run-off border its side starts where it ends, so
+			// only what's past the border counts
+			for (Barriers.Runoff r : runoffs)
+				if (r.area)
+				{
+					List<double[][]> ways = new ArrayList<double[][]>();
+					ways.add(xy(r.lat, r.lon));
+					list.add(new RoadSurface.Ground(r.gameSurface(this::hasSurface), ways));
+				}
 		}
-		// not the paved run-offs: they don't give the sides a surface
 		return list;
+	}
+
+	/** @return whether the game's surfaces have this one (painted asphalt for the painted run-offs: Barriers.paintedAsphalt) */
+	private boolean hasSurface(String name)
+	{
+		for (utils.circuit.Surface surface : editorFrame.getDefaultSurfaces())
+			if (name.equals(surface.getName()))
+				return true;
+		return false;
 	}
 
 	/** @return the points in the editor's frame */
@@ -1537,6 +1570,8 @@ public class OsmFeaturesDialog extends JDialog
 		lines = new ArrayList<BarrierSides.Line>();
 		chosen = new ArrayList<Barriers.Barrier>();
 		int[] counts = new int[2];
+		List<Barriers.Barrier> owners = new ArrayList<Barriers.Barrier>();
+		List<double[][]> pieces = new ArrayList<double[][]>();
 		for (Barriers.Barrier b : barriers)
 		{
 			boolean fence = Barriers.FENCE.equals(b.style);
@@ -1545,16 +1580,482 @@ public class OsmFeaturesDialog extends JDialog
 			double[][] points = new double[b.lat.length][];
 			for (int i = 0; i < points.length; i++)
 				points[i] = frame.xy(b.lat[i], b.lon[i]);
-			// a guard rail with a fence on it: built as the fence (its own height is the rail's)
-			if (guardRailFenceCheck.isSelected() && "guard rail".equals(b.kind))
-				lines.add(new BarrierSides.Line(Barriers.FENCE, Barriers.GUARD_RAIL_FENCE, Double.NaN, Double.NaN, points));
-			else
-				lines.add(new BarrierSides.Line(b.style, b.kind, b.height, b.width, points));
+			owners.add(b);
+			pieces.add(points);
 			chosen.add(b);
 			counts[fence ? 1 : 0]++;
 		}
+		// a wall and a fence side by side at the road's edge, with a barrier beyond
+		// them: one wall with a catch fence in the border (combinedWalls), the side on
+		// to the barrier beyond
+		combinedBins[0].clear();
+		combinedBins[1].clear();
+		if (combineCheck.isSelected() && combineCheck.isVisible() && wallsCheck.isSelected() && fencesCheck.isSelected())
+			pieces = combine(owners, pieces);
+		for (int k = 0; k < pieces.size(); k++)
+		{
+			Barriers.Barrier b = owners.get(k);
+			double[][] piece = pieces.get(k);
+			if (piece == null || piece.length < 2)
+				continue;
+			// a guard rail with a fence on it: built as the fence (its own height is the rail's)
+			if (guardRailFenceCheck.isSelected() && "guard rail".equals(b.kind))
+				lines.add(new BarrierSides.Line(Barriers.FENCE, Barriers.GUARD_RAIL_FENCE, Double.NaN, Double.NaN, piece));
+			else
+				lines.add(new BarrierSides.Line(b.style, b.kind, b.height, b.width, piece));
+		}
 		return counts;
 	}
+
+	/**
+	 * CSR, experimental: a wall and a fence side by side at the road's edge, with a
+	 * barrier beyond them, are one wall with a catch fence in the border
+	 * (combinedWalls), the side on to the barrier beyond
+	 */
+	private final JCheckBox	combineCheck	= new JCheckBox("A wall and a fence side by side, with a barrier beyond: one wall with a catch fence in the border", true);
+	/**
+	 * what combine found, by side (0 left, 1 right) and by metre along the lap: how far
+	 * the wall's inner face is out from the road's edge, its width and height, and the
+	 * fence's height
+	 */
+	@SuppressWarnings("unchecked")
+	private final java.util.TreeMap<Integer, double[]>[]	combinedBins	= new java.util.TreeMap[] { new java.util.TreeMap<Integer, double[]>(),
+		new java.util.TreeMap<Integer, double[]>() };
+	/** how many segment sides combinedWalls gave a wall with a fence, the last time */
+	private int												combinedMade;
+	/**
+	 * how far a fence can be from a wall's face and still be one with it, m: touching
+	 * it, as OpenStreetMap maps them (its lines are their middles, a few tenths of a
+	 * meter out either way)
+	 */
+	private static final double								COMBINE_TOUCH	= 0.2;
+	/** the furthest apart a wall's and a fence's lines are looked at, m (the widest wall's half and COMBINE_TOUCH) */
+	private static final double								COMBINE_APART	= 1.5;
+	/** how much further out than them the barrier beyond has to be, m */
+	private static final double								COMBINE_BEYOND	= 1;
+	/** how far apart the points of the barriers are put to find where they touch, m */
+	private static final double								COMBINE_STEP	= 1;
+	/** the shortest stretch of a wall and a fence side by side that's one, m */
+	private static final double								COMBINE_LENGTH	= 10;
+	/** the track's center line for where barriers are beside it, and what it's for */
+	private utils.geo.OsmPits.Centre						centre;
+	private Object[]										centreFor;
+
+	/** @return the track's center line as it is now (worked out again when it's changed) */
+	private utils.geo.OsmPits.Centre centre()
+	{
+		double[] starts = BarrierSides.segmentStarts(editorFrame.getTrackData().getSegments());
+		Object[] key = { editorFrame.getTrackData().getSegments().size(), starts[starts.length - 1], frame };
+		if (centre == null || !java.util.Arrays.equals(centreFor, key))
+		{
+			centre = new utils.geo.OsmPits.Centre(editorFrame);
+			centreFor = key;
+		}
+		return centre;
+	}
+
+	/**
+	 * @return the pieces of barriers, without where a wall and a fence run side by side
+	 *         (touching: the fence no more than COMBINE_TOUCH from the wall's face) off the road's edge with another barrier
+	 *         beyond them on that side, within the distance looked at: those stretches
+	 *         (COMBINE_LENGTH long at least) kept in combinedBins for combinedWalls.
+	 *         A piece cut into two is null, its parts added at the end with the same owner.
+	 */
+	private List<double[][]> combine(List<Barriers.Barrier> owners, List<double[][]> pieces)
+	{
+		utils.geo.OsmPits.Centre track = centre();
+		double reach = distance();
+		int n = pieces.size();
+		// every piece's points a metre apart, where they are beside the track
+		List<List<double[]>> fine = new ArrayList<List<double[]>>();
+		List<List<double[]>> at = new ArrayList<List<double[]>>();
+		for (double[][] piece : pieces)
+		{
+			List<double[]> f = new ArrayList<double[]>(), a = new ArrayList<double[]>();
+			for (int i = 0; i < piece.length; i++)
+			{
+				if (i == 0)
+					f.add(piece[0]);
+				else
+				{
+					double[] p = piece[i - 1], q = piece[i];
+					int steps = Math.max(1, (int) Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / COMBINE_STEP));
+					for (int k = 1; k <= steps; k++)
+						f.add(k == steps ? q : new double[] { p[0] + (q[0] - p[0]) * k / steps, p[1] + (q[1] - p[1]) * k / steps });
+				}
+			}
+			for (double[] p : f)
+				a.add(track.locate(p[0], p[1]));
+			fine.add(f);
+			at.add(a);
+		}
+		// the points by where they are: a grid for the nearest, and by side and metre along for what's beyond
+		double cell = 2 * COMBINE_APART;
+		java.util.Map<Long, List<int[]>> grid = new java.util.HashMap<Long, List<int[]>>();
+		java.util.Map<Long, List<int[]>> along = new java.util.HashMap<Long, List<int[]>>();
+		for (int k = 0; k < n; k++)
+			for (int i = 0; i < fine.get(k).size(); i++)
+			{
+				double[] p = fine.get(k).get(i), l = at.get(k).get(i);
+				if (l == null || !(l[2] > -0.5) || l[2] > reach)
+					continue;
+				grid.computeIfAbsent(cellKey(Math.floor(p[0] / cell), Math.floor(p[1] / cell)), x -> new ArrayList<int[]>()).add(new int[] { k, i });
+				along.computeIfAbsent(alongKey(l[1] > 0, (int) Math.floor(l[0])), x -> new ArrayList<int[]>()).add(new int[] { k, i });
+			}
+		double lap = track.lap;
+		boolean[][] cut = new boolean[n][];
+		for (int k = 0; k < n; k++)
+			cut[k] = new boolean[fine.get(k).size()];
+		java.util.TreeMap<Integer, double[]>[] found = new java.util.TreeMap[] { new java.util.TreeMap<Integer, double[]>(), new java.util.TreeMap<Integer, double[]>() };
+		for (int k = 0; k < n; k++)
+		{
+			Barriers.Barrier wall = owners.get(k);
+			if (!Barriers.WALL.equals(wall.style))
+				continue;
+			Barriers.Profile wallProfile = Barriers.profile(wall.kind);
+			double wallWidth = Double.isNaN(wall.width) ? wallProfile.width : wall.width;
+			double wallHeight = Double.isNaN(wall.height) ? wallProfile.height : wall.height;
+			for (int i = 0; i < fine.get(k).size(); i++)
+			{
+				double[] p = fine.get(k).get(i), l = at.get(k).get(i);
+				if (l == null || !(l[2] > -0.5) || l[2] > reach)
+					continue;
+				boolean right = l[1] > 0;
+				// a fence beside it, on the same side of the track
+				int[] partner = null;
+				// (touching it: no further than its face and COMBINE_TOUCH)
+				double best = Math.min(COMBINE_APART, wallWidth / 2 + COMBINE_TOUCH);
+				long cx = (long) Math.floor(p[0] / cell), cy = (long) Math.floor(p[1] / cell);
+				for (long gx = cx - 1; gx <= cx + 1; gx++)
+					for (long gy = cy - 1; gy <= cy + 1; gy++)
+						for (int[] q : grid.getOrDefault(cellKey(gx, gy), java.util.Collections.<int[]> emptyList()))
+						{
+							if (q[0] == k || !Barriers.FENCE.equals(owners.get(q[0]).style))
+								continue;
+							double[] qp = fine.get(q[0]).get(q[1]), ql = at.get(q[0]).get(q[1]);
+							double d = Math.hypot(qp[0] - p[0], qp[1] - p[1]);
+							if (d <= best && (ql[1] > 0) == right)
+							{
+								best = d;
+								partner = q;
+							}
+						}
+				if (partner == null)
+					continue;
+				double[] fl = at.get(partner[0]).get(partner[1]);
+				double outer = Math.max(l[2] + wallWidth / 2, fl[2]);
+				// and another barrier beyond them
+				boolean beyond = false;
+				for (int m = -2; m <= 2 && !beyond; m++)
+				{
+					int key = (int) (((Math.floor(l[0]) + m) % lap + lap) % lap);
+					for (int[] r : along.getOrDefault(alongKey(right, key), java.util.Collections.<int[]> emptyList()))
+					{
+						if (r[0] == k || r[0] == partner[0])
+							continue;
+						double[] rl = at.get(r[0]).get(r[1]);
+						if (rl[2] > outer + COMBINE_BEYOND)
+						{
+							beyond = true;
+							break;
+						}
+					}
+				}
+				if (!beyond)
+					continue;
+				cut[k][i] = true;
+				cut[partner[0]][partner[1]] = true;
+				Barriers.Barrier fence = owners.get(partner[0]);
+				double fenceHeight = Double.isNaN(fence.height) ? Barriers.profile(fence.kind).height : fence.height;
+				found[right ? 1 : 0].put((int) Math.floor(l[0]), new double[] { Math.max(0, l[2] - wallWidth / 2), wallWidth, wallHeight, fenceHeight });
+			}
+		}
+		// only stretches COMBINE_LENGTH long at least: the shorter ones as they are
+		for (int side = 0; side < 2; side++)
+		{
+			List<Integer> run = new ArrayList<Integer>();
+			Integer previous = null;
+			for (Integer key : new ArrayList<Integer>(found[side].keySet()))
+			{
+				if (previous != null && key - previous > 3)
+				{
+					keepIfLong(run, found[side], side);
+					run.clear();
+				}
+				run.add(key);
+				previous = key;
+			}
+			keepIfLong(run, found[side], side);
+		}
+		// the barriers cut where they're one, along the stretches kept
+		List<double[][]> result = new ArrayList<double[][]>(pieces);
+		for (int k = 0; k < n; k++)
+		{
+			boolean any = false;
+			for (int i = 0; i < cut[k].length; i++)
+			{
+				double[] l = at.get(k).get(i);
+				cut[k][i] &= l != null && combinedBins[l[1] > 0 ? 1 : 0].containsKey((int) Math.floor(l[0]));
+				any |= cut[k][i];
+			}
+			if (!any)
+				continue;
+			result.set(k, null);
+			List<double[]> part = new ArrayList<double[]>();
+			for (int i = 0; i <= cut[k].length; i++)
+			{
+				if (i == cut[k].length || cut[k][i])
+				{
+					if (part.size() >= 2)
+					{
+						owners.add(owners.get(k));
+						result.add(part.toArray(new double[0][]));
+					}
+					part = new ArrayList<double[]>();
+				}
+				else
+					part.add(fine.get(k).get(i));
+			}
+		}
+		return result;
+	}
+
+	/** Keeps a stretch of a wall and a fence side by side in combinedBins when it's COMBINE_LENGTH long at least */
+	private void keepIfLong(List<Integer> run, java.util.TreeMap<Integer, double[]> found, int side)
+	{
+		if (run.size() < 2 || run.get(run.size() - 1) - run.get(0) < COMBINE_LENGTH)
+			return;
+		for (Integer key : run)
+			combinedBins[side].put(key, found.get(key));
+	}
+
+	private static long cellKey(double x, double y)
+	{
+		return ((long) x << 32) ^ ((long) y & 0xffffffffL);
+	}
+
+	private static long alongKey(boolean right, int metre)
+	{
+		return (right ? 1L << 40 : 0) | metre;
+	}
+
+	/**
+	 * Where combine found a wall and a fence side by side (most of a segment side): the
+	 * border out to past the wall, its strips (BorderStrip) a plan up to the wall (a
+	 * curb border keeps its curb as its own slice before it), the wall where the barrier
+	 * is with the fence on its rear, and a plan beyond out to the border's edge (the
+	 * run-off: what the border had, or the side's surface); the side on to the barrier
+	 * beyond as it was matched. The side after one has its own border again, and no
+	 * strips.
+	 *
+	 * @return how many segment sides got a wall with a fence
+	 */
+	private int combinedWalls(utils.undo.UndoGroup undo)
+	{
+		utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+		double[] starts = BarrierSides.segmentStarts(segments);
+		int n = segments.size();
+		int lap = (int) Math.ceil(starts[n]);
+		int made = 0;
+		for (int sideIndex = 0; sideIndex < 2; sideIndex++)
+		{
+			boolean right = sideIndex == 1;
+			java.util.TreeMap<Integer, double[]> bins = combinedBins[sideIndex];
+			if (bins.isEmpty())
+				continue;
+			List<utils.circuit.GameSides.State> was = new ArrayList<utils.circuit.GameSides.State>();
+			List<double[]> walls = new ArrayList<double[]>();
+			for (int i = 0; i < n; i++)
+			{
+				was.add(utils.circuit.GameSides.of(segments.get(i), right, editorFrame));
+				int from = (int) Math.floor(starts[i]), to = (int) Math.ceil(starts[i + 1]), count = 0;
+				double[] sum = new double[5];
+				for (int m = from; m < to; m++)
+				{
+					double[] bin = bins.get(((m % lap) + lap) % lap);
+					if (bin == null)
+						continue;
+					count++;
+					for (int v = 0; v < bin.length; v++)
+						sum[v] += bin[v];
+				}
+				if (count < 0.5 * (starts[i + 1] - starts[i]))
+				{
+					walls.add(null);
+					continue;
+				}
+				for (int v = 0; v < 5; v++)
+					sum[v] /= count;
+				walls.add(sum);
+			}
+			// where two meet, the wall halfway between theirs, so it has no step
+			for (int i = 0; i < n; i++)
+			{
+				utils.circuit.Segment segment = segments.get(i);
+				utils.circuit.SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				utils.circuit.GameSides.State state = was.get(i);
+				double[] w = walls.get(i), before = walls.get((i + n - 1) % n), after = walls.get((i + 1) % n);
+				if (w != null)
+				{
+					undo.add(new utils.undo.UndoSegmentChange(editorFrame, segment));
+					double dStart = before == null ? w[0] : (before[0] + w[0]) / 2, dEnd = after == null ? w[0] : (w[0] + after[0]) / 2;
+					double total0 = state.borderStartWidth + state.sideStartWidth, total1 = state.borderEndWidth + state.sideEndWidth;
+					// (a run-off: a plan border, or a curb border whose own slice is the kerb before the run-off's plan strip)
+					boolean kerbRunoff = "curb".equals(state.borderStyle) && utils.circuit.BorderStrip.isRunoff(state.borderStrips);
+					boolean plan = "plan".equals(state.borderStyle) || kerbRunoff;
+					// the border out to past the wall, at least: no further than the side's outer edge
+					double b0 = Math.min(total0, Math.max(plan ? state.borderStartWidth : 0, dStart + w[1]));
+					double b1 = Math.min(total1, Math.max(plan ? state.borderEndWidth : 0, dEnd + w[1]));
+					// a curb border keeps its curb as its own slice, no wider than the wall's distance, a plan strip on
+					// to the wall (BorderStrip); any other is a plan up to the wall
+					boolean curb = "curb".equals(state.borderStyle);
+					// (a run-off's kerb: only its own slice)
+					double own0 = kerbRunoff ? utils.circuit.BorderStrip.ownWidth(state.borderStrips, 0, state.borderStartWidth) : state.borderStartWidth;
+					double own1 = kerbRunoff ? utils.circuit.BorderStrip.ownWidth(state.borderStrips, 1, state.borderEndWidth) : state.borderEndWidth;
+					double c0 = curb ? Math.min(own0, dStart) : 0, c1 = curb ? Math.min(own1, dEnd) : 0;
+					if (!plan && !curb)
+					{
+						side.setBorderStyle("plan");
+						side.setBorderSurface(state.sideSurface);
+						side.setBorderHeight(0);
+						side.setBorderStartHeight(Double.NaN);
+						side.setBorderEndHeight(Double.NaN);
+					}
+					side.setBorderWidth(Math.round(Math.min(b0, b1) * 100) / 100.0);
+					side.setBorderStartWidth(Math.round(b0 * 100) / 100.0);
+					side.setBorderEndWidth(Math.round(b1 * 100) / 100.0);
+					side.setSideStartWidth(Math.max(0, Math.round((total0 - b0) * 100) / 100.0));
+					side.setSideEndWidth(Math.max(0, Math.round((total1 - b1) * 100) / 100.0));
+					// the wall with its fence on its back, away from the road, then the plan out to the border's edge
+					String around = kerbRunoff ? state.borderStrips.get(0).getSurface() : plan ? null : state.sideSurface;
+					List<utils.circuit.BorderStrip> strips = new ArrayList<utils.circuit.BorderStrip>();
+					double width = cm(w[1]);
+					utils.circuit.BorderStrip wall = new utils.circuit.BorderStrip(utils.circuit.BorderStrip.WALL, Double.NaN, Double.NaN, width, width,
+						cm(w[2]), Double.NaN, null, null, cm(w[3]), Barriers.profile("fence").surface, utils.circuit.BorderStrip.REAR);
+					if (curb && (c0 > 0 || c1 > 0))
+					{
+						strips.add(new utils.circuit.BorderStrip(null, cm(c0), cm(c1), cm(dStart - c0), cm(dEnd - c1), Double.NaN, Double.NaN, around, null,
+							Double.NaN, null, null));
+						strips.add(wall);
+					}
+					else
+						strips.add(wall.withDistances(cm(dStart), cm(dEnd)));
+					strips.add(new utils.circuit.BorderStrip(null, Double.NaN, Double.NaN, around));
+					side.setBorderStrips(strips);
+					made++;
+				}
+				else if (before != null)
+				{
+					// after one: its own border again, no wall or fence carried on
+					undo.add(new utils.undo.UndoSegmentChange(editorFrame, segment));
+					side.setBorderStyle(state.borderStyle);
+					side.setBorderSurface(state.borderSurface);
+					side.setBorderWidth(state.borderWidth);
+					if (state.borderStartWidth != state.borderEndWidth)
+					{
+						side.setBorderStartWidth(state.borderStartWidth);
+						side.setBorderEndWidth(state.borderEndWidth);
+					}
+					side.setBorderHeight(state.borderHeight);
+					side.setBorderStrips(null);
+				}
+			}
+		}
+		return made;
+	}
+
+	/** @return a length to a centimetre */
+	private static double cm(double v)
+	{
+		return Math.round(v * 100) / 100.0;
+	}
+
+	/**
+	 * @return whether the track has its pits (Properties > Pits: a side, and a pit start
+	 *         and end it has), whose border stands for the pit wall
+	 */
+	private boolean pitsMade()
+	{
+		utils.circuit.Pits pits = editorFrame.getTrackData().getMainTrack().getPits();
+		if (pits == null || pits.getSide() == null || pits.getStart() == null || pits.getEnd() == null)
+			return false;
+		boolean start = false, end = false;
+		for (utils.circuit.Segment segment : editorFrame.getTrackData().getSegments())
+		{
+			start |= pits.getStart().equals(segment.getName());
+			end |= pits.getEnd().equals(segment.getName());
+		}
+		return start && end;
+	}
+
+	/**
+	 * Takes out the walls in the borders that Import features put there before (a wall
+	 * and a fence touching, or, before, a barrier along the pit entry or exit: wall and
+	 * fence strips, BorderStrip), so one that isn't found again isn't left behind. Not along the pits once they're made: the pit wall is theirs.
+	 */
+	private void clearImportedWalls(utils.undo.UndoGroup undo)
+	{
+		utils.SegmentVector segments = editorFrame.getTrackData().getSegments();
+		utils.circuit.Pits pits = editorFrame.getTrackData().getMainTrack().getPits();
+		boolean[] pitsProper = new boolean[segments.size()];
+		if (pitsMade())
+		{
+			int n = segments.size(), from = -1, to = -1;
+			for (int i = 0; i < n; i++)
+			{
+				if (pits.getStart().equals(segments.get(i).getName()))
+					from = i;
+				if (pits.getEnd().equals(segments.get(i).getName()))
+					to = i;
+			}
+			for (int i = from; ; i = (i + 1) % n)
+			{
+				pitsProper[i] = true;
+				if (i == to)
+					break;
+			}
+		}
+		boolean pitRight = pits != null && "right".equals(pits.getSide());
+		for (int i = 0; i < segments.size(); i++)
+		{
+			utils.circuit.Segment segment = segments.get(i);
+			for (boolean right : new boolean[] { false, true })
+			{
+				if (pitsProper[i] && right == pitRight)
+					continue;
+				utils.circuit.SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				List<utils.circuit.BorderStrip> strips = side.getBorderStrips(), kept = new ArrayList<utils.circuit.BorderStrip>();
+				for (utils.circuit.BorderStrip s : strips)
+					if (!s.isWall() && !s.isFence())
+						kept.add(s);
+				if (kept.size() == strips.size())
+					continue;
+				undo.add(new utils.undo.UndoSegmentChange(editorFrame, segment));
+				// what's left of the strips without the walls and fences: plans (and curbs) one after another; a run-off's
+				// plan from its kerb out to the border's edge where they're plans only, else as they are
+				boolean plans = true;
+				for (utils.circuit.BorderStrip s : kept)
+					plans &= s.isPlan();
+				utils.circuit.BorderStrip first = kept.isEmpty() ? null : kept.get(0);
+				if (plans && first != null && first.hasDistance() && (first.getStartDistance() > 0 || first.getEndDistance() > 0))
+				{
+					List<utils.circuit.BorderStrip> runoff = new ArrayList<utils.circuit.BorderStrip>();
+					runoff.add(first.withWidths(Double.NaN, Double.NaN));
+					side.setBorderStrips(runoff);
+				}
+				else if (plans)
+					side.setBorderStrips(null);
+				else
+				{
+					// (the last one out to the border's edge)
+					utils.circuit.BorderStrip last = kept.get(kept.size() - 1);
+					kept.set(kept.size() - 1, last.withWidths(Double.NaN, Double.NaN));
+					side.setBorderStrips(kept);
+				}
+			}
+		}
+	}
+
 
 	/**
 	 * The track's frame from its georeference as it is now, and what the download
@@ -1647,6 +2148,9 @@ public class OsmFeaturesDialog extends JDialog
 				+ (refitted ? ", and the corners whose sides are zipped fitted as " + refittedAs.toString().toLowerCase(java.util.Locale.ROOT) : "") + ".\n\n");
 		text.append(String.format(Locale.US, "OpenStreetMap has %d walls and the like and %d fences here (%s).\n\n", counts[0], counts[1], kinds()));
 		text.append(BarrierSides.summary(plan, lines.size()));
+		if (!combinedBins[0].isEmpty() || !combinedBins[1].isEmpty())
+			text.append(String.format(Locale.US, "\n\nA wall and a fence side by side, with a barrier beyond: %d m on the left, %d m on the right, built as one wall with a catch fence in the border, the side on to the barrier beyond.",
+				combinedBins[0].size(), combinedBins[1].size()));
 		if (!positionsCheck.isSelected())
 			text.append("\n\nOnly the barriers' types go on the sides: their widths stay as they are, and no segment is split for barriers.");
 		if (editorFrame.getVariableBorderWidth())
@@ -1742,7 +2246,7 @@ public class OsmFeaturesDialog extends JDialog
 		// not while the barriers or the ground's heights are downloading: the download
 		// turns it back on when it's done
 		applyButton.setEnabled(worker == null && (!plan.changes.isEmpty() || roadChanges() || !cuts().isEmpty()
-				|| surfacesCheck.isSelected() && !grounds.isEmpty()
+				|| surfacesCheck.isSelected() && (!grounds.isEmpty() || !runoffs.isEmpty())
 				|| runoffsCheck.isSelected() && !runoffs.isEmpty()));
 	}
 
@@ -2907,6 +3411,17 @@ public class OsmFeaturesDialog extends JDialog
 			plan.typesOnly = !positionsCheck.isSelected();
 			undo.add(BarrierSides.apply(editorFrame, plan));
 		}
+		// the walls an import before put in the borders (at a distance out), gone: made again below where they still are
+		if (!plan.changes.isEmpty() && positionsCheck.isSelected() && editorFrame.getVariableBorderWidth())
+			clearImportedWalls(undo);
+		// a wall and a fence side by side, with a barrier beyond: one wall with a fence in the border
+		combinedMade = 0;
+		if (!plan.changes.isEmpty() && positionsCheck.isSelected() && editorFrame.getVariableBorderWidth()
+			&& (!combinedBins[0].isEmpty() || !combinedBins[1].isEmpty()))
+		{
+			editorFrame.refresh();
+			combinedMade = combinedWalls(undo);
+		}
 		// two parts of the track's sides that end on one barrier, or on barriers close
 		// together, kept apart: trackgen's terrain goes round their edges as one outline
 		int[] untangled = new int[2];
@@ -2953,17 +3468,22 @@ public class OsmFeaturesDialog extends JDialog
 			levelled = count[0];
 		}
 		// the sides' surfaces, from the ground they're on with their widths as they are now
-		int surfaced = 0;
-		if (surfacesCheck.isSelected() && !grounds.isEmpty())
+		int surfaced = 0, stripped = 0;
+		if (surfacesCheck.isSelected() && (!grounds.isEmpty() || !runoffs.isEmpty()))
 		{
 			editorFrame.refresh();
 			progress("Giving the sides the surfaces of the ground beside the track...");
-			List<RoadSurface.SideSurface> sides = RoadSurface.sideSurfaces(editorFrame, grounds());
+			// CSR, experimental: the surfaces across each side, as strips (SideStrip)
+			List<RoadSurface.SideSurface> sides = editorFrame.getVariableBorderWidth() ? RoadSurface.sideStrips(editorFrame, grounds())
+				: RoadSurface.sideSurfaces(editorFrame, grounds());
 			utils.undo.UndoInterface step = RoadSurface.applySideSurfaces(editorFrame, sides);
 			if (step != null)
 			{
 				undo.add(step);
 				surfaced = sides.size();
+				for (RoadSurface.SideSurface side : sides)
+					if (side.strips != null && !side.strips.isEmpty())
+						stripped++;
 			}
 		}
 		// CSR, experimental: a curb's or a plan border's end next to a side with none
@@ -3051,7 +3571,8 @@ public class OsmFeaturesDialog extends JDialog
 		if (marshals > 0)
 			results.add(marshals + " marshal post" + (marshals == 1 ? " is an object" : "s are objects") + " of the type \"" + utils.circuit.MarshalPosts.TYPE + "\".");
 		if (surfaced > 0)
-			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on." : "s have the surface of the ground they're on."));
+			results.add(surfaced + " segment side" + (surfaced == 1 ? " has the surface of the ground it's on" : "s have the surfaces of the ground they're on")
+				+ (stripped > 0 ? ", " + stripped + " with strips of other surfaces across " + (stripped == 1 ? "it." : "them.") : "."));
 		if (curbed > 0)
 			results.add(curbed + " segment side" + (curbed == 1 ? " has a curb" : "s have curbs") + " from the kerbs.");
 		if (tapered[1] > 0)

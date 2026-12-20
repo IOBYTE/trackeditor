@@ -595,16 +595,41 @@ public class XmlWriter
 		addBorderValues(side, csr, "height", height, startHeight, endHeight, keepEnds);
 		addContent(side, "surface", part.getBorderSurface());
 		addContent(side, "style", part.getBorderStyle());
-		// CSR's experimental curb inside a plan border (SegmentSide.curbStartWidth), as
-		// the segment sets it (the next segments carry it on): a game that doesn't read
-		// it builds a plain plan border; dropped without the experimental preference
-		if (csr && shape != null)
+		// CSR's experimental border strips, laid out from the road's edge after its own
+		// slice (BorderStrip): a "Strips" section, each a section numbered from 1, as a
+		// side's; dropped without the experimental preference
+		if (csr && shape != null && part.hasBorderStrips())
 		{
-			addContent(side, "curb start width", "m", part.getCurbStartWidth());
-			addContent(side, "curb end width", "m", part.getCurbEndWidth());
-			addContent(side, "curb start height", "m", part.getCurbStartHeight());
-			addContent(side, "curb end height", "m", part.getCurbEndHeight());
-			addContent(side, "curb surface", part.getCurbSurface());
+			Element strips = new Element("section");
+			strips.setAttribute(new Attribute("name", "Strips"));
+			int number = 1;
+			for (utils.circuit.BorderStrip strip : part.getBorderStrips())
+			{
+				Element section = new Element("section");
+				section.setAttribute(new Attribute("name", Integer.toString(number++)));
+				addContent(section, "style", strip.getStyle());
+				addContent(section, "start distance", "m", strip.getStartDistance());
+				addContent(section, "end distance", "m", strip.getEndDistance());
+				// (a fence has no width, a plan or fence no height: not written)
+				if (!strip.isFence())
+				{
+					addContent(section, "start width", "m", strip.getStartWidth());
+					addContent(section, "end width", "m", strip.getEndWidth());
+				}
+				if (strip.hasHeight())
+				{
+					addContent(section, "start height", "m", strip.getStartHeight());
+					addContent(section, "end height", "m", strip.getEndHeight());
+				}
+				if (!strip.isFence())
+					addContent(section, "surface", strip.getSurface());
+				addContent(section, "fence style", strip.getFenceStyle());
+				addContent(section, "fence height", "m", strip.getFenceHeight());
+				addContent(section, "fence surface", strip.getFenceSurface());
+				addContent(section, "fence position", strip.getFencePosition());
+				strips.addContent(section);
+			}
+			side.addContent(strips);
 		}
 
 		return side;
@@ -724,6 +749,26 @@ public class XmlWriter
 				addContent(side, "edge mode", SegmentSide.EDGE_SPLINE);
 			addContent(side, "start tangent", "%", part.getSideStartTangent());
 			addContent(side, "end tangent", "%", part.getSideEndTangent());
+			// and its strips with surfaces of their own, out from its inner edge
+			// (SideStrip): a "Strips" section, each a section numbered from 1
+			if (part.hasStrips())
+			{
+				Element strips = new Element("section");
+				strips.setAttribute(new Attribute("name", "Strips"));
+				int number = 1;
+				for (utils.circuit.SideStrip strip : part.getStrips())
+				{
+					Element section = new Element("section");
+					section.setAttribute(new Attribute("name", Integer.toString(number++)));
+					addContent(section, "start distance", "m", strip.getStartDistance());
+					addContent(section, "end distance", "m", strip.getEndDistance());
+					addContent(section, "start width", "m", strip.getStartWidth());
+					addContent(section, "end width", "m", strip.getEndWidth());
+					addContent(section, "surface", strip.getSurface());
+					strips.addContent(section);
+				}
+				side.addContent(strips);
+			}
 		}
 
 		return side;
@@ -1072,6 +1117,8 @@ public class XmlWriter
 		// would build the track in floats again, away from its 3D model
 		if (trackContext.getCarsSportsRacing() && trackContext.getTrackData().getHeader().getLoaderPrecision() != null)
 			addContent(header, "loader precision", trackContext.getTrackData().getHeader().getLoaderPrecision());
+		if (trackContext.getCarsSportsRacing() && trackContext.getTrackData().getHeader().getWallWidth() != null)
+			addContent(header, "wall width", trackContext.getTrackData().getHeader().getWallWidth());
 
 		if (trackContext.getTrackData().getHeader().getAuthor() != null)
 		{

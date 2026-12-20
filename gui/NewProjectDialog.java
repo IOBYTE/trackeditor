@@ -257,14 +257,14 @@ public class NewProjectDialog extends JDialog
 	/**
 	 * When the path is a tracks folder's folder for the category chosen before, it
 	 * becomes that tracks folder's folder for the new category: the game finds the
-	 * track by its category (see EditorFrame.getTracksDirectories).
+	 * track by its category (see EditorFrame.getNewTrackDirectories).
 	 */
 	private void followCategory()
 	{
 		String category = (String) trackCategoryComboBox.getSelectedItem();
 		if (pathTextField != null && lastCategory != null)
 		{
-			for (File tracks : editorFrame.getTracksDirectories())
+			for (File tracks : editorFrame.getNewTrackDirectories())
 			{
 				if (new File(pathTextField.getText()).getAbsoluteFile().equals(new File(tracks, lastCategory).getAbsoluteFile()))
 				{
@@ -285,7 +285,7 @@ public class NewProjectDialog extends JDialog
 	{
 		String category = trackCategoryComboBox.getSelectedItem().toString();
 		String local = editorFrame.getLocalDirectory(editorFrame.getGameType());
-		for (File tracks : editorFrame.getTracksDirectories())
+		for (File tracks : editorFrame.getNewTrackDirectories())
 		{
 			File categoryDir = new File(tracks, category);
 			if (categoryDir.isDirectory() && categoryDir.canWrite())

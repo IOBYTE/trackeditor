@@ -1,0 +1,7 @@
+oval/oval.xml: Segment front Right Border strip 1's style "kerb" isn't plan, curb, wall or fence: it's built as a plan.
+oval/oval.xml: Segment front Right Border strip 2's fence style "net" isn't fence, fence1 or fence2: the game draws it as a fence.
+oval/oval.xml: Segment front Right Border strip 2's fence position "top" isn't front, middle or rear: it stands in the middle.
+oval/oval.xml: Segment front Right Border strip 3 is a plan, which doesn't use its heights, fence keys, fence position: they do nothing.
+oval/oval.xml: Segment front Right Border strip 4 is a fence, which doesn't use its widths, surface (a fence's is its fence surface): they do nothing.
+1 track checked: 5 messages (closure not checked: add --trackgen)
+exit 1

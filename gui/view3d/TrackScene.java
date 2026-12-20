@@ -794,6 +794,25 @@ public abstract class TrackScene
 	}
 
 	/** CHECKDISPLIST: the surface's texture and mapping, with a new strip when the texture changes. */
+	/**
+	 * CSR: where pit 1 starts, from the start line, m, and the pits' length; 0 when
+	 * it has none. A pit box surface's texture (see pitBox) is drawn one tile a pit
+	 * from there, as trackgen draws it (isPitBoxSurface)
+	 */
+	protected float		pitTexStart, pitTexLen;
+	/** whether the last checkDispList started its list's texture again at pit 1 */
+	protected boolean	pitRestart;
+
+	/**
+	 * @return whether a surface's texture is a pit box's ("asphalt-pits",
+	 *         "concrete-pits", "road1-pits"...): a picture of one pit, which CSR's
+	 *         trackgen lines up with the pit doors
+	 */
+	public static boolean pitBox(String surfaceName)
+	{
+		return surfaceName != null && surfaceName.endsWith("-pits");
+	}
+
 	protected void checkDispList(String surfaceName, String name, int id, float off)
 	{
 		Surface surface = surfaceName == null ? null : RoadTexture.findSurface(trackContext, surfaceName);
@@ -818,7 +837,10 @@ public abstract class TrackScene
 		}
 		curRaceline = layer.isEmpty() ? null : layer;
 		boolean surfaceChange = !torcs() && curDoubleSided != prevDoubleSided;
-		if (curTexId != prevTexId || surfaceChange || startNeeded)
+		// a pit box texture starts again at pit 1 (and nowhere else, see below)
+		boolean pitTex = pitTexLen > 0 && pitBox(surfaceName);
+		pitRestart = pitTex && off == pitTexStart;
+		if (curTexId != prevTexId || surfaceChange || startNeeded || pitRestart)
 		{
 			String type = surface == null ? null : surface.getTextureType();
 			curTexType = type == null || type.equals("continuous") ? 1 : 0;
@@ -826,6 +848,13 @@ public abstract class TrackScene
 			curTexLink = link == null || link.equals("yes");
 			curTexOffset = surface != null && "yes".equals(surface.getTextureStartOnBoundary()) ? -off : 0;
 			curTexSize = surface == null || Double.isNaN(surface.getTextureSize()) ? 20 : (float) surface.getTextureSize();
+			if (pitTex)
+			{
+				// one tile a pit, from pit 1 on; before it counted back from it round the track
+				curTexLink = true;
+				curTexSize = pitTexLen;
+				curTexOffset = -pitTexStart + (off < pitTexStart ? track.length() : 0);
+			}
 			prevTexId = curTexId;
 			prevDoubleSided = curDoubleSided;
 			newDispList(true, name, id);
@@ -1189,7 +1218,7 @@ public abstract class TrackScene
 		GameTrack.LocalPos pit = pits.pits.get(0);
 		startNeeded = true;
 		checkDispList3("concrete2" + ext, "P" + uid++ + "ts", pit.seg.id);
-		float[] xy = GameTrack.local2Global(pit.seg, pit.toStart, pit.toRight);
+		float[] xy = pits.global(pit, pit.toStart, pit.toRight);
 		float[] n = GameTrack.sideNormal(pit.seg, xy[0], xy[1], pits.side);
 		float z2 = track.heightG(pit.seg, xy[0], xy[1]);
 		// Speed Dreams and CSR wind the caps the same way at both ends, TORCS by the side
@@ -1205,7 +1234,7 @@ public abstract class TrackScene
 			pit = p;
 			startNeeded = true;
 			checkDispList3("concrete" + ext, "P" + uid++ + "ts", pit.seg.id);
-			xy = GameTrack.local2Global(pit.seg, pit.toStart, pit.toRight);
+			xy = pits.global(pit, pit.toStart, pit.toRight);
 			float x2 = xy[0], y2 = xy[1];
 			n = GameTrack.sideNormal(pit.seg, x2, y2, pits.side);
 			z2 = track.heightG(pit.seg, x2, y2);
@@ -1241,7 +1270,7 @@ public abstract class TrackScene
 		// the cap after the last pit
 		startNeeded = true;
 		checkDispList3("concrete2" + ext, "P" + uid++ + "ts", pit.seg.id);
-		xy = GameTrack.local2Global(pit.seg, pit.toStart, pit.toRight);
+		xy = pits.global(pit, pit.toStart, pit.toRight);
 		n = GameTrack.sideNormal(pit.seg, xy[0], xy[1], pits.side);
 		float x = right ? xy[0] + pits.len * n[1] : xy[0] - pits.len * n[1];
 		float y = right ? xy[1] - pits.len * n[0] : xy[1] + pits.len * n[0];
@@ -1283,7 +1312,7 @@ public abstract class TrackScene
 			// the game's pit position: the middle of the pit, half its width in from
 			// the building; "to start" a length even in a curve, as for the buildings
 			float toRight = right ? p.toRight + width / 2 : p.toRight - width / 2;
-			float[] xy = GameTrack.local2Global(p.seg, p.toStart + half, toRight);
+			float[] xy = pits.global(p, p.toStart + half, toRight);
 			float[] n = GameTrack.sideNormal(p.seg, xy[0], xy[1], pits.side);
 			startNeeded = true;
 			String texture = pitNumberTexture(uid, 0);
@@ -1342,7 +1371,7 @@ public abstract class TrackScene
 		for (GameTrack.LocalPos p : pits.pits)
 		{
 			float toRight = right ? p.toRight + width / 2 : p.toRight - width / 2;
-			float[] xy = GameTrack.local2Global(p.seg, p.toStart + half, toRight);
+			float[] xy = pits.global(p, p.toStart + half, toRight);
 			float[] n = GameTrack.sideNormal(p.seg, xy[0], xy[1], pits.side);
 			// as the game has it: only x is moved
 			float x0 = xy[0] - width / 2 * n[0] - quarter * n[1], y0 = xy[1];

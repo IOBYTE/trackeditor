@@ -1,0 +1,8 @@
+oval/oval.xml:135: Main Track/Track Segments/front/Right Border/curb start width: the editor doesn't read it, so saving removes it
+oval/oval.xml:136: Main Track/Track Segments/front/Right Border/wall start width: the editor doesn't read it, so saving removes it
+oval/oval.xml:137: Main Track/Track Segments/front/Right Border/wall height: the editor doesn't read it, so saving removes it
+oval/oval.xml:138: Main Track/Track Segments/front/Right Border/wall start distance: the editor doesn't read it, so saving removes it
+oval/oval.xml:139: Main Track/Track Segments/front/Right Border/fence height: the editor doesn't read it, so saving removes it
+oval/oval.xml:140: Main Track/Track Segments/front/Right Border/fence start distance: the editor doesn't read it, so saving removes it
+1 track checked: 6 messages (closure not checked: add --trackgen)
+exit 1

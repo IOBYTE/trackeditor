@@ -1,0 +1,4 @@
+oval/oval.xml: Segment front Right side start width is -2 m, less than 0. The game builds the side back over the border and the track. Set 0 for no side.
+oval/oval.xml: Segment front Right barrier width is -0.5 m, less than 0. The game builds the wall back over the side, towards the track.
+1 track checked: 2 messages (closure not checked: add --trackgen)
+exit 1

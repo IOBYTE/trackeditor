@@ -32,6 +32,9 @@ public class Project
 	private int frameY = 0;
 	private int segmentEditorX = 0;
 	private int segmentEditorY = 0;
+	/** the segment editor's size, as last left; 0 for its own */
+	private int segmentEditorWidth = 0;
+	private int segmentEditorHeight = 0;
 	private int propertiesEditorX = 0;
 	private int propertiesEditorY = 0;
 	private int propertiesEditorTab = 0;
@@ -139,6 +142,26 @@ public class Project
 	public void setSegmentEditorY(int segmentEditorY)
 	{
 		this.segmentEditorY = segmentEditorY;
+	}
+
+	public int getSegmentEditorWidth()
+	{
+		return segmentEditorWidth;
+	}
+
+	public void setSegmentEditorWidth(int segmentEditorWidth)
+	{
+		this.segmentEditorWidth = segmentEditorWidth;
+	}
+
+	public int getSegmentEditorHeight()
+	{
+		return segmentEditorHeight;
+	}
+
+	public void setSegmentEditorHeight(int segmentEditorHeight)
+	{
+		this.segmentEditorHeight = segmentEditorHeight;
 	}
 
 	public int getPropertiesEditorX()

@@ -156,7 +156,7 @@ public class Straight extends Segment
 		GameSides.State leftEdge = GameSides.of(this, false, trackContext);
 		GameSides.State rightEdge = GameSides.of(this, true, trackContext);
 		// CSR, experimental: the curb inside a plan border, drawn inside it (Segment.draw)
-		setRunoffCurbs(leftEdge, rightEdge);
+		setBorderStrips(leftEdge, rightEdge);
 		double leftBarrierWidth = getValidLeftBarrierWidth(trackContext);
 		double rightBarrierWidth = getValidRightBarrierWidth(trackContext);
 		double leftStartHeight = this.getCalculatedHeightStartLeft();

@@ -906,6 +906,38 @@ public class PitProperties extends PropertyPanel
 	}
 
 	/**
+	 * With variable-width borders (CSR, experimental): the pits aren't generated
+	 * where the pit side's border, from the entry to the exit, has a strip that's a
+	 * wall or fence (BorderStrip): it would stand in the pit lane.
+	 *
+	 * @return which segments have one, and what to do, or null
+	 */
+	private String runoffWallProblem(SegmentVector data, int entry, int exit, boolean right)
+	{
+		if (!getEditorFrame().getVariableBorderWidth() || entry < 0 || exit < 0 || data.isEmpty())
+			return null;
+		java.util.List<String> found = new java.util.ArrayList<String>();
+		int count = Math.floorMod(exit - entry, data.size()) + 1;
+		for (int i = 0; i < count; i++)
+		{
+			Segment segment = data.get((entry + i) % data.size());
+			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, right, getEditorFrame());
+			boolean wall = state.hasBorderWall();
+			boolean fence = state.hasBorderFence();
+			if (wall || fence)
+				found.add(segment.getName() + " (" + (wall && fence ? "a wall and a fence" : wall ? "a wall" : "a fence") + ")");
+		}
+		if (found.isEmpty())
+			return null;
+		int shown = Math.min(found.size(), 5);
+		String list = String.join(", ", found.subList(0, shown)) + (found.size() > shown ? " and " + (found.size() - shown) + " more" : "");
+		return String.format("The pits can't be generated: on the %s, %s a border strip that's a wall or fence, "
+			+ "which would stand in the pit lane: %s. Remove those strips in the segments' Border tabs, then generate again.",
+			right ? "right" : "left", found.size() == 1 ? "a segment from the entry to the exit has" : found.size() + " segments from the entry to the exit have",
+			list);
+	}
+
+	/**
 	 * Sets the border width the game uses on the segment's pit side, before the
 	 * generator changes the segments next to it; with variable-width borders
 	 * (CSR) its start and end widths when they differ, so it keeps its taper
@@ -3511,6 +3543,16 @@ public class PitProperties extends PropertyPanel
 			{
 				JOptionPane.showMessageDialog(this, "Pit exit " + pits.getExit() + " not found.", "Pit Exit", JOptionPane.ERROR_MESSAGE);
 			}
+			return false;
+		}
+
+		// with variable-width borders (CSR, experimental): not over a plan border with a
+		// wall or catch fence inside it (a run-off's), which would stand in the pit lane
+		String runoff = runoffWallProblem(data, data.indexOf(pitEntry), data.indexOf(pitExit), !onLeft(pits));
+		if (runoff != null)
+		{
+			JOptionPane.showMessageDialog(this, "<html><body style='width: 400px'>" + runoff + "</body></html>", "Add Pits",
+				JOptionPane.ERROR_MESSAGE);
 			return false;
 		}
 

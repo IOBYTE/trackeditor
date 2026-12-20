@@ -139,7 +139,7 @@ public class TrackChecker
 		check(null, this::checkVariableTrackWidth);
 		check(null, this::checkWidthJumps);
 		check(null, this::checkTaperedCurbs);
-		check(null, this::checkRunoffCurbs);
+		check(null, this::checkBorderStrips);
 		check(null, this::checkCrossings);
 		check(null, this::checkTerrainEdges);
 		check(null, this::checkSideCracks);
@@ -1243,6 +1243,9 @@ public class TrackChecker
 				" or wall" + (version3 ? " in a version 3 track" : "") + ", so the game treats it as a wall" +
 				(barrierStyle.equals("no barrier") ? " (only a segment can have no barrier)" : "") + "\n");
 		}
+		// widths less than 0
+		for (GameSides.Problem problem : GameSides.negativeWidths(main, fence ? "fence" : "wall"))
+			report.append(prefix + " " + problem.text + ".\n");
 		if (fence && !Double.isNaN(main.getBarrierWidth()) && main.getBarrierWidth() != 0)
 		{
 			report.append(prefix + " barrier style is " + (hasText(barrierStyle) ? barrierStyle : "fence") + ", but a width of " + main.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width.\n");
@@ -1259,6 +1262,76 @@ public class TrackChecker
 			if (problem.folds)
 				foldedSegments.add(segment.getName());
 		}
+		if (trackContext.getVariableBorderWidth())
+			checkStrips(segment, side, prefix, right);
+	}
+
+	/**
+	 * CSR, experimental: a side's strips (SideStrip), laid out from its inner edge:
+	 * each needs a surface, and widths unless it's the last (which then reaches the
+	 * outer edge); distances and widths can't be negative; a strip with distances
+	 * can't start inside the strip before it; and they have to fit in the side, as the
+	 * editor cuts them off at its outer edge. With the side's barrier locked, the last
+	 * strip should reach the barrier (the fitters and the segment editor end them with
+	 * one without widths), or the side's own surface shows between it and the barrier.
+	 */
+	private void checkStrips(Segment segment, SegmentSide side, String prefix, boolean right)
+	{
+		java.util.List<utils.circuit.SideStrip> strips = side.getStrips();
+		if (strips.isEmpty())
+			return;
+		Subject where = segment(segment, right ? "Right" : "Left");
+		for (int k = 0; k < strips.size(); k++)
+		{
+			utils.circuit.SideStrip strip = strips.get(k);
+			String which = prefix + " strip " + (k + 1);
+			if (!strip.hasWidth() && k < strips.size() - 1)
+				report.append(which + " has no width. Only the last strip can go without one (it then reaches the side's outer edge),"
+					+ " so the strips after it are squeezed out. Give it a start width, an end width or both.\n", where);
+			else if (strip.hasWidth() && (strip.getStartWidth() < 0 || strip.getEndWidth() < 0))
+				report.append(which + " has a negative width (" + number(strip.getStartWidth()) + " m to " + number(strip.getEndWidth())
+					+ " m). A strip is a slice across the side, so a width can't be less than 0.\n", where);
+			if (strip.hasDistance() && (strip.getStartDistance() < 0 || strip.getEndDistance() < 0))
+				report.append(which + " has a negative distance (" + number(strip.getStartDistance()) + " m to " + number(strip.getEndDistance())
+					+ " m). Distances are measured out from the side's inner edge, so they can't be less than 0.\n", where);
+			if (strip.getSurface() == null)
+				report.append(which + " has no surface. Give it one, or remove the strip.\n", where);
+		}
+		// where they'd be at the segment's ends, not cut off
+		double[] widths = segment.sideWidthsAtEnds(right);
+		final double slack = 0.01;
+		for (int end = 0; end < 2; end++)
+		{
+			double t = end, w = widths == null ? Double.POSITIVE_INFINITY : widths[end], after = 0;
+			String at = end == 0 ? "start" : "end";
+			for (int k = 0; k < strips.size(); k++)
+			{
+				utils.circuit.SideStrip strip = strips.get(k);
+				String which = prefix + " strip " + (k + 1);
+				double in = strip.hasDistance() ? strip.distanceAt(t) : after;
+				if (k > 0 && strip.hasDistance() && in < after - slack)
+					report.append(which + " starts " + number(in) + " m out at the segment's " + at + ", inside strip " + k + ", which ends "
+						+ number(after) + " m out. It's cut off where strip " + k + " ends. Move it out or narrow strip " + k + ".\n", where);
+				in = Math.max(in, after);
+				double out = strip.hasWidth() ? in + Math.max(0, strip.widthAt(t)) : Math.max(in, w);
+				if (in > w + slack)
+					report.append(which + " starts " + number(in) + " m out at the segment's " + at + ", past the side's outer edge ("
+						+ number(w) + " m), so it isn't there. Move it in or make the side wider.\n", where);
+				else if (out > w + slack)
+					report.append(which + " reaches " + number(out) + " m out at the segment's " + at + ", past the side's outer edge ("
+						+ number(w) + " m), and is cut off there. Make it narrower or the side wider.\n", where);
+				after = out;
+			}
+			if (widths != null && side.isBarrierLocked() && after < w - slack && strips.get(strips.size() - 1).hasWidth())
+				report.append(prefix + "'s strips end " + number(after) + " m out at the segment's " + at + ", short of the side's outer edge ("
+					+ number(w) + " m), so its own surface shows between them and the barrier. End them with a strip without widths, which reaches the outer edge.\n", where);
+		}
+	}
+
+	/** @return v to 2 decimals, without trailing zeros */
+	private static String number(double v)
+	{
+		return new java.math.BigDecimal(v).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
 	}
 
 	/**
@@ -1321,6 +1394,29 @@ public class TrackChecker
 	}
 
 	/**
+	 * CSR, experimental: a track read with sides' strips (SideStrip) and the
+	 * experimental preference off keeps them, but the editor neither draws, checks
+	 * nor saves them.
+	 */
+	private void reportHiddenStrips()
+	{
+		Segment first = null;
+		int count = 0;
+		for (Segment segment : trackData.getSegments())
+			if (segment.getLeft().hasStrips() || segment.getRight().hasStrips())
+			{
+				if (first == null)
+					first = segment;
+				count++;
+			}
+		if (first == null)
+			return;
+		report.append((count == 1 ? "Segment " + first.getName() + "'s side has" : count + " segments' sides have, from " + first.getName() + ",")
+			+ " strips with surfaces of their own, which the editor draws, checks and saves only with "
+			+ "\"CSR: variable-width track and borders (experimental)\" on in Preferences. Saving without it drops them.\n", segment(first));
+	}
+
+	/**
 	 * CSR's version 4 loader reads a segment's border "start width" and "end width"
 	 * (when it has no "width"), and "start height" and "end height" (when it has no
 	 * "height"). The editor uses them only with its experimental preference on;
@@ -1347,6 +1443,7 @@ public class TrackChecker
 				}
 			}
 		}
+		reportHiddenStrips();
 		if (first == null)
 			return;
 		report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
@@ -1886,14 +1983,17 @@ public class TrackChecker
 	}
 
 	/**
-	 * CSR, experimental: the curb inside a plan border (SegmentSide.curbStartWidth).
-	 * With the experimental preference on: a curb set on a border that isn't plan
-	 * (only a plan border has one), one wider than its border (it's built only as
-	 * wide as the border), and a curb height with no curb (it does nothing). Without
-	 * it, a CSR version 4 track's curbs are reported once, as the border's start and
-	 * end values are: saving drops them.
+	 * CSR, experimental: a border's strips (BorderStrip). With the experimental
+	 * preference on: a style, fence style or fence position the game doesn't know;
+	 * distances on a strip other than the first (only it takes them); a strip without
+	 * widths that isn't the last, and a last one with widths (the strips end with one
+	 * that reaches the border's outer edge); negative values; keys its style doesn't
+	 * use; strips past the border's outer edge; and a wall or fence with no side
+	 * beyond (the game builds the barrier there instead). Without it, a CSR version 4
+	 * track's border strips are reported once, as its border start and end values
+	 * are: saving drops them.
 	 */
-	private void checkRunoffCurbs()
+	private void checkBorderStrips()
 	{
 		SegmentVector segments = trackData.getSegments();
 		if (!trackContext.getVariableBorderWidth())
@@ -1903,7 +2003,7 @@ public class TrackChecker
 			Segment first = null;
 			int count = 0;
 			for (Segment segment : segments)
-				if (segment.getLeft().hasCurb() || segment.getRight().hasCurb())
+				if (segment.getLeft().hasBorderStrips() || segment.getRight().hasBorderStrips())
 				{
 					if (first == null)
 						first = segment;
@@ -1911,10 +2011,11 @@ public class TrackChecker
 				}
 			if (first != null)
 				report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
-					+ " a curb inside a plan border (a run-off with a curb), which the editor doesn't show, and saving drops. "
+					+ " strips (curbs, walls, fences, plans), which the editor doesn't show, and saving drops. "
 					+ "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
 			return;
 		}
+		final double slack = 0.01;
 		for (boolean right : new boolean[] { false, true })
 		{
 			String name = right ? "Right" : "Left";
@@ -1922,28 +2023,89 @@ public class TrackChecker
 			for (Segment segment : segments)
 			{
 				state = GameSides.next(state, segment, right, trackContext);
-				SegmentSide side = right ? segment.getRight() : segment.getLeft();
-				if (!side.hasCurb())
+				java.util.List<utils.circuit.BorderStrip> strips = state.borderStrips;
+				if (strips.isEmpty())
 					continue;
+				Subject where = segment(segment, name);
 				String prefix = "Segment " + segment.getName() + " " + name + " Border";
-				boolean setsWidth = !Double.isNaN(side.getCurbStartWidth()) || !Double.isNaN(side.getCurbEndWidth());
-				boolean curb = state.curbStartWidth > 0 || state.curbEndWidth > 0;
-				if (!"plan".equals(state.borderStyle))
+				boolean wallOrFence = false;
+				for (int k = 0; k < strips.size(); k++)
 				{
-					if (setsWidth && curb)
-						report.append(prefix + " has a curb inside it, but it's a " + state.borderStyle
-							+ " border: only a plan border (a run-off) has one, so the game ignores it.\n", segment(segment, name));
-					continue;
+					utils.circuit.BorderStrip s = strips.get(k);
+					String which = prefix + " strip " + (k + 1);
+					wallOrFence |= s.isWall() || s.hasFence();
+					if (!s.knownStyle())
+						report.append(which + "'s style \"" + s.getStyle() + "\" isn't plan, curb, wall or fence: it's built as a plan.\n", where);
+					if (s.hasDistance() && k > 0)
+						report.append(which + " has distances, but only the first strip takes them: it starts where strip " + k
+							+ " ends. Remove its distances.\n", where);
+					if (!s.isFence() && !s.hasWidth() && k < strips.size() - 1)
+						report.append(which + " has no width. Only the last strip goes without one (it reaches the border's outer edge),"
+							+ " so the strips after it are squeezed out. Give it a start width, an end width or both.\n", where);
+					if (k == strips.size() - 1 && s.hasWidth())
+						report.append(which + " is the last and " + (s.isFence() ? "is a fence" : "has widths")
+							+ ", so the strips don't reach the border's outer edge. End them with a strip without widths.\n", where);
+					if (s.hasDistance() && (s.getStartDistance() < 0 || s.getEndDistance() < 0))
+						report.append(which + " has a negative distance (" + format(s.getStartDistance()) + " m to " + format(s.getEndDistance())
+							+ " m). Distances are measured out from the road's edge, so they can't be less than 0.\n", where);
+					if (!s.isFence() && s.hasWidth() && (s.getStartWidth() < 0 || s.getEndWidth() < 0))
+						report.append(which + " has a negative width (" + format(s.getStartWidth()) + " m to " + format(s.getEndWidth()) + " m).\n", where);
+					if (s.hasHeight() && (s.getStartHeight() < 0 || s.getEndHeight() < 0))
+						report.append(which + " has a negative height (" + format(s.getStartHeight()) + " m to " + format(s.getEndHeight()) + " m).\n", where);
+					// keys its style doesn't use
+					List<String> unused = new ArrayList<String>();
+					if (!s.hasHeight() && !Double.isNaN(s.getStartHeight()))
+						unused.add("heights");
+					if (s.isFence() && !Double.isNaN(s.getStartWidth()))
+						unused.add("widths");
+					if (s.isFence() && s.getSurface() != null)
+						unused.add("surface (a fence's is its fence surface)");
+					boolean fenceKeys = !Double.isNaN(s.getFenceHeight()) || s.getFenceStyle() != null || s.getFenceSurface() != null;
+					if (!s.isWall() && !s.isFence() && fenceKeys)
+						unused.add("fence keys");
+					if (!s.isWall() && s.getFencePosition() != null)
+						unused.add("fence position");
+					if (!unused.isEmpty())
+						report.append(which + " is a " + s.style() + ", which doesn't use its " + String.join(", ", unused) + ": they do nothing.\n", where);
+					if (s.isWall() && !s.hasFence() && (s.getFenceStyle() != null || s.getFenceSurface() != null || s.getFencePosition() != null))
+						report.append(which + " sets fence keys, but its fence height is " + (Double.isNaN(s.getFenceHeight()) ? "not set" : format(s.getFenceHeight()) + " m")
+							+ ": the wall has no fence.\n", where);
+					if (s.hasFence() && s.fenceHeight() < 0)
+						report.append(which + "'s fence is " + format(s.fenceHeight()) + " m high: the game builds none.\n", where);
+					String style = s.getFenceStyle();
+					if (style != null && !java.util.Arrays.asList(utils.circuit.BorderStrip.FENCE_STYLES).contains(style))
+						report.append(which + "'s fence style \"" + style + "\" isn't fence, fence1 or fence2: the game draws it as a fence.\n", where);
+					String position = s.getFencePosition();
+					if (position != null && !java.util.Arrays.asList(utils.circuit.BorderStrip.FENCE_POSITIONS).contains(position))
+						report.append(which + "'s fence position \"" + position + "\" isn't front, middle or rear: it stands in the middle.\n", where);
 				}
-				if (!curb && (!Double.isNaN(side.getCurbStartHeight()) || !Double.isNaN(side.getCurbEndHeight())))
-					report.append(prefix + " sets a curb height, but its curb is 0 m wide: the height does nothing.\n", segment(segment, name));
-				if (state.curbStartWidth > state.borderStartWidth + 1e-6 || state.curbEndWidth > state.borderEndWidth + 1e-6)
+				// past the border's outer edge, where they'd be at the segment's ends
+				for (int end = 0; end < 2; end++)
 				{
-					boolean atStart = state.curbStartWidth > state.borderStartWidth + 1e-6;
-					report.append(prefix + "'s curb is " + format(atStart ? state.curbStartWidth : state.curbEndWidth) + " m wide at the segment's "
-						+ (atStart ? "start" : "end") + ", wider than the border (" + format(atStart ? state.borderStartWidth : state.borderEndWidth)
-						+ " m): it's built only as wide as the border.\n", segment(segment, name));
+					double t = end, w = end == 0 ? state.borderStartWidth : state.borderEndWidth, after = 0;
+					String at = end == 0 ? "start" : "end";
+					for (int k = 0; k < strips.size(); k++)
+					{
+						utils.circuit.BorderStrip s = strips.get(k);
+						double in = s.hasDistance() ? Math.max(after, s.distanceAt(t)) : after;
+						double out = s.isFence() ? in : s.hasWidth() ? in + s.widthAt(t) : Math.max(in, w);
+						if (in > w + slack)
+						{
+							report.append(prefix + " strip " + (k + 1) + " starts " + format(in) + " m out at the segment's " + at
+								+ ", past the border's outer edge (" + format(w) + " m), so it isn't there. Make the strips before it narrower or the border wider.\n", where);
+							break;
+						}
+						if (out > w + slack)
+						{
+							report.append(prefix + " strip " + (k + 1) + " reaches " + format(out) + " m out at the segment's " + at
+								+ ", past the border's outer edge (" + format(w) + " m), and is cut off there. Make it narrower or the border wider.\n", where);
+							break;
+						}
+						after = out;
+					}
 				}
+				if (wallOrFence && state.sideStartWidth <= 0 && state.sideEndWidth <= 0)
+					report.append(prefix + " has a wall or fence strip, but no side beyond it: the game builds the barrier there instead.\n", where);
 			}
 		}
 	}
@@ -2528,7 +2690,8 @@ public class TrackChecker
 		{
 			return;
 		}
-		if (layout == null)
+		// (CSR reads it as the angle it is: track4.cpp and trackgen since its fix)
+		if (layout == null || layout.angles)
 			return;
 		// the pits in each curve, in order
 		Map<String, java.util.List<Integer>> curves = new java.util.LinkedHashMap<String, java.util.List<Integer>>();
@@ -4383,11 +4546,29 @@ public class TrackChecker
 			checkSurface(segment.getRight().getBorderSurface(), "Segment " + segment.getName() + " Right Border", segment(segment, "Right"));
 			checkSurface(segment.getRight().getSideSurface(), "Segment " + segment.getName() + " Right Side", segment(segment, "Right"));
 			checkSurface(segment.getRight().getBarrierSurface(), "Segment " + segment.getName() + " Right Barrier", segment(segment, "Right"));
-			// CSR, experimental: the curb inside a plan border
+			// CSR, experimental: the borders' strips
 			if (trackContext.getVariableBorderWidth())
 			{
-				checkSurface(segment.getLeft().getCurbSurface(), "Segment " + segment.getName() + " Left Border curb", segment(segment, "Left"));
-				checkSurface(segment.getRight().getCurbSurface(), "Segment " + segment.getName() + " Right Border curb", segment(segment, "Right"));
+				for (boolean right : new boolean[] { false, true })
+				{
+					java.util.List<utils.circuit.BorderStrip> strips = (right ? segment.getRight() : segment.getLeft()).getBorderStrips();
+					for (int k = 0; k < strips.size(); k++)
+					{
+						String label = "Segment " + segment.getName() + (right ? " Right" : " Left") + " Border strip " + (k + 1);
+						if (!strips.get(k).isFence())
+							checkSurface(strips.get(k).getSurface(), label, segment(segment, right ? "Right" : "Left"));
+						if (strips.get(k).hasFence())
+							checkSurface(strips.get(k).getFenceSurface(), label + " fence", segment(segment, right ? "Right" : "Left"));
+					}
+				}
+				// and the sides' strips
+				for (boolean right : new boolean[] { false, true })
+				{
+					java.util.List<utils.circuit.SideStrip> strips = (right ? segment.getRight() : segment.getLeft()).getStrips();
+					for (int k = 0; k < strips.size(); k++)
+						checkSurface(strips.get(k).getSurface(), "Segment " + segment.getName() + (right ? " Right" : " Left") + " Side strip " + (k + 1),
+							segment(segment, right ? "Right" : "Left"));
+				}
 			}
 		}
 		checkSurface(trackData.getGraphic().getTerrainGeneration().getSurface(), "Terrain", properties("Terrain"));

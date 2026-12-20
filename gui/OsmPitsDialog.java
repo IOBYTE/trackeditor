@@ -1,0 +1,541 @@
+package gui;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.io.File;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.UIManager;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+
+import utils.Properties;
+import utils.circuit.Georeference;
+import utils.geo.Imagery;
+import utils.geo.OsmPits;
+
+/**
+ * File > Import > Pits from OpenStreetMap: what OpenStreetMap has for the pits
+ * beside the track (OsmPits, from the downloads the track's import kept in its
+ * source folder), shown in words and on the map, with the values the pits would
+ * get, each from OpenStreetMap or a default, to change. It doesn't change the
+ * track.
+ */
+public class OsmPitsDialog extends JDialog
+{
+	public static final String		TITLE	= "Pits from OpenStreetMap";
+
+	private final EditorFrame		editorFrame;
+	private OsmPits.Proposal		proposal;
+
+	private final JComboBox<String>	sideCombo		= new JComboBox<String>(new String[] { "right", "left" });
+	private final JTextField		entryField		= new JTextField(7);
+	private final JTextField		startField		= new JTextField(7);
+	private final JTextField		endField		= new JTextField(7);
+	private final JTextField		exitField		= new JTextField(7);
+	private final JTextField		laneWidthField	= new JTextField(7);
+	private final JTextField		pitsField		= new JTextField(7);
+	private final JTextField		pitLengthField	= new JTextField(7);
+	private final JTextField		speedField		= new JTextField(7);
+	/** where each place along the lap is, in words */
+	private final JLabel			entryWhere		= new JLabel(), startWhere = new JLabel(), endWhere = new JLabel(), exitWhere = new JLabel();
+	/** where each value is from */
+	private final JLabel			sideFrom		= new JLabel(), entryFrom = new JLabel(), startFrom = new JLabel(), endFrom = new JLabel(),
+		exitFrom = new JLabel(), laneWidthFrom = new JLabel(), pitsFrom = new JLabel(), pitLengthFrom = new JLabel(), speedFrom = new JLabel();
+	private final JTextArea			reportArea		= new JTextArea(14, 80);
+	private final JLabel			status			= new JLabel();
+	private final JCheckBox			showCheck		= new JCheckBox("Show on the map", true);
+	private final JButton			fitButton		= new JButton("Fit the Lane");
+	/** the values as OpenStreetMap gave them (Reset puts them back), in the fields' order */
+	private String[]				found;
+	/** while the fields are filled in: not an edit */
+	private boolean					filling;
+
+	public OsmPitsDialog(EditorFrame editorFrame)
+	{
+		super(editorFrame, TITLE, ModalityType.MODELESS);
+		this.editorFrame = editorFrame;
+		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+
+		JPanel values = new JPanel(new GridBagLayout());
+		values.setBorder(BorderFactory.createTitledBorder("The pits"));
+		GridBagConstraints c = new GridBagConstraints();
+		c.anchor = GridBagConstraints.WEST;
+		c.insets = new Insets(2, 4, 2, 8);
+		int row = 0;
+		row = add(values, c, row, "Side", sideCombo, null, null, sideFrom,
+			"The side of the track the pit lane is on: where most of it is, off the road.");
+		row = add(values, c, row, "Entry", entryField, "m along the lap", entryWhere, entryFrom,
+			"<html>Where the pit lane leaves the track, m from the start line along the lap: where its outline starts to split from the track<br>"
+				+ "(its first node shared with the track's surface, else its first point on the road). Left out when it's detached<br>"
+				+ "(too far from the track as OpenStreetMap has it), or the outline doesn't meet the track.</html>");
+		row = add(values, c, row, "Pits start", startField, "m along the lap", startWhere, startFrom,
+			"Where the pits themselves start: beside the pit buildings, else where the lane runs alongside the track at one distance.");
+		row = add(values, c, row, "Pits end", endField, "m along the lap", endWhere, endFrom, "Where the pits themselves end.");
+		row = add(values, c, row, "Exit", exitField, "m along the lap", exitWhere, exitFrom,
+			"<html>Where the pit lane joins the track: where its outline finishes merging with the track (its last node shared with the track's surface,<br>"
+				+ "else its last point on the road). Left out when it's detached (too far from the track as OpenStreetMap has it), or the outline doesn't meet the track.</html>");
+		row = add(values, c, row, "Lane width", laneWidthField, "m", null, laneWidthFrom, "The pit lane's width: OpenStreetMap's width tag, else "
+			+ size(OsmPits.LANE_WIDTH) + " m.");
+		row = add(values, c, row, "Pits", pitsField, "", null, pitsFrom, "How many pits: as many as the pit buildings beside the pits hold, one a pit length long.");
+		row = add(values, c, row, "Pit length", pitLengthField, "m", null, pitLengthFrom, "Each pit's length along the lane.");
+		row = add(values, c, row, "Speed limit", speedField, "km/h", null, speedFrom, "The pit lane's speed limit: OpenStreetMap's maxspeed tag, if it has one.");
+
+		reportArea.setEditable(false);
+		reportArea.setLineWrap(true);
+		reportArea.setWrapStyleWord(true);
+		reportArea.setFont(UIManager.getFont("Label.font"));
+		JScrollPane reportScroll = new JScrollPane(reportArea);
+		reportScroll.setBorder(BorderFactory.createTitledBorder("What OpenStreetMap has"));
+
+		JButton findButton = new JButton("Find again");
+		findButton.setToolTipText("Looks again, for the track as it is now (after its segments change, say). What you typed is replaced.");
+		findButton.addActionListener(e -> find());
+		JButton resetButton = new JButton("Reset");
+		resetButton.setToolTipText("Puts back the values OpenStreetMap gave (or their defaults).");
+		resetButton.addActionListener(e -> fill(found));
+		showCheck.setToolTipText("<html>Shows the pit lane OpenStreetMap has on the 2D view, in orange as wide as it is,<br>"
+			+ "and where the entry, the pits' start and end, and the exit are.</html>");
+		showCheck.addActionListener(e -> preview());
+		fitButton.setToolTipText("<html>Fits the pit lane to OpenStreetMap's outline: the pit side's border and side segment by segment from where the lane<br>"
+			+ "leaves the track to where it joins it, the pit wall and guard rails from the features' download, the segments split where<br>"
+			+ "the pit buildings start and end, and the pits' settings. The lane is the side the whole way. Undo puts the track back.<br>"
+			+ "It needs borders whose width changes along a segment (CSR, experimental).</html>");
+		fitButton.addActionListener(e -> fitLane());
+		JButton closeButton = new JButton("Close");
+		closeButton.addActionListener(e -> dispose());
+		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+		buttons.add(showCheck);
+		buttons.add(findButton);
+		buttons.add(resetButton);
+		buttons.add(fitButton);
+		buttons.add(closeButton);
+
+		JLabel note = new JLabel("<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Fit the Lane changes the track.<br>"
+			+ "Only a pit lane with an outline is used, and only its entry and exit that are attached to the track as OpenStreetMap has them.</html>");
+		JPanel top = new JPanel(new BorderLayout(0, 4));
+		top.setBorder(BorderFactory.createEmptyBorder(6, 6, 0, 6));
+		top.add(status, BorderLayout.NORTH);
+		top.add(note, BorderLayout.SOUTH);
+
+		JPanel middle = new JPanel(new BorderLayout(0, 6));
+		middle.setBorder(BorderFactory.createEmptyBorder(6, 6, 0, 6));
+		middle.add(values, BorderLayout.NORTH);
+		middle.add(reportScroll, BorderLayout.CENTER);
+
+		getContentPane().setLayout(new BorderLayout());
+		getContentPane().add(top, BorderLayout.NORTH);
+		getContentPane().add(middle, BorderLayout.CENTER);
+		getContentPane().add(buttons, BorderLayout.SOUTH);
+
+		DocumentListener changed = new DocumentListener()
+		{
+			public void insertUpdate(DocumentEvent e)
+			{
+				edited();
+			}
+
+			public void removeUpdate(DocumentEvent e)
+			{
+				edited();
+			}
+
+			public void changedUpdate(DocumentEvent e)
+			{
+				edited();
+			}
+		};
+		for (JTextField f : fields())
+			f.getDocument().addDocumentListener(changed);
+		sideCombo.addActionListener(e -> edited());
+
+		find();
+		pack();
+		setLocationRelativeTo(editorFrame);
+	}
+
+	/** @return why the track can't have its pits from OpenStreetMap, or null */
+	public static String problem(EditorFrame editorFrame)
+	{
+		String problem = BackgroundImageDialog.problem(editorFrame);
+		if (problem != null)
+			return problem;
+		if (!racewaysFile().isFile())
+			return "The track's " + utils.SourceFolder.NAME + " folder has no " + OsmImportDialog.RACEWAYS_SAVED
+				+ ": the pits are found in the raceways the track was imported from\n(File > Import > Track from OpenStreetMap keeps them there).";
+		return null;
+	}
+
+	/** @return the raceways the track was imported from, kept in its source folder */
+	private static File racewaysFile()
+	{
+		return utils.SourceFolder.file(Properties.getInstance().getPath(), OsmImportDialog.RACEWAYS_SAVED);
+	}
+
+	/** @return the features' download (buildings, walls), kept in the track's source folder */
+	private static File featuresFile()
+	{
+		return utils.SourceFolder.file(Properties.getInstance().getPath(), OsmFeaturesDialog.SAVED);
+	}
+
+	/** a row: its name, field, unit, where it is (for a place along the lap) and where its value is from */
+	private int add(JPanel panel, GridBagConstraints c, int row, String name, java.awt.Component field, String unit, JLabel where, JLabel from, String tip)
+	{
+		c.gridy = row;
+		c.gridx = 0;
+		JLabel label = new JLabel(name);
+		label.setToolTipText(tip);
+		panel.add(label, c);
+		c.gridx = 1;
+		JPanel box = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		box.add(field);
+		if (unit != null && !unit.isEmpty())
+			box.add(new JLabel(unit));
+		((javax.swing.JComponent) field).setToolTipText(tip);
+		panel.add(box, c);
+		c.gridx = 2;
+		panel.add(where != null ? where : new JLabel(), c);
+		c.gridx = 3;
+		from.setForeground(Color.GRAY);
+		panel.add(from, c);
+		return row + 1;
+	}
+
+	private JTextField[] fields()
+	{
+		return new JTextField[] { entryField, startField, endField, exitField, laneWidthField, pitsField, pitLengthField, speedField };
+	}
+
+	private JLabel[] froms()
+	{
+		return new JLabel[] { entryFrom, startFrom, endFrom, exitFrom, laneWidthFrom, pitsFrom, pitLengthFrom, speedFrom };
+	}
+
+	/** Looks for the pits in the downloads, for the track as it is, and fills the fields in from what's found. */
+	private void find()
+	{
+		proposal = null;
+		usable = false;
+		File raceways = racewaysFile(), features = featuresFile();
+		try
+		{
+			Georeference geo = editorFrame.getTrackData().getGeoreference();
+			Imagery.Frame frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			editorFrame.getTrackData().calculateSegmentValues(editorFrame);
+			proposal = OsmPits.propose(editorFrame, frame, new String(Files.readAllBytes(raceways.toPath()), "UTF-8"),
+				features.isFile() ? new String(Files.readAllBytes(features.toPath()), "UTF-8") : null);
+		}
+		catch (Exception e)
+		{
+			e.printStackTrace();
+			status.setText("The pits couldn't be looked for: " + e);
+			reportArea.setText("");
+			enableValues(false);
+			preview();
+			return;
+		}
+		SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+		status.setText("From the raceways downloaded " + date.format(new Date(raceways.lastModified())) + (features.isFile()
+			? " and the features downloaded " + date.format(new Date(features.lastModified())) : " (no features' download: no buildings or pit wall looked for)")
+			+ ", in the track's " + utils.SourceFolder.NAME + " folder.");
+		reportArea.setText(proposal.report());
+		reportArea.setCaretPosition(0);
+		OsmPits.Proposal p = proposal;
+		// only with enough to go on: a lane beside the track with an outline, and an
+		// entry or exit attached to the track as OpenStreetMap has them (none made up)
+		// (the entry where the outline starts to split from the track, the exit where it finishes merging with it)
+		boolean entryAttached = p.entryAttached && !p.entryMadeUp, exitAttached = p.exitAttached && !p.exitMadeUp;
+		boolean entryOk = entryAttached && p.entryFromOutline, exitOk = exitAttached && p.exitFromOutline;
+		String why = p.side == null ? "OpenStreetMap has no pit lane beside the track."
+			: !p.pitsAttached ? "The pit lane beside the pits is detached from the track as OpenStreetMap has it: the games have pits only on the track's side."
+			: p.outline == null ? "OpenStreetMap has no outline for the pit lane: no area tagged as the pit lane, and no road's surface (area:highway=raceway) "
+				+ "around it that isn't the track's too. Without one, there isn't enough to go on."
+			: !entryOk && !exitOk ? "Neither the pit lane's entry nor its exit can be used: its entry " + whyNot(entryAttached, "before") + ", and its exit "
+				+ whyNot(exitAttached, "after") + "."
+			: null;
+		usable = why == null;
+		if (!usable)
+		{
+			found = new String[fields().length];
+			fill(found);
+			sideFrom.setText(p.side == null ? "no pit lane beside the track" : "can't be used: see below");
+			enableValues(false);
+			preview();
+			tell(why + "\n\nSee the dialog's report for what OpenStreetMap has.", javax.swing.JOptionPane.WARNING_MESSAGE);
+			return;
+		}
+		enableValues(true);
+		entryField.setEnabled(entryOk);
+		exitField.setEnabled(exitOk);
+		found = new String[] { entryOk ? along(p.entry) : "", along(p.pitsStart()), along(p.pitsEnd()), exitOk ? along(p.exit) : "", size(p.laneWidth),
+			p.pits > 0 ? Integer.toString(p.pits) : "", size(OsmPits.PIT_LENGTH), size(p.speedLimit) };
+		if (!entryOk || !exitOk)
+			tell("The pit lane's " + (entryOk ? "exit " + whyNot(exitAttached, "after") : "entry " + whyNot(entryAttached, "before")) + ", so it's left out: only its "
+				+ (entryOk ? "entry" : "exit") + " is used.\n\nSee the dialog's report for what OpenStreetMap has.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+		filling = true;
+		sideCombo.setSelectedItem(p.side);
+		filling = false;
+		fill(found);
+	}
+
+	/** whether the values can be used: a lane with an outline and an attached entry or exit */
+	private boolean	usable;
+
+	/** @return why an entry or exit can't be used: it's detached, or the outline doesn't meet the track there ("before" or "after" the pits) */
+	private static String whyNot(boolean attached, String where)
+	{
+		return attached ? "isn't known well enough (the outline doesn't meet the track " + where + " the pits)"
+			: "is detached from the track as OpenStreetMap has it";
+	}
+
+	/** says something in a popup, once the dialog is showing */
+	private void tell(String message, int type)
+	{
+		javax.swing.SwingUtilities.invokeLater(() -> javax.swing.JOptionPane.showMessageDialog(isShowing() ? this : editorFrame, message, TITLE, type));
+	}
+
+	private void enableValues(boolean on)
+	{
+		sideCombo.setEnabled(on);
+		for (JTextField f : fields())
+			f.setEnabled(on);
+		fitButton.setEnabled(on && proposal != null && proposal.outline != null && editorFrame.getVariableBorderWidth());
+	}
+
+	/**
+	 * Fits the pit lane to OpenStreetMap's outline (PitLaneFit), as one undo step,
+	 * then looks again for the track as it is now.
+	 */
+	private void fitLane()
+	{
+		OsmPits.Proposal p = proposal;
+		if (p == null || !usable)
+			return;
+		int answer = javax.swing.JOptionPane.showConfirmDialog(this, "<html>This fits the pit lane to OpenStreetMap's outline: it changes the pit side's<br>"
+			+ "border and side from the lane's entry to its exit, splits the segments where the pit buildings start and end,<br>"
+			+ "and sets the pits (how many and the speed limit as typed here). Undo puts the track back.</html>", TITLE, javax.swing.JOptionPane.OK_CANCEL_OPTION);
+		if (answer != javax.swing.JOptionPane.OK_OPTION)
+			return;
+		// what's typed for how many pits and the speed limit, else OpenStreetMap's
+		try
+		{
+			int count = Integer.parseInt(pitsField.getText().trim());
+			if (count > 0)
+				p.pits = count;
+		}
+		catch (NumberFormatException e)
+		{
+			// left as OpenStreetMap has it
+		}
+		try
+		{
+			p.speedLimit = Double.parseDouble(speedField.getText().trim());
+		}
+		catch (NumberFormatException e)
+		{
+			// left as OpenStreetMap has it
+		}
+		String barriers = null;
+		File features = featuresFile();
+		boolean wasModified = editorFrame.documentIsModified;
+		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame);
+		gui.PitLaneFit.Result r;
+		try
+		{
+			if (features.isFile())
+				barriers = new String(Files.readAllBytes(features.toPath()), "UTF-8");
+			Georeference geo = editorFrame.getTrackData().getGeoreference();
+			Imagery.Frame frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+			r = gui.PitLaneFit.fit(editorFrame, p, frame, barriers);
+		}
+		catch (Exception e)
+		{
+			e.printStackTrace();
+			r = new gui.PitLaneFit.Result();
+			r.problem = "The pit lane couldn't be fitted: " + e;
+		}
+		if (r.problem != null)
+		{
+			// the track as it was (a split may have been made): no undo step, and not modified if it wasn't
+			undo.undo();
+			editorFrame.documentIsModified = wasModified;
+			refreshView();
+			tell(r.problem, javax.swing.JOptionPane.WARNING_MESSAGE);
+			return;
+		}
+		undo.captureAfter();
+		utils.undo.Undo.add(undo);
+		editorFrame.documentIsModified = true;
+		refreshView();
+		// what OpenStreetMap has beside the track as it is now
+		find();
+		tell(r.report() + (barriers == null ? "\nThere's no features' download, so no pit wall or guard rails were looked for.\n" : "")
+			+ "\nCheck says whether anything else needs fixing.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	private void refreshView()
+	{
+		editorFrame.getCircuitView().redrawCircuit();
+		editorFrame.getCircuitView().invalidate();
+		editorFrame.getCircuitView().repaint();
+	}
+
+	/** puts values in the fields, and says where each is from */
+	private void fill(String[] values)
+	{
+		if (values == null)
+			return;
+		filling = true;
+		JTextField[] fields = fields();
+		for (int i = 0; i < fields.length; i++)
+			fields[i].setText(values[i] == null ? "" : values[i]);
+		if (proposal != null && proposal.side != null)
+			sideCombo.setSelectedItem(proposal.side);
+		filling = false;
+		edited();
+	}
+
+	/** after a value changes: says where each is from, checks it, and shows them on the map */
+	private void edited()
+	{
+		OsmPits.Proposal p = proposal;
+		if (filling || p == null)
+			return;
+		JTextField[] fields = fields();
+		JLabel[] froms = froms();
+		String[] origins = usable ? origins(p) : new String[fields.length];
+		for (int i = 0; i < fields.length; i++)
+		{
+			boolean same = found != null && fields[i].getText().trim().equals(found[i] == null ? "" : found[i]);
+			boolean attached = fields[i] == exitField ? p.exitAttached && !p.exitMadeUp : p.entryAttached && !p.entryMadeUp;
+			froms[i].setText(!usable ? "" : !fields[i].isEnabled() ? (attached ? "the outline doesn't meet the track: left out"
+				: "detached as OpenStreetMap has it: left out") : same ? origins[i] : "typed in");
+			// a number, or empty where that's allowed (pits, speed limit, a detached end)
+			boolean emptyOk = fields[i] == pitsField || fields[i] == speedField || !fields[i].isEnabled();
+			String text = fields[i].getText().trim();
+			boolean ok = !usable || (text.isEmpty() ? emptyOk : !Double.isNaN(number(text)) && (fields[i] == entryField || fields[i] == startField
+				|| fields[i] == endField || fields[i] == exitField || number(text) > 0));
+			fields[i].setBackground(ok ? UIManager.getColor("TextField.background") : new Color(0xFF, 0xD0, 0xD0));
+		}
+		sideFrom.setText(!usable ? sideFrom.getText() : p.side.equals(sideCombo.getSelectedItem()) ? "OpenStreetMap: where most of the lane is" : "typed in");
+		JLabel[] wheres = { entryWhere, startWhere, endWhere, exitWhere };
+		JTextField[] places = { entryField, startField, endField, exitField };
+		for (int i = 0; i < places.length; i++)
+		{
+			double a = number(places[i].getText());
+			wheres[i].setText(!usable || Double.isNaN(a) ? "" : p.where(a));
+		}
+		preview();
+	}
+
+	/** @return where each value is from, as OpenStreetMap gave it, in the fields' order */
+	private static String[] origins(OsmPits.Proposal p)
+	{
+		String entry = p.entryFromOutline ? "OpenStreetMap: where the outline starts to split" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
+			: p.entryMadeUp ? "made up: a ramp to where the lane is attached"
+			: p.entryBranch != null ? "OpenStreetMap: " + p.entryBranch + (p.entryNode != 0 ? ", node " + p.entryNode : "") + " (the lane's own is detached)"
+			: p.entryNode != 0 ? "OpenStreetMap: node " + p.entryNode + ", shared with the track" : "OpenStreetMap: the lane's first point";
+		String exit = p.exitFromOutline ? "OpenStreetMap: where the outline finishes merging" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
+			: p.exitMadeUp ? "made up: a ramp from where the lane is attached"
+			: p.exitNode != 0 ? "OpenStreetMap: node " + p.exitNode + ", shared with the track" : "OpenStreetMap: the lane's last point";
+		boolean buildings = !Double.isNaN(p.buildingsStart);
+		String place = buildings ? "OpenStreetMap: the pit buildings" : "OpenStreetMap: where the lane runs alongside";
+		return new String[] { entry, place, place, exit, p.laneWidthMapped ? "OpenStreetMap: its width tag" : "default: OpenStreetMap doesn't say",
+			p.pits > 0 ? "OpenStreetMap: the pit buildings" : "OpenStreetMap has no pit buildings", "default", Double.isNaN(p.speedLimit)
+				? "OpenStreetMap doesn't say" : "OpenStreetMap: its maxspeed tag" };
+	}
+
+	/** shows the lane and the places on the 2D view (or nothing, when Show on the map is off) */
+	private void preview()
+	{
+		if (editorFrame.view == null)
+			return;
+		OsmPits.Proposal p = proposal;
+		if (!showCheck.isSelected() || p == null || p.lane == null)
+		{
+			editorFrame.view.setPitsPreview(null);
+			return;
+		}
+		gui.view.CircuitView.PitsPreview preview = new gui.view.CircuitView.PitsPreview();
+		preview.lane = p.lane;
+		preview.outline = p.outline;
+		double width = number(laneWidthField.getText());
+		preview.laneWidth = Double.isNaN(width) || width <= 0 ? p.laneWidth : width;
+		if (usable)
+		{
+			double sign = "left".equals(sideCombo.getSelectedItem()) ? -1 : 1;
+			// the entry and exit at the road's edge, the pits' start and end on the lane
+			double halfRoad = p.laneOffset - p.gap - p.laneWidth / 2;
+			mark(preview, p, "Entry", entryField, sign * halfRoad);
+			mark(preview, p, "Pits start", startField, sign * p.laneOffset);
+			mark(preview, p, "Pits end", endField, sign * p.laneOffset);
+			mark(preview, p, "Exit", exitField, sign * halfRoad);
+		}
+		editorFrame.view.setPitsPreview(preview);
+	}
+
+	private static void mark(gui.view.CircuitView.PitsPreview preview, OsmPits.Proposal p, String name, JTextField field, double right)
+	{
+		double a = number(field.getText());
+		if (Double.isNaN(a))
+			return;
+		double[] at = p.point(a, right);
+		if (at == null)
+			return;
+		preview.marks.add(at);
+		preview.names.add(name);
+	}
+
+	@Override
+	public void dispose()
+	{
+		if (editorFrame.view != null)
+			editorFrame.view.setPitsPreview(null);
+		super.dispose();
+	}
+
+	/** @return a place along the lap, from the start line round to the lap's length, to 0.1 m */
+	private String along(double v)
+	{
+		double lap = proposal == null ? Double.NaN : proposal.lap();
+		return size(Double.isNaN(lap) || Double.isNaN(v) ? v : ((v % lap) + lap) % lap);
+	}
+
+	/** @return a value to 0.1, without a needless ".0"; empty for NaN */
+	private static String size(double v)
+	{
+		if (Double.isNaN(v))
+			return "";
+		double r = Math.round(v * 10) / 10.0;
+		return r == Math.rint(r) ? Long.toString((long) r) : String.format(Locale.US, "%.1f", r);
+	}
+
+	private static double number(String s)
+	{
+		try
+		{
+			return Double.parseDouble(s.trim());
+		}
+		catch (NumberFormatException e)
+		{
+			return Double.NaN;
+		}
+	}
+}

@@ -19,6 +19,14 @@ public class Header {
 	 * so the track ends where it starts, as the editor works it out.
 	 */
 	private String	loaderPrecision	= null;
+	/**
+	 * CSR, experimental: how its trackgen measures a barrier wall's width, "road"
+	 * (square to the road, as the games always have; null: not set, road) or "edge"
+	 * (square to the side's edge the wall stands on, its joins mitred and its ends
+	 * square, so a wall on a tapering side is as thick as its width). Set on a new
+	 * track with the experimental preference on; kept whenever a track has it.
+	 */
+	private String	wallWidth		= null;
 
 	/**
 	 * @return Returns the name.
@@ -177,6 +185,21 @@ public class Header {
 
 	/** the value of "loader precision" that builds the track in doubles (CSR) */
 	public static final String	LOADER_PRECISION_DOUBLE	= "double";
+
+	/** @return CSR: "road" or "edge", how trackgen measures a barrier wall's width; null if not set (road) */
+	public String getWallWidth()
+	{
+		return wallWidth;
+	}
+
+	public void setWallWidth(String wallWidth)
+	{
+		this.wallWidth = wallWidth;
+	}
+
+	/** the values of "wall width": square to the road (the games', and an unset one's) and square to the side's edge (CSR) */
+	public static final String	WALL_WIDTH_ROAD	= "road";
+	public static final String	WALL_WIDTH_EDGE	= "edge";
 
 	/**
 	 * @return true if penalty (e.g. "slowdown") is in the disabled penalties list.

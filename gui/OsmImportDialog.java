@@ -19,8 +19,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
 import javax.swing.BorderFactory;
@@ -40,6 +42,7 @@ import javax.swing.SwingWorker;
 
 import utils.TrackFitter;
 import utils.geo.Barriers;
+import utils.geo.RacewayCrossings;
 import utils.geo.EdgeHeights;
 import utils.geo.ElevationSource;
 import utils.geo.RacewayFit;
@@ -90,6 +93,8 @@ public class OsmImportDialog extends JDialog
 	private final JTextField		trackStepField		= new JTextField(4);
 	private final JTextField		widthSmoothField	= new JTextField(4);
 	private final JTextField		heightSmoothField	= new JTextField(4);
+	/** what the editor last put in heightSmoothField (from the elevation data's resolution); null: the user's own value is there */
+	private String					heightSuggested;
 	private final JTextField		headingTolField		= new JTextField(4);
 	private final JTextField		widthTolField		= new JTextField(4);
 	private final JCheckBox			spiralCheck			= new JCheckBox("Spirals in corners, where the edges stay within");
@@ -105,7 +110,6 @@ public class OsmImportDialog extends JDialog
 	private final boolean			barriersAllowed;
 	private final JTextField		widthField			= new JTextField("12", 4);
 	private final JTextField		straightenField		= new JTextField(number(RacewayLoop.STRAIGHTEN), 4);
-	private final JCheckBox			reverseCheck		= new JCheckBox("Reverse");
 	private final JCheckBox			kerbCheck			= new JCheckBox(KERB_TEXT, true);
 	private static final String		KERB_TEXT			= "Put segment ends where kerbs end";
 	/** the kerbs OpenStreetMap maps beside the raceways (Barriers.parseKerbs) */
@@ -158,6 +162,19 @@ public class OsmImportDialog extends JDialog
 	private boolean					roadsAsked			= false;
 	private RoadBridges.Result		bridged				= null;
 	private List<Raceways.Way>		mainWays			= new ArrayList<Raceways.Way>();
+	private List<RacewayCrossings.Crossing> crossings 	= new ArrayList<RacewayCrossings.Crossing>();
+	private boolean 				crossingsAsked	 	= false;
+	private String 					crossingsJson;
+	public static final String 		CROSSINGS_SAVED 	= "osm_crossings.json";
+	private List<RacewayCrossings.Feature> crossingFeatures = new ArrayList<RacewayCrossings.Feature>();
+	/** why the crossings' download failed, in short, or null */
+	private String					crossingsFailed;
+	/** why the crossings' download failed, in full (each server's answer), for the tooltip; null when it didn't */
+	private String					crossingsFailedDetail;
+	/** how long the elevations wait at their end for the crossings' download, s */
+	private static final long		CROSSINGS_WAIT		= 150;
+	/** the crossings' download: apart from worker, so the elevations can be downloaded while it runs */
+	private SwingWorker<?, ?>		crossingsWorker;
 	private RacewayFit				fit;
 	private EdgeHeights				heights;
 	/** the source the heights were downloaded from (ElevationSource.name) */
@@ -262,7 +279,7 @@ public class OsmImportDialog extends JDialog
 		{
 			double[] at = loop.latLon(loop.x[loopStart], loop.y[loopStart]);
 			line.accept("Loop", String.format(Locale.US, "%.3f km, %d of its %d points with both edges from the outline", loop.length() / 1000, loop.outlined(), loop.size()));
-			line.accept("Start", String.format(Locale.US, "%.7f, %.7f%s", at[0], at[1], reverseCheck.isSelected() ? ", the other way round" : ""));
+			line.accept("Start", String.format(Locale.US, "%.7f, %.7f", at[0], at[1]));
 		}
 		line.accept("Width where OpenStreetMap has none", number(loopWidth) + " m");
 		line.accept("Straighten", loopStraighten > 0 ? number(loopStraighten) + " m" : "none");
@@ -299,7 +316,7 @@ public class OsmImportDialog extends JDialog
 		if (importedData == null || importedOptions == null)
 			return null;
 		double from = loop != null && importedOptions.centre != null ? loop.alongSpline()[loopStart] : 0;
-		return utils.ImportRecord.of(importedData, importedStart, importedOptions, importedOptions.centre, from, reverseCheck.isSelected());
+		return utils.ImportRecord.of(importedData, importedStart, importedOptions, importedOptions.centre, from);
 	}
 
 	/** @return whether to add the barriers from OpenStreetMap after the import (OsmFeaturesDialog) */
@@ -336,6 +353,7 @@ public class OsmImportDialog extends JDialog
 			{
 				if (worker != null)
 					worker.cancel(true);
+				forgetCrossings();
 				map.dispose();
 			}
 		});
@@ -345,7 +363,7 @@ public class OsmImportDialog extends JDialog
 		trackStepField.setText(number(defaults.trackStep));
 		// the widths measured to the outline's splines, or OpenStreetMap's width tags: not smoothed again
 		widthSmoothField.setText(number(0));
-		heightSmoothField.setText(number(heightSpline(1)));
+		suggestHeightSpline(heightSpline(1));
 		headingTolField.setText(number(defaults.headingTolerance));
 		widthTolField.setText(number(defaults.widthTolerance));
 		spiralCheck.setSelected(defaults.spirals);
@@ -442,7 +460,6 @@ public class OsmImportDialog extends JDialog
 					buildLoop();
 			}
 		});
-		reverseCheck.addActionListener(e -> showLoop());
 		javax.swing.ButtonGroup clickGroup = new javax.swing.ButtonGroup();
 		clickGroup.add(clickStart);
 		clickGroup.add(clickCenter);
@@ -554,7 +571,7 @@ public class OsmImportDialog extends JDialog
 	{
 		List<String> written = new ArrayList<String>();
 		utils.geo.RacewaySplines splines = utils.geo.RacewaySplines.of(loop, osmTimestamp());
-		boolean any = racewaysJson != null || roadsJson != null || boundsWriter != null || splines != null;
+		boolean any = racewaysJson != null || roadsJson != null || crossingsJson != null || boundsWriter != null || splines != null;
 		if (!any)
 			return written;
 		if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory())
@@ -573,6 +590,11 @@ public class OsmImportDialog extends JDialog
 		{
 			Files.write(new File(folder, ROADS_SAVED).toPath(), roadsJson.getBytes(StandardCharsets.UTF_8));
 			written.add(ROADS_SAVED);
+		}
+		if (crossingsJson != null)
+		{
+		    Files.write(new File(folder, CROSSINGS_SAVED).toPath(), crossingsJson.getBytes(StandardCharsets.UTF_8));
+		    written.add(CROSSINGS_SAVED);
 		}
 		// the splines the track was made from, for Import features; none left from an
 		// import before when this one has none
@@ -617,7 +639,7 @@ public class OsmImportDialog extends JDialog
 		row(p, c, null, racewayInfo);
 		row(p, c, "Map click", flow(clickStart, clickStraight));
 		row(p, c, null, clickCenter);
-		row(p, c, "Width", flow(widthField, new JLabel("m where OpenStreetMap has none   "), reverseCheck));
+		row(p, c, "Width", flow(widthField, new JLabel("m where OpenStreetMap has none")));
 		straightenField.setToolTipText(String.format(Locale.US, "Where the raceway keeps this near a line for %s m or more, it's made straight: "
 			+ "OpenStreetMap's points are a little off a straight's line, which makes shallow curves one way then the other. 0 leaves it as it is.",
 			number(RacewayLoop.MIN_STRAIGHT)));
@@ -785,6 +807,7 @@ public class OsmImportDialog extends JDialog
 		startInfo.setText(" ");
 		heightsInfo.setText(" ");
 		profile.setHeights(null);
+		forgetCrossings();
 		updateState();
 	}
 
@@ -910,6 +933,7 @@ public class OsmImportDialog extends JDialog
 			startClicked = false;
 			outlines = Raceways.parseOutlines(json);
 			kerbs = Barriers.parseKerbs(json);
+			forgetCrossings();
 		}
 		catch (IOException e)
 		{
@@ -933,11 +957,13 @@ public class OsmImportDialog extends JDialog
 		double lat = 0, lon = 0;
 		int n = 0;
 		for (Raceways.Way w : ways)
+		{
 			for (int i = 0; i < w.lat.length; i++, n++)
 			{
 				lat += w.lat[i];
 				lon += w.lon[i];
 			}
+		}
 		return new double[] { lat / n, lon / n };
 	}
 
@@ -960,6 +986,7 @@ public class OsmImportDialog extends JDialog
 				ways = new ArrayList<Raceways.Way>(allWays);
 				ways.addAll(bridged.bridges);
 			}
+			forgetCrossings();
 			mainWays = layout != null ? layout.ways : Raceways.mainCircuit(ways, excludeField.getText());
 		}
 		catch (java.util.regex.PatternSyntaxException e)
@@ -992,7 +1019,218 @@ public class OsmImportDialog extends JDialog
 		// the raceways don't make a lap on their own: the roads that may join them
 		if (loop == null && !roadsAsked && !allWays.isEmpty() && chosenLayout() == null)
 			downloadRoads();
+		else if (!mainWays.isEmpty() && !crossingsAsked)
+		    downloadCrossings();
 		updateState();
+	}
+
+	/** The track's bridges and tunnels, as OSM has them, where the heights are to be checked for the terrain under or over them. */
+	private static final class TrackCrossings
+	{
+		/** each: the first and last point known to be on it (the crossing's point twice, for a crossing), forward around the lap */
+		final List<int[]> spans = new ArrayList<int[]>();
+		/** each: whether its span is a mapped bridge or tunnel (rather than a crossing's point) */
+		final List<Boolean> mapped = new ArrayList<Boolean>();
+		/** each: whether the track is the upper way (a bridge), else the lower (a tunnel) */
+		final List<Boolean> above = new ArrayList<Boolean>();
+		/** the crossings with the track OSM gives no order for */
+		int unknown;
+
+		void add(int from, int to, boolean isMapped, boolean isAbove)
+		{
+			spans.add(new int[] { from, to });
+			mapped.add(isMapped);
+			above.add(isAbove);
+		}
+	}
+
+	/** crossings closer than this along the track are one bridge (the pit lane beside the track over the same road), m */
+	private static final double SAME_BRIDGE = EdgeHeights.BRIDGE_SEARCH / 2;
+
+	/**
+	 * The track's bridges and tunnels as OSM tags them: the track's own ways tagged as a
+	 * bridge or tunnel (or a layer other than 0), over their length, and the other ways
+	 * the track crosses whose order OSM gives, at the crossing.
+	 *
+	 * @param d the track's points (x, y, widths), from the loop's first
+	 * @param at how far along the center line each point is, and (last) the lap's length
+	 */
+	private TrackCrossings trackCrossings(double[][] d, double[] at)
+	{
+		int n = d[0].length;
+		TrackCrossings result = new TrackCrossings();
+		if (loop == null || (crossings.isEmpty() && crossingFeatures.isEmpty()))
+			return result;
+		double total = at[n];
+
+		Set<Long> trackIds = new HashSet<Long>();
+		for (Raceways.Way w : mainWays)
+			if (w.id != 0)
+				trackIds.add(w.id);
+
+		// 1. the track's own ways tagged as a bridge or tunnel: from end to end
+		Set<Long> mappedWayIds = new HashSet<Long>();
+		for (RacewayCrossings.Feature f : crossingFeatures)
+		{
+			if (!trackIds.contains(f.id) || f.lat.length < 2)
+				continue;
+			Integer level = f.level();
+			if (level == null || level.intValue() == 0)
+				continue;
+			double[] pStart = loop.xy(f.lat[0], f.lon[0]);
+			double[] pEnd = loop.xy(f.lat[f.lat.length - 1], f.lon[f.lon.length - 1]);
+			int iStart = loop.nearest(pStart[0], pStart[1]);
+			int iEnd = loop.nearest(pEnd[0], pEnd[1]);
+			int forwardSteps = (iEnd - iStart + n) % n;
+			int backwardSteps = (iStart - iEnd + n) % n;
+			if (forwardSteps <= backwardSteps && forwardSteps < n / 2)
+				result.add(iStart, iEnd, true, level.intValue() > 0);
+			else if (backwardSteps < n / 2)
+				result.add(iEnd, iStart, true, level.intValue() > 0);
+			else
+				continue;
+			mappedWayIds.add(f.id);
+		}
+
+		// 2. the other crossings with the track whose order OSM gives: at the crossing
+		for (RacewayCrossings.Crossing c : crossings)
+		{
+			boolean firstIsTrack = trackIds.contains(c.firstWayId);
+			boolean secondIsTrack = trackIds.contains(c.secondWayId);
+			if (!firstIsTrack && !secondIsTrack)
+				continue;
+			if (c.firstWay == RacewayCrossings.Crossing.Relation.UNKNOWN)
+			{
+				result.unknown++;
+				continue;
+			}
+			// the track's way at the crossing; both the track's (a figure 8): the upper one
+			long trackWay = firstIsTrack && secondIsTrack ? c.aboveWayId() : firstIsTrack ? c.firstWayId : c.secondWayId;
+			if (mappedWayIds.contains(trackWay))
+				continue;
+			double[] xy = loop.xy(c.latitude, c.longitude);
+			int mid = loop.nearest(xy[0], xy[1]);
+			boolean same = false;
+			for (int[] span : result.spans)
+			{
+				double before = at[span[0]] - at[mid], after = at[mid] - at[span[1]];
+				before = before < -total / 2 ? before + total : before > total / 2 ? before - total : before;
+				after = after < -total / 2 ? after + total : after > total / 2 ? after - total : after;
+				same |= before <= SAME_BRIDGE && after <= SAME_BRIDGE;
+			}
+			if (!same)
+				result.add(mid, mid, false, trackWay == c.aboveWayId());
+		}
+		return result;
+	}
+
+	/**
+	 * The heights straight across each of the track's bridges and tunnels where the
+	 * elevation data has the terrain under (or a deck over) the track there.
+	 *
+	 * @return what was done, for the heights' report: null for nothing
+	 */
+	private static String bridgeHeights(EdgeHeights h, double[] at, TrackCrossings found)
+	{
+		int n = h.left.length;
+		// the profile the gaps are looked for in: the center line's, else the edges' middle
+		double[] z = new double[n];
+		for (int i = 0; i < n; i++)
+			z[i] = h.centre != null ? h.centre[i] : (h.left[i] + h.right[i]) / 2;
+		List<String> done = new ArrayList<String>();
+		int without = 0;
+		// the points whose heights are straightened: their data isn't the track's (see recount)
+		boolean[] replaced = new boolean[n];
+		for (int k = 0; k < found.spans.size(); k++)
+		{
+			int[] span = found.spans.get(k);
+			int[] ab = EdgeHeights.bridgeSpan(z, at, span[0], span[1], found.mapped.get(k), h.resolutions);
+			if (ab == null)
+			{
+				without++;
+				continue;
+			}
+			EdgeHeights.bridge(h.left, at, ab[0], ab[1]);
+			EdgeHeights.bridge(h.right, at, ab[0], ab[1]);
+			EdgeHeights.bridge(h.centre, at, ab[0], ab[1]);
+			EdgeHeights.bridge(z, at, ab[0], ab[1]);
+			for (int i = (ab[0] + 1) % n; i != ab[1]; i = (i + 1) % n)
+				replaced[i] = true;
+			double length = at[ab[1]] - at[ab[0]];
+			if (length < 0)
+				length += at[n];
+			done.add(String.format(Locale.US, "%s (%.0f m)", found.above.get(k) ? "a bridge" : "a tunnel", length));
+		}
+		// what the heights came from now, without the data straightened over
+		h.recount(replaced);
+		String text = done.isEmpty() ? "" : "Heights straight across the elevation data's gap at " + String.join(", ", done) + ".";
+		if (without > 0)
+			text += String.format(Locale.US, "%s%d bridge%s or tunnel%s with no gap in the elevation data (left as it is).", text.isEmpty() ? "" : " ",
+				without, without == 1 ? "" : "s", without == 1 ? "" : "s");
+		return text.isEmpty() ? null : text;
+	}
+
+	/** The crossings before (another place's, or another layout's) forgotten, and their download stopped. */
+	private void forgetCrossings()
+	{
+		if (crossingsWorker != null)
+			crossingsWorker.cancel(true);
+		crossingsWorker = null;
+		crossings = new ArrayList<RacewayCrossings.Crossing>();
+		crossingFeatures = new ArrayList<RacewayCrossings.Feature>();
+		crossingsAsked = false;
+		crossingsJson = null;
+		crossingsFailed = null;
+		crossingsFailedDetail = null;
+	}
+
+	/**
+	 * The ways the track crosses, for its bridges and tunnels, downloaded in the
+	 * background: the elevations can be downloaded meanwhile (they wait for it at their
+	 * end, where they are straightened across the bridges).
+	 */
+	private void downloadCrossings()
+	{
+		crossingsAsked = true;
+		final List<Raceways.Way> ways = new ArrayList<Raceways.Way>(mainWays);
+		if (ways.isEmpty())
+			return;
+		SwingWorker<List<RacewayCrossings.Crossing>, Void> w = new SwingWorker<List<RacewayCrossings.Crossing>, Void>()
+		{
+			private String json;
+			private List<RacewayCrossings.Feature> features;
+
+			@Override
+			protected List<RacewayCrossings.Crossing> doInBackground() throws Exception
+			{
+				json = Raceways.overpass(RacewayCrossings.query(ways), null);
+				features = RacewayCrossings.parse(json);
+				return RacewayCrossings.find(features);
+			}
+
+			@Override
+			protected void done()
+			{
+				if (crossingsWorker != this || isCancelled())
+					return;
+				crossingsWorker = null;
+				try
+				{
+					crossings = get();
+					crossingsJson = json;
+					crossingFeatures = features;
+				}
+				catch (InterruptedException | ExecutionException e)
+				{
+					// not fatal: the heights aren't straightened across the bridges (their download says so)
+					crossingsFailedDetail = cause(e);
+					crossingsFailed = briefly(crossingsFailedDetail);
+				}
+				updateState();
+			}
+		};
+		crossingsWorker = w;
+		w.execute();
 	}
 
 	/**
@@ -1108,6 +1346,7 @@ public class OsmImportDialog extends JDialog
 			worker.cancel(true);
 			worker = null;
 		}
+		forgetCrossings();
 		// the layouts are the place before's: none until the new place's raceways arrive
 		layouts = new ArrayList<Raceways.Layout>();
 		foundLayout = 0;
@@ -1421,7 +1660,7 @@ public class OsmImportDialog extends JDialog
 			loopStart = loop.longestStraightMiddle();
 			startClicked = false;
 		}
-		data = loop.data(0, false);
+		data = loop.data(0);
 		data[4] = data[5] = null;
 		// the loop is OpenStreetMap's own line, already in place: fitting it to the
 		// raceways could put it on another layout's ways, or nowhere near
@@ -1438,8 +1677,7 @@ public class OsmImportDialog extends JDialog
 	/** @return the center line from the start, the way round it goes, with the heights when they're downloaded */
 	private double[][] oriented()
 	{
-		boolean reverse = reverseCheck.isSelected();
-		double[][] c = loop.data(loopStart, reverse);
+		double[][] c = loop.data(loopStart);
 		if (heights != null)
 		{
 			int n = loop.size();
@@ -1447,14 +1685,13 @@ public class OsmImportDialog extends JDialog
 			c[5] = new double[n];
 			for (int k = 0; k < n; k++)
 			{
-				int i = reverse ? ((loopStart - k) % n + n) % n : (loopStart + k) % n;
-				// the other way round, the left edge is the right
+				int i = (loopStart + k) % n;
 				double l = heights.left[i], r = heights.right[i];
 				if (bankingLevel)
 					// level across (no banking): the center line's height (else the middle of the edges')
 					l = r = heights.centre != null ? heights.centre[i] : (l + r) / 2;
-				c[4][k] = reverse ? r : l;
-				c[5][k] = reverse ? l : r;
+				c[4][k] = l;
+				c[5][k] = r;
 			}
 		}
 		return c;
@@ -1508,7 +1745,7 @@ public class OsmImportDialog extends JDialog
 			: startFromTag ? "The start is the " + kindName() + " OpenStreetMap marks on the raceway." + (clickStart.isSelected() ? " Click the track to move it." : "")
 			: "The start is a guess: the middle of the longest straight." + (clickStart.isSelected() ? " Click the track where the start line is."
 				: " Choose Sets the start, then click the track where the start line is."))
-			+ "<br>The arrow shows the way round. " + direction + (reverseCheck.isSelected() ? ", reversed." : ". Tick Reverse if it's the other way."), null));
+			+ "<br>The arrow shows the way round. " + direction + ".", null));
 	}
 
 	/** @return a name for the imported track: the circuit's */
@@ -1575,7 +1812,7 @@ public class OsmImportDialog extends JDialog
 		if (s != null)
 		{
 			spacingField.setText(number(s.spacing));
-			heightSmoothField.setText(number(heightSpline(s.resolution)));
+			suggestHeightSpline(heightSpline(s.resolution));
 		}
 		if (s != null && fit != null && data != null && !sourceCovers())
 			heightsInfo.setText(html(s.name + " doesn't cover this track: choose another source.", BAD));
@@ -1611,28 +1848,57 @@ public class OsmImportDialog extends JDialog
 		final RacewayFit f = fit;
 		final double[][] d = data;
 		// the center line's spline, as data has it (from the loop's first point): the edges square to it, the samples along it
-		final TrackFitter.CentreLine centre = loop == null ? null : loop.centreLine(0, false);
+		final TrackFitter.CentreLine centre = loop == null ? null : loop.centreLine(0);
 		final ElevationSource source = source();
 		if (source == null)
 			return;
+		// the track's bridges and tunnels: their heights checked for the terrain under (or a deck over) them
+		final double[] at = EdgeHeights.along(d[0], d[1], centre);
+		// the crossings' download again when it failed (or never ran): the heights wait for it
+		if (crossingsJson == null && crossingsWorker == null && !mainWays.isEmpty())
+		{
+			crossingsFailed = null;
+			crossingsFailedDetail = null;
+			downloadCrossings();
+		}
+		// the crossings' download, if it's still going: the heights wait for it at their end
+		final SwingWorker<?, ?> crossingsBusy = crossingsWorker;
 		final DownloadClock clock = new DownloadClock(text -> heightsInfo.setText(html(text, null)));
+		heightsInfo.setToolTipText(null);
 		clock.start("Downloading from " + source.name + "...");
 		start(new SwingWorker<EdgeHeights, int[]>()
 		{
 			@Override
 			protected EdgeHeights doInBackground() throws Exception
 			{
-				return EdgeHeights.edges(d[0], d[1], d[2], d[3], centre, f, INSET, spacing, source, (count, of) -> {
-					publish(new int[] { count, of });
-					return !isCancelled();
+				EdgeHeights got = EdgeHeights.edges(d[0], d[1], d[2], d[3], centre, f, INSET, spacing, source, (count, of) -> {
+				    publish(new int[] { count, of });
+				    return !isCancelled();
 				});
+				// the bridges and tunnels, if they're still downloading: wanted at the end, to straighten the heights across them
+				if (crossingsBusy != null && !crossingsBusy.isDone())
+				{
+					publish(new int[] { -1, -1 });
+					try
+					{
+						crossingsBusy.get(CROSSINGS_WAIT, java.util.concurrent.TimeUnit.SECONDS);
+					}
+					catch (java.util.concurrent.TimeoutException | ExecutionException | java.util.concurrent.CancellationException e)
+					{
+						// without them: the heights aren't straightened (done() says so)
+					}
+				}
+				return got;
 			}
 
 			@Override
 			protected void process(List<int[]> chunks)
 			{
 				int[] last = chunks.get(chunks.size() - 1);
-				clock.doing(String.format(Locale.US, "Downloading from %s... %,d of %,d", source.name, last[0], last[1]));
+				if (last[0] < 0)
+					clock.doing("Waiting for the bridges and tunnels from OpenStreetMap...");
+				else
+					clock.doing(String.format(Locale.US, "Downloading from %s... %,d of %,d", source.name, last[0], last[1]));
 			}
 
 			@Override
@@ -1646,24 +1912,38 @@ public class OsmImportDialog extends JDialog
 				try
 				{
 					heights = get();
+					String text = String.format(Locale.US, "%,d heights downloaded in %d s", heights.sampled, took);
+					// before the heights are written or shown: across the bridges and tunnels
+					TrackCrossings bridges = trackCrossings(d, at);
+					String bridged = bridgeHeights(heights, at, bridges);
 					heightsSource = heights.sources != null ? heights.sources : source.name;
 					final EdgeHeights got = heights;
 					final String credit = heights.credit != null ? heights.credit : source.credit;
 					boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, d[0], d[1], d[2], d[3], got.left, got.right, centre, f, INSET, credit,
 						Raceways.osmTimestamp(racewaysJson));
-					String text = String.format(Locale.US, "%,d heights downloaded in %d s", heights.sampled, took);
 					if (heights.missing > 0)
 						text += String.format(Locale.US, ", %,d missing (filled from their neighbors)", heights.missing);
 					if (!heightsSource.equals(source.name))
 						text += " (from " + heightsSource + ": finer data where " + source.name + " has only coarser)";
 					text += ".<br>" + heightRange(heights.left, heights.right);
+					if (bridged != null)
+						text += "<br>" + bridged;
+					if (crossingsJson == null)
+						text += "<br><span style='color:#854F0B'>" + (crossingsFailed != null ? "The bridges and tunnels can't be downloaded from OpenStreetMap: " + escape(crossingsFailed)
+							: "The bridges and tunnels from OpenStreetMap hadn't arrived") + ", so the heights aren't straightened across them: download the elevations again.</span>";
+					if (bridges.unknown > 0)
+						text += String.format(Locale.US, "<br><span style='color:#854F0B'>%d crossing%s with the track had no bridge, tunnel or layer tags in OpenStreetMap: check the profile for dips there.</span>",
+							bridges.unknown, bridges.unknown == 1 ? "" : "s");
 					bankingLevel = askBanking(heights.resolution);
 					// the heights' spline as close as the data the heights came from is fine
 					if (!Double.isNaN(heights.resolution))
-						heightSmoothField.setText(number(heightSpline(heights.resolution)));
+						suggestHeightSpline(heightSpline(heights.resolution));
 					if (bankingLevel)
 						text += "<br>Level across (no banking), at the center line's heights: the elevation data is " + number(heights.resolution) + " m apart.";
 					heightsInfo.setText(html(text, OK));
+					// (why the bridges' download failed, each server's answer, when it did)
+					heightsInfo.setToolTipText(crossingsJson == null && crossingsFailedDetail != null
+						? html("Why the bridges and tunnels couldn't be downloaded: " + escape(crossingsFailedDetail), null) : null);
 					profile.setHeights(oriented());
 				}
 				catch (InterruptedException | ExecutionException e)
@@ -1714,6 +1994,19 @@ public class OsmImportDialog extends JDialog
 		return resolution <= 1 ? 0.05 : resolution <= 5 ? 0.1 : resolution <= 10 ? 0.25 : 1;
 	}
 
+	/**
+	 * Puts how close the heights' spline keeps to the data in its field, unless the
+	 * user has typed their own value there (anything other than the last one put there).
+	 */
+	private void suggestHeightSpline(double tolerance)
+	{
+		String now = heightSmoothField.getText().trim();
+		if (heightSuggested != null && !now.equals(heightSuggested) && !now.isEmpty())
+			return;
+		heightSuggested = number(tolerance);
+		heightSmoothField.setText(heightSuggested);
+	}
+
 	private static String heightRange(double[] zl, double[] zr)
 	{
 		double min = Double.MAX_VALUE, max = -Double.MAX_VALUE;
@@ -1743,7 +2036,6 @@ public class OsmImportDialog extends JDialog
 		racewaysButton.setEnabled(!busy);
 		widthField.setEnabled(!busy);
 		straightenField.setEnabled(!busy);
-		reverseCheck.setEnabled(have && !busy);
 		clickStart.setEnabled(loop != null);
 		clickStraight.setEnabled(loop != null);
 		clearMarksButton.setEnabled(!marks.isEmpty() || markStart != null);
@@ -1754,6 +2046,25 @@ public class OsmImportDialog extends JDialog
 		heightsButton.setToolTipText(fit == null ? "Download the raceways first: the heights are looked up where the track is"
 			: download && !sourceCovers() ? source().name + " doesn't cover this track" : null);
 		importButton.setEnabled(have && !busy);
+	}
+
+	/** how long a reason for a failed download may be in the dialog's text, characters */
+	private static final int	BRIEF	= 120;
+
+	/** @return why a download failed, short enough for the dialog: Overpass's servers' answers summed up, a long one cut */
+	private static String briefly(String why)
+	{
+		if (why == null)
+			return null;
+		if (why.startsWith("no Overpass server answered"))
+			return "no Overpass server answered (busy, or the request took too long); the details are in the tooltip";
+		return why.length() <= BRIEF ? why : why.substring(0, BRIEF).trim() + "...";
+	}
+
+	/** @return text with what HTML would take as markup escaped */
+	private static String escape(String text)
+	{
+		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
 	private static String cause(Exception e)
@@ -1823,7 +2134,7 @@ public class OsmImportDialog extends JDialog
 		}
 		// the center line: the spline, from the start the way the track goes (none when
 		// it's made straight: its points are then off the spline)
-		options.centre = loop.centreLine(loopStart, reverseCheck.isSelected());
+		options.centre = loop.centreLine(loopStart);
 		// the outline's edges (a variable-width track): the widths measured from the fitted
 		// center line out to them (none for a fixed-width track or without an outline)
 		options.edges = options.centre != null && variableWidths ? TrackFitter.edges(loop.edgeSplines()) : null;

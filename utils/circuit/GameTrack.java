@@ -100,12 +100,11 @@ public class GameTrack
 		 */
 		public float		startHeight, endHeight, Kyh;
 		/**
-		 * CSR, experimental: a plan border's curb inside it, at its inner edge (the
-		 * road's side): its widths and heights (at its outer edge) at the step's start
-		 * and end, and its surface; 0 wide and null for none
+		 * CSR, experimental: a border step's strips past its own slice out to its edge
+		 * (BorderStrip), each as wide and high as it is at the step's start and end, as
+		 * CSR's loader is to have them; null for none
 		 */
-		public float		curbStartWidth, curbEndWidth, curbStartHeight, curbEndHeight;
-		public String		curbSurface;
+		public java.util.List<BorderStrip>	strips;
 		public float		radius, radiusr, radiusl, arc;
 		public float		centerX, centerY;
 		public float		angleZS, angleZE, angleXS, angleXE;
@@ -159,6 +158,12 @@ public class GameTrack
 	public final List<Seg>				segs	= new ArrayList<Seg>();
 	public final float					width;
 	public final float					trackStep;
+	/**
+	 * CSR, experimental: its trackgen builds the barrier walls square to the sides'
+	 * edges, mitred where they bend, their ends square (the header's "wall width"
+	 * "edge"; see wallOuter)
+	 */
+	public final boolean				wallsSquare;
 	private final TrackContext			trackContext;
 
 	private GameTrack(TrackContext trackContext)
@@ -169,6 +174,123 @@ public class GameTrack
 		width = (float) mainTrack.getValidWidth();
 		double step = trackContext.getTrackData().getTerrainGeneration().getTrackStep();
 		trackStep = (float) (Double.isNaN(step) || step <= 0 ? (game == GameType.TORCS ? 5.0 : 10.0) : step);
+		wallsSquare = game == GameType.CARS_SPORTS_RACING && Header.WALL_WIDTH_EDGE.equals(trackContext.getTrackData().getHeader().getWallWidth());
+	}
+
+	/** @return the outermost side of a main segment on a side (TR_SIDE_RGT or TR_SIDE_LFT) */
+	public static Seg outerSide(Seg mseg, int side)
+	{
+		Seg seg = mseg;
+		while (seg.side(side) != null)
+			seg = seg.side(side);
+		return seg;
+	}
+
+	/** @return how far along a segment its end is: its length, or a curve's arc */
+	private static double segEnd(Seg seg)
+	{
+		return seg.type == TR_STR ? seg.length : seg.arc;
+	}
+
+	/** @return the outer edge of an outermost side, where a barrier wall stands, at toStart */
+	private static double[] wallEdge(Seg seg, int side, double toStart)
+	{
+		float[] p = local2Global(seg, (float) toStart, side == TR_SIDE_RGT ? 0 : width(seg, (float) toStart));
+		return new double[] { p[0], p[1] };
+	}
+
+	/** @return the outer edge's normal at toStart, away from the road: square to the edge */
+	private static double[] wallNormal(Seg seg, int side, double toStart)
+	{
+		double tx, ty;
+		if (seg.type == TR_STR)
+		{
+			// a straight side's edge is straight: from its start to its end
+			int s = side == TR_SIDE_RGT ? TR_SR : TR_SL, e = side == TR_SIDE_RGT ? TR_ER : TR_EL;
+			tx = seg.vertex[e][0] - seg.vertex[s][0];
+			ty = seg.vertex[e][1] - seg.vertex[s][1];
+		}
+		else
+		{
+			// a curve's: its tangent, from points either side (within the segment)
+			double end = segEnd(seg), d = Math.min(0.01, end / 4);
+			double[] a = wallEdge(seg, side, Math.max(0, toStart - d)), b = wallEdge(seg, side, Math.min(end, toStart + d));
+			tx = b[0] - a[0];
+			ty = b[1] - a[1];
+		}
+		double l = Math.hypot(tx, ty);
+		if (l <= 0)
+			return new double[] { 0, 0 };
+		// right of the direction of travel for the right side, left of it for the left
+		return side == TR_SIDE_RGT ? new double[] { ty / l, -tx / l } : new double[] { -ty / l, tx / l };
+	}
+
+	/**
+	 * @return whether the barrier wall on a side goes on from main segment a into b
+	 *         without an end: both walls the same width and height, neither by the pit
+	 *         building, and the sides' edges meeting
+	 */
+	private static boolean wallJoins(Seg a, Seg b, int side)
+	{
+		Barrier ba = a.barrier[side], bb = b.barrier[side];
+		if (ba.style != TR_WALL || bb.style != TR_WALL || ba.width != bb.width || ba.height != bb.height)
+			return false;
+		Seg sa = outerSide(a, side), sb = outerSide(b, side);
+		if ((sa.raceInfo & TR_PITBUILD) != 0 || (sb.raceInfo & TR_PITBUILD) != 0)
+			return false;
+		double[] ea = wallEdge(sa, side, segEnd(sa)), eb = wallEdge(sb, side, 0);
+		return Math.abs(ea[0] - eb[0]) <= 0.001 && Math.abs(ea[1] - eb[1]) <= 0.001;
+	}
+
+	/**
+	 * CSR trackgen's barrier wall's outer face (wallOuter): square to the road, as the
+	 * games build it, or with wallsSquare square to the side's edge, mitred where the
+	 * wall goes on into the next segment or from the one before, so both put the same
+	 * point there.
+	 *
+	 * @param mseg the main segment
+	 * @param seg its outermost side on the side
+	 * @param toStart a length on a straight, an angle in a curve
+	 * @return the outer face's x and y there
+	 */
+	public float[] wallOuter(Seg mseg, Seg seg, int side, float toStart, Barrier barrier)
+	{
+		float w = barrier.width;
+		if (!wallsSquare)
+			return local2Global(seg, toStart, side == TR_SIDE_RGT ? -w : width(seg, toStart) + w);
+		double end = segEnd(seg);
+		double[] e = wallEdge(seg, side, toStart), n = wallNormal(seg, side, toStart), m = n;
+		Seg before = null, after = null;
+		if (toStart <= 0 && wallJoins(mseg.prev, mseg, side))
+		{
+			before = outerSide(mseg.prev, side);
+			after = seg;
+		}
+		else if (toStart >= end && wallJoins(mseg, mseg.next, side))
+		{
+			before = seg;
+			after = outerSide(mseg.next, side);
+		}
+		if (before != null)
+		{
+			// a join: the bisector of the two edges' normals, the same point from either segment
+			double[] nb = wallNormal(before, side, segEnd(before)), na = wallNormal(after, side, 0);
+			double[] eb = wallEdge(before, side, segEnd(before)), ea = wallEdge(after, side, 0);
+			e = new double[] { (eb[0] + ea[0]) / 2, (eb[1] + ea[1]) / 2 };
+			double mx = nb[0] + na[0], my = nb[1] + na[1], l = Math.hypot(mx, my);
+			if (l > 1e-9)
+			{
+				mx /= l;
+				my /= l;
+				// as far out as keeps each face the width from the other (no further than
+				// twice it, at a join turning 120 degrees or more)
+				double c = Math.max(0.5, mx * na[0] + my * na[1]);
+				m = new double[] { mx / c, my / c };
+			}
+			else
+				m = na;
+		}
+		return new float[] { (float) (e[0] + w * m[0]), (float) (e[1] + w * m[1]) };
 	}
 
 	/** @return the open track as the game builds it, or null when there is none */
@@ -463,17 +585,13 @@ public class GameTrack
 			b.style = "plan".equals(state.borderStyle) ? TR_PLAN : "curb".equals(state.borderStyle) ? TR_CURB : TR_WALL;
 			if (b.style == TR_PLAN)
 				b.height = b.startHeight = b.endHeight = 0;
-			// CSR, experimental: the curb inside a plan border, its widths and heights
+			// CSR, experimental: its strips, their widths and heights at the step's ends
 			// along the segment as the border's are
-			if (b.style == TR_PLAN && state.hasRunoffCurb())
+			if (state.hasBorderStrips())
 			{
-				float cw0 = (float) state.runoffCurbStartWidth(), cw1 = (float) state.runoffCurbEndWidth();
-				float ch0 = (float) state.curbStartHeight, ch1 = (float) state.curbEndHeight;
-				b.curbStartWidth = cw0 + (float) step * (cw1 - cw0) / (float) steps;
-				b.curbEndWidth = cw0 + (float) (step + 1) * (cw1 - cw0) / (float) steps;
-				b.curbStartHeight = ch0 + (float) step * (ch1 - ch0) / (float) steps;
-				b.curbEndHeight = ch0 + (float) (step + 1) * (ch1 - ch0) / (float) steps;
-				b.curbSurface = state.curbSurface;
+				b.strips = new java.util.ArrayList<BorderStrip>();
+				for (BorderStrip strip : state.borderStrips)
+					b.strips.add(strip.between((double) step / steps, (double) (step + 1) / steps));
 			}
 			b.Kyh = (b.endHeight - b.startHeight) / (m.type == TR_STR ? b.length : b.arc);
 			setSurface(b, state.borderSurface);
@@ -1016,8 +1134,21 @@ public class GameTrack
 		public int					fits;
 		/** Speed Dreams' "no building" pits, with a low wall instead of buildings */
 		public boolean				noBuilding;
-		/** each pit's start, on its main segment: toStart is a length, also in a curve, as trackgen has it */
+		/** each pit's start, on its main segment: toStart is a length, also in a curve (see global) */
 		public final List<LocalPos>	pits	= new ArrayList<LocalPos>();
+		/**
+		 * CSR: a pit in a curve is placed by an angle, its length along the curve
+		 * over the radius; TORCS and Speed Dreams use the length as an angle there,
+		 * which puts the pit far from where it is
+		 */
+		public boolean				angles;
+
+		/** @return where a point of a pit is: along its main segment from the pit's start, m, and to its right, as the game places it */
+		public float[] global(LocalPos pit, float along, float toRight)
+		{
+			float toStart = angles && pit.seg.type != TR_STR && pit.seg.radius > 0 ? along / pit.seg.radius : along;
+			return local2Global(pit.seg, toStart, toRight);
+		}
 		/**
 		 * where the last pit ends: the segment (its name, as all its steps have),
 		 * how far into it and how long it is, as the game measures them; null
@@ -1168,6 +1299,7 @@ public class GameTrack
 			return null;
 		PitLayout layout = new PitLayout();
 		layout.torcs = game == GameType.TORCS;
+		layout.angles = game == GameType.CARS_SPORTS_RACING;
 		layout.side = pits.getSide() == null || "right".equals(pits.getSide()) ? TR_RGT : TR_LFT;
 		layout.len = (float) (Double.isNaN(pits.getLength()) ? 15.0 : pits.getLength());
 		if (!(layout.len > 0))
@@ -1487,6 +1619,33 @@ public class GameTrack
 			}
 			return height + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
 		}
+		// CSR, experimental: a border with strips, its own slice next to the road and
+		// its strips out to its edge: on a curb strip the curb's top, rising from the
+		// ground at its inner edge to its height at its outer edge; on a plan, a wall's
+		// or a fence's foot the ground (a wall is something cars hit, not ground)
+		if (csr && seg.strips != null && (seg.type2 == TR_RBORDER || seg.type2 == TR_LBORDER))
+		{
+			float w = width(seg, toStart);
+			float ground = base + tr * (float) Math.tan(angle);
+			double in = seg.type2 == TR_RBORDER ? w - tr : tr;
+			double[][] at = stripsAcross(seg, toStart);
+			double own = at.length == 0 ? w : at[0][0];
+			if (in <= own)
+			{
+				if (seg.style != TR_CURB || own < 0.001)
+					return ground;
+				// a curb border's profile over its own slice, and its ripple
+				float h = height(seg, toStart);
+				return ground + (float) (in * Math.atan2(h, own)) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg) * (float) (in / own);
+			}
+			for (int k = 0; k < at.length; k++)
+			{
+				BorderStrip strip = seg.strips.get(k);
+				if (in >= at[k][0] && in <= at[k][1] && strip.isCurb() && at[k][1] - at[k][0] > 0.001)
+					return ground + (float) ((in - at[k][0]) / (at[k][1] - at[k][0]) * strip.heightAt(fraction(seg, toStart)));
+			}
+			return ground;
+		}
 		if (seg.style == TR_CURB)
 		{
 			// CSR: a curb can taper, so its width where the point is
@@ -1507,6 +1666,46 @@ public class GameTrack
 			return base + tr * ((float) Math.tan(angle) + slope) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg) * tr / w;
 		}
 		return base + tr * (float) Math.tan(angle) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
+	}
+
+	/** @return how far along its step a point is, toStart of its end, 0 to 1 */
+	public static double fraction(Seg seg, float toStart)
+	{
+		float end = seg.type == TR_STR ? seg.length : seg.arc;
+		return end > 0 ? Math.max(0, Math.min(1, toStart / end)) : 0;
+	}
+
+	/**
+	 * CSR, experimental: where each of a border step's strips is toStart along it:
+	 * {inner, outer} in from the border's inner edge, the road's (BorderStrip.across);
+	 * none without strips
+	 */
+	public static double[][] stripsAcross(Seg seg, float toStart)
+	{
+		if (seg.strips == null)
+			return new double[0][];
+		return BorderStrip.across(seg.strips, fraction(seg, toStart), width(seg, toStart));
+	}
+
+	/** @return a border step's own slice's width toStart along it: its width less its strips' */
+	public static float ownWidth(Seg seg, float toStart)
+	{
+		double[][] at = stripsAcross(seg, toStart);
+		return at.length == 0 ? width(seg, toStart) : (float) at[0][0];
+	}
+
+	/** @return a point in from a border's inner edge (the road's) as its toRight */
+	public static float toRight(Seg border, float toStart, double in)
+	{
+		return (float) (border.type2 == TR_RBORDER ? width(border, toStart) - in : in);
+	}
+
+	/** @return the ground's height under a point of a segment: its plane, without a curb's or the surface's roughness */
+	public float groundL(Seg seg, float toStart, float toRight)
+	{
+		float base = seg.vertex[TR_SR][2] + toStart * seg.Kzl;
+		float angle = seg.angleXS + toStart * seg.Kzw;
+		return base + toRight * (float) Math.tan(angle);
 	}
 
 	private static void set(float[] v, Point3D p)

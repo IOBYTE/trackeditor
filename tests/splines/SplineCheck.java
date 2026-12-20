@@ -144,14 +144,14 @@ public class SplineCheck
 			RacewayLoop loop = RacewayLoop.build(main, 12, 0, starts, spline);
 			loop.setOutlines(outlines, spline);
 			int start = loop.longestStraightMiddle();
-			double[][] data = loop.data(start, false);
+			double[][] data = loop.data(start);
 			TrackFitter.Options options = new TrackFitter.Options();
 			if (spline > 0)
 			{
 				// as the import has it: the center line the spline, the widths not smoothed again
 				options.smoothing = 0;
 				options.widthSmoothing = 0;
-				options.centre = loop.centreLine(start, false);
+				options.centre = loop.centreLine(start);
 			}
 			if (k == 2)
 				options.edges = TrackFitter.edges(loop.edgeSplines());
@@ -250,7 +250,7 @@ public class SplineCheck
 		throws Exception
 	{
 		File dir = Files.createTempDirectory("refit").toFile();
-		utils.ImportRecord record = utils.ImportRecord.of(data, null, options, options.centre, loop.alongSpline()[start], false);
+		utils.ImportRecord record = utils.ImportRecord.of(data, null, options, options.centre, loop.alongSpline()[start]);
 		double[] built = utils.circuit.BarrierSides.segmentStarts(track.getTrackData().getSegments());
 		record.setFit(built, result.startsAlong);
 		File recordFile = new File(dir, utils.ImportRecord.SAVED), splinesFile = new File(dir, RacewaySplines.SAVED);
@@ -312,8 +312,8 @@ public class SplineCheck
 		TrackFitter.Options options = new TrackFitter.Options();
 		options.smoothing = 0;
 		options.widthSmoothing = 0;
-		options.centre = loop.centreLine(start, false);
-		TrackFitter.Result result = TrackFitter.importData(loop.data(start, false), null, options);
+		options.centre = loop.centreLine(start);
+		TrackFitter.Result result = TrackFitter.importData(loop.data(start), null, options);
 		check(worst == 0 && loop.edgeSplines() == null && kept.edges.isEmpty() && Math.abs(result.typicalWidth - loop.fixedWidth()) < 1e-9,
 			"fixed width: no outline, the same width each side all round, the fit's that width",
 			String.format(Locale.US, "%s m (half widths off by %.2g m at most), %d edge splines kept, the fit's %s m", number(loop.fixedWidth()), worst,

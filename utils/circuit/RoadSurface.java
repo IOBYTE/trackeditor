@@ -2028,8 +2028,17 @@ public final class RoadSurface
 	}
 
 	/**
-	 * CSR, experimental: the sides with a plan border (with a width) that the plan
-	 * gives no run-off border: where OpenStreetMap has no narrow run-off beside them
+	 * @return whether a border is a run-off's as applyRunoffBorders makes one with a
+	 *         kerb: its own curb, then one plan strip out to its outer edge
+	 */
+	private static boolean runoffStrips(GameSides.State state)
+	{
+		return BorderStrip.isRunoff(state.borderStrips);
+	}
+
+	/**
+	 * CSR, experimental: the sides with a plan border (with a width), or a run-off's
+	 * curb and plan strip (runoffStrips), that the plan gives no run-off border: where OpenStreetMap has no narrow run-off beside them
 	 * now. A plan border there may be a run-off's from an import before (the run-off
 	 * since gone, or never there) or the user's own: the file doesn't say which, so
 	 * the user's asked before applyRunoffBorders clears them.
@@ -2053,7 +2062,8 @@ public final class RoadSurface
 			{
 				state = GameSides.next(state, segment, right, trackContext);
 				SegmentSide side = right ? segment.getRight() : segment.getLeft();
-				if ("plan".equals(state.borderStyle) && (state.borderStartWidth > 0 || state.borderEndWidth > 0) && !bordered.contains(side))
+				boolean runoff = "plan".equals(state.borderStyle) && (state.borderStartWidth > 0 || state.borderEndWidth > 0) || runoffStrips(state);
+				if (runoff && !bordered.contains(side))
 				{
 					stale.add(side);
 					if (names != null)
@@ -2107,20 +2117,24 @@ public final class RoadSurface
 			side.setBorderHeight(Double.NaN);
 			side.setBorderStartHeight(Double.NaN);
 			side.setBorderEndHeight(Double.NaN);
-			// the kerb between the road and the run-off as the curb inside it (its height
-			// and surface the curb's the side had, else the editor's defaults); none
-			// where there's no kerb
+			// the kerb between the road and the run-off as the border's own curb (its height
+			// and surface the curb's the side had, else the editor's defaults), the run-off
+			// a plan strip from it out to the border's edge (BorderStrip); none where
+			// there's no kerb: a plan border
 			GameSides.State was = before.get(side);
 			boolean curb = "curb".equals(was.borderStyle) && (was.borderStartWidth > 0 || was.borderEndWidth > 0);
-			side.setCurbStartWidth(r.curbStartWidth);
-			side.setCurbEndWidth(r.curbEndWidth == r.curbStartWidth ? Double.NaN : r.curbEndWidth);
+			side.setBorderStrips(null);
 			if (r.hasCurb())
 			{
 				double height = curb ? Math.max(was.borderStartHeight, was.borderEndHeight) : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
-				side.setCurbStartHeight(height > 0 ? height : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
-				side.setCurbEndHeight(Double.NaN);
-				side.setCurbSurface(curb ? was.borderSurface
+				side.setBorderStyle("curb");
+				side.setBorderHeight(height > 0 ? height : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT);
+				side.setBorderSurface(curb ? was.borderSurface
 					: r.right ? SegmentSide.DEFAULT_BORDER_CURB_RIGHT_SURFACE : SegmentSide.DEFAULT_BORDER_CURB_LEFT_SURFACE);
+				java.util.List<BorderStrip> strips = new ArrayList<BorderStrip>();
+				strips.add(new BorderStrip(null, r.curbStartWidth, r.curbEndWidth == r.curbStartWidth ? Double.NaN : r.curbEndWidth, Double.NaN,
+					Double.NaN, Double.NaN, Double.NaN, r.surface, null, Double.NaN, null, null));
+				side.setBorderStrips(strips);
 			}
 			if (r.startWidth == r.endWidth)
 			{
@@ -2135,8 +2149,9 @@ public final class RoadSurface
 				side.setBorderEndWidth(r.endWidth);
 			}
 		}
-		// the plan borders with no run-off beside them now: the curb inside one as
-		// its border (its widths, heights and surface), else none (0 wide)
+		// the run-off borders with no run-off beside them now: a kerb's own curb as the
+		// border (its width, the first strip's distances; its heights and surface),
+		// else none (0 wide)
 		java.util.Set<SegmentSide> cleared = java.util.Collections.newSetFromMap(new IdentityHashMap<SegmentSide, Boolean>());
 		for (Segment segment : segments)
 			for (boolean right : new boolean[] { false, true })
@@ -2145,8 +2160,10 @@ public final class RoadSurface
 				if (!stale.contains(side))
 					continue;
 				GameSides.State was = before.get(side);
-				// (the curb inside the plan border, no wider than it)
-				double curbStart = round(was.runoffCurbStartWidth()), curbEnd = round(was.runoffCurbEndWidth());
+				// (the border's own curb, as wide as its first strip leaves it)
+				boolean kerb = "curb".equals(was.borderStyle) && runoffStrips(was);
+				double curbStart = kerb ? round(BorderStrip.ownWidth(was.borderStrips, 0, was.borderStartWidth)) : 0;
+				double curbEnd = kerb ? round(BorderStrip.ownWidth(was.borderStrips, 1, was.borderEndWidth)) : 0;
 				boolean curb = curbStart > 0 || curbEnd > 0;
 				step.before(segment);
 				side.setBorderStyle("curb");
@@ -2157,9 +2174,9 @@ public final class RoadSurface
 				double heightStart = 0, heightEnd = 0;
 				if (curb)
 				{
-					heightStart = was.curbStartHeight > 0 ? was.curbStartHeight : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
-					heightEnd = was.curbEndHeight > 0 ? was.curbEndHeight : heightStart;
-					side.setBorderSurface(was.curbSurface != null ? was.curbSurface
+					heightStart = was.borderStartHeight > 0 ? was.borderStartHeight : SegmentSide.DEFAULT_BORDER_CURB_HEIGHT;
+					heightEnd = was.borderEndHeight > 0 ? was.borderEndHeight : heightStart;
+					side.setBorderSurface(was.borderSurface != null ? was.borderSurface
 						: right ? SegmentSide.DEFAULT_BORDER_CURB_RIGHT_SURFACE : SegmentSide.DEFAULT_BORDER_CURB_LEFT_SURFACE);
 				}
 				else
@@ -2191,8 +2208,7 @@ public final class RoadSurface
 				SegmentSide side = right ? segment.getRight() : segment.getLeft();
 				GameSides.State state = GameSides.next(previous, segment, right, trackContext);
 				GameSides.State was = before.get(side);
-				if (!changed.containsKey(side) && !cleared.contains(side) && (!sameBorder(state, was) || state.runoffCurbStartWidth() != was.runoffCurbStartWidth()
-					|| state.runoffCurbEndWidth() != was.runoffCurbEndWidth()))
+				if (!changed.containsKey(side) && !cleared.contains(side) && !sameBorder(state, was))
 				{
 					step.before(segment);
 					side.setBorderStyle(was.borderStyle);
@@ -2215,19 +2231,6 @@ public final class RoadSurface
 						side.setBorderEndHeight(Double.NaN);
 						side.setBorderHeight(was.borderStartHeight);
 					}
-					// and the curb it carried on
-					// (the curb inside a plan border only: what a curb or a wall carries on
-					// from a plan border before it isn't its own)
-					if ("plan".equals(was.borderStyle))
-					{
-						side.setCurbStartWidth(was.curbStartWidth);
-						side.setCurbEndWidth(was.curbEndWidth);
-						side.setCurbStartHeight(was.curbStartHeight);
-						side.setCurbEndHeight(was.curbEndHeight);
-						side.setCurbSurface(was.curbSurface);
-					}
-					else
-						noCurb(side);
 					state = GameSides.next(previous, segment, right, trackContext);
 				}
 				previous = state;
@@ -2290,13 +2293,14 @@ public final class RoadSurface
 
 	/**
 	 * @return whether a border can taper into a bare side: a curb or a wall. Not a
-	 *         plan border (a run-off's): it ends as its run-off does, narrowing along
-	 *         its own end where the run-off narrows to it (RoadSurface.runoffBorders),
+	 *         run-off's (a plan border, or a curb border that's a run-off with a kerb:
+	 *         BorderStrip.isRunoff): it ends as its run-off does, narrowing along its
+	 *         own end where the run-off narrows to it (RoadSurface.runoffBorders),
 	 *         square where it ends square
 	 */
 	private static boolean tapers(GameSides.State s)
 	{
-		return "curb".equals(s.borderStyle) || "wall".equals(s.borderStyle);
+		return "curb".equals(s.borderStyle) && !BorderStrip.isRunoff(s.borderStrips) || "wall".equals(s.borderStyle);
 	}
 
 	/** @return the sides with no border next to a curb's, a plan border's or a wall's end with a width (CSR, experimental) */
@@ -2428,10 +2432,9 @@ public final class RoadSurface
 			side.setBorderWidth(Double.NaN);
 			side.setBorderStartWidth(startWidth);
 			side.setBorderEndWidth(endWidth);
-			// a curb or a wall has no curb inside it (only a plan border does): none set
-			// from what the side had before (the game ignores it there)
-			if (!"plan".equals(from.borderStyle))
-				noCurb(side);
+			// its strips (BorderStrip), from the border's at its end down to nothing, or up
+			// from nothing to the next one's at its start: none where neither has any
+			side.setBorderStrips(taperStrips(bare.before, bare.after));
 			if ("curb".equals(from.borderStyle))
 			{
 				// the wide end's height, the other end's going with its width
@@ -2457,16 +2460,6 @@ public final class RoadSurface
 				side.setBorderHeight(Double.NaN);
 				side.setBorderStartHeight(Math.max(0, startHeight));
 				side.setBorderEndHeight(Math.max(0, endHeight));
-				// the curb inside it, down to none (or up from none), and none where neither has one
-				double curbStart = bare.before != null ? bare.before.runoffCurbEndWidth() : 0;
-				double curbEnd = bare.after != null ? bare.after.runoffCurbStartWidth() : 0;
-				side.setCurbStartWidth(curbStart);
-				side.setCurbEndWidth(curbEnd);
-				side.setCurbStartHeight(curbStart > 0 ? bare.before.curbEndHeight : 0);
-				side.setCurbEndHeight(curbEnd > 0 ? bare.after.curbStartHeight : 0);
-				GameSides.State withCurb = curbStart > 0 ? bare.before : curbEnd > 0 ? bare.after : null;
-				if (withCurb != null)
-					side.setCurbSurface(withCurb.curbSurface);
 			}
 			count[0]++;
 		}
@@ -2479,9 +2472,7 @@ public final class RoadSurface
 				SegmentSide side = right ? segment.getRight() : segment.getLeft();
 				GameSides.State state = GameSides.next(previous, segment, right, trackContext);
 				GameSides.State was = before.get(side);
-				if (!changed.containsKey(side) && (!sameBorder(state, was) || state.curbStartWidth != was.curbStartWidth
-					|| state.curbEndWidth != was.curbEndWidth || state.curbStartHeight != was.curbStartHeight
-					|| state.curbEndHeight != was.curbEndHeight))
+				if (!changed.containsKey(side) && !sameBorder(state, was))
 				{
 					step.before(segment);
 					side.setBorderStyle(was.borderStyle);
@@ -2504,18 +2495,6 @@ public final class RoadSurface
 						side.setBorderEndHeight(Double.NaN);
 						side.setBorderHeight(was.borderStartHeight);
 					}
-					// (the curb inside a plan border only: what a curb or a wall carries on
-					// from a plan border before it isn't its own)
-					if ("plan".equals(was.borderStyle))
-					{
-						side.setCurbStartWidth(was.curbStartWidth);
-						side.setCurbEndWidth(was.curbEndWidth);
-						side.setCurbStartHeight(was.curbStartHeight);
-						side.setCurbEndHeight(was.curbEndHeight);
-						side.setCurbSurface(was.curbSurface);
-					}
-					else
-						noCurb(side);
 					state = GameSides.next(previous, segment, right, trackContext);
 				}
 				previous = state;
@@ -2613,14 +2592,47 @@ public final class RoadSurface
 			&& Math.abs(before.borderEndWidth - after.borderStartWidth) < 0.001 && after.borderStartWidth > 0;
 	}
 
-	/** clears the curb inside a side's border: none of its own */
+	/** clears a side's border strips: none of its own */
 	private static void noCurb(SegmentSide side)
 	{
-		side.setCurbStartWidth(Double.NaN);
-		side.setCurbEndWidth(Double.NaN);
-		side.setCurbStartHeight(Double.NaN);
-		side.setCurbEndHeight(Double.NaN);
-		side.setCurbSurface(null);
+		side.setBorderStrips(null);
+	}
+
+	/**
+	 * @return the strips of a bare side a border tapers into (applyBorderTapers): the
+	 *         border's before it as they end, going down to nothing at the side's end
+	 *         (their distances and widths, so each keeps its share of the narrowing
+	 *         border), or the one's after it, up from nothing at its start, as they start
+	 *         there; null when the border it takes them from has none, or both have them
+	 *         and they differ in their styles
+	 */
+	private static java.util.List<BorderStrip> taperStrips(GameSides.State before, GameSides.State after)
+	{
+		java.util.List<BorderStrip> a = before == null ? java.util.Collections.<BorderStrip> emptyList() : before.borderStrips;
+		java.util.List<BorderStrip> b = after == null ? java.util.Collections.<BorderStrip> emptyList() : after.borderStrips;
+		if (a.isEmpty() && b.isEmpty())
+			return null;
+		if (!a.isEmpty() && !b.isEmpty())
+		{
+			if (a.size() != b.size())
+				return null;
+			for (int i = 0; i < a.size(); i++)
+				if (!a.get(i).style().equals(b.get(i).style()))
+					return null;
+		}
+		java.util.List<BorderStrip> from = a.isEmpty() ? b : a;
+		java.util.List<BorderStrip> strips = new ArrayList<BorderStrip>();
+		for (int i = 0; i < from.size(); i++)
+		{
+			BorderStrip s = from.get(i);
+			BorderStrip x = a.isEmpty() ? null : a.get(i).between(1, 1), y = b.isEmpty() ? null : b.get(i).between(0, 0);
+			double d0 = x == null ? 0 : x.getStartDistance(), d1 = y == null ? 0 : y.getStartDistance();
+			double w0 = x == null ? 0 : x.getStartWidth(), w1 = y == null ? 0 : y.getStartWidth();
+			BorderStrip t = (x != null ? x : y);
+			strips.add(t.withDistances(s.hasDistance() ? d0 : Double.NaN, s.hasDistance() ? d1 : Double.NaN)
+				.withWidths(Double.isNaN(s.getStartWidth()) ? Double.NaN : w0, Double.isNaN(s.getStartWidth()) ? Double.NaN : w1));
+		}
+		return strips;
 	}
 
 	/**
@@ -2693,7 +2705,23 @@ public final class RoadSurface
 			minY = y0;
 			maxX = x1;
 			maxY = y1;
+			// its area: its rings', the largest less the others (a multipolygon's holes); a way in pieces adds up as one ring
+			double total = 0, largest = 0;
+			for (double[][] way : ways)
+			{
+				double a = 0;
+				for (int i = 0; i + 1 < way.length; i++)
+					a += way[i][0] * way[i + 1][1] - way[i + 1][0] * way[i][1];
+				a = Math.abs(a) / 2;
+				total += a;
+				largest = Math.max(largest, a);
+			}
+			double area = largest - (total - largest);
+			this.area = area > 0 ? area : (x1 - x0) * (y1 - y0);
 		}
+
+		/** m², what it covers (its bounding box's when its rings don't add up) */
+		private final double	area;
 
 		/** @return whether the point is in it: inside an odd number of its ways' edges (its outer rings, not its inner ones) */
 		boolean contains(double x, double y)
@@ -2711,9 +2739,10 @@ public final class RoadSurface
 			return in;
 		}
 
+		/** @return how much it covers, to pick the smallest area at a place (a run-off painted on a lane, a gravel trap in a field) */
 		double size()
 		{
-			return (maxX - minX) * (maxY - minY);
+			return area;
 		}
 	}
 
@@ -2725,15 +2754,256 @@ public final class RoadSurface
 		public final String		surface;
 		/** how much of the side is on that ground, 0 to 1 */
 		public final double		found;
+		/**
+		 * CSR, experimental: the strips across it with other surfaces, out from its inner
+		 * edge to the barrier (surface is then the innermost ground's); empty for none; null
+		 * when the side's strips are left as they are
+		 */
+		public final List<SideStrip>	strips;
 
 		SideSurface(Segment segment, boolean right, String surface, double found)
+		{
+			this(segment, right, surface, found, null);
+		}
+
+		SideSurface(Segment segment, boolean right, String surface, double found, List<SideStrip> strips)
 		{
 			this.segment = segment;
 			this.right = right;
 			this.surface = surface;
 			this.found = found;
+			this.strips = strips;
 		}
 	}
+
+	/** across a side, how far apart the ground is looked at, m */
+	private static final double	STRIP_SAMPLE	= 0.1;
+	/** a strip narrower than this at both of the segment's ends goes to its neighbour, m */
+	public static final double	NARROWEST_STRIP	= 0.3;
+
+	/**
+	 * CSR, experimental: the sides' surfaces across them, from the ground they're on
+	 * (OpenStreetMap's run-offs and surface areas, the smallest at each place): at
+	 * the segment's start and end the ground is looked at across the side, from its
+	 * inner edge out, every STRIP_SAMPLE m; ground no area covers goes to the
+	 * ground beside it, and so do strips under NARROWEST_STRIP m. The two ends are
+	 * paired as sequences of surfaces (the longest common one), a strip at one end
+	 * only having no width at the other. The innermost ground is the side's own
+	 * surface, the others its strips (SideStrip), out from its inner edge: the first
+	 * with distances, the last without widths (it reaches the barrier). A side not
+	 * enough on mapped ground keeps its strips, unless they no longer fit it
+	 * (SideStrip.fits, reaching a locked barrier: a fit before's, the side another
+	 * width since): it loses them. A side gets them when at least
+	 * half of it is on ground with a surface at both ends; a side all of one ground
+	 * has no strips. The track's points must be worked out.
+	 *
+	 * @return the sides whose surface or strips change
+	 */
+	public static List<SideSurface> sideStrips(TrackContext trackContext, List<Ground> grounds)
+	{
+		return sideStrips(trackContext, grounds, null, null, false);
+	}
+
+	/**
+	 * As sideStrips(trackContext, grounds), for some sides only, as Fit the Lane
+	 * gives the sides it fits their surfaces.
+	 *
+	 * @param which the sides to look at (a segment, and whether its right side);
+	 *            null for all
+	 * @param rename a ground's surface as it's used on a side (the pit lane's
+	 *            asphalt as the pits' along the stalls, say); null for as it is
+	 * @param unknownKeepsSide whether ground no area covers keeps the side's surface
+	 *            (one at least partly covered gets strips), rather than going to the
+	 *            ground beside it (half of the side must be covered)
+	 */
+	public static List<SideSurface> sideStrips(TrackContext trackContext, List<Ground> grounds,
+		java.util.function.BiPredicate<Segment, Boolean> which, java.util.function.BiFunction<Segment, String, String> rename,
+		boolean unknownKeepsSide)
+	{
+		List<SideSurface> result = new ArrayList<SideSurface>();
+		if (grounds == null || grounds.isEmpty())
+			return result;
+		Map<SegmentSide, String> now = surfaces(trackContext);
+		for (Segment segment : trackContext.getTrackData().getSegments())
+			for (boolean right : new boolean[] { false, true })
+			{
+				if (which != null && !which.test(segment, right))
+					continue;
+				Point3D[] points = segment.getPoints();
+				if (points == null || segment.nbSteps <= 0 || points.length % segment.nbSteps != 0)
+					continue;
+				int stride = points.length / segment.nbSteps, last = (segment.nbSteps - 1) * stride;
+				if (stride < Segment.RIGHT_SIDE_START_LEFT + 1)
+					continue;
+				SegmentSide side = right ? segment.getRight() : segment.getLeft();
+				String unknown = unknownKeepsSide ? now.get(side) : null;
+				java.util.function.Function<String, String> as = rename == null ? null : g -> rename.apply(segment, g);
+				int is = right ? Segment.RIGHT_SIDE_START_LEFT : Segment.LEFT_SIDE_START_RIGHT;
+				int ie = right ? Segment.RIGHT_SIDE_END_LEFT : Segment.LEFT_SIDE_END_RIGHT;
+				int os = right ? Segment.RIGHT_SIDE_START_RIGHT : Segment.LEFT_SIDE_START_LEFT;
+				int oe = right ? Segment.RIGHT_SIDE_END_RIGHT : Segment.LEFT_SIDE_END_LEFT;
+				double[] found = new double[1];
+				List<Run> start = across(points[is], points[os], grounds, found, unknown, as);
+				double foundStart = found[0];
+				List<Run> end = across(points[last + ie], points[last + oe], grounds, found, unknown, as);
+				double needed = unknown != null ? 1e-9 : SURFACE_FOUND;
+				List<Run[]> pairs = start == null || end == null || foundStart < needed || found[0] < needed ? null : align(start, end);
+				if (pairs == null || pairs.isEmpty())
+				{
+					// not enough of the side on mapped ground to fit its strips: its strips as they
+					// are, unless they no longer fit it (from a fit before, with the side another
+					// width since): then none, as they'd be cut off or leave a gap to a locked barrier
+					double[] widths = segment.sideWidthsAtEnds(right);
+					if (side.hasStrips() && widths != null && !SideStrip.fits(side.getStrips(), widths[0], widths[1], side.isBarrierLocked()))
+						result.add(new SideSurface(segment, right, now.get(side), Math.min(foundStart, found[0]), new ArrayList<SideStrip>()));
+					continue;
+				}
+				// the innermost ground is the side's own surface, the others its strips out from its inner edge: the
+				// first starts as far out as the own surface reaches (its distances), each next where the one before it
+				// ends (their edges to a centimetre), and the last has no widths, so it reaches the barrier however
+				// the side's outer edge moves
+				String surface = pairs.get(0)[0].surface;
+				List<SideStrip> strips = new ArrayList<SideStrip>();
+				for (int k = 1; k < pairs.size(); k++)
+				{
+					double in0 = cm(pairs.get(k)[0].from), in1 = cm(pairs.get(k)[1].from);
+					boolean lastOne = k + 1 == pairs.size();
+					double w0 = lastOne ? Double.NaN : round(Math.max(0, cm(pairs.get(k + 1)[0].from) - in0));
+					double w1 = lastOne ? Double.NaN : round(Math.max(0, cm(pairs.get(k + 1)[1].from) - in1));
+					strips.add(k == 1 ? new SideStrip(round(in0), round(in1), w0, w1, pairs.get(k)[0].surface)
+						: new SideStrip(w0, w1, pairs.get(k)[0].surface));
+				}
+				if (surface.equals(now.get(side)) && strips.equals(side.getStrips()))
+					continue;
+				result.add(new SideSurface(segment, right, surface, Math.min(foundStart, found[0]), strips));
+			}
+		return result;
+	}
+
+	/** @return a distance down to a centimetre */
+	private static double cm(double d)
+	{
+		return Math.floor(d * 100 + 1e-6) / 100;
+	}
+
+	/** a stretch of one ground across a side: its surface, from and to (m out from the side's inner edge) */
+	private static final class Run
+	{
+		final String	surface;
+		double			from, to;
+
+		Run(String surface, double from, double to)
+		{
+			this.surface = surface;
+			this.from = from;
+			this.to = to;
+		}
+
+		double width()
+		{
+			return to - from;
+		}
+	}
+
+	/**
+	 * @return the ground across from inner to outer, in runs of one surface: ground
+	 *         no area covers and runs narrower than NARROWEST_STRIP go to the run
+	 *         outside them (the outermost to the one inside it); null when it's
+	 *         too narrow or nothing covers it. found[0]: how much of it is covered.
+	 *         unknown: the surface of ground no area covers (null: it goes to the run
+	 *         beside it); rename: a ground's surface as it's used (null: as it is)
+	 */
+	private static List<Run> across(Point3D inner, Point3D outer, List<Ground> grounds, double[] found, String unknown,
+		java.util.function.Function<String, String> rename)
+	{
+		found[0] = 0;
+		if (inner == null || outer == null)
+			return null;
+		double width = Math.hypot(outer.x - inner.x, outer.y - inner.y);
+		if (width < STRIP_SAMPLE)
+			return null;
+		int n = Math.max(1, (int) Math.round(width / STRIP_SAMPLE));
+		List<Run> runs = new ArrayList<Run>();
+		int covered = 0;
+		for (int i = 0; i < n; i++)
+		{
+			double t = (i + 0.5) / n, x = inner.x + (outer.x - inner.x) * t, y = inner.y + (outer.y - inner.y) * t;
+			Ground ground = null;
+			for (Ground g : grounds)
+				if ((ground == null || g.size() < ground.size()) && g.contains(x, y))
+					ground = g;
+			String surface = ground == null ? null : rename == null ? ground.surface : rename.apply(ground.surface);
+			if (surface != null)
+				covered++;
+			else
+				surface = unknown;
+			double from = width * i / n, to = width * (i + 1) / n;
+			Run lastRun = runs.isEmpty() ? null : runs.get(runs.size() - 1);
+			if (lastRun != null && java.util.Objects.equals(lastRun.surface, surface))
+				lastRun.to = to;
+			else
+				runs.add(new Run(surface, from, to));
+		}
+		found[0] = (double) covered / n;
+		if (covered == 0)
+			return null;
+		// no ground, then slivers: to the run outside (the outermost to the one inside)
+		for (boolean slivers : new boolean[] { false, true })
+			for (int k = 0; k < runs.size() && runs.size() > 1; k++)
+			{
+				Run r = runs.get(k);
+				if (slivers ? r.width() >= NARROWEST_STRIP : r.surface != null)
+					continue;
+				if (k + 1 < runs.size())
+					runs.get(k + 1).from = r.from;
+				else
+					runs.get(k - 1).to = r.to;
+				runs.remove(k);
+				// neighbours of one surface joined
+				for (int j = 1; j < runs.size(); j++)
+					if (java.util.Objects.equals(runs.get(j).surface, runs.get(j - 1).surface))
+					{
+						runs.get(j - 1).to = runs.get(j).to;
+						runs.remove(j--);
+					}
+				k = -1;
+			}
+		return runs.get(0).surface == null ? null : runs;
+	}
+
+	/**
+	 * @return the runs at a segment's start and end paired by surface, as sequences
+	 *         (the longest common one); a run at one end only has no width at the other
+	 */
+	private static List<Run[]> align(List<Run> a, List<Run> b)
+	{
+		int n = a.size(), m = b.size();
+		int[][] l = new int[n + 1][m + 1];
+		for (int i = n - 1; i >= 0; i--)
+			for (int j = m - 1; j >= 0; j--)
+				l[i][j] = a.get(i).surface.equals(b.get(j).surface) ? l[i + 1][j + 1] + 1 : Math.max(l[i + 1][j], l[i][j + 1]);
+		List<Run[]> pairs = new ArrayList<Run[]>();
+		int i = 0, j = 0;
+		while (i < n || j < m)
+		{
+			if (i < n && j < m && a.get(i).surface.equals(b.get(j).surface))
+				pairs.add(new Run[] { a.get(i++), b.get(j++) });
+			else if (j >= m || i < n && l[i + 1][j] >= l[i][j + 1])
+			{
+				double at = j < m ? b.get(j).from : b.get(m - 1).to;
+				pairs.add(new Run[] { a.get(i), new Run(a.get(i).surface, at, at) });
+				i++;
+			}
+			else
+			{
+				double at = i < n ? a.get(i).from : a.get(n - 1).to;
+				pairs.add(new Run[] { new Run(b.get(j).surface, at, at), b.get(j) });
+				j++;
+			}
+		}
+		return pairs;
+	}
+
 
 	/** how much of a side must be on ground with a surface for it to get one */
 	private static final double	SURFACE_FOUND	= 0.5;
@@ -2821,6 +3091,8 @@ public final class RoadSurface
 			SegmentSide side = s.right ? s.segment.getRight() : s.segment.getLeft();
 			step.before(s.segment);
 			side.setSideSurface(s.surface);
+			if (s.strips != null)
+				side.setStrips(s.strips);
 			set.put(side, s.surface);
 		}
 		// the others' surfaces as they were
@@ -2894,14 +3166,13 @@ public final class RoadSurface
 				GameSides.State now = GameSides.next(previous, segment, right, trackContext);
 				if (same(previous.borderStyle, now.borderStyle) && same(previous.borderSurface, now.borderSurface))
 				{
-					boolean curbOn = same(previous.curbSurface, now.curbSurface);
-					double[] was = { side.getBorderStartWidth(), side.getBorderStartHeight(), side.getCurbStartWidth(), side.getCurbStartHeight() };
-					double[] before = { previous.borderEndWidth, previous.borderEndHeight, previous.curbEndWidth, previous.curbEndHeight };
-					boolean[] drop = new boolean[4];
+					double[] was = { side.getBorderStartWidth(), side.getBorderStartHeight() };
+					double[] before = { previous.borderEndWidth, previous.borderEndHeight };
+					boolean[] drop = new boolean[2];
 					boolean dropping = false;
-					for (int i = 0; i < 4; i++)
+					for (int i = 0; i < 2; i++)
 					{
-						drop[i] = !Double.isNaN(was[i]) && (i < 2 || curbOn) && Math.abs(was[i] - before[i]) < CARRIES_ON;
+						drop[i] = !Double.isNaN(was[i]) && Math.abs(was[i] - before[i]) < CARRIES_ON;
 						dropping |= drop[i];
 					}
 					if (dropping)
@@ -2912,10 +3183,6 @@ public final class RoadSurface
 							side.setBorderStartWidth(Double.NaN);
 						if (drop[1])
 							side.setBorderStartHeight(Double.NaN);
-						if (drop[2])
-							side.setCurbStartWidth(Double.NaN);
-						if (drop[3])
-							side.setCurbStartHeight(Double.NaN);
 						// only where it changes nothing
 						if (sameState(now, GameSides.next(previous, segment, right, trackContext)))
 						{
@@ -2945,10 +3212,8 @@ public final class RoadSurface
 	/** @return whether two sides' states are the same where a start value left out could change them */
 	private static boolean sameState(GameSides.State a, GameSides.State b)
 	{
-		double[] x = { a.borderStartWidth, a.borderEndWidth, a.borderStartHeight, a.borderEndHeight, a.curbStartWidth, a.curbEndWidth, a.curbStartHeight,
-			a.curbEndHeight, a.sideStartWidth, a.sideEndWidth };
-		double[] y = { b.borderStartWidth, b.borderEndWidth, b.borderStartHeight, b.borderEndHeight, b.curbStartWidth, b.curbEndWidth, b.curbStartHeight,
-			b.curbEndHeight, b.sideStartWidth, b.sideEndWidth };
+		double[] x = { a.borderStartWidth, a.borderEndWidth, a.borderStartHeight, a.borderEndHeight, a.sideStartWidth, a.sideEndWidth };
+		double[] y = { b.borderStartWidth, b.borderEndWidth, b.borderStartHeight, b.borderEndHeight, b.sideStartWidth, b.sideEndWidth };
 		for (int i = 0; i < x.length; i++)
 			if (!(Math.abs(x[i] - y[i]) < 1e-9 || Double.isNaN(x[i]) && Double.isNaN(y[i])))
 				return false;

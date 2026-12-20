@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front Right Border's fence style "net" isn't fence, fence1 or fence2: the game draws it as a fence.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

@@ -338,6 +338,8 @@ public class Pits {
 		private double	borderEndWidth		= Double.NaN;
 		private double	sideStartWidth		= Double.NaN;
 		private double	sideEndWidth		= Double.NaN;
+		// (the pit wall is the pits' border: its type, surface, height and width; none
+		// for no wall)
 
 		public GeneratorPart copy()
 		{

@@ -53,6 +53,8 @@ public class GeneralProperties extends PropertyPanel
 	private JComboBox<String>	versionComboBox			= null;
 	private JLabel				loaderPrecisionLabel	= new JLabel();
 	private JComboBox<String>	loaderPrecisionComboBox	= null;
+	private JLabel				wallWidthLabel			= new JLabel();
+	private JComboBox<String>	wallWidthComboBox		= null;
 	private JLabel				authorLabel				= new JLabel();
 	private JTextField			authorTextField			= new JTextField();
 	private JLabel				emailLabel				= new JLabel();
@@ -119,6 +121,12 @@ public class GeneralProperties extends PropertyPanel
 			add(getLoaderPrecisionComboBox(), null);
 			getLoaderPrecisionComboBox().setBounds(130, rowY(row++), 125, 23);
 		}
+		if (showsWallWidth())
+		{
+			addLabel(this, row, wallWidthLabel, "Wall Width", 120);
+			add(getWallWidthComboBox(), null);
+			getWallWidthComboBox().setBounds(130, rowY(row++), 125, 23);
+		}
 		addLabel(this, row, authorLabel, "Author", 80);
 		addTextField(this, row++, authorTextField, getEditorFrame().getTrackData().getHeader().getAuthor(), 85, 435);
 		if (extensions)
@@ -132,18 +140,18 @@ public class GeneralProperties extends PropertyPanel
 		addTextField(this, row++, descriptionTextField, getEditorFrame().getTrackData().getHeader().getDescription(), 85, 435);
 		if (getEditorFrame().getGameType().hasCarCategory())
 		{
-			addLabel(this, 10, carCategoryLabel, "Car Category", 110);
-			addTextField(this, 10, carCategoryTextField, getEditorFrame().getTrackData().getHeader().getCarCategory(), 130, 390);
+			addLabel(this, row, carCategoryLabel, "Car Category", 110);
+			addTextField(this, row++, carCategoryTextField, getEditorFrame().getTrackData().getHeader().getCarCategory(), 130, 390);
 			carCategoryTextField.setToolTipText("Car category this track is meant for (empty = any)");
 		}
 		else if (getEditorFrame().getGameType().hasDisabledPenalties())
 		{
-			addLabel(this, 10, disabledPenaltiesLabel, "Disabled Penalties", 120);
-			slowdownCheckBox.setBounds(130, 280, 100, 23);
+			addLabel(this, row, disabledPenaltiesLabel, "Disabled Penalties", 120);
+			slowdownCheckBox.setBounds(130, rowY(row), 100, 23);
 			slowdownCheckBox.setSelected(getEditorFrame().getTrackData().getHeader().hasDisabledPenalty(SLOWDOWN));
 			slowdownCheckBox.setToolTipText("No slowdown penalty for cutting corners on this track");
 			add(slowdownCheckBox);
-			wallHitCheckBox.setBounds(240, 280, 220, 23);
+			wallHitCheckBox.setBounds(240, rowY(row++), 220, 23);
 			wallHitCheckBox.setSelected(getEditorFrame().getTrackData().getHeader().hasDisabledPenalty(WALL_HIT));
 			wallHitCheckBox.setToolTipText("Hitting a wall doesn't invalidate the lap time on this track");
 			add(wallHitCheckBox);
@@ -235,6 +243,39 @@ public class GeneralProperties extends PropertyPanel
 	{
 		return getEditorFrame().getCarsSportsRacing()
 			&& (getEditorFrame().getCsrExperimental() || getEditorFrame().getTrackData().getHeader().getLoaderPrecision() != null);
+	}
+
+	/**
+	 * @return whether the Wall Width is shown: CSR's, with the experimental preference
+	 *         on or set in the track (saving keeps it whenever it's set)
+	 */
+	private boolean showsWallWidth()
+	{
+		return getEditorFrame().getCarsSportsRacing()
+			&& (getEditorFrame().getCsrExperimental() || getEditorFrame().getTrackData().getHeader().getWallWidth() != null);
+	}
+
+	/** how CSR's trackgen measures a wall's width: square to the road when the track doesn't set it */
+	private static final String[]	WALL_WIDTHS	= { utils.circuit.Header.WALL_WIDTH_ROAD, utils.circuit.Header.WALL_WIDTH_EDGE };
+
+	/** @return the Wall Width's choices, the track's selected (road when it doesn't set one) */
+	public JComboBox<String> getWallWidthComboBox()
+	{
+		if (wallWidthComboBox == null)
+		{
+			String width = getEditorFrame().getTrackData().getHeader().getWallWidth();
+			java.util.List<String> items = new java.util.ArrayList<String>(java.util.Arrays.asList(WALL_WIDTHS));
+			// a value CSR doesn't know is shown as it is, so it isn't changed unseen
+			if (width != null && !items.contains(width))
+				items.add(width);
+			wallWidthComboBox = new JComboBox<String>(items.toArray(new String[0]));
+			wallWidthComboBox.setSelectedItem(width != null ? width : WALL_WIDTHS[0]);
+			wallWidthComboBox.setToolTipText("<html>How CSR's trackgen measures a barrier wall's width. road: square to the road, as the games"
+				+ " always have,<br>so a wall on a side that widens or narrows is thinner than its width and its ends are cut at a slant;"
+				+ "<br>edge: square to the side's edge it stands on, the wall mitred where the edge bends and its ends square,"
+				+ "<br>so it's as thick as its width all along. Regenerate the track's 3D model after changing it.</html>");
+		}
+		return wallWidthComboBox;
 	}
 
 	/** the loader precisions CSR reads: float when the track doesn't set one */
@@ -369,6 +410,18 @@ public class GeneralProperties extends PropertyPanel
 			if (!precision.equals(oldPrecision != null ? oldPrecision : LOADER_PRECISIONS[0]))
 			{
 				getEditorFrame().getTrackData().getHeader().setLoaderPrecision(precision);
+				getEditorFrame().documentIsModified = true;
+			}
+		}
+
+		if (showsWallWidth())
+		{
+			String width = (String) getWallWidthComboBox().getSelectedItem();
+			String oldWidth = getEditorFrame().getTrackData().getHeader().getWallWidth();
+			// road is what an unset one is: left unset
+			if (!width.equals(oldWidth != null ? oldWidth : WALL_WIDTHS[0]))
+			{
+				getEditorFrame().getTrackData().getHeader().setWallWidth(width);
 				getEditorFrame().documentIsModified = true;
 			}
 		}

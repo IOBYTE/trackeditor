@@ -216,6 +216,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	private JMenuItem			osmTrackMenuItem					= null;
 	/** File > Import's Features from OpenStreetMap: for every game, placed by the track's Georeference (see barriersShown) */
 	private JMenuItem			featuresMenuItem					= null;
+	/** File > Import's Pits from OpenStreetMap: shown and usable as Features from OpenStreetMap is */
+	private JMenuItem			pitsMenuItem						= null;
+	/** the Pits from OpenStreetMap dialog while it's open (it doesn't block the editor), else null */
+	private OsmPitsDialog		osmPitsDialog						= null;
 	/** View > Get background image: for every game, placed by the track's Georeference */
 	private JMenuItem			getBackgroundMenuItem				= null;
 	private JMenuItem			openMenuItem						= null;
@@ -334,6 +338,10 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showOsmServiceWays					= false;
 	private JCheckBoxMenuItem	showOsmServiceWaysItem;
 	private final static String	SHOW_OSM_SERVICE_WAYS				= "ShowOsmServiceWays";
+	private boolean				showOsmMarkings						= false;
+	private JCheckBoxMenuItem	showOsmMarkingsItem;
+	private final static String	SHOW_OSM_MARKINGS					= "ShowOsmMarkings";
+	// CSR, experimental: the sides' strips in the 2D view
 	/** View > Show OpenStreetMap buildings: the same as the tool bar's button */
 	private JCheckBoxMenuItem	showOsmBuildingsItem;
 	private JCheckBoxMenuItem	showOsmTreesItem;
@@ -504,7 +512,25 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 
 		recentFilesMax = readRecentFilesMax();
-		utils.geo.Dgt.login = this::askDgtAccount;
+		utils.geo.Dgt.login = new utils.geo.Dgt.Login()
+		{
+			public String[] ask(String problem)
+			{
+				return askDgtAccount(problem);
+			}
+
+			public void accepted(String email, String password)
+			{
+				dgtAccepted(email, password);
+			}
+
+			public boolean hasSaved()
+			{
+				return dgtSaved.saved();
+			}
+		};
+		// (an e-mail an earlier version saved in the preferences as it was, not with its password: taken out)
+		preferences.remove(DGT_EMAIL);
 		interactiveFixes = preferences.getBoolean(INTERACTIVE_FIXES, false);
 		cursorCoordinates = preferences.getBoolean(CURSOR_COORDINATES, false);
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
@@ -517,6 +543,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		showOsmSurfaces = preferences.getBoolean(SHOW_OSM_SURFACES, false);
 		showOsmPitLanes = preferences.getBoolean(SHOW_OSM_PIT_LANES, false);
 		showOsmServiceWays = preferences.getBoolean(SHOW_OSM_SERVICE_WAYS, false);
+		showOsmMarkings = preferences.getBoolean(SHOW_OSM_MARKINGS, false);
 		// the View menu was made before they were read: its ticks as they are
 		tick(showCenterLineItem, showCenterLine);
 		tick(showRoadEdgesItem, showRoadEdges);
@@ -527,6 +554,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		tick(showOsmSurfacesItem, showOsmSurfaces);
 		tick(showOsmPitLanesItem, showOsmPitLanes);
 		tick(showOsmServiceWaysItem, showOsmServiceWays);
+		tick(showOsmMarkingsItem, showOsmMarkings);
 		checkDefaultObjects = preferences.getBoolean(CHECK_DEFAULT_OBJECTS, false);
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
@@ -644,11 +672,17 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 * Reads each game's directories. A game with none set yet takes the shared
-	 * ones from before each game had its own, if it's the game in use.
+	 * Reads each game's directories. When no game has its own yet (the preferences
+	 * from before each game had its own), the game in use takes the shared ones;
+	 * not otherwise: they're kept up to date for whichever game was in use last,
+	 * which can be another game.
 	 */
 	private void readDirectories()
 	{
+		boolean perGame = false;
+		for (GameType game : GameType.values())
+			for (String key : DIRECTORY_KEYS)
+				perGame |= preferences.get(game.name() + "." + key, null) != null;
 		for (GameType game : GameType.values())
 		{
 			String[] values = new String[DIRECTORY_KEYS.length];
@@ -658,7 +692,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				values[i] = preferences.get(game.name() + "." + DIRECTORY_KEYS[i], null);
 				any |= values[i] != null;
 			}
-			if (!any && game == gameType)
+			if (!any && !perGame && game == gameType)
 			{
 				for (int i = 0; i < DIRECTORY_KEYS.length; i++)
 					values[i] = preferences.get(DIRECTORY_KEYS[i], null);
@@ -794,7 +828,38 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	public String getDataDirectory()
 	{
-		return trackDataDirectory != null ? trackDataDirectory : getDataDirectorySetting();
+		return trackDataDirectory != null && !otherGamesDataDirectory(trackDataDirectory) ? trackDataDirectory : getDataDirectorySetting();
+	}
+
+	/**
+	 * @return whether a data folder is another game's, as set in Preferences, and not
+	 *         the game in use's: a track opened from there in another game's mode (or
+	 *         open when the game changed) leaves the game in use with its own
+	 */
+	private boolean otherGamesDataDirectory(String folder)
+	{
+		File f = new File(folder);
+		String own = getDataDirectorySetting();
+		if (own != null && !own.isEmpty() && TrackFolders.sameFile(f, new File(own)))
+			return false;
+		for (GameType game : GameType.values())
+		{
+			String other = game == gameType ? null : getDirectory(game, DATA_DIRECTORY);
+			if (other != null && !other.isEmpty() && TrackFolders.sameFile(f, new File(other)))
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * @return the folders a new track (New, or an import) is put in for the game in
+	 *         use: its local tracks folder, then its data directory's tracks folder, as
+	 *         set in Preferences; not the open track's data folder, which can be another
+	 *         game's or another copy of the game's
+	 */
+	public List<File> getNewTrackDirectories()
+	{
+		return TrackFolders.tracksDirectories(getLocalDirectory(gameType), getDataDirectorySetting());
 	}
 
 	/** @return the data directory set in Preferences for the game in use */
@@ -1088,6 +1153,22 @@ public class EditorFrame extends JFrame implements TrackContext
 			view.repaint();
 	}
 
+	/** @return whether the 2D view draws OpenStreetMap's markings, the lines painted on the ground */
+	public boolean getShowOsmMarkings()
+	{
+		return showOsmMarkings;
+	}
+
+
+	public void setShowOsmMarkings(boolean value)
+	{
+		showOsmMarkings = value;
+		tick(showOsmMarkingsItem, value);
+		preferences.putBoolean(SHOW_OSM_MARKINGS, showOsmMarkings);
+		if (view != null)
+			view.repaint();
+	}
+
 	/** @return whether the 2D view draws OpenStreetMap's pit lanes */
 	public boolean getShowOsmPitLanes()
 	{
@@ -1230,6 +1311,11 @@ public class EditorFrame extends JFrame implements TrackContext
 		{
 			featuresMenuItem.setVisible(barriersShown());
 			placedOnly(featuresMenuItem, placed);
+		}
+		if (pitsMenuItem != null)
+		{
+			pitsMenuItem.setVisible(barriersShown());
+			placedOnly(pitsMenuItem, placed);
 		}
 		// placed by the Georeference too
 		if (getBackgroundMenuItem != null)
@@ -1922,6 +2008,10 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 		}
 
+		// a JPEG background keeps its scale and place in itself, for when it's chosen again
+		if (projectSaved)
+			storeBackgroundInImage();
+
 		// write the track even if the project file failed, so as much as possible is
 		// saved (the version was already settled above, so don't ask again)
 		boolean trackSaved = exportTrack(false);
@@ -2518,6 +2608,24 @@ public class EditorFrame extends JFrame implements TrackContext
 		dialog.setVisible(true);
 	}
 
+	/** File > Import > Pits from OpenStreetMap: the dialog, or the open one brought to the front */
+	private void importPits()
+	{
+		if (osmPitsDialog != null && osmPitsDialog.isDisplayable())
+		{
+			osmPitsDialog.toFront();
+			return;
+		}
+		String problem = OsmPitsDialog.problem(this);
+		if (problem != null)
+		{
+			JOptionPane.showMessageDialog(this, problem, OsmPitsDialog.TITLE, JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		osmPitsDialog = new OsmPitsDialog(this);
+		osmPitsDialog.setVisible(true);
+	}
+
 	/** @return a width for a message: to 0.1 m, without a needless ".0" */
 	private static String number(double v)
 	{
@@ -2637,8 +2745,13 @@ public class EditorFrame extends JFrame implements TrackContext
 		// CSR, experimental: a track imported from OpenStreetMap is built in doubles, so
 		// the game's track ends where it starts as the import closed it (another track is
 		// left in floats, as an older one's 3D model was made from them)
+		// and its barrier walls are as thick as their widths where the sides taper (their
+		// widths square to the sides' edges, the walls mitred where they bend)
 		if (imported != null && getCsrExperimental())
+		{
 			trackData.getHeader().setLoaderPrecision(utils.circuit.Header.LOADER_PRECISION_DOUBLE);
+			trackData.getHeader().setWallWidth(utils.circuit.Header.WALL_WIDTH_EDGE);
+		}
 
 		trackData.getMainTrack().setProfilStepsLength(MainTrack.DEFAULT_PROFIL_STEPS_LENGTH);
 		// an imported track's segments set its width where it changes: this is its typical width
@@ -2962,6 +3075,20 @@ public class EditorFrame extends JFrame implements TrackContext
 					"Service roads and paths", JOptionPane.INFORMATION_MESSAGE);
 		});
 		viewMenu.add(showOsmServiceWaysItem);
+		showOsmMarkingsItem = new JCheckBoxMenuItem("Show OpenStreetMap markings", showOsmMarkings);
+		showOsmMarkingsItem.setToolTipText("<html>The lines OpenStreetMap has painted on the ground (motorsport=marking), in their colour (white when none is mapped)<br>"
+			+ "with a dark edge: the pit lane's lines and where the boxes start, grid boxes, the start line (chequered in black and white).<br>"
+			+ "They're only shown: they aren't part of the track.<br>"
+			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
+			+ " in the track's folder (a download from before has only those with a colour: Download again).</html>");
+		showOsmMarkingsItem.addActionListener(e -> {
+			setShowOsmMarkings(showOsmMarkingsItem.isSelected());
+			if (showOsmMarkings && view != null && view.osmMarkingCount() == 0)
+				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no markings (motorsport=marking).\n\n"
+					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; a download from before has only those with a colour.\n"
+					+ "Few circuits have them mapped.", "Markings", JOptionPane.INFORMATION_MESSAGE);
+		});
+		viewMenu.add(showOsmMarkingsItem);
 		showOsmBarriersItem = new JCheckBoxMenuItem("Show OpenStreetMap barriers", false);
 		showOsmBarriersItem.setToolTipText("<html>OpenStreetMap's barriers as red lines; the same as the tool bar's barrier button.<br>"
 			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
@@ -3009,6 +3136,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 		getProject().setSegmentEditorX(preferences.getInt("SegmentEditorX", 0));
 		getProject().setSegmentEditorY(preferences.getInt("SegmentEditorY", 0));
+		getProject().setSegmentEditorWidth(preferences.getInt("SegmentEditorWidth", 0));
+		getProject().setSegmentEditorHeight(preferences.getInt("SegmentEditorHeight", 0));
 		getProject().setPropertiesEditorX(preferences.getInt("PropertiesEditorX", 0));
 		getProject().setPropertiesEditorY(preferences.getInt("PropertiesEditorY", 0));
 		getProject().setPropertiesEditorTab(preferences.getInt("PropertiesEditorTab", 0));
@@ -3728,20 +3857,45 @@ public class EditorFrame extends JFrame implements TrackContext
 		return editMenu;
 	}
 
-	/** the e-mail last given for Portugal's DGT data centre (the password isn't kept) */
+	/** where an earlier version saved the e-mail given for Portugal's DGT data centre: taken out at start */
 	private static final String	DGT_EMAIL	= "DgtEmail";
+	/** the DGT account saved on this computer when the user asks (utils.SavedLogin: the password in the system's protected storage) */
+	private final utils.SavedLogin	dgtSaved	= new utils.SavedLogin(preferences, "DgtAccount");
+	/** whether to save the account being signed in with once the DGT accepts it (asked on OK); null: nothing to do */
+	private volatile Boolean		dgtSave;
+
+	/** The DGT accepted the account: saved on this computer when the user asked for it. */
+	private void dgtAccepted(String email, String password)
+	{
+		Boolean save = dgtSave;
+		dgtSave = null;
+		if (!Boolean.TRUE.equals(save) || dgtSaved.save(email, password))
+			return;
+		SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "The DGT account couldn't be saved on this computer: you'll be asked for it again next time.",
+			"Sign in to the DGT data centre", JOptionPane.WARNING_MESSAGE));
+	}
 
 	/**
-	 * Asks for the free DGT account Portugal's LIDAR terrain needs (Dgt.login): the
-	 * e-mail is remembered, the password only for this run (in Dgt). Called from the
-	 * elevation download's thread, or this one.
+	 * Asks for the free DGT account Portugal's LIDAR terrain needs (Dgt.login): the one
+	 * saved on this computer if there is one (and it wasn't just refused), else asked
+	 * for, with the choice on OK to save it (once the DGT accepts it). Dgt keeps it in
+	 * memory for the rest of the run. Called from the elevation download's thread, or
+	 * this one.
 	 * @return { e-mail, password }, or null if the user won't sign in
 	 */
 	private String[] askDgtAccount(String problem)
 	{
+		dgtSave = null;
+		if (problem == null && dgtSaved.saved())
+		{
+			String[] saved = dgtSaved.load();
+			if (saved != null)
+				return saved;
+		}
 		final String[][] answer = { null };
 		Runnable ask = () -> {
-			javax.swing.JTextField email = new javax.swing.JTextField(preferences.get(DGT_EMAIL, ""), 28);
+			String known = utils.geo.Dgt.email() != null ? utils.geo.Dgt.email() : dgtSaved.email();
+			javax.swing.JTextField email = new javax.swing.JTextField(known != null ? known : "", 28);
 			javax.swing.JPasswordField password = new javax.swing.JPasswordField(28);
 			JPanel panel = new JPanel(new java.awt.GridBagLayout());
 			java.awt.GridBagConstraints g = new java.awt.GridBagConstraints();
@@ -3752,7 +3906,8 @@ public class EditorFrame extends JFrame implements TrackContext
 			g.insets = new java.awt.Insets(0, 0, 8, 0);
 			panel.add(new javax.swing.JLabel("<html>Portugal's 0.5 m LIDAR terrain comes from the DGT data centre, which needs a free account.<br>"
 				+ "Make one at " + utils.geo.Dgt.REGISTER + " and confirm its e-mail, then sign in here.<br>"
-				+ "The password is sent only to the DGT's sign-in page and isn't saved."
+				+ "The password is sent only to the DGT's sign-in page. Once the DGT accepts them, the e-mail and password<br>"
+				+ "are kept while the editor runs, so you aren't asked again, and saved on this computer if you choose to."
 				+ (problem == null ? "" : "<br><br><b>" + problem.replace("&", "&amp;").replace("<", "&lt;") + "</b>") + "</html>"), g);
 			g.gridwidth = 1;
 			g.insets = new java.awt.Insets(2, 0, 2, 6);
@@ -3792,8 +3947,17 @@ public class EditorFrame extends JFrame implements TrackContext
 			char[] typed = password.getPassword();
 			if (choice == JOptionPane.OK_OPTION && !email.getText().trim().isEmpty() && typed.length > 0)
 			{
-				preferences.put(DGT_EMAIL, email.getText().trim());
 				answer[0] = new String[] { email.getText().trim(), new String(typed) };
+				// saved once the DGT accepts it, if wanted; not: one saved before taken out
+				if (utils.SavedLogin.available())
+				{
+					int save = JOptionPane.showConfirmDialog(this, "Save the e-mail and password on this computer, so you aren't asked for them again?\n"
+						+ "The password is saved " + utils.SavedLogin.where() + ",\nonce the DGT accepts it.",
+						"Save password", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+					dgtSave = save == JOptionPane.YES_OPTION;
+					if (save == JOptionPane.NO_OPTION && dgtSaved.saved())
+						dgtSaved.forget();
+				}
 			}
 			java.util.Arrays.fill(typed, ' ');
 		};
@@ -3963,6 +4127,13 @@ public class EditorFrame extends JFrame implements TrackContext
 			barriers.addActionListener(e -> importFeatures(false));
 			importMenu.add(barriers);
 			featuresMenuItem = barriers;
+			JMenuItem pits = new JMenuItem(OsmPitsDialog.TITLE + "...");
+			pits.setToolTipText("<html>What OpenStreetMap has for the pits beside the track (from the raceways the track was imported from):<br>"
+				+ "where the pit lane leaves and joins the track, where the pits are, the lane's width, how many pits, the speed limit.<br>"
+				+ "Shown in words and on the map; it doesn't change the track.</html>");
+			pits.addActionListener(e -> importPits());
+			importMenu.add(pits);
+			pitsMenuItem = pits;
 			updateExperimentalTools();
 		}
 		return importMenu;
@@ -4869,6 +5040,8 @@ public class EditorFrame extends JFrame implements TrackContext
 					points[i] = frame.xy(b.lat[i], b.lon[i]);
 				lines.add(points);
 			}
+			// what's known about each, for a right-click on it
+			view.setOsmBarrierInfo(barriers);
 			// the invisible barriers with them, yours and the editor's (InvisibleBarriers)
 			List<gui.view.CircuitView.Invisible> invisible = new ArrayList<gui.view.CircuitView.Invisible>();
 			try
@@ -5082,7 +5255,7 @@ public class EditorFrame extends JFrame implements TrackContext
 						points[i] = frame.xy(outline[i][0], outline[i][1]);
 					lines.add(points);
 				}
-				shown.add(new gui.view.CircuitView.OsmBuilding(b.part, lines, b.inner, b.kind, b.name, b.height, b.minHeight, b.heightFrom));
+				shown.add(new gui.view.CircuitView.OsmBuilding(b, lines));
 			}
 			osmBuildingsShown = key;
 			view.setOsmBuildings(shown);
@@ -5372,7 +5545,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		fc.setFileHidingEnabled(false);
 		fc.setVisible(true);
 		fc.setAcceptAllFileFilterUsed(false);
-		FileNameExtensionFilter filter = new FileNameExtensionFilter("PNG images", "png");
+		FileNameExtensionFilter filter = new FileNameExtensionFilter("PNG and JPG images", "png", "jpg", "jpeg");
 		fc.addChoosableFileFilter(filter);
 		fc.setCurrentDirectory(new File(Properties.getInstance().getPath()));
 		int result = fc.showOpenDialog(this);
@@ -5394,8 +5567,90 @@ public class EditorFrame extends JFrame implements TrackContext
 				Properties.getInstance().setImage(image);
 				documentIsModified = true;
 			}
+			// a JPEG that keeps where it goes (saved from here before): its scale and place
+			double[] placed = backgroundFromImage(fc.getSelectedFile());
+			if (placed != null)
+			{
+				Properties.getInstance().setImageScale(placed[0]);
+				if (!Double.isNaN(placed[1]))
+					Properties.getInstance().setImgOffset(new EditorPoint(placed[1], placed[2]));
+				documentIsModified = true;
+			}
 			view.setBackgroundImage(image);
 		}
+	}
+
+	/** @return the background image's file: as Properties names it, in the track's folder when the name has no folder; null for none */
+	public static File backgroundImageFile(String name)
+	{
+		if (name == null || name.trim().isEmpty())
+			return null;
+		try
+		{
+			Path path = Paths.get(name);
+			if (path.getParent() == null)
+				path = Paths.get(Properties.getInstance().getPath()).resolve(path);
+			return path.toFile();
+		}
+		catch (java.nio.file.InvalidPathException e)
+		{
+			return null;
+		}
+	}
+
+	/** @return the track's first point and georeference (NaN for none): what a background image's place is kept against */
+	private double[] backgroundFrame()
+	{
+		if (trackData == null || trackData.getSegments().isEmpty())
+			return null;
+		utils.circuit.Point3D[] points = trackData.getSegments().get(0).getPoints();
+		if (points == null || points.length == 0)
+			return null;
+		utils.circuit.Georeference geo = trackData.getGeoreference();
+		boolean placed = geo != null && geo.problem() == null;
+		return new double[] { points[0].x, points[0].y, placed ? geo.getLatitude() : Double.NaN, placed ? geo.getLongitude() : Double.NaN,
+			placed ? geo.getHeading() : Double.NaN };
+	}
+
+	/**
+	 * Keeps the background image's scale and where its top left corner is in the
+	 * image itself, when it's a JPEG (utils.BackgroundImageInfo: a comment, the
+	 * picture untouched), so choosing it again, in this project or another, puts it
+	 * back where it was. A JPEG that can't be written to is left as it is.
+	 */
+	private void storeBackgroundInImage()
+	{
+		Properties properties = Properties.getInstance();
+		File image = backgroundImageFile(properties.getImage());
+		double[] frame = backgroundFrame();
+		if (image == null || frame == null || !utils.BackgroundImageInfo.isJpeg(image) || !image.isFile() || !(properties.getImageScale() > 0))
+			return;
+		try
+		{
+			utils.BackgroundImageInfo.write(image, new utils.BackgroundImageInfo(properties.getImageScale(), frame[0] + properties.getImgOffset().getX(),
+				frame[1] + properties.getImgOffset().getY(), frame[2], frame[3], frame[4]));
+		}
+		catch (IOException e)
+		{
+			System.err.println("The background image's scale and place couldn't be kept in " + image + ": " + e);
+		}
+	}
+
+	/**
+	 * @return the scale and the offset from the first segment a JPEG background
+	 *         keeps for this track (utils.BackgroundImageInfo): {scale, x, y}, the
+	 *         offset NaN when it was placed in a frame turned another way; null when
+	 *         it keeps none
+	 */
+	public double[] backgroundFromImage(File image)
+	{
+		utils.BackgroundImageInfo info = image == null ? null : utils.BackgroundImageInfo.read(image);
+		double[] frame = backgroundFrame();
+		if (info == null || frame == null)
+			return null;
+		double[] corner = info.topLeftIn(frame[2], frame[3], frame[4]);
+		return corner == null ? new double[] { info.scale, Double.NaN, Double.NaN }
+			: new double[] { info.scale, corner[0] - frame[0], corner[1] - frame[1] };
 	}
 
 	void menuItemShoStartPoint_actionPerformed(ActionEvent e)
@@ -6396,8 +6651,8 @@ public class EditorFrame extends JFrame implements TrackContext
 					locks++;
 				if (side.isEdgeSpline() || !Double.isNaN(side.getSideStartTangent()) || !Double.isNaN(side.getSideEndTangent()))
 					edges++;
-				// the curb inside a plan border
-				if (side.hasCurb())
+				// the border's strips
+				if (side.hasBorderStrips())
 					curbs++;
 				if (utils.circuit.GameSides.INVISIBLE.equals(side.getBarrierStyle()))
 					invisible++;
@@ -6414,7 +6669,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (edges > 0)
 			dropped.add(edges + " side" + (edges == 1 ? "'s" : "s'") + " edge mode or tangents");
 		if (curbs > 0)
-			dropped.add(curbs + " plan border" + (curbs == 1 ? "'s" : "s'") + " curb (runoff with a curb)");
+			dropped.add(curbs + " border" + (curbs == 1 ? "'s" : "s'") + " strips (curbs, walls and fences past its own slice)");
 		if (invisible > 0)
 			dropped.add(invisible + " invisible barrier" + (invisible == 1 ? "" : "s"));
 		return dropped;
@@ -7069,11 +7324,14 @@ public class EditorFrame extends JFrame implements TrackContext
 		for (Window window : Window.getWindows())
 		{
 			if (window.isDisplayable() &&
-				(window instanceof TrackObjectDialog || window instanceof DeltaPanel || window instanceof CheckDialog))
+				(window instanceof TrackObjectDialog || window instanceof DeltaPanel || window instanceof CheckDialog
+					|| window instanceof OsmPitsDialog))
 			{
 				window.dispose();
 			}
 		}
+		// (its pits were found for the track that was open)
+		osmPitsDialog = null;
 	}
 
 	/**
@@ -7390,6 +7648,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putInt("Height", this.getHeight());
 		preferences.putInt("SegmentEditorX", getProject().getSegmentEditorX());
 		preferences.putInt("SegmentEditorY", getProject().getSegmentEditorY());
+		preferences.putInt("SegmentEditorWidth", getProject().getSegmentEditorWidth());
+		preferences.putInt("SegmentEditorHeight", getProject().getSegmentEditorHeight());
 		preferences.putInt("PropertiesEditorX", getProject().getPropertiesEditorX());
 		preferences.putInt("PropertiesEditorY", getProject().getPropertiesEditorY());
 		preferences.putInt("PropertiesEditorTab", getProject().getPropertiesEditorTab());

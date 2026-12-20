@@ -383,6 +383,10 @@ public final class Zipper
 				// zipper's widths, so the infield is filled; its other end's at most its barrier)
 				java.util.Set<Long> grown = result.grown.get(hand);
 				boolean filled = inside && (grown.contains(Math.round(plan.alongStart[s] * 1000)) || grown.contains(Math.round(plan.alongStart[s + 1] * 1000)));
+				// (and one between two sides in the zipper too, its corners theirs: kept to its
+				// own width it would leave a hole between them, out in the infield)
+				filled |= inside && s > 0 && s + 2 < plan.alongStart.length && width(widths, plan.alongStart[s - 1]) != null
+					&& width(widths, plan.alongStart[s + 2]) != null;
 				if ((!inside || c != null && c.gap) && !follows(c) && !filled)
 				{
 					GameSides.State own = GameSides.of(segment, hand == 1, trackContext);
@@ -1013,6 +1017,8 @@ public final class Zipper
 	{
 		double		a, b;
 		double[]	p;
+		/** which leg's segment end that can't move it's at: 0 the first leg's (a), 1 the second's (b), -1 neither (the seam's ends, or added between) */
+		int			fixed	= -1;
 
 		Corner(double a, double b, double[] p)
 		{
@@ -1020,6 +1026,35 @@ public final class Zipper
 			this.b = b;
 			this.p = p;
 		}
+	}
+
+	/** how near along each leg two corners at ends that can't move, one on each leg, are to be one corner, m */
+	private static final double	MERGE_NEAR	= 0.25;
+
+	/**
+	 * @param corners sorted along the first leg
+	 * @return them with each pair of corners at ends that can't move, one on each leg,
+	 *         within MERGE_NEAR of each other along both legs, made one: at the first
+	 *         leg's end and the second's, the corner between their two points
+	 */
+	private static List<Corner> mergeFixed(List<Corner> corners)
+	{
+		List<Corner> merged = new ArrayList<Corner>();
+		for (int k = 0; k < corners.size(); k++)
+		{
+			Corner c = corners.get(k);
+			Corner d = k + 1 < corners.size() ? corners.get(k + 1) : null;
+			if (d != null && c.fixed >= 0 && d.fixed >= 0 && c.fixed != d.fixed && Math.abs(c.a - d.a) <= MERGE_NEAR && Math.abs(c.b - d.b) <= MERGE_NEAR)
+			{
+				Corner onA = c.fixed == 0 ? c : d, onB = c.fixed == 0 ? d : c;
+				Corner one = new Corner(onA.a, onB.b, new double[] { (c.p[0] + d.p[0]) / 2, (c.p[1] + d.p[1]) / 2 });
+				merged.add(one);
+				k++;
+				continue;
+			}
+			merged.add(c);
+		}
+		return merged;
 	}
 
 	/**
@@ -1114,7 +1149,8 @@ public final class Zipper
 			for (ZLine m : legB)
 				if (m.atSeam && (near == null || Math.abs(m.along - b.along) < Math.abs(near.along - b.along)))
 					near = m;
-			if (near == null || Math.abs(near.aF - l.along) > AGREE)
+			// (one whose own facing line isn't known doesn't agree)
+			if (near == null || !(Math.abs(near.aF - l.along) <= AGREE))
 				continue;
 			inner = new Corner(l.along, b.along, p);
 		}
@@ -1150,7 +1186,9 @@ public final class Zipper
 				past.add(l);
 				continue;
 			}
-			corners.add(onA ? new Corner(l.along, other.along, p) : new Corner(other.along, l.along, p));
+			Corner fixedHere = onA ? new Corner(l.along, other.along, p) : new Corner(other.along, l.along, p);
+			fixedHere.fixed = onA ? 0 : 1;
+			corners.add(fixedHere);
 		}
 		Collections.sort(corners, new Comparator<Corner>()
 		{
@@ -1160,12 +1198,30 @@ public final class Zipper
 				return Double.compare(x.a, y.a);
 			}
 		});
-		// (in order on both legs: one whose partner is out of order left out, but the ends)
+		// (an end that can't move on each leg, each other's partner within a few cm: one
+		// corner at both, else each asks for a cut a few cm from the other's end, one
+		// that's never made, and the zipper never settles)
+		corners = mergeFixed(corners);
+		// (in order on both legs: one whose partner is out of order left out, but the
+		// ends. On the first leg too: two ends of the second leg whose partners are the
+		// same line of the first, a corner already, can't both be corners, or the second
+		// asks for a cut where there's an end already, one that's never made, and the
+		// zipper never settles, its sides left as planned, across the other leg's)
 		List<Corner> kept = new ArrayList<Corner>();
 		for (Corner c : corners)
 		{
-			if (!kept.isEmpty() && c != inner && !(c.b < kept.get(kept.size() - 1).b - ALIGN_NEAR && c.b > inner.b + ALIGN_NEAR))
+			if (!kept.isEmpty() && c != inner && !(c.b < kept.get(kept.size() - 1).b - ALIGN_NEAR && c.b > inner.b + ALIGN_NEAR
+				&& c.a > kept.get(kept.size() - 1).a + ALIGN_NEAR))
+			{
+				// (an end that can't move left out: out to the seam's edge between the corners
+				// either side of it, as one whose seam point is past the seam's end is, so
+				// there's no hole beside it)
+				if (c.fixed >= 0)
+					for (ZLine l : run)
+						if (l.end && !l.added && Math.abs(l.along - (c.fixed == 0 ? c.a : c.b)) < 1e-9 && !past.contains(l))
+							past.add(l);
 				continue;
+			}
 			while (c == inner && kept.size() > 1 && !(kept.get(kept.size() - 1).b > inner.b + ALIGN_NEAR))
 				kept.remove(kept.size() - 1);
 			kept.add(c);
@@ -1307,6 +1363,26 @@ public final class Zipper
 		// it passes nearest it), or to where it meets a line beside it if that's nearer
 		// (past that the side would fold over: a little short of it, TIP_SHORT, so it doesn't
 		// reach the curve's centre). A side with no barrier there grown too.
+		// (and no further than the nose: the infield inside both legs' borders, round from
+		// the innermost corner's line on one leg to its line on the other. A line round the
+		// tip facing the other leg more than the corner, pointing past it, would else go on
+		// out over the other leg's border and road, the two legs' sides at their own heights
+		// one over the other there: Austin's first turn)
+		int first = -1, last = -1;
+		for (int k = 0; k < n; k++)
+		{
+			if (first < 0 && run.get(k).along >= inner.a - ALIGN_NEAR)
+				first = k;
+			if (run.get(k).along <= inner.b + ALIGN_NEAR)
+				last = k;
+		}
+		List<double[]> nose = new ArrayList<double[]>();
+		if (first >= 0 && last > first)
+		{
+			for (int k = first; k <= last; k++)
+				nose.add(run.get(k).base);
+			nose.add(inner.p);
+		}
 		double[] tip = new double[n];
 		for (int k = 0; k < n; k++)
 		{
@@ -1317,6 +1393,15 @@ public final class Zipper
 			double t = (inner.p[0] - l.base[0]) * l.dir[0] + (inner.p[1] - l.base[1]) * l.dir[1];
 			if (t <= 0)
 				continue;
+			for (int e = 0; e < nose.size(); e++)
+			{
+				double[] p = nose.get(e), q = nose.get((e + 1) % nose.size());
+				if (p == l.base || q == l.base)
+					continue;
+				double[] x = crossing(l, p, q);
+				if (x != null)
+					t = Math.min(t, Math.max(0, Math.hypot(x[0] - l.base[0], x[1] - l.base[1]) - TIP_SHORT));
+			}
 			for (int o = k - 1; o <= k + 1; o += 2)
 			{
 				if (o < 0 || o >= n)
@@ -1327,6 +1412,12 @@ public final class Zipper
 			}
 			tip[k] = t;
 		}
+		// The two legs' lines round the nose cross each other where one leg's point
+		// sideways (along the seam, not at the corner): each leg's sides at its own heights
+		// over the other's. The leg whose lines point at the innermost corner kept as they
+		// are; the other's out to the edge of those, no further and no shorter, so the
+		// legs meet on one edge (Austin's first turn)
+		meetNose(run, tip, inner, first, last);
 		for (int k = 0; k < n; k++)
 		{
 			if (Double.isNaN(tip[k]))
@@ -1337,6 +1428,75 @@ public final class Zipper
 		}
 		capLocked(run, w, locked);
 		return false;
+	}
+
+	/**
+	 * Round a zipper's nose (lines first to last, the innermost corner's at each end):
+	 * the leg whose lines point less at the innermost corner ends its lines on the
+	 * other's outer edge, where they first reach it.
+	 *
+	 * @param tip each line's width out to the nose (NaN: not one of its lines), changed
+	 */
+	private static void meetNose(List<ZLine> run, double[] tip, Corner inner, int first, int last)
+	{
+		if (first < 0 || last <= first)
+			return;
+		// the nose's tip: the line whose base is furthest from the innermost corner
+		int point = -1;
+		for (int k = first; k <= last; k++)
+			if (point < 0 || dist(run.get(k).base, inner.p) > dist(run.get(point).base, inner.p))
+				point = k;
+		// how much each leg's lines point at the innermost corner
+		double[] aim = new double[2];
+		int[] count = new int[2];
+		for (int k = first; k <= last; k++)
+		{
+			if (Double.isNaN(tip[k]) || k == point)
+				continue;
+			ZLine l = run.get(k);
+			double d = dist(l.base, inner.p);
+			if (d < 1e-6)
+				continue;
+			int leg = k < point ? 0 : 1;
+			aim[leg] += ((inner.p[0] - l.base[0]) * l.dir[0] + (inner.p[1] - l.base[1]) * l.dir[1]) / d;
+			count[leg]++;
+		}
+		if (count[0] == 0 || count[1] == 0)
+			return;
+		int keep = aim[0] / count[0] >= aim[1] / count[1] ? 0 : 1;
+		// the kept leg's outer edge: from the innermost corner, its lines' ends, to the tip
+		List<double[]> edge = new ArrayList<double[]>();
+		edge.add(inner.p);
+		for (int i = 0; i <= last - first; i++)
+		{
+			int k = keep == 0 ? first + i : last - i;
+			if ((keep == 0 ? k >= point : k <= point))
+				break;
+			if (Double.isNaN(tip[k]))
+				continue;
+			ZLine l = run.get(k);
+			edge.add(new double[] { l.base[0] + l.dir[0] * tip[k], l.base[1] + l.dir[1] * tip[k] });
+		}
+		edge.add(run.get(point).base);
+		for (int k = first; k <= last; k++)
+		{
+			if (Double.isNaN(tip[k]) || k == point || (k < point ? 0 : 1) == keep)
+				continue;
+			ZLine l = run.get(k);
+			double t = Double.NaN;
+			for (int e = 0; e + 1 < edge.size(); e++)
+			{
+				double[] x = crossing(l, edge.get(e), edge.get(e + 1));
+				if (x != null)
+				{
+					double d = dist(x, l.base);
+					if (Double.isNaN(t) || d < t)
+						t = d;
+				}
+			}
+			if (!Double.isNaN(t))
+				tip[k] = t;
+		}
 	}
 
 	/** @return where the line crosses the edge from p to q (between them), null if it doesn't */
@@ -1511,7 +1671,7 @@ public final class Zipper
 			SegmentSide x = h == 0 ? a.getLeft() : a.getRight(), y = h == 0 ? b.getLeft() : b.getRight();
 			if (!same(x.getBorderStyle(), y.getBorderStyle()) || !same(x.getBorderSurface(), y.getBorderSurface()) || x.getHasBorder() != y.getHasBorder())
 				return false;
-			if (x.hasCurb() || y.hasCurb())
+			if (x.hasBorderStrips() || y.hasBorderStrips())
 				return false;
 			if (h == hand)
 				continue;

@@ -39,9 +39,8 @@ public final class ImportRecord
 	/** how far along the center line's spline each of the data's points is, from the first, and the lap's length; null without a spline */
 	public double[]				along;
 	public double				total;
-	/** where on the spline the data's first point is, m, and whether the data runs the other way round it */
+	/** where on the spline the data's first point is, m */
 	public double				from;
-	public boolean				reverse;
 	/** whether the widths were measured from the fitted center line to the outline's edge splines (TrackFitter.Options.edges: RacewaySplines.edges) */
 	public boolean				edges;
 	/** where the fitted track's segments start, m along the track as built, and along the data (TrackFitter.Result.startsAlong), the lap last */
@@ -58,7 +57,7 @@ public final class ImportRecord
 	 * @param centre the center line's curve the data's points are on, or null
 	 * @return the record of a fit's data and settings
 	 */
-	public static ImportRecord of(double[][] data, double[] start, TrackFitter.Options options, TrackFitter.CentreLine centre, double from, boolean reverse)
+	public static ImportRecord of(double[][] data, double[] start, TrackFitter.Options options, TrackFitter.CentreLine centre, double from)
 	{
 		ImportRecord r = new ImportRecord();
 		r.data = new double[data.length][];
@@ -85,7 +84,6 @@ public final class ImportRecord
 			r.along = centre.dataAlong();
 			r.total = centre.length();
 			r.from = from;
-			r.reverse = reverse;
 		}
 		return r;
 	}
@@ -137,12 +135,11 @@ public final class ImportRecord
 			return null;
 		final double[] data = along.clone();
 		final double lap = total, first = from;
-		final boolean back = reverse;
 		return new TrackFitter.CentreLine()
 		{
 			private double on(double s)
 			{
-				return back ? first - s : first + s;
+				return first + s;
 			}
 
 			public double length()
@@ -157,8 +154,7 @@ public final class ImportRecord
 
 			public double[] tangent(double s)
 			{
-				double[] t = curve.tangent(on(s));
-				return back ? new double[] { -t[0], -t[1] } : t;
+				return curve.tangent(on(s));
 			}
 
 			public double[] dataAlong()
@@ -234,7 +230,7 @@ public final class ImportRecord
 			b.append("null");
 		else
 			numbers(b, along);
-		b.append(",\"total\":").append(number(total)).append(",\"from\":").append(number(from)).append(",\"reverse\":").append(reverse).append(",\"edges\":").append(edges);
+		b.append(",\"total\":").append(number(total)).append(",\"from\":").append(number(from)).append(",\"edges\":").append(edges);
 		b.append(",\n\"trackStarts\":");
 		if (trackStarts == null)
 			b.append("null");
@@ -301,7 +297,6 @@ public final class ImportRecord
 			r.along = root.get("along") == null ? null : doubles(root.get("along"));
 			r.total = num(root.get("total"));
 			r.from = num(root.get("from"));
-			r.reverse = Boolean.TRUE.equals(root.get("reverse"));
 			r.edges = Boolean.TRUE.equals(root.get("edges"));
 			r.trackStarts = root.get("trackStarts") == null ? null : doubles(root.get("trackStarts"));
 			r.dataStarts = root.get("dataStarts") == null ? null : doubles(root.get("dataStarts"));

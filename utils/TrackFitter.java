@@ -261,6 +261,10 @@ public final class TrackFitter
 		public double				maxOffset, meanOffset;
 		/** how far from the start the center line is furthest from the data's, m */
 		public double				maxOffsetAt;
+		/** how far the fitted center line is from the data's at each segment's start (and, last, the lap's end), m */
+		public double[]				endOffsets;
+		/** the stretches fitted again with a tighter heading tolerance, the center line having drifted off the data's there (DRIFT_LIMIT) */
+		public int					driftStretches;
 		/** the narrowest and widest the track is, m */
 		public double				minWidth, maxWidth;
 		public final List<String>	warnings	= new ArrayList<String>();
@@ -396,7 +400,9 @@ public final class TrackFitter
 			if (hasHeights)
 				s.append(String.format(Locale.US, ", edges %.1f to %.1f m high", minHeight, maxHeight));
 			s.append(String.format(Locale.US, ".%nThe fitted center line is within %.2f m of the data's (%.2f m on average, furthest %.0f m from the start)"
-				+ " where segments meet;%n%s", maxOffset, meanOffset, maxOffsetAt, edgesMeasured
+				+ " where segments meet%s;%n%s", maxOffset, meanOffset, maxOffsetAt,
+				driftStretches > 0 ? String.format(Locale.US, " (%d stretch%s where it drifted off the data's fitted again with a tighter heading tolerance)",
+					driftStretches, driftStretches == 1 ? "" : "es") : "", edgesMeasured
 					? "the widths are measured from it to the outline's edges, so the edges are on them" + (widthEnds > 0
 						? String.format(Locale.US, " (%d segment end%s added where they needed one)", widthEnds, widthEnds == 1 ? "" : "s") : "") + "."
 					: edgesAtData
@@ -510,7 +516,95 @@ public final class TrackFitter
 	 */
 	public static Result fit(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options)
 	{
-		Result result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options);
+		Result result = fitWidths(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, null);
+		// where the center line drifts off the data's (along straights that each turn too
+		// little to be curves, the heading they all keep a little off the data's), those
+		// stretches fitted again with a tighter heading tolerance, so they bend as the data does
+		List<double[]> tight = new ArrayList<double[]>();
+		for (int round = 0; round < DRIFT_ROUNDS && result.maxOffset > DRIFT_LIMIT && result.endOffsets != null; round++)
+		{
+			List<double[]> drifting = drifting(result);
+			if (drifting.isEmpty())
+				break;
+			for (double[] stretch : drifting)
+			{
+				// tighter than any stretch fitted before that it overlaps
+				double factor = 1;
+				for (double[] t : tight)
+					if (t[0] < stretch[1] && stretch[0] < t[1])
+						factor = Math.min(factor, t[2]);
+				tight.add(new double[] { stretch[0], stretch[1], factor / 2 });
+			}
+			Result again = fitWidths(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, tight);
+			if (!(again.maxOffset < result.maxOffset))
+				break;
+			again.driftStretches = tight.size();
+			result = again;
+		}
+		return result;
+	}
+
+	/** how far the fitted center line may be from the data's where segments meet before its drifting stretches are fitted again, m */
+	static final double	DRIFT_LIMIT		= 0.5;
+	/** how many times the drifting stretches are fitted again, the heading tolerance halved there each time */
+	static final int	DRIFT_ROUNDS	= 4;
+
+	/**
+	 * @return the stretches where the fitted center line is more than DRIFT_LIMIT off the
+	 *         data's, from and to, m along the data: each such segment end with the
+	 *         straights before and after it (the drift builds up along them), and the
+	 *         segments either side
+	 */
+	static List<double[]> drifting(Result result)
+	{
+		List<double[]> stretches = new ArrayList<double[]>();
+		int m = result.segments.size();
+		if (m == 0 || result.endOffsets.length != m + 1 || result.startsAlong.length != m + 1)
+			return stretches;
+		boolean[] in = new boolean[m];
+		for (int i = 0; i <= m; i++)
+		{
+			if (!(result.endOffsets[i] > DRIFT_LIMIT))
+				continue;
+			// the segments meeting there, and the straights either side of them
+			int lo = (i - 1 + m) % m, hi = i % m;
+			for (int k = 0; k < m && !(result.segments.get((lo - 1 + m) % m) instanceof Curve) && (lo - 1 + m) % m != hi; k++)
+				lo = (lo - 1 + m) % m;
+			for (int k = 0; k < m && !(result.segments.get((hi + 1) % m) instanceof Curve) && (hi + 1) % m != lo; k++)
+				hi = (hi + 1) % m;
+			// and one more either side, the curve the drift starts or ends at
+			lo = (lo - 1 + m) % m;
+			hi = (hi + 1) % m;
+			for (int k = lo;; k = (k + 1) % m)
+			{
+				in[k] = true;
+				if (k == hi)
+					break;
+			}
+		}
+		// the marked segments as stretches along the data (one over the lap's start as two)
+		for (int k = 0; k < m; k++)
+		{
+			if (!in[k] || in[(k - 1 + m) % m] && k != 0)
+				continue;
+			int end = k;
+			while (end + 1 < m && in[end + 1])
+				end++;
+			stretches.add(new double[] { result.startsAlong[k], result.startsAlong[end + 1] });
+		}
+		return stretches;
+	}
+
+	/**
+	 * The fit, with its segment ends where its measured widths need them (Options.edges).
+	 *
+	 * @param tight stretches fitted with a tighter heading tolerance: from, to, m along
+	 *            the data, and the tolerance's factor; null for none
+	 */
+	private static Result fitWidths(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options,
+		List<double[]> tight)
+	{
+		Result result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, tight);
 		if (options.edges == null || !result.hasWidths || result.segments.isEmpty())
 			return result;
 		double[] asked = options.breaks;
@@ -532,7 +626,7 @@ public final class TrackFitter
 				for (double d : added)
 					breaks[k++] = d;
 				options.breaks = breaks;
-				result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options);
+				result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, tight);
 			}
 		}
 		finally
@@ -674,7 +768,8 @@ public final class TrackFitter
 		return Double.isNaN(t) || Math.abs(t - data) > WIDTH_REACH ? Double.NaN : t;
 	}
 
-	private static Result fitOnce(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options)
+	private static Result fitOnce(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options,
+		List<double[]> tight)
 	{
 		Result result = new Result();
 		result.hasWidths = rightIn != null && leftIn != null;
@@ -883,7 +978,15 @@ public final class TrackFitter
 		heading[n] = heading[0] + 2 * Math.PI * turns;
 
 		// the pieces: their ends, as sample indexes (n is the start again)
-		List<Integer> ends = split(heading, new double[][] { wr, wl, zl, zr },
+		// the heading tolerance at each point: the option's, tighter in the stretches fitted again for drifting
+		double[] headingTol = new double[n + 1];
+		Arrays.fill(headingTol, options.headingTolerance);
+		if (tight != null)
+			for (double[] t : tight)
+				for (int k = 0; k <= n; k++)
+					if (along[k] >= t[0] && along[k] <= t[1])
+						headingTol[k] = Math.min(headingTol[k], options.headingTolerance * t[2]);
+		List<Integer> ends = split(heading, headingTol, new double[][] { wr, wl, zl, zr },
 			new double[] { options.widthTolerance, options.widthTolerance, options.heightTolerance, options.heightTolerance }, 2, n, fixed, preferred, along, options);
 		result.startsAlong = new double[ends.size()];
 		for (int i = 0; i < ends.size(); i++)
@@ -901,7 +1004,10 @@ public final class TrackFitter
 			double turn = heading[b] - h;
 			double radius = Math.abs(turn) > 1e-9 ? length[i] / Math.abs(turn) : Double.POSITIVE_INFINITY;
 			// a straight when it hardly turns (its heading stays within the tolerance)
-			straight[i] = Math.abs(turn) < options.headingTolerance / 2 || radius > options.straightRadius;
+			double tolerance = options.headingTolerance;
+			for (int k = a; k <= b; k++)
+				tolerance = Math.min(tolerance, headingTol[k]);
+			straight[i] = Math.abs(turn) < tolerance / 2 || radius > options.straightRadius;
 			if (!straight[i])
 			{
 				arc[i] = turn;
@@ -1104,6 +1210,9 @@ public final class TrackFitter
 			double nx = -Math.sin(h), ny = Math.cos(h);
 			double offset = options.foldOffset ? (x[k] - px) * nx + (y[k] - py) * ny : 0;
 			double off = Math.hypot(x[k] - px, y[k] - py);
+			if (i == 0)
+				result.endOffsets = new double[pieces + 1];
+			result.endOffsets[i] = off;
 			if (off > result.maxOffset)
 			{
 				result.maxOffset = off;
@@ -1536,7 +1645,7 @@ public final class TrackFitter
 	 *            data's slopes there, as the segments' profile tangents have them), not
 	 *            the straight line between its ends
 	 */
-	private static List<Integer> split(double[] heading, double[][] values, double[] tolerances, int profiles, int n, int[] fixed, int[] preferred,
+	private static List<Integer> split(double[] heading, double[] headingTol, double[][] values, double[] tolerances, int profiles, int n, int[] fixed, int[] preferred,
 		double[] along, Options options)
 	{
 		boolean[] end = new boolean[n + 1];
@@ -1564,7 +1673,7 @@ public final class TrackFitter
 			for (int k = a + 1; k < b; k++)
 			{
 				double t = (double) (k - a) / (b - a);
-				double e = Math.abs(heading[k] - (heading[a] + (heading[b] - heading[a]) * t)) / options.headingTolerance;
+				double e = Math.abs(heading[k] - (heading[a] + (heading[b] - heading[a]) * t)) / headingTol[k];
 				for (int v = 0; v < values.length; v++)
 				{
 					double[] w = values[v];

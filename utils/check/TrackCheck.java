@@ -710,10 +710,12 @@ public final class TrackCheck
 		String value = preferences.get(game.name() + "." + DIRECTORY_KEYS[kind], null);
 		if (value == null && game == editorGame)
 		{
-			// like the editor: the old shared keys, when the game has none of its own
+			// like the editor: the old shared keys, when no game has any of its own (they
+			// were last set for whichever game was in use, which can be another)
 			boolean any = false;
-			for (String key : DIRECTORY_KEYS)
-				any |= preferences.get(game.name() + "." + key, null) != null;
+			for (GameType g : GameType.values())
+				for (String key : DIRECTORY_KEYS)
+					any |= preferences.get(g.name() + "." + key, null) != null;
 			if (!any)
 				value = preferences.get(DIRECTORY_KEYS[kind], null);
 		}

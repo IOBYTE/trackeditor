@@ -1,0 +1,7 @@
+oval/oval.xml: Segment front Right Border strip 1 has no width. Only the last strip goes without one (it reaches the border's outer edge), so the strips after it are squeezed out. Give it a start width, an end width or both.
+oval/oval.xml: Segment front Right Border strip 2 has distances, but only the first strip takes them: it starts where strip 1 ends. Remove its distances.
+oval/oval.xml: Segment front Right Border strip 3 is the last and has widths, so the strips don't reach the border's outer edge. End them with a strip without widths.
+oval/oval.xml: Segment front Right Border strip 2 reaches 5 m out at the segment's start, past the border's outer edge (4 m), and is cut off there. Make it narrower or the border wider.
+oval/oval.xml: Segment front Right Border strip 2 reaches 5 m out at the segment's end, past the border's outer edge (4 m), and is cut off there. Make it narrower or the border wider.
+1 track checked: 5 messages (closure not checked: add --trackgen)
+exit 1

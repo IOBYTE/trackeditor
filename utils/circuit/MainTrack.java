@@ -2,7 +2,7 @@ package utils.circuit;
 
 public class MainTrack
 {
-	public static final	double	DEFAULT_WIDTH				= 10;
+	public static final	double	DEFAULT_WIDTH				= 12;
 	public static final	String	DEFAULT_SURFACE				= "asphalt2-lines";
 	public static final	double	DEFAULT_PROFIL_STEPS_LENGTH	= 4;
 	public static final	String  DEFAULT_PROFIL				= "spline";
