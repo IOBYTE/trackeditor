@@ -16,30 +16,21 @@
 package utils;
 
 /**
- * The editor's name, as its jar is named, for its title and the files it
- * writes. Without Swing, so the track checker uses it too (see TrackEditor).
+ * The editor's name, for its title and the files it writes. Without Swing, so the
+ * track checker uses it too (see TrackEditor).
  */
 public final class AppName
 {
-	/**
-	 * The jar's name without .jar, like csr-trackeditor: set when the editor or the
-	 * checker starts from its jar, null when run another way (like from Eclipse)
-	 */
-	public static String executableName = null;
-
 	private AppName()
 	{
 	}
 
 	/**
-	 * @return the editor's name: csr-trackeditor when run as that, otherwise
-	 * sd2-trackeditor (also when run some other way, like from Eclipse)
+	 * @return the editor's name (Properties' title), however it's run: from its jar,
+	 *         whatever that's called, or another way, like from Eclipse
 	 */
 	public static String get()
 	{
-		if ("csr-trackeditor".equals(executableName))
-			return "csr-trackeditor";
-
 		return Properties.getInstance().title;
 	}
 }

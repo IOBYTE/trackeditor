@@ -10,7 +10,6 @@ package gui.view3d;
 
 import static utils.circuit.GameTrack.*;
 
-import gui.EditorFrame;
 import utils.check.TrackContext;
 import utils.circuit.GameTrack.Barrier;
 import utils.circuit.GameTrack.Seg;

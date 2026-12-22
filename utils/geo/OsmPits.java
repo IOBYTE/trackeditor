@@ -560,7 +560,7 @@ public final class OsmPits
 		else
 			p.lines.add("No features' download: no buildings or pit wall looked for.");
 		// its outline: what's mapped of its surface
-		outline(p, raceways, features, sampled.subList(run[0], run[1] + 1));
+		outline(p, raceways, features, sampled.subList(run[0], run[1] + 1), sampled);
 
 		// the other pit ways: entries or exits on the lane
 		double[][] mainPoints = lanes.get(main);
@@ -1083,11 +1083,15 @@ public final class OsmPits
 	 * area tagged as a pit lane (raceway=pitlane and the like), or a road's surface
 	 * (area:highway=raceway), the one holding the most of the lane beside the pits, at
 	 * least OUTLINE_COVERS of it; not one that holds the track's center line beside
-	 * them too (more than OUTLINE_TRACK of it: the track's surface, or the venue's).
+	 * them too (more than OUTLINE_TRACK of it), or more of the track's center line
+	 * round the lap than of the lane: the track's surface, or the venue's, with the
+	 * lane inside it (Salzburgring's ends short of the track beside the pits, but
+	 * holds 2 km of the lap).
 	 *
 	 * @param beside the lane's points beside the pits (the track's frame)
+	 * @param lane   all the lane's points, STEP apart
 	 */
-	private static void outline(Proposal p, List<Way> raceways, List<Way> features, List<double[]> beside)
+	private static void outline(Proposal p, List<Way> raceways, List<Way> features, List<double[]> beside, List<double[]> lane)
 	{
 		List<Way> candidates = new ArrayList<Way>(raceways);
 		if (features != null)
@@ -1099,6 +1103,14 @@ public final class OsmPits
 			double[] q = p.centre.point(a, 0);
 			if (q != null)
 				road.add(q);
+		}
+		// and round the lap
+		List<double[]> wholeLap = new ArrayList<double[]>();
+		for (double a = 0; a < p.centre.lap; a += STEP)
+		{
+			double[] q = p.centre.point(a, 0);
+			if (q != null)
+				wholeLap.add(q);
 		}
 		Way best = null, holdsTrack = null;
 		double bestCovers = 0;
@@ -1125,7 +1137,14 @@ public final class OsmPits
 			for (double[] q : road)
 				if (shape.contains(q[0], q[1]))
 					track++;
-			if (!road.isEmpty() && track > OUTLINE_TRACK * road.size())
+			int lapIn = 0, laneIn = 0;
+			for (double[] q : wholeLap)
+				if (shape.contains(q[0], q[1]))
+					lapIn++;
+			for (double[] q : lane)
+				if (shape.contains(q[0], q[1]))
+					laneIn++;
+			if (!road.isEmpty() && track > OUTLINE_TRACK * road.size() || lapIn > laneIn)
 			{
 				if (covers >= OUTLINE_COVERS)
 					holdsTrack = w;

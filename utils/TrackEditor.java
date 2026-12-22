@@ -51,8 +51,7 @@ public class TrackEditor
 	private static final String	CHECK	= "check";
 
 	/**
-	 * @return the editor's name: csr-trackeditor when run as that, otherwise
-	 * sd2-trackeditor (see AppName)
+	 * @return the editor's name (see AppName)
 	 */
 	public static String getAppName()
 	{
@@ -219,12 +218,6 @@ public class TrackEditor
 			System.setProperty("java.awt.headless", "true");
 
 		File jarFile = codeSource();
-		String executableName = jarFile.getName();
-		// ignore the extension (csr-trackeditor.jar -> csr-trackeditor)
-		int dot = executableName.lastIndexOf('.');
-		if (dot > 0)
-			executableName = executableName.substring(0, dot);
-		AppName.executableName = executableName;
 
 		// only relaunch when running from a jar (not from a class directory)
 		if (jarFile.isFile())

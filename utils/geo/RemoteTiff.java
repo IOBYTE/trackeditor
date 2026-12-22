@@ -263,8 +263,7 @@ public final class RemoteTiff
 		// in the file's order, so the ones next to each other go in one request
 		needed.sort((a, b) -> Long.compare(l.offsets[a], l.offsets[b]));
 		int done = 0;
-		if (progress != null && !progress.done(0, needed.size()))
-			throw new IOException("cancelled");
+		Web.check(progress == null || progress.done(0, needed.size()));
 		int i = 0;
 		while (i < needed.size())
 		{
@@ -303,8 +302,7 @@ public final class RemoteTiff
 				done++;
 			}
 			i++;
-			if (progress != null && !progress.done(done, needed.size()))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(done, needed.size()));
 		}
 	}
 

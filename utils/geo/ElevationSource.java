@@ -212,7 +212,7 @@ public abstract class ElevationSource
 			}
 			catch (IOException e)
 			{
-				if ("cancelled".equals(e.getMessage()))
+				if (Web.isCancelled(e))
 					throw e;
 				// (no answer: what there is stays)
 				continue;
@@ -266,7 +266,7 @@ public abstract class ElevationSource
 	 *         resolution m a pixel, from a source that can send them whole (an
 	 *         elevation map, see ElevationMap); null when this one can't: ask for
 	 *         points instead
-	 * @throws IOException when it can but this time didn't, or progress stopped it ("cancelled")
+	 * @throws IOException when it can but this time didn't, or progress stopped it (Web.Cancelled: see Web.isCancelled)
 	 */
 	public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress) throws IOException
 	{
@@ -321,7 +321,7 @@ public abstract class ElevationSource
 			}
 			catch (IOException e)
 			{
-				if ("cancelled".equals(e.getMessage()))
+				if (Web.isCancelled(e))
 					throw e;
 				// too far apart, or the image service didn't answer: point by point
 				return EdgeHeights.usgs(lat, lon, progress);
@@ -431,8 +431,7 @@ public abstract class ElevationSource
 			final GeoTiff[] tiffs = new GeoTiff[across * down];
 			// the pieces downloaded now, and the kept ones due a check for newer data
 			List<int[]> fresh = new ArrayList<int[]>(), due = new ArrayList<int[]>();
-			if (progress != null && !progress.done(0, tiffs.length))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(0, tiffs.length));
 			// the ones in memory or in the folder first, then the rest downloaded a few at once
 			int[] done = { 0 };
 			for (int j = j0, k = 0; j <= j1; j++)
@@ -456,8 +455,7 @@ public abstract class ElevationSource
 						continue;
 					}
 					tiffs[k] = tiff;
-					if (progress != null && !progress.done(++done[0], tiffs.length))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(++done[0], tiffs.length));
 				}
 			downloadAll(grid, fresh, tiffs, done, tiffs.length, progress);
 			if (!fresh.isEmpty() || !due.isEmpty())
@@ -508,15 +506,14 @@ public abstract class ElevationSource
 					{
 						// stopped (the dialog's Cancel)
 						Thread.currentThread().interrupt();
-						throw new IOException("cancelled");
+						throw new Web.Cancelled(e);
 					}
 					catch (java.util.concurrent.ExecutionException e)
 					{
 						Throwable cause = e.getCause();
 						throw cause instanceof IOException ? (IOException) cause : new IOException(String.valueOf(cause), cause);
 					}
-					if (progress != null && !progress.done(++done[0], total))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(++done[0], total));
 				}
 			}
 			finally
@@ -583,7 +580,7 @@ public abstract class ElevationSource
 				}
 				catch (IOException e)
 				{
-					if ("cancelled".equals(e.getMessage()))
+					if (Web.isCancelled(e))
 						throw e;
 					last = e;
 					continue;
@@ -815,8 +812,7 @@ public abstract class ElevationSource
 				for (int i : points)
 					z[i] = tiff.at(rd[i][0], rd[i][1]);
 				done += points.size();
-				if (progress != null && !progress.done(done, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(done, lat.length));
 			}
 			return z;
 		}
@@ -864,13 +860,12 @@ public abstract class ElevationSource
 					}
 					catch (IOException e)
 					{
-						if ("cancelled".equals(e.getMessage()) || Web.tooMany(e))
+						if (Web.isCancelled(e) || Web.tooMany(e))
 							throw e;
 						last = e;
 					}
 					done++;
-					if (progress != null && !progress.done(done, count))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(done, count));
 				}
 			if (got.isEmpty())
 				throw last != null ? last : new IOException("AHN: no heights here");
@@ -907,7 +902,7 @@ public abstract class ElevationSource
 			catch (IOException ex)
 			{
 				// another name for the same format
-				if (!"GEOTIFF_FLOAT32".equals(format) || "cancelled".equals(ex.getMessage()) || Web.tooMany(ex))
+				if (!"GEOTIFF_FLOAT32".equals(format) || Web.isCancelled(ex) || Web.tooMany(ex))
 					throw ex;
 				format = "image/tiff";
 				tiff = GeoTiff.read(coverage(x0, y0, size, format), box);
@@ -1005,8 +1000,7 @@ public abstract class ElevationSource
 							z[left.get(k)] = (Double) v;
 					}
 					done += e - s;
-					if (progress != null && !progress.done(done, total))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(done, total));
 				}
 			}
 			return z;
@@ -1139,18 +1133,16 @@ public abstract class ElevationSource
 				}
 				catch (IOException e)
 				{
-					if ("cancelled".equals(e.getMessage()))
+					if (Web.isCancelled(e))
 						throw e;
 					// still too many after waiting: the other squares would be turned away too
+					// (the cause kept: still too many, HTTP 429, to those that ask)
 					if (Web.tooMany(e))
-						throw new IOException("HTTP 429 from environment.data.gov.uk: the Environment Agency's service still had too many requests after waiting and asking again " + Web.RATE_WAITS + " times."
-							+ " Try again later (its limit is for everyone asking from your network)"
-							+ (Web.lastBusy().isEmpty() ? "." : ". It said: " + Web.lastBusy()));
+						throw new IOException(Web.describeError(e, "the Environment Agency's service"), e);
 					last = e;
 				}
 				done++;
-				if (progress != null && !progress.done(done, squares.size()))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(done, squares.size()));
 			}
 			if (pieces.isEmpty())
 				throw last != null ? last : new IOException("Environment Agency: no heights here");
@@ -1213,7 +1205,6 @@ public abstract class ElevationSource
 			}
 			// two seconds or more apart, longer each time the service turns one away (HTTP 429), which Web waits out
 			pause(areaPause);
-			int busy = Web.busyAnswers();
 			String url = String.format(Locale.US,
 				"%s?service=WCS&version=2.0.1&request=GetCoverage&coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
 					+ "&format=image/tiff&geotiff:compression=Deflate&subset=E(%.0f,%.0f)&subset=N(%.0f,%.0f)",
@@ -1221,11 +1212,11 @@ public abstract class ElevationSource
 			byte[] bytes;
 			try
 			{
-				bytes = size > SMALLEST ? Web.getOnce(url, null) : Web.getPatiently(url);
+				bytes = size > SMALLEST ? Web.getOnceWaitBusy(url) : Web.get(url);
 			}
 			catch (IOException e)
 			{
-				if (Web.busyAnswers() != busy)
+				if (Web.wasBusy())
 					areaPause = Math.min(SLOWEST_PAUSE, 2 * areaPause);
 				if (size <= SMALLEST || !Web.tooSlow(e))
 					throw e;
@@ -1233,7 +1224,7 @@ public abstract class ElevationSource
 				return;
 			}
 			// slower while the service is busy, faster again as it answers
-			areaPause = Web.busyAnswers() != busy ? Math.min(SLOWEST_PAUSE, 2 * areaPause) : Math.max(AREA_PAUSE, areaPause * 3 / 4);
+			areaPause = Web.wasBusy() ? Math.min(SLOWEST_PAUSE, 2 * areaPause) : Math.max(AREA_PAUSE, areaPause * 3 / 4);
 			if (bytes.length > 0 && bytes[0] == '<')
 			{
 				// a service exception (outside the survey, say): its text
@@ -1281,7 +1272,7 @@ public abstract class ElevationSource
 			}
 			catch (IOException e)
 			{
-				if ("cancelled".equals(e.getMessage()) || Web.tooMany(e))
+				if (Web.isCancelled(e) || Web.tooMany(e))
 					throw e;
 				// the tiles can't be had: the coverage service
 				fetch(x0, y0, size, pieces);
@@ -1333,11 +1324,11 @@ public abstract class ElevationSource
 				byte[] zip;
 				try
 				{
-					zip = Web.getPatiently(eaTiles + "/" + TILES_YEAR + "/1/" + name[1]);
+					zip = Web.get(eaTiles + "/" + TILES_YEAR + "/1/" + name[1]);
 				}
 				catch (IOException e)
 				{
-					if (e.getMessage() != null && e.getMessage().startsWith("HTTP 404"))
+					if (Web.statusCode(e) == 404)
 					{
 						noTiles.add(name[0]);
 						return null;
@@ -1384,7 +1375,7 @@ public abstract class ElevationSource
 				}
 				catch (IOException quarter)
 				{
-					if ("cancelled".equals(quarter.getMessage()) || Web.tooMany(quarter))
+					if (Web.isCancelled(quarter) || Web.tooMany(quarter))
 						throw quarter;
 					last = quarter;
 				}
@@ -1550,8 +1541,7 @@ public abstract class ElevationSource
 				for (int i : points)
 					z[i] = tiff.at(x[i], y[i]);
 				done += points.size();
-				if (progress != null && !progress.done(done, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(done, lat.length));
 			}
 			return z;
 		}
@@ -1643,8 +1633,7 @@ public abstract class ElevationSource
 				for (int i : points)
 					z[i] = grid.at(x[i], y[i]);
 				done += points.size();
-				if (progress != null && !progress.done(done, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(done, lat.length));
 			}
 			return z;
 		}
@@ -1719,7 +1708,7 @@ public abstract class ElevationSource
 							fellBack(i, 10);
 					}
 				if (progress != null && (i % 50 == 49 || i == lat.length - 1) && !progress.done(i + 1, lat.length))
-					throw new IOException("cancelled");
+					throw new Web.Cancelled();
 			}
 			return z;
 		}
@@ -1767,7 +1756,7 @@ public abstract class ElevationSource
 			catch (IOException e)
 			{
 				// none there: the 5 m ones cover parts of Japan only
-				if (e.getMessage() == null || !e.getMessage().startsWith("HTTP 404"))
+				if (Web.statusCode(e) != 404)
 					throw new IOException("GSI elevation tiles: " + e.getMessage(), e);
 			}
 			synchronized (tiles)
@@ -1875,8 +1864,7 @@ public abstract class ElevationSource
 				for (int i : points)
 					z[i] = tiff.at(xy[i][0], xy[i][1]);
 				done += points.size();
-				if (progress != null && !progress.done(done, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(done, lat.length));
 			}
 			return z;
 		}
@@ -1984,8 +1972,7 @@ public abstract class ElevationSource
 				for (int i : points)
 					z[i] = tiff.at(lon[i], lat[i]);
 				asked += points.size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 
 			// Wallonia's: the rest in Belgium, kept ones from where they're kept, the
@@ -2001,8 +1988,7 @@ public abstract class ElevationSource
 						rest.add(i);
 				}
 			int done = lat.length - rest.size();
-			if (progress != null && !progress.done(done, lat.length))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(done, lat.length));
 			if (rest.isEmpty())
 				return z;
 			// the heights got and not kept yet: latitude, longitude, height
@@ -2037,10 +2023,9 @@ public abstract class ElevationSource
 					catch (InterruptedException e)
 					{
 						Thread.currentThread().interrupt();
-						throw new IOException("cancelled");
+						throw new Web.Cancelled(e);
 					}
-					if (progress != null && !progress.done(++done, lat.length))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(++done, lat.length));
 				}
 			}
 			finally
@@ -2296,8 +2281,7 @@ public abstract class ElevationSource
 					left = still;
 				}
 				asked += points.size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 
 			// where no survey reaches: EU-DEM's
@@ -2426,8 +2410,7 @@ public abstract class ElevationSource
 				for (int p : points)
 					z[p] = tiff == null ? Double.NaN : tiff.at(xy[p][0], xy[p][1]);
 				asked += points.size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 
 			// where it has none: EU-DEM's
@@ -2494,7 +2477,7 @@ public abstract class ElevationSource
 				catch (IOException e)
 				{
 					// a WCS's exception comes as an error (HTTP 400 or 404), its text after
-					if (e.getMessage() == null || !e.getMessage().startsWith("HTTP 4") || e.getMessage().startsWith("HTTP 429"))
+					if (!Web.isClientError(e))
 						throw e;
 					answer = new byte[0];
 					text = e.getMessage();
@@ -2629,8 +2612,7 @@ public abstract class ElevationSource
 					}
 				}
 			int done = lat.length - rest.size();
-			if (progress != null && !progress.done(done, lat.length))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(done, lat.length));
 			if (!rest.isEmpty())
 			{
 				// the heights got and not kept yet: latitude, longitude, height
@@ -2665,10 +2647,9 @@ public abstract class ElevationSource
 						catch (InterruptedException e)
 						{
 							Thread.currentThread().interrupt();
-							throw new IOException("cancelled");
+							throw new Web.Cancelled(e);
 						}
-						if (progress != null && !progress.done(++done, lat.length))
-							throw new IOException("cancelled");
+						Web.check(progress == null || progress.done(++done, lat.length));
 					}
 				}
 				finally
@@ -2944,8 +2925,7 @@ public abstract class ElevationSource
 				for (int p : square.getValue())
 					z[p] = tiff.at(xy[p][0], xy[p][1]);
 				asked += square.getValue().size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 			fillIn(z, lat, lon, progress);
 			return z;
@@ -3028,8 +3008,7 @@ public abstract class ElevationSource
 				for (int p : square.getValue())
 					z[p] = tiff.at(lon[p], lat[p]);
 				asked += square.getValue().size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 			fillIn(z, lat, lon, progress);
 			return z;
@@ -3093,8 +3072,7 @@ public abstract class ElevationSource
 					for (int p : tile.getValue())
 						z[p] = tiff.at(xy[p][0], xy[p][1]);
 				asked += tile.getValue().size();
-				if (progress != null && !progress.done(asked, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(asked, lat.length));
 			}
 			fillIn(z, lat, lon, progress, EU_DEM, SRTM);
 			return z;
@@ -3499,10 +3477,10 @@ public abstract class ElevationSource
 				}
 				catch (IOException ex)
 				{
-					if ("cancelled".equals(ex.getMessage()))
+					if (Web.isCancelled(ex))
 						throw ex;
 					// not there (404): an older edition, or no tile; anything else is a problem
-					if (ex.getMessage() == null || !ex.getMessage().startsWith("HTTP 404"))
+					if (Web.statusCode(ex) != 404)
 						failed = ex;
 				}
 			}
@@ -3580,8 +3558,7 @@ public abstract class ElevationSource
 					if (v instanceof Double && valid(lat[i], lon[i]))
 						z[i] = (Double) v;
 				}
-				if (progress != null && !progress.done(e, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(e, lat.length));
 			}
 			return z;
 		}
@@ -3782,17 +3759,7 @@ public abstract class ElevationSource
 	{
 		long wait = lastCall + ms - System.currentTimeMillis();
 		if (wait > 0)
-		{
-			try
-			{
-				Thread.sleep(wait);
-			}
-			catch (InterruptedException e)
-			{
-				Thread.currentThread().interrupt();
-				throw new IOException("cancelled");
-			}
-		}
+			Web.sleep(wait);
 		lastCall = System.currentTimeMillis();
 	}
 
@@ -3837,8 +3804,8 @@ public abstract class ElevationSource
 				}
 				catch (IOException ex)
 				{
-					if (ex.getMessage() != null && ex.getMessage().startsWith("HTTP 429"))
-						throw new IOException("Open Topo Data's free API allows 1000 requests a day, and they're used up: try again tomorrow, or another source");
+					if (Web.tooMany(ex))
+						throw new IOException("Open Topo Data's free API allows 1000 requests a day, and they're used up: try again tomorrow, or another source", ex);
 					throw ex;
 				}
 				Object answer = Json.parse(Web.text(bytes));
@@ -3851,8 +3818,7 @@ public abstract class ElevationSource
 					if (!Double.isNaN(v) && valid(lat[i], lon[i]))
 						z[i] = v;
 				}
-				if (progress != null && !progress.done(e, lat.length))
-					throw new IOException("cancelled");
+				Web.check(progress == null || progress.done(e, lat.length));
 			}
 			return z;
 		}

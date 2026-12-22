@@ -1,1 +1,0 @@
---game torcs --show saving oval/oval.xml

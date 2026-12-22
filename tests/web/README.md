@@ -1,0 +1,78 @@
+# Downloads check
+
+`run.sh` checks the editor's downloads: `utils.geo.Web`, and the classes that use it.
+Each service is pointed at an HTTP server the check starts on this computer, so no
+internet is needed and no real service is asked. It uses the editor as Eclipse builds it
+(the classes beside the sources); give the editor's jar or classes folder to use another:
+
+    tests/web/run.sh
+    tests/web/run.sh C:/Users/Bob/trackeditor/trackeditor.jar
+
+It takes about a minute and a half. Web's own pauses between tries (2 and 4 s) and a
+busy server's waits (1 s each) are part of what's checked, so they can't be skipped.
+
+Exit codes: 0 all ok, 1 a check failed, 2 it couldn't run (no editor classes, or it
+couldn't start a server on this computer).
+
+## WebCheck: Web itself
+
+- Cancelling: `Web.Cancelled`, `isCancelled` (through a SwingWorker's
+  `ExecutionException`; an interrupt; not a socket timeout, and not a message saying
+  "cancelled"), `check`, and `sleep` stopped by `cancelAll()` or an interrupt.
+- The download methods: `get` waits out a busy answer (HTTP 429) and tries an HTTP
+  503 3 times; `getOnce` doesn't wait; `getOnceWaitBusy` waits but tries once; `post`
+  with its own number of tries; an HTTP 404 isn't asked for again; `post`, `postJson`
+  and `getRange` send and get what they should.
+- `exchange`: a redirect isn't followed, its headers (two cookies) come with it, the
+  headers given are sent, a form is POSTed, an error page comes rather than being
+  thrown, a busy answer is waited out, an interrupt stops it.
+- Stopping a download waiting for its answer (the server takes 10 s): an interrupt,
+  `cancelAll()`, and a pool's `shutdownNow()` stop it at once; `cancelAll()` stops a
+  60 s busy wait; nothing is left active, and the interrupt watch thread ends.
+- `tooSlow`: HTTP 502, 503, 504 and timeouts (a real read timeout too), not other
+  codes, a 500 saying it timed out, a cancel or an unknown host.
+- Connecting: a connection that can't be made in time, a refused one and an unknown
+  host are `notConnected`, not timeouts and not too slow, each with its own
+  `describeError`; `get` tries 3 times. The server for this never takes its
+  connections, so once its queue is full the next one can't be made. Some systems
+  refuse such a connection instead of leaving it waiting: the check then says it
+  skipped that part.
+- Cancelled while connecting (which can't be stopped): when the connection then gets
+  through, nothing is sent and the download ends at once.
+- A POST whose connection closes before an answer is sent once: Java doesn't send it
+  again by itself (`sun.net.http.retryPost` is off; Web's own tries ask again).
+- Errors: `statusCode`, `describeError` and `serverSaid` through a caller's exception
+  wrapping Web's (a message saying "HTTP 404" isn't a 404); a server that doesn't send
+  parts of files is asked once; `getRange` doesn't pause after its last try;
+  `describeError` on a busy service, waited out or not.
+- `wasBusy`: this thread's last download only; waiting for the busy time another
+  download was told counts.
+- Compressed answers: plain, gzip, zlib and bare deflate all come whole; only gzip
+  is asked for; an empty answer is empty; a compressed error answer's text is read.
+
+## WebUsersCheck: the classes that use Web
+
+- Overpass (`Raceways.overpass`): an interrupt in the wait between rounds stops it at
+  once. Busy, refusing and never-answering servers are `tests/overpass`.
+- The Environment Agency's LiDAR (`ElevationSource.EA`): its service still busy after
+  waiting gives Web's message, still an HTTP 429 to those that ask; a tile it hasn't
+  (HTTP 404) is "no survey here".
+- TINITALY: the WCS's exception (HTTP 400) is in the message.
+- Open Topo Data: used up (HTTP 429); progress saying stop; all the heights when it
+  goes on; an interrupt in the pause between requests stops it at once.
+- Imagery (`Imagery.Export`): a piece too big for the server (HTTP 502) comes as four
+  smaller ones; progress saying stop.
+- USGS's heights (`EdgeHeights.usgs`): batches too big (HTTP 413) are halved until all
+  the heights come; progress saying stop.
+- A server that can't be connected to: Imagery's piece isn't asked for in quarters,
+  and USGS's batch isn't halved; each gives up after its one try.
+- DGT's downloads (`Dgt.download`, its requests through `exchange`): a file, its
+  cookie sent back the next time, a spent address, a redirect away from https, an
+  error page (its status to those that ask), a busy answer, an interrupt. The
+  sign-in itself only goes to DGT's own https site, so it isn't checked here.
+
+The downloads the elevation sources keep go to a home folder of the check's own,
+deleted after, not `~/.trackeditor`.
+
+`tests/overpass` (Overpass's retries) and `tests/elevation` (the elevation sources'
+heights, with made-up sources) are offline too, and also use Web.

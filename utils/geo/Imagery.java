@@ -206,8 +206,7 @@ public final class Imagery
 			g.fillRect(0, 0, mosaic.getWidth(), mosaic.getHeight());
 			int done = 0, missing = 0;
 			IOException last = null;
-			if (progress != null && !progress.done(0, across * down))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(0, across * down));
 			for (int ty = y0; ty <= y1; ty++)
 				for (int tx = x0; tx <= x1; tx++)
 				{
@@ -222,14 +221,13 @@ public final class Imagery
 					}
 					catch (IOException ex)
 					{
-						if ("cancelled".equals(ex.getMessage()))
+						if (Web.isCancelled(ex))
 							throw ex;
 						last = ex;
 						missing++;
 					}
 					done++;
-					if (progress != null && !progress.done(done, across * down))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(done, across * down));
 				}
 			g.dispose();
 			if (missing == done)
@@ -291,8 +289,7 @@ public final class Imagery
 			BufferedImage mosaic = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
 			Graphics2D g = mosaic.createGraphics();
 			int piece = 2000, across = (w + piece - 1) / piece, down = (h + piece - 1) / piece, done = 0;
-			if (progress != null && !progress.done(0, across * down))
-				throw new IOException("cancelled");
+			Web.check(progress == null || progress.done(0, across * down));
 			for (int j = 0; j < down; j++)
 				for (int i = 0; i < across; i++)
 				{
@@ -300,8 +297,7 @@ public final class Imagery
 					double xmin = sw[0] + i * piece * px, ymax = ne[1] - j * piece * px;
 					piece(g, i * piece, j * piece, pw, ph, xmin, ymax, px, progress);
 					done++;
-					if (progress != null && !progress.done(done, across * down))
-						throw new IOException("cancelled");
+					Web.check(progress == null || progress.done(done, across * down));
 				}
 			g.dispose();
 			return new Picture(mosaic, WEB_MERCATOR, new double[] { px, 0, 0, -px, sw[0] + px / 2, ne[1] - px / 2 });
@@ -328,7 +324,7 @@ public final class Imagery
 			byte[] bytes;
 			try
 			{
-				bytes = Math.max(pw, ph) > SMALLEST_PIECE ? Web.getOnce(u, progress == null ? null : progress::received)
+				bytes = Math.max(pw, ph) > SMALLEST_PIECE ? Web.getOnceWaitBusy(u, progress == null ? null : progress::received)
 					: Web.get(u, progress == null ? null : progress::received);
 			}
 			catch (IOException e)

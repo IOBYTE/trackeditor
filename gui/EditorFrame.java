@@ -351,6 +351,12 @@ public class EditorFrame extends JFrame implements TrackContext
 	/** whether the 2D view has handles on the track's edges at the segment ends, to drag (not kept: a mode) */
 	private boolean				editTrackEdges						= false;
 	private final static String	SHOW_ROAD_EDGES						= "ShowRoadEdges";
+	private boolean				showOsmCenterLine					= false;
+	private JCheckBoxMenuItem	showOsmCenterLineItem;
+	private final static String	SHOW_OSM_CENTER_LINE				= "ShowOsmCenterLine";
+	private boolean				showOsmRoadEdges					= false;
+	private JCheckBoxMenuItem	showOsmRoadEdgesItem;
+	private final static String	SHOW_OSM_ROAD_EDGES					= "ShowOsmRoadEdges";
 	private boolean				checkDefaultObjects					= false;
 	private final static String	CHECK_DEFAULT_OBJECTS				= "CheckDefaultObjects";
 	// Speed Dreams: make acc files with accc like TORCS and CSR, not with trackgen -A
@@ -536,10 +542,12 @@ public class EditorFrame extends JFrame implements TrackContext
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
 		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
 		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
+		showOsmCenterLine = preferences.getBoolean(SHOW_OSM_CENTER_LINE, false);
+		showOsmRoadEdges = preferences.getBoolean(SHOW_OSM_ROAD_EDGES, false);
 		colorSegments = preferences.getBoolean(COLOR_SEGMENTS, false);
 		showMarshalPosts = preferences.getBoolean(SHOW_MARSHAL_POSTS, false);
 		showOsmKerbs = preferences.getBoolean(SHOW_OSM_KERBS, false);
-		showOsmRunoffs = preferences.getBoolean(SHOW_OSM_RUNOFFS, false);		
+		showOsmRunoffs = preferences.getBoolean(SHOW_OSM_RUNOFFS, false);
 		showOsmSurfaces = preferences.getBoolean(SHOW_OSM_SURFACES, false);
 		showOsmPitLanes = preferences.getBoolean(SHOW_OSM_PIT_LANES, false);
 		showOsmServiceWays = preferences.getBoolean(SHOW_OSM_SERVICE_WAYS, false);
@@ -547,6 +555,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		// the View menu was made before they were read: its ticks as they are
 		tick(showCenterLineItem, showCenterLine);
 		tick(showRoadEdgesItem, showRoadEdges);
+		tick(showOsmCenterLineItem, showOsmCenterLine);
+		tick(showOsmRoadEdgesItem, showOsmRoadEdges);
 		tick(colorSegmentsItem, colorSegments);
 		tick(showMarshalPostsItem, showMarshalPosts);
 		tick(showOsmKerbsItem, showOsmKerbs);
@@ -559,8 +569,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		speedDreamsAccWithAccc = preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 		variableBorderWidth = preferences.getBoolean(VARIABLE_BORDER_WIDTH, false);
 		// the game type is one preference shared by every way the editor is run
-		// (sd2-trackeditor, csr-trackeditor, Eclipse); the app name only supplies
-		// the default until a game type has been chosen
+		// (its jar, Eclipse): Speed Dreams until a game type has been chosen
 		gameType = readGameType();
 		// the menu was made before the preferences were read
 		updateExperimentalTools();
@@ -1091,7 +1100,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	/** @return whether the 2D view draws the road's edges as OpenStreetMap gives them */
+	/** @return whether the 2D view draws the road's edges the OpenStreetMap import worked out (its edge_heights.csv) */
 	public boolean getShowRoadEdges()
 	{
 		return showRoadEdges;
@@ -1103,6 +1112,36 @@ public class EditorFrame extends JFrame implements TrackContext
 		tick(showRoadEdgesItem, value);
 
 		preferences.putBoolean(SHOW_ROAD_EDGES, showRoadEdges);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's raceways' center lines as mapped (the import's osm_raceways.json) */
+	public boolean getShowOsmCenterLine()
+	{
+		return showOsmCenterLine;
+	}
+
+	public void setShowOsmCenterLine(boolean value)
+	{
+		showOsmCenterLine = value;
+		tick(showOsmCenterLineItem, value);
+		preferences.putBoolean(SHOW_OSM_CENTER_LINE, showOsmCenterLine);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's outlines of the track's surface as mapped (the import's osm_raceways.json) */
+	public boolean getShowOsmRoadEdges()
+	{
+		return showOsmRoadEdges;
+	}
+
+	public void setShowOsmRoadEdges(boolean value)
+	{
+		showOsmRoadEdges = value;
+		tick(showOsmRoadEdgesItem, value);
+		preferences.putBoolean(SHOW_OSM_ROAD_EDGES, showOsmRoadEdges);
 		if (view != null)
 			view.repaint();
 	}
@@ -1499,12 +1538,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			}
 		}
 
-		return preferences.getBoolean(CARS_SPORTS_RACING, isCsrApp()) ? GameType.CARS_SPORTS_RACING : GameType.SPEED_DREAMS;
-	}
-
-	private static boolean isCsrApp()
-	{
-		return "csr-trackeditor".equals(utils.AppName.executableName);
+		return preferences.getBoolean(CARS_SPORTS_RACING, false) ? GameType.CARS_SPORTS_RACING : GameType.SPEED_DREAMS;
 	}
 
 
@@ -2988,12 +3022,24 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "and the half widths are from (with variable track width it needn't be halfway between the edges)");
 		showCenterLineItem.addActionListener(e -> setShowCenterLine(showCenterLineItem.isSelected()));
 		viewMenu.add(showCenterLineItem);
-		showRoadEdgesItem = new JCheckBoxMenuItem("Show OpenStreetMap road edges", showRoadEdges);
-		showRoadEdgesItem.setToolTipText("<html>The road's edges as OpenStreetMap gives them (its center line, half its width out each side), dashed:<br>"
-			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.HEIGHTS_SAVED
-			+ " in the track's folder. Where the track's edges leave them, the segments don't follow the road.</html>");
+		showRoadEdgesItem = new JCheckBoxMenuItem("Show road edges", showRoadEdges);
+		showRoadEdgesItem.setToolTipText("<html>The road's edges the OpenStreetMap import worked out and fitted the track to, dashed: its center line's spline,<br>"
+			+ "each side's half width out (from OpenStreetMap's outline where it gives one, else the width), from "
+			+ utils.SourceFolder.NAME + "/" + OsmImportDialog.HEIGHTS_SAVED
+			+ " in the track's folder.<br>Where the track's edges leave them, the segments don't follow the road.</html>");
 		showRoadEdgesItem.addActionListener(e -> setShowRoadEdges(showRoadEdgesItem.isSelected()));
 		viewMenu.add(showRoadEdgesItem);
+		showOsmCenterLineItem = new JCheckBoxMenuItem("Show OpenStreetMap center line", showOsmCenterLine);
+		showOsmCenterLineItem.setToolTipText("<html>OpenStreetMap's raceways as mapped (highway=raceway lines), with a dot at each of their points; pit lanes lighter:<br>"
+			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED + " in the track's folder.</html>");
+		showOsmCenterLineItem.addActionListener(e -> setShowOsmCenterLine(showOsmCenterLineItem.isSelected()));
+		viewMenu.add(showOsmCenterLineItem);
+		showOsmRoadEdgesItem = new JCheckBoxMenuItem("Show OpenStreetMap road edges", showOsmRoadEdges);
+		showOsmRoadEdgesItem.setToolTipText("<html>OpenStreetMap's outlines of the track's surface as mapped, with a dot at each of their points:<br>"
+			+ "area:highway=raceway solid, and areas mapped the older way (highway=raceway, area=yes) dashed,<br>"
+			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED + " in the track's folder.</html>");
+		showOsmRoadEdgesItem.addActionListener(e -> setShowOsmRoadEdges(showOsmRoadEdgesItem.isSelected()));
+		viewMenu.add(showOsmRoadEdgesItem);
 		showMarshalPostsItem = new JCheckBoxMenuItem("Show OpenStreetMap marshal posts", showMarshalPosts);
 		showMarshalPostsItem.setToolTipText("<html>The marshal posts OpenStreetMap has (motorsport=marshal_post), with their number or name:<br>"
 			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
@@ -3017,8 +3063,8 @@ public class EditorFrame extends JFrame implements TrackContext
 				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no kerbs (motorsport=kerb, raceway=kerb or barrier=kerb).\n\n"
 					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; few circuits have them.", "Kerbs", JOptionPane.INFORMATION_MESSAGE);
 		});
-		
-		
+
+
 		showOsmRunoffsItem = new JCheckBoxMenuItem("Show OpenStreetMap Runoffs", showOsmRunoffs);
 		showOsmRunoffsItem.setToolTipText("<html>The outlines of the Runoffs OpenStreetMap has (motorsport=Runoff, raceway=runoff or barrier=runoff)<br>"
 			+ "that Import features makes runoffs of: the ones beside the road's edge, not one beyond another:<br>"
@@ -3030,8 +3076,8 @@ public class EditorFrame extends JFrame implements TrackContext
 				JOptionPane.showMessageDialog(this, "The track's OpenStreetMap download has no runoffs (motorsport=runoff, raceway=runoff or barrier=runoff).\n\n"
 					+ "File > Import > Features from OpenStreetMap downloads them where they're mapped; few circuits have them.", "runoffs", JOptionPane.INFORMATION_MESSAGE);
 		});
-		
-		
+
+
 		showOsmSurfacesItem = new JCheckBoxMenuItem("Show OpenStreetMap surface areas", showOsmSurfaces);
 		showOsmSurfacesItem.setToolTipText("<html>The areas of ground with a surface OpenStreetMap has, filled in their surface's color between the road and the barriers<br>"
 			+ "(on the curbs and sides, where they give the sides their surfaces):<br>"

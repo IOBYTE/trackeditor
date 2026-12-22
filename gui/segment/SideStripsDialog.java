@@ -43,10 +43,11 @@ import utils.circuit.SideStrip;
  */
 public class SideStripsDialog extends JDialog
 {
+	private static final long serialVersionUID	= 1L;
 	private final DefaultTableModel	model;
 	private final JTable			table;
 	private final Vector<String>	surfaces;
-	private List<SideStrip>			result	= null;
+	private List<SideStrip>			result		= null;
 
 	public SideStripsDialog(Window owner, String title, List<SideStrip> strips, Vector<String> surfaces)
 	{

@@ -1,3 +1,0 @@
-oval/oval.xml: Segment front Right Border has a wall inside it, but it's a curb border: only a plan border (a run-off) has one, so the game ignores it.
-1 track checked: 1 message (closure not checked: add --trackgen)
-exit 1

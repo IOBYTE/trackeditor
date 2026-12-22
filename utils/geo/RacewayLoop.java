@@ -67,6 +67,9 @@ public final class RacewayLoop
 	private int							fixedFromTags, fixedFromOutline;
 	/** for each point, whether the outline gave both its edges (halfWidths) */
 	private boolean[]					outlinedAt;
+	/** the outline and its splines' tolerance setOutlines last had (roundTight measures again to them), or null */
+	private List<Raceways.Outline>		outlineLines;
+	private double						outlineSpline;
 
 	/** the outline's grid cells' size, m */
 	private static final double	CELL			= 25;
@@ -80,6 +83,12 @@ public final class RacewayLoop
 	public static final double	OUTLIER_SPAN	= 15;
 	/** how long a gap in the outline's edges can be and have them carried across it, m; a longer one has half the width */
 	public static final double	GAP				= 60;
+	/** how much more than its inside half width roundTight makes a tight place's radius, m */
+	public static final double	TIGHT_MARGIN	= 2;
+	/** how many times at most roundTight smooths the tight places */
+	private static final int	TIGHT_ROUNDS	= 2000;
+	/** how many points either side of a tight place roundTight may smooth */
+	private static final int	TIGHT_REACH		= 10;
 
 	private RacewayLoop(double lat0, double lon0, double[] x, double[] y, double[] width, boolean[] tagged, boolean directed, String name)
 	{
@@ -191,7 +200,9 @@ public final class RacewayLoop
 	 * CSR, experimental: the track surface's outline, where OpenStreetMap maps it
 	 * (area:highway=raceway), for the edges: each point's half widths to the right
 	 * and left are as far as the outline is from it, square to the loop, where that
-	 * is near enough and like its neighbours'.
+	 * is near enough and like its neighbours'. Fallback outlines (areas mapped the
+	 * older way, Raceways.Outline.fallback) give the edges only where the others
+	 * give none on that side, see addFallbacks.
 	 */
 	public void setOutlines(List<Raceways.Outline> lines)
 	{
@@ -206,6 +217,8 @@ public final class RacewayLoop
 	 */
 	public void setOutlines(List<Raceways.Outline> lines, double spline)
 	{
+		outlineLines = lines;
+		outlineSpline = spline;
 		halves = null;
 		outline = null;
 		edgeCurves = null;
@@ -218,8 +231,14 @@ public final class RacewayLoop
 			edgeCurves = new ArrayList<SmoothingSpline.Curve>();
 			splineTolerance = spline;
 		}
+		List<Raceways.Outline> fallbacks = new ArrayList<Raceways.Outline>();
 		for (Raceways.Outline line : lines)
 		{
+			if (line.fallback)
+			{
+				fallbacks.add(line);
+				continue;
+			}
 			int n = line.lat.length;
 			double[] px = new double[n], py = new double[n];
 			for (int i = 0; i < n; i++)
@@ -252,6 +271,186 @@ public final class RacewayLoop
 		}
 		if (edgeCurves != null)
 			edgeIndex = new SmoothingSpline.Index(edgeCurves);
+		if (!fallbacks.isEmpty())
+		{
+			addFallbacks(fallbacks, spline);
+			if (edgeCurves != null)
+				edgeIndex = new SmoothingSpline.Index(edgeCurves);
+		}
+		if (outline.isEmpty())
+		{
+			// nothing near the loop: as without an outline
+			outline = null;
+			edgeCurves = null;
+			edgeIndex = null;
+		}
+		halves = null;
+	}
+
+	/** how far apart a fallback outline's ring is looked at (addFallbacks), m */
+	private static final double	FALLBACK_STEP	= 1;
+	/** how long a fallback outline's edge must be to be used (addFallbacks), m */
+	private static final double	FALLBACK_RUN	= 5;
+
+	/**
+	 * Adds the fallback outlines' edges (areas mapped the older way, as Salzburgring's
+	 * chicane is) to the outline: of each area's ring, a metre apart, the points that
+	 * are, for the loop's point nearest them (no further than MAX_HALF, no nearer than
+	 * MIN_HALF), on a side the outline gives no edge on (as halfWidths finds them, gaps
+	 * it carries across included), and in an area round that loop point; their runs
+	 * at least FALLBACK_RUN long are the edges, each a smoothing spline on its own
+	 * when spline > 0. So an area that also covers a stretch the outline gives edges
+	 * for (the start straight, the pits) adds nothing there.
+	 */
+	private void addFallbacks(List<Raceways.Outline> areas, double spline)
+	{
+		int n = x.length;
+		if (n < 3)
+			return;
+		double[][] found = foundHalfWidths();
+		double[] tx = new double[n], ty = new double[n];
+		for (int i = 0; i < n; i++)
+		{
+			double ax = x[(i + 1) % n] - x[(i - 1 + n) % n], ay = y[(i + 1) % n] - y[(i - 1 + n) % n];
+			if (centre != null)
+			{
+				double[] t = centre.tangent(along[i]);
+				ax = t[0];
+				ay = t[1];
+			}
+			double lg = Math.hypot(ax, ay);
+			tx[i] = lg < 1e-9 ? 0 : ax / lg;
+			ty[i] = lg < 1e-9 ? 0 : ay / lg;
+		}
+		loopGrid();
+		for (Raceways.Outline area : areas)
+		{
+			int m = area.lat.length;
+			double[] px = new double[m], py = new double[m];
+			for (int i = 0; i < m; i++)
+			{
+				double[] a = xy(area.lat[i], area.lon[i]);
+				px[i] = a[0];
+				py[i] = a[1];
+			}
+			// the ring a metre apart at most
+			List<double[]> ring = new ArrayList<double[]>();
+			for (int i = 0; i + 1 < m; i++)
+			{
+				int steps = Math.max(1, (int) Math.ceil(Math.hypot(px[i + 1] - px[i], py[i + 1] - py[i]) / FALLBACK_STEP));
+				for (int s = 0; s < steps; s++)
+					ring.add(new double[] { px[i] + (px[i + 1] - px[i]) * s / steps, py[i] + (py[i + 1] - py[i]) * s / steps });
+			}
+			int r = ring.size();
+			boolean[] keep = new boolean[r];
+			int kept = 0;
+			for (int j = 0; j < r; j++)
+			{
+				double sx = ring.get(j)[0], sy = ring.get(j)[1];
+				int i = nearestPoint(sx, sy);
+				if (i < 0)
+					continue;
+				double d = Math.hypot(sx - x[i], sy - y[i]);
+				if (d < MIN_HALF || d > MAX_HALF)
+					continue;
+				// right of the loop: (ty, -tx), as halfWidths looks
+				int side = (sx - x[i]) * ty[i] - (sy - y[i]) * tx[i] > 0 ? 0 : 1;
+				if (Double.isNaN(found[side][i]) && inside(px, py, x[i], y[i]))
+				{
+					keep[j] = true;
+					kept++;
+				}
+			}
+			if (kept == 0)
+				continue;
+			if (kept == r)
+			{
+				addFallbackRun(ring, 0, r, true, spline);
+				continue;
+			}
+			// the runs, round the ring from a point not kept
+			int start = 0;
+			while (keep[start])
+				start++;
+			for (int k = 1; k <= r; k++)
+			{
+				int j = (start + k) % r;
+				if (!keep[j])
+					continue;
+				int len = 0;
+				while (keep[(j + len) % r])
+					len++;
+				addFallbackRun(ring, j, len, false, spline);
+				k += len;
+			}
+		}
+	}
+
+	/** adds len points of the ring from the from'th (round it) as a fallback outline's edge, when long enough */
+	private void addFallbackRun(List<double[]> ring, int from, int len, boolean closed, double spline)
+	{
+		if ((len - 1) * FALLBACK_STEP < FALLBACK_RUN && !closed)
+			return;
+		int r = ring.size(), count = closed ? len + 1 : len;
+		double[] rx = new double[count], ry = new double[count];
+		for (int k = 0; k < count; k++)
+		{
+			double[] p = ring.get((from + k) % r);
+			rx[k] = p[0];
+			ry[k] = p[1];
+		}
+		if (spline > 0)
+		{
+			SmoothingSpline.Curve curve = SmoothingSpline.fit(rx, ry, closed, spline);
+			edgeCurves.add(curve);
+			double[] cx = curve.x, cy = curve.y;
+			if (closed)
+			{
+				cx = java.util.Arrays.copyOf(cx, cx.length + 1);
+				cy = java.util.Arrays.copyOf(cy, cy.length + 1);
+				cx[cx.length - 1] = cx[0];
+				cy[cy.length - 1] = cy[0];
+			}
+			addOutline(cx, cy);
+		}
+		else
+			addOutline(rx, ry);
+	}
+
+	/** @return the loop's point nearest (px, py) within MAX_HALF (about: its pieces' ends in the grid cells around), or -1 */
+	private int nearestPoint(double px, double py)
+	{
+		int n = x.length, best = -1;
+		double bestD = MAX_HALF * MAX_HALF;
+		for (long cx = cell(px - MAX_HALF); cx <= cell(px + MAX_HALF); cx++)
+			for (long cy = cell(py - MAX_HALF); cy <= cell(py + MAX_HALF); cy++)
+			{
+				List<Integer> near = loopGrid.get(key(cx, cy));
+				if (near == null)
+					continue;
+				for (int i : near)
+					for (int k = 0; k < 2; k++)
+					{
+						int p = (i + k) % n;
+						double d = (x[p] - px) * (x[p] - px) + (y[p] - py) * (y[p] - py);
+						if (d <= bestD)
+						{
+							bestD = d;
+							best = p;
+						}
+					}
+			}
+		return best;
+	}
+
+	/** @return whether (qx, qy) is inside the ring px, py */
+	private static boolean inside(double[] px, double[] py, double qx, double qy)
+	{
+		boolean in = false;
+		for (int i = 0, j = px.length - 1; i < px.length; j = i++)
+			if ((py[i] > qy) != (py[j] > qy) && qx < px[j] + (qy - py[j]) * (px[i] - px[j]) / (py[i] - py[j]))
+				in = !in;
+		return in;
 	}
 
 	/**
@@ -485,17 +684,7 @@ public final class RacewayLoop
 	private boolean crossesLoop(double ax, double ay, double bx, double by)
 	{
 		int n = x.length;
-		if (loopGrid == null)
-		{
-			loopGrid = new HashMap<Long, List<Integer>>();
-			for (int i = 0; i < n; i++)
-			{
-				int j = (i + 1) % n;
-				for (long cx = cell(Math.min(x[i], x[j])); cx <= cell(Math.max(x[i], x[j])); cx++)
-					for (long cy = cell(Math.min(y[i], y[j])); cy <= cell(Math.max(y[i], y[j])); cy++)
-						loopGrid.computeIfAbsent(key(cx, cy), k -> new ArrayList<Integer>()).add(i);
-			}
-		}
+		loopGrid();
 		for (long cx = cell(Math.min(ax, bx)); cx <= cell(Math.max(ax, bx)); cx++)
 			for (long cy = cell(Math.min(ay, by)); cy <= cell(Math.max(ay, by)); cy++)
 			{
@@ -516,6 +705,161 @@ public final class RacewayLoop
 				}
 			}
 		return false;
+	}
+
+	/**
+	 * @return where the center line turns tighter than the road is wide: its radius
+	 *         (through the points two either side) less than its inside half width
+	 *         (halfWidths), where the inside edge folds over (the segments' sides
+	 *         cross); each place its first and last point, round the loop from point 0
+	 */
+	public List<int[]> tightPlaces()
+	{
+		boolean[] tight = tight(x, y, halfWidths(), 0);
+		int n = x.length;
+		List<int[]> places = new ArrayList<int[]>();
+		int first = -1;
+		for (int i = 0; i < n && first < 0; i++)
+			if (!tight[i])
+				first = i;
+		if (first < 0)
+		{
+			if (n > 0)
+				places.add(new int[] { 0, n - 1 });
+			return places;
+		}
+		for (int k = 1; k <= n; k++)
+		{
+			int i = (first + k) % n;
+			if (!tight[i])
+				continue;
+			int len = 0;
+			while (tight[(i + len) % n])
+				len++;
+			places.add(new int[] { i, (i + len - 1) % n });
+			k += len;
+		}
+		java.util.Collections.sort(places, (a, b) -> Integer.compare(a[0], b[0]));
+		return places;
+	}
+
+	/** @return which of the points x, y are where the line turns tighter than the inside half width (halves) and margin, m */
+	private static boolean[] tight(double[] x, double[] y, double[][] halves, double margin)
+	{
+		int n = x.length;
+		boolean[] tight = new boolean[n];
+		if (n < 5)
+			return tight;
+		for (int i = 0; i < n; i++)
+		{
+			int p = (i - 2 + n) % n, q = (i + 2) % n;
+			double ax = x[i] - x[p], ay = y[i] - y[p], bx = x[q] - x[i], by = y[q] - y[i];
+			double cross = ax * by - ay * bx;
+			if (Math.abs(cross) < 1e-12)
+				continue;
+			// the circle through the three points
+			double r = Math.hypot(ax, ay) * Math.hypot(bx, by) * Math.hypot(x[q] - x[p], y[q] - y[p]) / (2 * Math.abs(cross));
+			// the inside: the left for a left turn
+			double inside = cross > 0 ? halves[1][i] : halves[0][i];
+			if (r < inside + margin)
+				tight[i] = true;
+		}
+		return tight;
+	}
+
+	/**
+	 * Rounds the center line where it turns tighter than the road is wide
+	 * (tightPlaces): smooths the points there, and three either side, a little at a
+	 * time, until its radius is TIGHT_MARGIN more than the inside half width (as far
+	 * as TIGHT_REACH points either side: tight corners that aren't too tight stay as
+	 * they are); the spline through them again, no sharp corners kept; the points
+	 * evenly along it; the widths measured again (setOutlines).
+	 *
+	 * @return how far the point that moved furthest moved, m; 0 when none were tight
+	 */
+	public double roundTight()
+	{
+		int n = x.length;
+		double[][] h = halfWidths();
+		boolean[] near = new boolean[n];
+		for (int[] place : tightPlaces())
+			for (int i = place[0] - TIGHT_REACH, last = place[0] + ((place[1] - place[0]) % n + n) % n + TIGHT_REACH; i <= last; i++)
+				near[(i % n + n) % n] = true;
+		double[] px = x.clone(), py = y.clone();
+		boolean any = false;
+		for (int round = 0; round < TIGHT_ROUNDS; round++)
+		{
+			boolean[] tight = tight(px, py, h, TIGHT_MARGIN), smooth = new boolean[n];
+			boolean found = false;
+			for (int i = 0; i < n; i++)
+				if (tight[i] && near[i])
+				{
+					found = true;
+					for (int k = -3; k <= 3; k++)
+						smooth[((i + k) % n + n) % n] = true;
+				}
+			if (!found)
+				break;
+			any = true;
+			double[] nx = px.clone(), ny = py.clone();
+			for (int i = 0; i < n; i++)
+				if (smooth[i])
+				{
+					int p = (i - 1 + n) % n, q = (i + 1) % n;
+					nx[i] = px[i] + 0.5 * ((px[p] + px[q]) / 2 - px[i]);
+					ny[i] = py[i] + 0.5 * ((py[p] + py[q]) / 2 - py[i]);
+				}
+			px = nx;
+			py = ny;
+		}
+		if (!any)
+			return 0;
+		double moved = 0;
+		for (int i = 0; i < n; i++)
+			moved = Math.max(moved, Math.hypot(px[i] - x[i], py[i] - y[i]));
+		if (centre != null)
+		{
+			// the spline through them, its corners rounded too, the points evenly along it
+			SmoothingSpline.Curve curve = SmoothingSpline.fit(px, py, true, splineTolerance, 180, SmoothingSpline.CORNER_ARM);
+			double total = curve.length();
+			double[] at = new double[n];
+			for (int k = 0; k < n; k++)
+			{
+				at[k] = total * k / n;
+				double[] point = curve.at(at[k]);
+				x[k] = point[0];
+				y[k] = point[1];
+			}
+			centre = curve;
+			along = at;
+		}
+		else
+		{
+			System.arraycopy(px, 0, x, 0, n);
+			System.arraycopy(py, 0, y, 0, n);
+		}
+		loopGrid = null;
+		halves = null;
+		// the widths measured again, from where it is now
+		if (oneWidth == 0 && outlineLines != null)
+			setOutlines(outlineLines, outlineSpline);
+		return moved;
+	}
+
+	/** works out the loop's pieces by grid cell (loopGrid) when it hasn't been */
+	private void loopGrid()
+	{
+		if (loopGrid != null)
+			return;
+		int n = x.length;
+		loopGrid = new HashMap<Long, List<Integer>>();
+		for (int i = 0; i < n; i++)
+		{
+			int j = (i + 1) % n;
+			for (long cx = cell(Math.min(x[i], x[j])); cx <= cell(Math.max(x[i], x[j])); cx++)
+				for (long cy = cell(Math.min(y[i], y[j])); cy <= cell(Math.max(y[i], y[j])); cy++)
+					loopGrid.computeIfAbsent(key(cx, cy), k -> new ArrayList<Integer>()).add(i);
+		}
 	}
 
 	private static long cell(double v)
@@ -555,8 +899,36 @@ public final class RacewayLoop
 			halves = new double[][] { right, left };
 			return halves;
 		}
-		double[] right = new double[n], left = new double[n];
+		double[][] found = foundHalfWidths();
+		double[] right = found[0], left = found[1];
 		outlined = 0;
+		outlinedAt = new boolean[n];
+		if (outline != null)
+			for (int i = 0; i < n; i++)
+				if (!Double.isNaN(right[i]) && !Double.isNaN(left[i]))
+				{
+					outlined++;
+					outlinedAt[i] = true;
+				}
+		for (int i = 0; i < n; i++)
+		{
+			if (Double.isNaN(right[i]))
+				right[i] = width[i] / 2;
+			if (Double.isNaN(left[i]))
+				left[i] = width[i] / 2;
+		}
+		halves = new double[][] { right, left };
+		return halves;
+	}
+
+	/**
+	 * @return the half widths to the right and left of each point the outline gives
+	 *         (settled: see settle), NaN where it gives none
+	 */
+	private double[][] foundHalfWidths()
+	{
+		int n = x.length;
+		double[] right = new double[n], left = new double[n];
 		for (int i = 0; i < n; i++)
 		{
 			double tx = x[(i + 1) % n] - x[(i - 1 + n) % n], ty = y[(i + 1) % n] - y[(i - 1 + n) % n], lg = Math.hypot(tx, ty);
@@ -578,27 +950,12 @@ public final class RacewayLoop
 			right[i] = edge(x[i], y[i], ty, -tx);
 			left[i] = edge(x[i], y[i], -ty, tx);
 		}
-		outlinedAt = new boolean[n];
 		if (outline != null)
 		{
 			right = settle(right);
 			left = settle(left);
-			for (int i = 0; i < n; i++)
-				if (!Double.isNaN(right[i]) && !Double.isNaN(left[i]))
-				{
-					outlined++;
-					outlinedAt[i] = true;
-				}
 		}
-		for (int i = 0; i < n; i++)
-		{
-			if (Double.isNaN(right[i]))
-				right[i] = width[i] / 2;
-			if (Double.isNaN(left[i]))
-				left[i] = width[i] / 2;
-		}
-		halves = new double[][] { right, left };
-		return halves;
+		return new double[][] { right, left };
 	}
 
 	/** @return how far the outline is from (px, py) the way (dx, dy) goes, NaN when it's nearer than MIN_HALF or further than MAX_HALF */
@@ -714,7 +1071,9 @@ public final class RacewayLoop
 	/**
 	 * Chains the ways into a closed loop: from a way's end, on along the way that
 	 * goes on from there, round to the start; where more than one does (a
-	 * layout's junction), the one that goes on straightest.
+	 * layout's junction), the one that goes on straightest, but from a one-way way
+	 * one going the same way before one that isn't one way (a chicane's ways rather
+	 * than the way round it).
 	 *
 	 * @param ways the main circuit's
 	 * @param defaultWidth the width where a way has none, m
@@ -888,9 +1247,10 @@ public final class RacewayLoop
 
 	/**
 	 * Chains the pieces into a closed loop, from the start one: at each junction on
-	 * along the way that goes on straightest, or at a fork listed in choice (the
-	 * forks counted from 0 as they're met, ways from 0, the straightest), the one
-	 * that many places down.
+	 * along the way that goes on straightest (from a one-way way, one going the same
+	 * way first, then one not one way), or at a fork listed in choice (the forks
+	 * counted from 0 as they're met, ways from 0, the first), the one that many
+	 * places down.
 	 *
 	 * @return the loop (its forks: how many it met), or null when they don't make one
 	 */
@@ -946,9 +1306,12 @@ public final class RacewayLoop
 					loop.forks = forks;
 				return loop;
 			}
-			// the ways that go on from here, the straightest first
+			// the ways that go on from here, the straightest first; on a one-way way, first
+			// those one way the same way (a chicane's), then those not one way (a way
+			// round it, an old layout's), then those one way against it
 			double[] before = line.get(Math.max(0, line.size() - 2));
 			double heading = Math.atan2(end[1] - before[1], end[0] - before[0]);
+			int travel = ways.get(current).oneway * (along ? 1 : -1);
 			List<double[]> candidates = new ArrayList<double[]>();
 			for (int k = 0; k < m; k++)
 			{
@@ -961,10 +1324,12 @@ public final class RacewayLoop
 					if (distance(a, end) > JOIN)
 						continue;
 					double turn = Math.abs(Math.IEEEremainder(Math.atan2(b[1] - a[1], b[0] - a[0]) - heading, 2 * Math.PI));
-					candidates.add(new double[] { turn, k, e });
+					int goes = ways.get(k).oneway * (e == 0 ? 1 : -1);
+					int kind = travel == 0 ? 0 : goes == travel ? 0 : goes == 0 ? 1 : 2;
+					candidates.add(new double[] { turn, k, e, kind });
 				}
 			}
-			candidates.sort((x, y) -> Double.compare(x[0], y[0]));
+			candidates.sort((x, y) -> x[3] != y[3] ? Double.compare(x[3], y[3]) : Double.compare(x[0], y[0]));
 			int rank = 0;
 			if (candidates.size() > 1)
 			{

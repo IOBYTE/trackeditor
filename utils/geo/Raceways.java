@@ -102,17 +102,9 @@ public final class Raceways
 		StringBuilder failed = new StringBuilder();
 		for (int round = 0; round < ROUNDS; round++)
 		{
+			// a little while before round them all again
 			if (round > 0)
-				try
-				{
-					// a little while before round them all again
-					Thread.sleep(1000L * ROUND_WAIT << (round - 1));
-				}
-				catch (InterruptedException e)
-				{
-					Thread.currentThread().interrupt();
-					throw new IOException("cancelled");
-				}
+				Web.sleep(1000L * ROUND_WAIT << (round - 1));
 			failed.setLength(0);
 			boolean refused = true;
 			for (int i = 0; i < order.size(); i++)
@@ -128,11 +120,10 @@ public final class Raceways
 				}
 				catch (IOException e)
 				{
-					if ("cancelled".equals(e.getMessage()))
+					if (Web.isCancelled(e))
 						throw e;
-					// (a query every server refuses won't do better later)
-					String m = e.getMessage() == null ? "" : e.getMessage();
-					refused &= m.startsWith("HTTP 4") && !m.startsWith("HTTP 429");
+					// (a query every server refuses, HTTP 4xx but not busy, won't do better later)
+					refused &= Web.isClientError(e);
 					failed.append(failed.length() == 0 ? "" : "; ").append(new java.net.URL(server).getHost()).append(": ")
 						.append(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
 				}
@@ -166,6 +157,8 @@ public final class Raceways
 		public long				id;
 		/** whether its tags or name make it a pit lane (see pitLane): it isn't part of the lap */
 		public boolean			pitLane;
+		/** whether it's an area (area=yes, the older way to map a surface: see parseAreaOutlines), not a center line */
+		public boolean			area;
 		/**
 		 * its width:start and width:end tags, m, NaN for none: a width that changes
 		 * linearly from its first point to its last (a taper), where they're the
@@ -224,15 +217,26 @@ public final class Raceways
 	 * where it maps the surface's shape): its ways' and its multipolygons' members'
 	 * lines, latitude and longitude in degrees. Only the lines are kept, which is
 	 * all the edges need: their closed rings, outer and inner, are the outline.
+	 * Or (fallback) an area tagged highway=raceway and area=yes, the older way to
+	 * map a surface (parseAreaOutlines), only used where the area:highway=raceway
+	 * outline gives no edge.
 	 */
 	public static final class Outline
 	{
 		public final double[]	lat, lon;
+		/** whether it's an area tagged highway=raceway and area=yes (parseAreaOutlines): only for where the area:highway=raceway outline gives no edge */
+		public final boolean	fallback;
 
 		Outline(double[] lat, double[] lon)
 		{
+			this(lat, lon, false);
+		}
+
+		Outline(double[] lat, double[] lon, boolean fallback)
+		{
 			this.lat = lat;
 			this.lon = lon;
+			this.fallback = fallback;
 		}
 	}
 
@@ -500,6 +504,7 @@ public final class Raceways
 				width(Json.string(tags, "width")), width(Json.string(tags, "width:start")), width(Json.string(tags, "width:end")));
 			way.id = (long) Json.number(element, "id");
 			way.pitLane = pitLane(tags);
+			way.area = "yes".equals(Json.string(tags, "area"));
 			ways.add(way);
 		}
 		return ways;
@@ -547,7 +552,52 @@ public final class Raceways
 		return lines;
 	}
 
+	/**
+	 * CSR, experimental: the areas mapped the older way, tagged highway=raceway and
+	 * area=yes (Salzburgring's chicane, for one), and the multipolygons tagged
+	 * highway=raceway: their closed rings (a multipolygon's outer members that are
+	 * closed on their own), as fallback outlines, for where the area:highway=raceway
+	 * outline gives no edge (RacewayLoop.setOutlines).
+	 */
+	public static List<Outline> parseAreaOutlines(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Outline> lines = new ArrayList<Outline>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !"raceway".equals(Json.string(tags, "highway")))
+				continue;
+			String type = Json.string(element, "type");
+			if ("way".equals(type) && "yes".equals(Json.string(tags, "area")))
+				addRing(lines, Json.array(element, "geometry"));
+			else if ("relation".equals(type) && "multipolygon".equals(Json.string(tags, "type")))
+			{
+				for (Object member : Json.array(element, "members"))
+					if ("way".equals(Json.string(member, "type")) && "outer".equals(Json.string(member, "role")))
+						addRing(lines, Json.array(member, "geometry"));
+			}
+		}
+		return lines;
+	}
+
+	/** adds the line as a fallback outline when it's a closed ring */
+	private static void addRing(List<Outline> lines, List<Object> geometry)
+	{
+		if (geometry == null || geometry.size() < 4)
+			return;
+		Object first = geometry.get(0), last = geometry.get(geometry.size() - 1);
+		if (Json.number(first, "lat") != Json.number(last, "lat") || Json.number(first, "lon") != Json.number(last, "lon"))
+			return;
+		addOutline(lines, geometry, true);
+	}
+
 	private static void addOutline(List<Outline> lines, List<Object> geometry)
+	{
+		addOutline(lines, geometry, false);
+	}
+
+	private static void addOutline(List<Outline> lines, List<Object> geometry, boolean fallback)
 	{
 		if (geometry == null || geometry.size() < 2)
 			return;
@@ -557,7 +607,7 @@ public final class Raceways
 			lat[i] = Json.number(geometry.get(i), "lat");
 			lon[i] = Json.number(geometry.get(i), "lon");
 		}
-		lines.add(new Outline(lat, lon));
+		lines.add(new Outline(lat, lon, fallback));
 	}
 
 	/**

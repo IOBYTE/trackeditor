@@ -1,3 +1,0 @@
-oval/oval.xml: Segment front's border has a wall or catch fence inside a plan border (a pit wall), which the editor doesn't show, and saving drops. Turn on "CSR: variable-width track and borders (experimental)" in Preferences to edit and see them.
-1 track checked: 1 message (closure not checked: add --trackgen)
-exit 1

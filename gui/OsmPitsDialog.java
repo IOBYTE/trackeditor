@@ -40,6 +40,8 @@ import utils.geo.OsmPits;
  */
 public class OsmPitsDialog extends JDialog
 {
+	private static final long 		serialVersionUID = 1L;
+
 	public static final String		TITLE	= "Pits from OpenStreetMap";
 
 	private final EditorFrame		editorFrame;

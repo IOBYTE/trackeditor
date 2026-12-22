@@ -129,6 +129,13 @@ public class OsmImportDialog extends JDialog
 	private final javax.swing.JRadioButton	clickStraight	= new javax.swing.JRadioButton("Marks a straight");
 	private final JButton			clearMarksButton	= new JButton("Clear");
 	private final JLabel			marksInfo			= new JLabel("None: choose Marks a straight, then click both ends of one.");
+	private final JCheckBox			roundCheck			= new JCheckBox("Round the center line where it turns tighter than the road is wide", true);
+	private final JLabel			tightInfo			= new JLabel(" ");
+	/** where OpenStreetMap's line turned tighter than the road is wide (RacewayLoop.tightPlaces), before it was rounded; null for no loop */
+	private List<int[]>				tightFound;
+	/** how far rounding them moved the line at most, m (0 when it wasn't), and how many places are still tight */
+	private double					tightMoved;
+	private int						tightLeft;
 	/** the straights marked: each its two ends' latitude and longitude, on OpenStreetMap's line */
 	private final List<double[]>	marks				= new ArrayList<double[]>();
 	/** one end of a straight clicked, waiting for the other, or null */
@@ -283,6 +290,7 @@ public class OsmImportDialog extends JDialog
 		}
 		line.accept("Width where OpenStreetMap has none", number(loopWidth) + " m");
 		line.accept("Straighten", loopStraighten > 0 ? number(loopStraighten) + " m" : "none");
+		line.accept("Tight corners", tightReport());
 		line.accept("Splines through OpenStreetMap's points", loopSpline > 0 ? "within " + number(loopSpline) + " m, sharp corners kept" : "none");
 		line.accept("Sample spacing", number(options.sampleSpacing) + " m");
 		line.accept("Track step", number(options.trackStep) + " m");
@@ -432,6 +440,7 @@ public class OsmImportDialog extends JDialog
 		map.setClickListener((lat, lon) -> clicked(lat, lon));
 		widthField.addActionListener(e -> buildLoop());
 		straightenField.addActionListener(e -> buildLoop());
+		roundCheck.addActionListener(e -> buildLoop());
 		splineTolField.addActionListener(e -> buildLoop());
 		splineTolField.addFocusListener(new java.awt.event.FocusAdapter()
 		{
@@ -645,6 +654,12 @@ public class OsmImportDialog extends JDialog
 			number(RacewayLoop.MIN_STRAIGHT)));
 		row(p, c, "Straighten", flow(straightenField, new JLabel(String.format(Locale.US, "m from a line over %s m (0 for none)", number(RacewayLoop.MIN_STRAIGHT)))));
 		row(p, c, "Straights", flow(marksInfo, clearMarksButton));
+		roundCheck.setToolTipText(String.format(Locale.US, "<html>Where OpenStreetMap's line turns tighter than the road is wide (its radius less than the inside half width),<br>"
+			+ "the track's inside edge folds over (the segments' sides cross): that's OpenStreetMap's line mapped badly there.<br>"
+			+ "Rounds it there, and only there: the points smoothed until its radius is %s m more than the inside half width,<br>"
+			+ "its spline with no sharp corners.</html>", number(RacewayLoop.TIGHT_MARGIN)));
+		row(p, c, "Tight corners", flow(roundCheck));
+		row(p, c, null, tightInfo);
 		row(p, c, null, startInfo);
 		return p;
 	}
@@ -932,6 +947,8 @@ public class OsmImportDialog extends JDialog
 			choosingLayout = false;
 			startClicked = false;
 			outlines = Raceways.parseOutlines(json);
+			// the areas mapped the older way, for where those give no edge
+			outlines.addAll(Raceways.parseAreaOutlines(json));
 			kerbs = Barriers.parseKerbs(json);
 			forgetCrossings();
 		}
@@ -1591,6 +1608,10 @@ public class OsmImportDialog extends JDialog
 		else if (loop != null)
 			// (the width from the outline where OpenStreetMap has no width tags)
 			loop.setFixedWidth(outlines, loopSpline);
+		// where OpenStreetMap's line turns tighter than the road is wide: rounded when asked
+		tightFound = loop == null ? null : loop.tightPlaces();
+		tightMoved = loop != null && roundCheck.isSelected() && !tightFound.isEmpty() ? loop.roundTight() : 0;
+		tightLeft = loop == null || tightMoved == 0 ? (tightFound == null ? 0 : tightFound.size()) : loop.tightPlaces().size();
 		heights = null;
 		bankingLevel = false;
 		fit = null;
@@ -1736,6 +1757,7 @@ public class OsmImportDialog extends JDialog
 		if (outlined > 0)
 			width += String.format(Locale.US, "; the edges are the outline of its surface on %.0f%%", 100.0 * outlined / loop.size());
 		String straight = loop.straights == 0 ? "" : String.format(Locale.US, " %d straight%s made straight.", loop.straights, loop.straights == 1 ? "" : "s");
+		tightInfo.setText(tightText());
 		String name = circuitName();
 		fileInfo.setText(html(String.format(Locale.US, "%s: %.2f km, %s.%s", name != null ? name : "The circuit", loop.length() / 1000, width, straight), OK));
 		String direction = loop.directed ? "OpenStreetMap's one-way tags say which way round it goes"
@@ -1746,6 +1768,51 @@ public class OsmImportDialog extends JDialog
 			: "The start is a guess: the middle of the longest straight." + (clickStart.isSelected() ? " Click the track where the start line is."
 				: " Choose Sets the start, then click the track where the start line is."))
 			+ "<br>The arrow shows the way round. " + direction + ".", null));
+	}
+
+	/** @return where the tight places are: how far each is from the start, m, round the track */
+	private String tightWhere()
+	{
+		int n = loop.size();
+		double step = loop.length() / n;
+		List<Long> at = new ArrayList<Long>();
+		for (int[] place : tightFound)
+		{
+			int len = ((place[1] - place[0]) % n + n) % n;
+			at.add(Math.round(((place[0] + len / 2 - loopStart) % n + n) % n * step));
+		}
+		java.util.Collections.sort(at);
+		StringBuilder s = new StringBuilder();
+		for (int i = 0; i < at.size(); i++)
+			s.append(i == 0 ? "" : i == at.size() - 1 ? " and " : ", ").append(at.get(i));
+		return s.append(" m from the start").toString();
+	}
+
+	/** @return what the dialog says about the tight places (tightFound), as HTML */
+	private String tightText()
+	{
+		if (loop == null || tightFound == null)
+			return " ";
+		if (tightFound.isEmpty())
+			return html("None: OpenStreetMap's line is nowhere tighter than the road is wide.", OK);
+		int count = tightFound.size();
+		String found = String.format(Locale.US, "OpenStreetMap's line turns tighter than the road is wide in %d place%s (%s): it's mapped badly there.",
+			count, count == 1 ? "" : "s", tightWhere());
+		if (tightMoved == 0)
+			return html(found + "<br>The track's inside edge folds over there (the segments' sides cross): tick the box to round it.", BAD);
+		return html(found + String.format(Locale.US, "<br>Rounded there: the line moved %s m at most%s.", number(Math.round(tightMoved * 100) / 100.0),
+			tightLeft == 0 ? "" : String.format(Locale.US, "; %d place%s still tight", tightLeft, tightLeft == 1 ? " is" : "s are")), WARN);
+	}
+
+	/** @return the import report's line on the tight places */
+	private String tightReport()
+	{
+		if (tightFound == null || tightFound.isEmpty())
+			return "none";
+		String found = tightFound.size() + " where OpenStreetMap's line turns tighter than the road is wide (" + tightWhere() + ")";
+		return tightMoved == 0 ? found + ", left as they are"
+			: found + String.format(Locale.US, ", rounded: moved %s m at most%s", number(Math.round(tightMoved * 100) / 100.0),
+				tightLeft == 0 ? "" : ", " + tightLeft + " still tight");
 	}
 
 	/** @return a name for the imported track: the circuit's */
@@ -2036,6 +2103,7 @@ public class OsmImportDialog extends JDialog
 		racewaysButton.setEnabled(!busy);
 		widthField.setEnabled(!busy);
 		straightenField.setEnabled(!busy);
+		roundCheck.setEnabled(!busy);
 		clickStart.setEnabled(loop != null);
 		clickStraight.setEnabled(loop != null);
 		clearMarksButton.setEnabled(!marks.isEmpty() || markStart != null);

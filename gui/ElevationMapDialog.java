@@ -33,7 +33,8 @@ import utils.geo.Imagery;
  */
 public class ElevationMapDialog extends JDialog
 {
-	private static final String	TITLE	= "Generate Elevation Map";
+	private static final long 	serialVersionUID	= 1L;
+	private static final String	TITLE				= "Generate Elevation Map";
 
 	/**
 	 * told the map's file name (in the track's folder) and its minimum and maximum
@@ -283,7 +284,7 @@ public class ElevationMapDialog extends JDialog
 				catch (InterruptedException | ExecutionException e)
 				{
 					Throwable t = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-					if ("cancelled".equals(t.getMessage()))
+					if (utils.geo.Web.isCancelled(e))
 						status.setText("Cancelled.");
 					else
 						error("Can't make the elevation map: " + (t.getMessage() == null ? t.toString() : t.getMessage()));

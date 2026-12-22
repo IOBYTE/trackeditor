@@ -95,7 +95,7 @@ import utils.undo.UndoMoveGraphicObject;
  * <p>
  * Societe
  * </p>
- * 
+ *
  * @author Patrice Espie
  * @version 0.1a
  */
@@ -140,7 +140,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** current selected shape */
 	public Segment				selectedShape					= null;
 	/** current handled shape */
-	public Segment				handledShape					= null;	
+	public Segment				handledShape					= null;
 	/** current dragging state */
 	boolean						dragging						= false;
 
@@ -151,7 +151,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** offset between mouse click position and object position */
 	private Point2D.Double		objectOffset					= new Point2D.Double();
 	private String				objectName						= null;
-	
+
 	private ObjShapeRelief		reliefShape						= null;
 	private int					reliefPointIndex				= 0;
 	private boolean				showReliefs						= false;
@@ -264,7 +264,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/**
 	 * constructor
-	 * 
+	 *
 	 * @param editorFrame
 	 *            Upward link
 	 */
@@ -296,7 +296,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 *  
+	 *
 	 */
 	protected void setCircuit()
 	{
@@ -317,10 +317,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	{
 		return boundingRectangle;
 	}
-	
+
 	/**
 	 * Identifies whether or not this component can receive the focus.
-	 * 
+	 *
 	 * @return
 	 */
 	public boolean isFocusTraversable()
@@ -498,7 +498,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							}
 							handledShape = null;
 							//selectedShape = newShape;
-							
+
 							editorFrame.documentIsModified = true;
 
 							this.redrawCircuit();
@@ -549,7 +549,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							fireSelectionChanged(selectionChangedEvent);
 
 						JOptionPane.showMessageDialog(editorFrame, "Not implemented yet!", "Moving Finish Line", JOptionPane.INFORMATION_MESSAGE);
-						
+
 						// nothing was changed
 						handledShape = null;
 
@@ -706,19 +706,19 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		for (int i = 0; i < editorFrame.getObjectMaps().size(); i++)
 		{
 			ObjectMap objectMap = editorFrame.getObjectMaps().get(i);
-			
+
 			if (objectMap.hasObject(object))
 				return objectMap;
 		}
 		return null;
 	}
-	
+
 	/** input events management */
 	public void mousePressed(MouseEvent e)
 	{
 		if (editorFrame.getTrackData() == null)
 			return;
-		
+
 		origin = e.getPoint();
 		panStart = e.getLocationOnScreen();
 		panLast = panStart;
@@ -763,7 +763,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					if (graphicObject.getShape() == objectShape)
 					{
 						pendingDragUndo = new UndoEditGraphicObject(graphicObject);
-	
+
 						Point2D.Double real = new Point2D.Double(0, 0);
 						screenToReal(e, real);
 						objectOffset.setLocation(objectShape.getTrackLocation().x - real.x, objectShape.getTrackLocation().y - real.y);
@@ -814,7 +814,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			if (selectedShape != null)
 			{
-				if (showObjects && 
+				if (showObjects &&
 					(selectedShape.getType().equals("str") || selectedShape.getType().equals("lft") || selectedShape.getType().equals("rgt")) ||
 					(e.isShiftDown() && (selectedShape.getType().equals("object") || selectedShape.getType().equals("graphic object"))))
 				{
@@ -826,7 +826,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					{
 						objectDragging = false;
 						objectShape = (ObjShapeObject) selectedShape;
-						Undo.add(new UndoDeleteObject(findObjectMap(objectShape), objectShape));					
+						Undo.add(new UndoDeleteObject(findObjectMap(objectShape), objectShape));
 						findObjectMap(objectShape).removeObject(objectShape);
 						selectedShape = null;
 						objectShape = null;
@@ -855,12 +855,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				else
 				{
 					dragging = true;
-	
+
 					int curHandle = 0;
 					for (Iterator<Segment> i = handles.iterator(); i.hasNext(); curHandle++)
 					{
 						ObjShapeHandle h = (ObjShapeHandle) i.next();
-	
+
 						// is the mouse in the handledShape handle ?
 						if (e.getX() > h.trPoints[0].getX() - ObjShapeHandle.handleSize
 								&& e.getX() < h.trPoints[0].getX() + ObjShapeHandle.handleSize
@@ -1323,7 +1323,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				addPendingDragUndo();
 				Point2D.Double real = new Point2D.Double();
 				screenToReal(e, real);
-				
+
 				real.x = real.x + reliefOffset.x;
 				real.y = real.y + reliefOffset.y;
 
@@ -1405,7 +1405,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				{
 					// must check for a object under the mouse
 					Segment obj = findObjAtMousePos();
-					
+
 					if (obj != null)
 					{
 						if (obj.getType().equals("graphic object") ||
@@ -1417,14 +1417,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							objectName = new String(obj.getName());
 							invalidate();
 							repaint();
-						}						
+						}
 					}
 					else if (objectName != null)
 					{
 						objectName = null;
 						invalidate();
 						repaint();
-					}					
+					}
 				}
 					break;
 
@@ -1517,12 +1517,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			invalidate();
 			repaint();
 		}
-		
+
 		if (editorFrame.getCursorNames())
 		{
 			// must check for a object under the mouse
 			Segment obj = findObjAtMousePos();
-			
+
 			if (obj != null)
 			{
 				if (obj.getType().equals("graphic object") ||
@@ -1534,15 +1534,15 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					objectName = new String(obj.getName());
 					invalidate();
 					repaint();
-				}						
+				}
 			}
 			else if (objectName != null)
 			{
 				objectName = null;
 				invalidate();
 				repaint();
-			}					
-		}	
+			}
+		}
 	}
 
 	//	/** input events management */
@@ -1763,7 +1763,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	//
 	/**
 	 * Look for an object under mouse position
-	 * 
+	 *
 	 * @param e
 	 *            Event containing mouse position (mouse move event)
 	 * @return Object under mouse pos, or null if none
@@ -1815,7 +1815,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				}
 			}
 		}
-		
+
 		try
 		{
 			Iterator<Segment> i = editorFrame.getTrackData().getSegments().iterator();
@@ -1932,7 +1932,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/**
 	 * Define precise zoom factor
-	 * 
+	 *
 	 * @param newZoomFactor
 	 */
 	public double getZoomFactor()
@@ -2037,7 +2037,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			// new visible part of screen in pixels
 			Rectangle r = getVisibleRect();
-			
+
 			// out zone size in meters
 			outZoneWidth = (r.getWidth() / 2) / zoomFactor + pad;
 			outZoneHeight = (r.getHeight() / 2) / zoomFactor + pad;
@@ -2092,7 +2092,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	/**
 	 * Paint all paintable objects
-	 * 
+	 *
 	 * @param g
 	 */
 	public void paint(Graphics g)
@@ -2122,7 +2122,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				drawCursorText(g, r, mouse);
 				return;
 			}
-			
+
 			// out zone size in meters
 			outZoneWidth = (r.getWidth() / 2) / zoomFactor + pad;
 			outZoneHeight = (r.getHeight() / 2) / zoomFactor + pad;
@@ -2212,7 +2212,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				g.setColor(Color.red);
 				selectedShape.draw(g, affineTransform, parts);
 			}
-			
+
 			if (handledShape != null)
 			{
 				g.setColor(Color.YELLOW);
@@ -2233,6 +2233,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowRoadEdges())
 				drawRoadEdges((Graphics2D) g);
 
+			if (editorFrame.getShowOsmRoadEdges() || editorFrame.getShowOsmCenterLine())
+				drawOsmRaceways((Graphics2D) g, editorFrame.getShowOsmCenterLine(), editorFrame.getShowOsmRoadEdges());
+
 			if (editorFrame.getEditTrackEdges())
 				drawEdgeHandles((Graphics2D) g);
 
@@ -2247,7 +2250,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 			if (editorFrame.getShowOsmMarkings())
 				drawOsmMarkings((Graphics2D) g);
-			
+
 			if (osmWoods != null)
 				drawOsmWoods((Graphics2D) g);
 
@@ -2372,15 +2375,15 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				graphics.drawString(coordinates, r.x + 10, r.y + 20);
 			}
 		}
-		
+
 		if (editorFrame.getCursorNames())
 		{
 			if (objectName != null)
 			{
-				graphics.drawString(objectName, r.x + 10, r.y + 40);			
+				graphics.drawString(objectName, r.x + 10, r.y + 40);
 			}
 		}
-		
+
 	}
 
 //	public Dimension getPreferredScrollableViewportSize()
@@ -2593,7 +2596,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	{
 		return backgroundImg != null;
 	}
-	
+
 	/**
 	 * @return Returns the showBackground.
 	 */
@@ -4738,10 +4741,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return roadEdges;
 	}
 
-	
 
-	
-	
+
+
+
 	/** OpenStreetMap's runoffs (each its points, x, y in the editor's frame), whether each is an outline, and the file, its time and the georeference they're for */
 	private double[][][]	osmRunoffs;
 	private boolean[]		osmRunoffAreas;
@@ -5513,10 +5516,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
-	
-	
-	
-	
+
+
+
+
 	/**
 	 * OpenStreetMap's areas of ground with a surface (each its outline, its rings
 	 * joined up, x, y in the editor's frame), their surfaces, and the file, its
@@ -5604,6 +5607,88 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	 * @return an area's ways joined end to end into closed rings (a multipolygon's
 	 *         members come in pieces), the holes left by the even-odd rule
 	 */
+	/**
+	 * @return the lanes without the outlines found for a pit road (Barriers.parsePitLanes:
+	 *         a raceway area round the road, the pit lane's surface not tagged as such)
+	 *         that hold more of the track's center line than of the pit roads: the
+	 *         track's surface, or the venue's, with the pit lane inside it (Salzburgring:
+	 *         2 km of track to 0.3 km of pit road; Suzuka: the whole lap), not the pit
+	 *         lane's, which holds the track only where they meet (Circuit of the
+	 *         Americas: none)
+	 */
+	static List<utils.geo.Barriers.PitLane> withoutTrackOutlines(List<utils.geo.Barriers.PitLane> lanes, utils.geo.Imagery.Frame frame,
+		Iterable<Segment> segments)
+	{
+		// the pit roads' lines, and the track's center line: a point every 2 m
+		List<double[]> roads = new ArrayList<double[]>();
+		for (utils.geo.Barriers.PitLane lane : lanes)
+			if (lane.road && !lane.area)
+				for (int w = 0; w < lane.lat.size(); w++)
+				{
+					double[] last = null;
+					for (int j = 0; j < lane.lat.get(w).length; j++)
+					{
+						double[] p = frame.xy(lane.lat.get(w)[j], lane.lon.get(w)[j]);
+						if (last != null)
+							every2m(last, p, roads);
+						last = p;
+					}
+				}
+		if (roads.isEmpty())
+			return lanes;
+		List<double[]> centre = new ArrayList<double[]>();
+		for (Segment segment : segments)
+		{
+			java.awt.geom.Path2D.Double path = segment.centerLine();
+			if (path == null)
+				continue;
+			double[] c = new double[6], last = null;
+			for (java.awt.geom.PathIterator it = path.getPathIterator(null, 0.5); !it.isDone(); it.next())
+			{
+				int type = it.currentSegment(c);
+				double[] p = { c[0], c[1] };
+				if (type == java.awt.geom.PathIterator.SEG_LINETO && last != null)
+					every2m(last, p, centre);
+				last = p;
+			}
+		}
+		List<utils.geo.Barriers.PitLane> kept = new ArrayList<utils.geo.Barriers.PitLane>();
+		for (utils.geo.Barriers.PitLane lane : lanes)
+		{
+			if (lane.road && lane.area)
+			{
+				List<List<double[]>> pieces = new ArrayList<List<double[]>>();
+				for (int w = 0; w < lane.lat.size(); w++)
+				{
+					List<double[]> piece = new ArrayList<double[]>();
+					for (int j = 0; j < lane.lat.get(w).length; j++)
+						piece.add(frame.xy(lane.lat.get(w)[j], lane.lon.get(w)[j]));
+					pieces.add(piece);
+				}
+				java.awt.geom.Path2D.Double shape = rings(pieces);
+				int track = 0, road = 0;
+				for (double[] q : centre)
+					if (shape.contains(q[0], q[1]))
+						track++;
+				for (double[] q : roads)
+					if (shape.contains(q[0], q[1]))
+						road++;
+				if (track > road)
+					continue;
+			}
+			kept.add(lane);
+		}
+		return kept;
+	}
+
+	/** adds the points every 2 m (at most) from a to b, not a itself */
+	private static void every2m(double[] a, double[] b, List<double[]> points)
+	{
+		int steps = Math.max(1, (int) Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+		for (int s = 1; s <= steps; s++)
+			points.add(new double[] { a[0] + (b[0] - a[0]) * s / steps, a[1] + (b[1] - a[1]) * s / steps });
+	}
+
 	private static java.awt.geom.Path2D.Double rings(List<List<double[]>> pieces)
 	{
 		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double(java.awt.geom.Path2D.WIND_EVEN_ODD);
@@ -5753,6 +5838,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					List<utils.geo.Barriers.PitLane> lanes = utils.geo.Barriers
 						.parsePitLanes(new String(java.nio.file.Files.readAllBytes(json.toPath()), java.nio.charset.StandardCharsets.UTF_8));
 					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					if (editorFrame.getTrackData().getSegments() != null)
+						lanes = withoutTrackOutlines(lanes, frame, editorFrame.getTrackData().getSegments());
 					osmPitLanes = new java.awt.geom.Path2D.Double[lanes.size()];
 					osmPitLaneAreas = new boolean[lanes.size()];
 					osmPitLaneInfo = lanes;
@@ -6481,9 +6568,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * The road's edges as OpenStreetMap gives them (the OSM import's
-	 * source/edge_heights.csv), dashed, over the segments: where the track's edges
-	 * leave them, the segments don't follow the road.
+	 * The road's edges the OSM import worked out (its source/edge_heights.csv: the
+	 * center line's spline, each side's half width out), dashed, over the segments:
+	 * where the track's edges leave them, the segments don't follow the road.
 	 */
 	private void drawRoadEdges(Graphics2D g)
 	{
@@ -6509,6 +6596,131 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
+	/** OpenStreetMap's raceways as mapped (OsmRaceways), and the file, its time and the georeference they're for */
+	private OsmRaceways	osmRaceways;
+	private String		osmRacewaysKey;
+
+	/** OpenStreetMap's raceways as mapped, x, y in the editor's frame */
+	private static final class OsmRaceways
+	{
+		/** the center lines (highway=raceway lines), and whether each is a pit lane */
+		final List<double[][]>	lines		= new ArrayList<double[][]>();
+		final List<Boolean>		pitLanes	= new ArrayList<Boolean>();
+		/** the surface's outlines (area:highway=raceway), and the areas mapped the older way (highway=raceway, area=yes) */
+		final List<double[][]>	outlines	= new ArrayList<double[][]>();
+		final List<double[][]>	areas		= new ArrayList<double[][]>();
+	}
+
+	/** @return OpenStreetMap's raceways from the OSM import's download, loaded again when the file or the georeference changes; null for none */
+	private OsmRaceways osmRaceways()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmImportDialog.RACEWAYS_SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return null;
+		if (!key.equals(osmRacewaysKey))
+		{
+			osmRacewaysKey = key;
+			osmRaceways = null;
+			try
+			{
+				if (json.isFile())
+				{
+					String text = new String(java.nio.file.Files.readAllBytes(json.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					OsmRaceways r = new OsmRaceways();
+					for (utils.geo.Raceways.Way way : utils.geo.Raceways.parse(text))
+						if (!way.area)
+						{
+							r.lines.add(inFrame(frame, way.lat, way.lon));
+							r.pitLanes.add(way.pitLane);
+						}
+					for (utils.geo.Raceways.Outline o : utils.geo.Raceways.parseOutlines(text))
+						r.outlines.add(inFrame(frame, o.lat, o.lon));
+					for (utils.geo.Raceways.Outline o : utils.geo.Raceways.parseAreaOutlines(text))
+						r.areas.add(inFrame(frame, o.lat, o.lon));
+					osmRaceways = r;
+				}
+			}
+			catch (java.io.IOException | RuntimeException e)
+			{
+				osmRaceways = null;
+			}
+		}
+		return osmRaceways;
+	}
+
+	private static double[][] inFrame(utils.geo.Imagery.Frame frame, double[] lat, double[] lon)
+	{
+		double[][] points = new double[lat.length][];
+		for (int i = 0; i < lat.length; i++)
+			points[i] = frame.xy(lat[i], lon[i]);
+		return points;
+	}
+
+	private static final Color	OSM_CENTER_LINE_COLOR	= new Color(0x1E, 0x9E, 0x3A);
+	private static final Color	OSM_PIT_LANE_LINE_COLOR	= new Color(0x1E, 0x9E, 0x3A, 110);
+	private static final Color	OSM_EDGE_COLOR			= new Color(0xE8, 0x6A, 0x00);
+
+	/**
+	 * OpenStreetMap's raceways as mapped (the OSM import's source/osm_raceways.json),
+	 * over the segments, with a dot at each of their points: the center lines (pit
+	 * lanes lighter), and the surface's outlines (area:highway=raceway solid, areas
+	 * mapped the older way dashed)
+	 */
+	private void drawOsmRaceways(Graphics2D g, boolean centerLines, boolean edges)
+	{
+		OsmRaceways r = osmRaceways();
+		if (r == null)
+			return;
+		java.awt.Stroke stroke = g.getStroke();
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		if (edges)
+		{
+			g.setColor(OSM_EDGE_COLOR);
+			java.awt.Stroke solid = new BasicStroke(1.2f), dashed = new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 6, 4 }, 0);
+			for (double[][] line : r.outlines)
+				drawOsmLine(g, line, solid);
+			for (double[][] line : r.areas)
+				drawOsmLine(g, line, dashed);
+		}
+		if (centerLines)
+		{
+			java.awt.Stroke solid = new BasicStroke(1.2f);
+			for (int i = 0; i < r.lines.size(); i++)
+			{
+				g.setColor(r.pitLanes.get(i) ? OSM_PIT_LANE_LINE_COLOR : OSM_CENTER_LINE_COLOR);
+				drawOsmLine(g, r.lines.get(i), solid);
+			}
+		}
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** draws the line (x, y in the editor's frame) and a dot at each of its points */
+	private void drawOsmLine(Graphics2D g, double[][] line, java.awt.Stroke stroke)
+	{
+		if (line.length < 2)
+			return;
+		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+		path.moveTo(line[0][0], line[0][1]);
+		for (int i = 1; i < line.length; i++)
+			path.lineTo(line[i][0], line[i][1]);
+		g.setStroke(stroke);
+		g.draw(affineTransform.createTransformedShape(path));
+		java.awt.geom.Point2D.Double p = new java.awt.geom.Point2D.Double();
+		for (double[] point : line)
+		{
+			p.setLocation(point[0], point[1]);
+			affineTransform.transform(p, p);
+			g.fill(new java.awt.geom.Ellipse2D.Double(p.x - 2, p.y - 2, 4, 4));
+		}
+	}
+
 	public void redrawCircuit()
 	{
 		if (editorFrame.getTrackData() == null)
@@ -6518,7 +6730,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		}
 
 		SegmentVector track = editorFrame.getTrackData().getSegments();
-		
+
 		// a failed import can leave no segments
 		if (track == null)
 		{
@@ -6527,17 +6739,17 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		}
 
 		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
-		
+
 		// the segments change, so the pit buildings and the cameras may move
 		pitOutlinesKey = null;
 		cameraTrack = null;
 
 		int size = track.size();
-		
+
 		Properties.getInstance().setCurrentA(0);
 		Properties.getInstance().setCurrentY(0);
 		Properties.getInstance().setCurrentX(0);
-		
+
 		for(int i=0; i<size; i++)
 		{
 			Segment obj = track.get(i);
@@ -6551,7 +6763,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				e.printStackTrace();
 			}
 		}
-		
+
 		// calculate the bounding rectangle
 		boundingRectangle = null;
 
@@ -6588,7 +6800,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 		fireTrackChanged();
 	}
-	
+
 	/**
 	 * Selects the segment, scrolls it to the middle of the view (zooming out first
 	 * when it doesn't fit) and, as clicking it does, opens the segment dialog on it.
@@ -6752,7 +6964,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 				if (index != -1)
 				{
-					Undo.add(new UndoEditRelief(reliefs, shape));					
+					Undo.add(new UndoEditRelief(reliefs, shape));
 					reliefs.get(index).addPoint2D(menuPoint, true);
 					editorFrame.getReliefs().setChanged(true);
 					reliefs.get(index).calcShape(boundingRectangle);
@@ -6783,7 +6995,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 				if (index != -1)
 				{
-					Undo.add(new UndoEditRelief(reliefs, shape));					
+					Undo.add(new UndoEditRelief(reliefs, shape));
 					reliefs.get(index).addPoint2D(menuPoint, false);
 					editorFrame.getReliefs().setChanged(true);
 					reliefs.get(index).calcShape(boundingRectangle);
@@ -6879,7 +7091,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			{
 				Vector<ObjShapeRelief> reliefs = editorFrame.getReliefs().getReliefs();
 				int index = reliefs.indexOf(shape);
-					
+
 				if (index != -1)
 				{
 					Undo.add(new UndoDeleteRelief(editorFrame.getReliefs(), shape));
@@ -6906,7 +7118,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (reliefIndex != -1)
 		{
 			int pointIndex = reliefs.get(reliefIndex).getPointIndex(mousePoint);
-			
+
 			if (pointIndex != -1)
 			{
 				String info = "Relief " + (reliefIndex + 1) + " Point " + (pointIndex + 1);
@@ -6915,7 +7127,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				menu.addSeparator();
 			}
 		}
-		
+
 //		JMenuItem itemEditPoint = new JMenuItem("Edit Point");
 //		JMenuItem itemEditRelief = new JMenuItem("Edit Relief");
 		JMenuItem itemAddPointBefore = new JMenuItem("Add Point Before");
@@ -6949,7 +7161,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	        {
 	        }
 	        public void popupMenuWillBecomeVisible(final PopupMenuEvent e)
-	        {	        	
+	        {
 	        }
 	    });
 
@@ -6986,7 +7198,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							if (shape == object)
 							{
 								editorFrame.setCurrentObjectMap(objectMapIndex);
-								break;								
+								break;
 							}
 						}
 						objectMapIndex++;
@@ -7043,7 +7255,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							return;
 						}
 					}
-					
+
 					return;
 				}
 
@@ -7059,7 +7271,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						if (objects.elementAt(j) == shape)
 						{
 							editorFrame.setCurrentObjectMap(i);
-							
+
 							Undo.add(new UndoEditObject(objectMap, shape));
 
 							TrackObjectDialog editObjectDialog = new TrackObjectDialog(editorFrame, false, shape, me.getXOnScreen(), me.getYOnScreen());
@@ -7111,7 +7323,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							return;
 						}
 					}
-					
+
 					return;
 				}
 
@@ -7179,7 +7391,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							return;
 						}
 					}
-				}				
+				}
 			}
 		}
 
@@ -7213,7 +7425,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							return;
 						}
 					}
-					
+
 					return;
 				}
 
@@ -7256,7 +7468,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				if (isGraphicObject)
 				{
 					Vector<DeletedObject> deletedObjects = new Vector<DeletedObject>();
-					
+
 					for (int i = 0; i < editorFrame.getGraphicObjects().size(); i++)
 					{
 						if (editorFrame.getGraphicObjects().get(i).getShape().getRGB() == shape.getRGB())
@@ -7264,14 +7476,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							deletedObjects.add(0, new DeletedObject(editorFrame.getGraphicObjects().get(i), i));
 						}
 					}
-					
+
 					Undo.add(new UndoDeleteAllGraphicObjects(editorFrame.getGraphicObjects(), deletedObjects));
-					
+
 					for (int i = 0; i < deletedObjects.size(); i++)
 					{
 						editorFrame.getGraphicObjects().remove(deletedObjects.get(i).object);
 					}
-					
+
 					selectedShape = null;
 					editorFrame.documentIsModified = true;
 					invalidate();
@@ -7304,7 +7516,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				{
 					ObjectMapObject deletedObject = deletedObjects.get(i);
 
-					deletedObject.objectMap.removeObject(deletedObject.object);	
+					deletedObject.objectMap.removeObject(deletedObject.object);
 				}
 
 				selectedShape = null;
@@ -7370,7 +7582,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			public void actionPerformed(ActionEvent e)
 			{
 				editorFrame.setPasteObject(false);
-				
+
 				ObjectMap	shapeObjectMap = null;
 				for (ObjectMap	objectMap : editorFrame.getObjectMaps())
 				{
@@ -7432,7 +7644,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						}
 					}
 				}
-				
+
 				for (MovedObject movedObject : movedObjects)
 				{
 					editorFrame.getGraphicObjects().add(movedObject.newObject);
@@ -7515,7 +7727,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	        {
 	        }
 	        public void popupMenuWillBecomeVisible(final PopupMenuEvent e)
-	        {	        	
+	        {
 	        }
 	    });
 
@@ -7719,7 +7931,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		{
 			editorFrame.setCurrentObjectMap(0);
 		}
-		
+
 		objectMap = editorFrame.getObjectMaps().get(editorFrame.getCurrentObjectMap());
 
 		// an image that couldn't be read has no size, so objects can't be placed in it
@@ -7729,7 +7941,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					"Add New Object", JOptionPane.ERROR_MESSAGE);
 			return;
 		}
-		
+
 		Point2D.Double real = new Point2D.Double();
 		screenToReal(me, real);
 
@@ -7737,7 +7949,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		realToImage(real, objectMap.getImageWidth(), objectMap.getImageHeight(), imageXY);
 
 		ObjShapeObject	object = new ObjShapeObject(editorFrame.getObjectColorName(editorFrame.getCurrentObjectColor()), editorFrame.getCurrentObjectColor(), imageXY[0], imageXY[1]);
-		
+
 		object.setLocation(real);
 
 		TrackObjectDialog	addObjectDialog = new TrackObjectDialog(editorFrame, object, me.getXOnScreen(), me.getYOnScreen());
@@ -7759,7 +7971,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					object.setImageY(imageXY[1]);
 				}
 			}
-			newObjectMap.addObject(object);			
+			newObjectMap.addObject(object);
 			Undo.add(new UndoAddObject(newObjectMap, object));
 			editorFrame.setCurrentObjectGraphic(false);
 			editorFrame.setCurrentObjectColor(object.getRGB());
@@ -7867,9 +8079,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 					int imageXY[] = { 0, 0 };
 					realToImage(real, objectMap.getImageWidth(), objectMap.getImageHeight(), imageXY);
-						
+
 					ObjShapeObject	object = new ObjShapeObject(editorFrame.getObjectColorName(editorFrame.getCurrentObjectColor()), editorFrame.getCurrentObjectColor(), imageXY[0], imageXY[1]);
-				
+
 					objectMap.addObject(object);
 					Undo.add(new UndoAddObject(objectMap, object));
 				}
@@ -7921,7 +8133,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		PasteAction pasteAction = new PasteAction("Paste Object", null, "Paste object.");
 
 		JPopupMenu menu = new JPopupMenu();
-		
+
 	    JMenuItem item1 = new JMenuItem("AddNew");
 
 	    item1.setAction(addNewAction);
@@ -7950,7 +8162,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowActivated(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 
 	/* (non-Javadoc)
@@ -7969,7 +8181,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowClosing(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 
 	/* (non-Javadoc)
@@ -7978,7 +8190,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowDeactivated(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 
 	/* (non-Javadoc)
@@ -7987,7 +8199,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowDeiconified(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 
 	/* (non-Javadoc)
@@ -7996,7 +8208,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowIconified(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 
 	/* (non-Javadoc)
@@ -8005,6 +8217,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public void windowOpened(WindowEvent e)
 	{
 		// TODO Auto-generated method stub
-		
+
 	}
 }
