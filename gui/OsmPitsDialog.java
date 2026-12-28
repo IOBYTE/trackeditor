@@ -36,13 +36,19 @@ import utils.geo.OsmPits;
  * beside the track (OsmPits, from the downloads the track's import kept in its
  * source folder), shown in words and on the map, with the values the pits would
  * get, each from OpenStreetMap or a default, to change. It doesn't change the
- * track.
+ * track. Report shows what it found and the last Fit the Lane did, with Save
+ * report, ending with every value the fit used as a command file's section
+ * ([osm pits import]), so a command line can fit the pits again the same way.
  */
 public final class OsmPitsDialog extends JDialog
 {
 	private static final long 		serialVersionUID = 1L;
 
 	public static final String		TITLE	= "Pits from OpenStreetMap";
+	/** the step, as its saved reports' names have it (utils.Reports) */
+	public static final String		REPORT	= "OSM pits import";
+	/** its command file's section (parameters), as its report ends with it */
+	public static final String		SECTION	= "osm pits import";
 
 	private final EditorFrame		editorFrame;
 	private OsmPits.Proposal		proposal;
@@ -65,6 +71,16 @@ public final class OsmPitsDialog extends JDialog
 	private final JLabel			status			= new JLabel();
 	private final JCheckBox			showCheck		= new JCheckBox("Show on the map", true);
 	private final JButton			fitButton		= new JButton("Fit the Lane");
+	/** shows what was found and what the last Fit the Lane did (showReport) */
+	private final JButton			reportButton	= new JButton("Report");
+	/** why what OpenStreetMap has can't be used, or null when it can (find) */
+	private String					unusable;
+	/** what the last Fit the Lane did or why it couldn't, for the report; null before the first */
+	private String					fitted;
+	/** what Check found before the last Fit the Lane that changed the track, to compare with now; null for none */
+	private transient utils.Reports.Found	checkedBeforeFit;
+	/** every value the last Fit the Lane used, as a command file's section (parameters); null before the first */
+	private String					fitParameters;
 	/** the values as OpenStreetMap gave them (Reset puts them back), in the fields' order */
 	private String[]				found;
 	/** while the fields are filled in: not an edit */
@@ -122,6 +138,9 @@ public final class OsmPitsDialog extends JDialog
 			+ "the pit buildings start and end, and the pits' settings. The lane is the side the whole way. Undo puts the track back.<br>"
 			+ "It needs borders whose width changes along a segment (CSR, experimental).</html>");
 		fitButton.addActionListener(e -> fitLane());
+		reportButton.setToolTipText("<html>What OpenStreetMap has for the pits, the values as they are here and where each is from, what the last<br>"
+			+ "Fit the Lane did and what Check finds, with Save report to keep it in the track's " + utils.Reports.NAME + " folder</html>");
+		reportButton.addActionListener(e -> showReport());
 		JButton closeButton = new JButton("Close");
 		closeButton.addActionListener(e -> dispose());
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
@@ -129,6 +148,7 @@ public final class OsmPitsDialog extends JDialog
 		buttons.add(findButton);
 		buttons.add(resetButton);
 		buttons.add(fitButton);
+		buttons.add(reportButton);
 		buttons.add(closeButton);
 
 		JLabel note = new JLabel("<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Fit the Lane changes the track.<br>"
@@ -237,6 +257,7 @@ public final class OsmPitsDialog extends JDialog
 	{
 		proposal = null;
 		usable = false;
+		unusable = null;
 		File raceways = racewaysFile(), features = featuresFile();
 		try
 		{
@@ -276,6 +297,7 @@ public final class OsmPitsDialog extends JDialog
 				+ whyNot(exitAttached, "after") + "."
 			: null;
 		usable = why == null;
+		unusable = why;
 		if (!usable)
 		{
 			found = new String[fields().length];
@@ -340,26 +362,14 @@ public final class OsmPitsDialog extends JDialog
 		if (answer != javax.swing.JOptionPane.OK_OPTION)
 			return;
 		// what's typed for how many pits and the speed limit, else OpenStreetMap's
-		try
-		{
-			int count = Integer.parseInt(pitsField.getText().trim());
-			if (count > 0)
-				p.pits = count;
-		}
-		catch (NumberFormatException e)
-		{
-			// left as OpenStreetMap has it
-		}
-		try
-		{
-			p.speedLimit = Double.parseDouble(speedField.getText().trim());
-		}
-		catch (NumberFormatException e)
-		{
-			// left as OpenStreetMap has it
-		}
+		p.pits = pitsToUse(p);
+		p.speedLimit = speedToUse(p);
+		// every value it uses, for the report, as the dialog has them before the fit
+		fitParameters = parameters(p.pits, p.speedLimit, true);
 		String barriers = null;
 		File features = featuresFile();
+		// what Check finds before the fit, for the report
+		utils.Reports.Found before = checked();
 		boolean wasModified = editorFrame.documentIsModified;
 		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame, editorFrame::redrawCircuit);
 		gui.PitLaneFit.Result r;
@@ -383,6 +393,8 @@ public final class OsmPitsDialog extends JDialog
 			undo.undo();
 			editorFrame.documentIsModified = wasModified;
 			refreshView();
+			fitted = "Fit the Lane didn't change the track: " + r.problem;
+			checkedBeforeFit = null;
 			tell(r.problem, javax.swing.JOptionPane.WARNING_MESSAGE);
 			return;
 		}
@@ -390,10 +402,200 @@ public final class OsmPitsDialog extends JDialog
 		utils.undo.Undo.add(undo);
 		editorFrame.documentIsModified = true;
 		refreshView();
+		fitted = r.report() + (barriers == null ? "\nThere's no features' download, so no pit wall or guard rails were looked for.\n" : "");
+		checkedBeforeFit = before;
 		// what OpenStreetMap has beside the track as it is now
 		find();
-		tell(r.report() + (barriers == null ? "\nThere's no features' download, so no pit wall or guard rails were looked for.\n" : "")
-			+ "\nCheck says whether anything else needs fixing.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+		tell(fitted + "\nCheck says whether anything else needs fixing.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	/**
+	 * What Check finds on the track as it is now, with the wait cursor while it looks.
+	 *
+	 * @return its messages and where they are (utils.Reports.found)
+	 */
+	private utils.Reports.Found checked()
+	{
+		setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+		try
+		{
+			return utils.Reports.found(editorFrame);
+		}
+		finally
+		{
+			setCursor(null);
+		}
+	}
+
+	/**
+	 * How many pits Fit the Lane makes: as many as typed, else as OpenStreetMap has.
+	 *
+	 * @param p what OpenStreetMap has
+	 * @return how many; 0 for none known
+	 */
+	private int pitsToUse(OsmPits.Proposal p)
+	{
+		try
+		{
+			int count = Integer.parseInt(pitsField.getText().trim());
+			if (count > 0)
+				return count;
+		}
+		catch (NumberFormatException e)
+		{
+			// as OpenStreetMap has it
+		}
+		return p != null ? p.pits : 0;
+	}
+
+	/**
+	 * The pit lane's speed limit Fit the Lane sets: as typed, else as OpenStreetMap
+	 * has it.
+	 *
+	 * @param p what OpenStreetMap has
+	 * @return km/h; NaN for none
+	 */
+	private double speedToUse(OsmPits.Proposal p)
+	{
+		try
+		{
+			return Double.parseDouble(speedField.getText().trim());
+		}
+		catch (NumberFormatException e)
+		{
+			return p != null ? p.speedLimit : Double.NaN;
+		}
+	}
+
+	/**
+	 * Every value Fit the Lane uses, as a command file's section ("[osm pits import]",
+	 * CommandSection): the downloads it fits to, from the track's source folder (the
+	 * raceways; the barriers, the features' download, when there is one), how many
+	 * pits and the speed limit, each with where it's from in a comment. The rest
+	 * (the side, the entry, the pits' start and end, the exit, the lane's width, the
+	 * pit length) Fit the Lane takes from OpenStreetMap itself, not from the dialog:
+	 * they're in comments, as the dialog shows them. A control this leaves out is
+	 * named in a comment at the end, so it's not missed.
+	 *
+	 * @param pits how many pits, 0 for none known
+	 * @param speed the speed limit, km/h, NaN for none
+	 * @param used whether Fit the Lane used them (else it would)
+	 * @return the section, a line each
+	 */
+	private String parameters(int pits, double speed, boolean used)
+	{
+		CommandSection section = new CommandSection(this, SECTION);
+		section.comment(used ? "the values the last Fit the Lane used: a command line fits the pits again with them"
+			: "the values Fit the Lane would use (it hasn't been run since the dialog opened): a command line fits the pits with them");
+		File raceways = racewaysFile(), features = featuresFile();
+		section.line("raceways", utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED);
+		section.comment("in the track's folder: the pit lane, its outline and the pit buildings" + downloaded(raceways));
+		if (features.isFile())
+		{
+			section.line("barriers", utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED);
+			section.comment("in the track's folder: the pit wall and guard rails" + downloaded(features));
+		}
+		else
+			section.comment("barriers: none (no features' download), so no pit wall or guard rails are looked for");
+		section.control("pits", pitsField, pits > 0 ? Integer.toString(pits) : "");
+		section.comment("how many" + from(pitsFrom, pits <= 0 ? "none known" : ""));
+		section.control("speed limit", speedField, size(speed));
+		section.comment("km/h, empty for none" + from(speedFrom, ""));
+		section.comment("the rest Fit the Lane takes from OpenStreetMap itself, as the dialog shows it:");
+		section.comment(values(pitsField, speedField).replaceFirst("^The pits as they are here:\\R", "").replaceAll("(?m)^[ \\t]+", "").trim());
+		section.hidden(sideCombo, entryField, startField, endField, exitField, laneWidthField, pitLengthField);
+		// (not settings: what OpenStreetMap has, in words, and whether it's shown on the map)
+		section.covered("reportArea", "showCheck");
+		return section.finish();
+	}
+
+	/** @return ", downloaded" and the file's date, as the dialog says it; ": not there" for none */
+	private static String downloaded(File file)
+	{
+		return file.isFile() ? ", downloaded " + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(file.lastModified())) : ": not there";
+	}
+
+	/** @return ": " and where a value is from, as the dialog says it (else otherwise); empty for neither */
+	private static String from(JLabel from, String otherwise)
+	{
+		String text = from.getText().trim();
+		return !text.isEmpty() ? ": " + text : !otherwise.isEmpty() ? ": " + otherwise : "";
+	}
+
+	/**
+	 * Shows the report, with Save report next to OK (ReportDialog): where the pits
+	 * were looked for, the values as they are here, what the last Fit the Lane did
+	 * and how many messages Check finds now. The report kept in the track's reports
+	 * folder (utils.Reports) adds Check's messages, what the fit changed in them,
+	 * what OpenStreetMap has (OsmPits.Proposal.report), and every value the last fit
+	 * used as a command file's section (parameters; before the first, the values it
+	 * would use).
+	 */
+	private void showReport()
+	{
+		utils.Reports.Found now = checked();
+		utils.Reports.Changes changed = checkedBeforeFit != null ? utils.Reports.changes(checkedBeforeFit, now) : null;
+		String shown = status.getText() + "\n\n" + values() + "\n" + (fitted != null ? fitted.trim() : "Fit the Lane hasn't been run since the dialog opened.")
+			+ "\n\nCheck: " + now.messages.size() + (now.messages.size() == 1 ? " message" : " messages")
+			+ (changed != null ? String.format(Locale.US, ", %s new since the fit, %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
+				changed.gone.isEmpty() ? "none" : changed.gone.size() + "") : "")
+			+ " (Save report lists them).";
+		String found = proposal != null ? proposal.report() : "Nothing: the pits couldn't be looked for.";
+		String parameters = fitParameters != null ? fitParameters : parameters(pitsToUse(proposal), speedToUse(proposal), false);
+		String text = shown + "\n\nCheck: " + utils.Reports.check(now.messages) + (changed != null ? changed.lines("the fit") : "")
+			+ "\nWhat OpenStreetMap has\n" + found.replaceAll("(?m)^", "  ") + "\n"
+			+ "\nTo run it again (a command file's section)\n\n" + parameters;
+		boolean warn = !usable || fitted != null && fitted.startsWith("Fit the Lane didn't");
+		ReportDialog.show(this, TITLE, shown, warn ? javax.swing.JOptionPane.WARNING_MESSAGE : javax.swing.JOptionPane.INFORMATION_MESSAGE,
+			Properties.getInstance().getPath(), REPORT, reportName(), () -> text);
+	}
+
+	/**
+	 * The pits' values as the dialog has them, for the report: each with where it
+	 * is along the lap and where it's from, as the dialog shows them; or why what
+	 * OpenStreetMap has can't be used.
+	 *
+	 * @param leftOut fields whose values aren't wanted
+	 * @return the lines, each ending with a line break
+	 */
+	private String values(JTextField... leftOut)
+	{
+		if (proposal == null)
+			return "The pits couldn't be looked for.\n";
+		if (!usable)
+			return "The pits can't be had from OpenStreetMap: " + unusable + "\n";
+		StringBuilder b = new StringBuilder("The pits as they are here:\n");
+		b.append("  Side: ").append(sideCombo.getSelectedItem()).append(" (").append(sideFrom.getText()).append(")\n");
+		String[] names = { "Entry", "Pits start", "Pits end", "Exit", "Lane width", "Pits", "Pit length", "Speed limit" };
+		String[] units = { " m along the lap", " m along the lap", " m along the lap", " m along the lap", " m", "", " m", " km/h" };
+		JLabel[] wheres = { entryWhere, startWhere, endWhere, exitWhere, null, null, null, null };
+		JTextField[] fields = fields();
+		JLabel[] froms = froms();
+		for (int i = 0; i < fields.length; i++)
+		{
+			if (java.util.Arrays.asList(leftOut).contains(fields[i]))
+				continue;
+			String value = fields[i].getText().trim();
+			b.append("  ").append(names[i]).append(": ").append(value.isEmpty() ? "none" : value + units[i]);
+			if (wheres[i] != null && !wheres[i].getText().isEmpty())
+				b.append(", ").append(wheres[i].getText());
+			b.append(" (").append(froms[i].getText()).append(")\n");
+		}
+		return b.toString();
+	}
+
+	/**
+	 * The track's name, for its report.
+	 *
+	 * @return the header's, else its folder's
+	 */
+	private String reportName()
+	{
+		String name = editorFrame.getTrackData().getHeader().getName();
+		String path = Properties.getInstance().getPath();
+		if (name == null || name.trim().isEmpty())
+			name = path != null ? new File(path).getName() : "track";
+		return name;
 	}
 
 	private void refreshView()

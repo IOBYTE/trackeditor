@@ -56,7 +56,8 @@ import utils.geo.SmoothingSpline;
  * the image's saved report ends with); and with then elevation map it then makes
  * the terrain's elevation map (utils.geo.ElevationMapJob), with the options the
  * file's [elevation map] section has (MapSettings). The ones a section leaves out
- * are as the dialog has them at first.
+ * are as the dialog has them at first. The pits the editor's Import adds after the
+ * barriers (then pits) aren't made here yet: it says so.
  */
 public final class OsmTrackImport
 {
@@ -87,7 +88,7 @@ public final class OsmTrackImport
 		"elevation source", "elevation spacing", "banking",
 		"width", "straighten", "width blend", "round tight corners", "spline tolerance", "kerb segment ends", "sample spacing",
 		"track step", "width smoothing", "heights within", "heading tolerance", "width tolerance", "spirals", "spiral tolerance",
-		"border margin", "then barriers", "then background image", "then elevation map",
+		"border margin", "then barriers", "then pits", "then background image", "then elevation map",
 		"fit smoothing", "fit height smoothing", "fit height tolerance", "fit fold offset", "fit straight radius", "fit default half width", "fit turn freedom", "fit snap distance", "fit zipped corners", "fit zipped tolerance", "fit height inset");
 
 	/** None are made: the command is run and main. */
@@ -485,8 +486,8 @@ public final class OsmTrackImport
 		 * default)
 		 */
 		double								borderMargin;
-		/** what's to be done after the import: barriers, a background image, an elevation map */
-		boolean								barriers, backgroundImage, elevationMap;
+		/** what's to be done after the import: barriers, the pits, a background image, an elevation map */
+		boolean								barriers, pits, backgroundImage, elevationMap;
 
 		/**
 		 * Reads the values.
@@ -609,6 +610,9 @@ public final class OsmTrackImport
 			options.spiralTolerance = number("spiral tolerance", options.spiralTolerance, 0.01, 1e9);
 			borderMargin = number("border margin", Double.NaN, 0, MAX_BORDER_MARGIN);
 			barriers = yes("then barriers", true);
+			// (as the dialog's check box is at first: on in CSR's experimental mode, whose
+			// borders Fit the Lane needs; a section from before it had no then pits)
+			pits = yes("then pits", csrExperimental);
 			backgroundImage = yes("then background image", true);
 			elevationMap = yes("then elevation map", true);
 			// and the fit's options the dialog doesn't set
@@ -1075,6 +1079,8 @@ public final class OsmTrackImport
 				layout = imp.layouts.get(0);
 			out.println("Circuit: " + (layout != null ? layout + " (relation " + layout.id + ")" : "the main circuit of the raceways"));
 			imp.chooseMainCircuit(layout, s.leaveOut);
+			if (imp.layoutJoinedReport() != null)
+				out.println("Layout: " + imp.layoutJoinedReport());
 			imp.marks.addAll(s.straights);
 			boolean built = imp.buildLoop(layout, s.width, s.straighten, s.widthBlend, s.spline, s.round);
 			// the raceways don't make a lap on their own: the public roads that may join them
@@ -1234,20 +1240,28 @@ public final class OsmTrackImport
 			track.setTrackData(new TrackData());
 			NewTrack.make(track, project, NewTrack.importedSegments(result), result);
 			Properties.getInstance().setElevationSource(imp.heights != null ? imp.heightsSource : null);
-			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.backgroundImage ? "a background image" : "no background image") + ", "
+			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.pits ? "the pits" : "no pits") + ", "
+				+ (s.backgroundImage ? "a background image" : "no background image") + ", "
 				+ (s.elevationMap ? "an elevation map" : "no elevation map");
 			Properties.getInstance().setOsmImport(imp.describe(options, layout, s.leaveOut, s.kerbEnds, then, EditorJar.created(), result));
 			List<String> kept = new ArrayList<String>(imp.saveDownloads(SourceFolder.of(project.path), project.name));
 			NewTrack.shapes(track);
 			if (NewTrack.keepImportRecord(track.getTrackData(), project.path, imp.importRecord(), result))
 				kept.add(ImportRecord.SAVED);
-			// (the messages so far, for the report)
+			// (the messages so far, for the report: what's not done here is added below)
 			List<String> said = new ArrayList<String>(messages);
 			ElevationSource sectionSource = source;
 			double sectionSpacing = source != null ? (Double.isNaN(s.spacing) ? source.spacing : s.spacing)
 				: !Double.isNaN(s.spacing) ? s.spacing : best != null ? best.spacing : 4;
 			// (the fit's warnings are in its summary, above)
 			boolean warned = !result.warnings.isEmpty();
+			// the pits the editor's Import adds after the barriers aren't made here yet
+			if (s.pits)
+			{
+				String notDone = "not done by the command yet: the pits (the editor's Import does them)";
+				messages.add(notDone);
+				said.add(notDone);
+			}
 			// the import's report, as the editor's Save report writes it, in the track's
 			// reports folder: the track as imported, before the barriers (the editor shows
 			// it then)
@@ -1292,7 +1306,7 @@ public final class OsmTrackImport
 			if (!Double.isNaN(s.borderMargin))
 				track.getTerrainGeneration().setBorderMargin(s.borderMargin);
 			// the background image, then the terrain's elevation map, as the editor's
-			// Import gets them after the barriers
+			// Import gets them after the barriers (and the pits, not made here yet)
 			boolean imaged = s.backgroundImage && importBackgroundImage(image, track, out, messages);
 			if (s.elevationMap)
 				importElevationMap(map, track, out, messages);
@@ -1869,6 +1883,7 @@ public final class OsmTrackImport
 		line.accept("border margin", exact(Double.isNaN(s.borderMargin) ? TerrainGeneration.DEFAULT_BORDER_MARGIN : s.borderMargin));
 		comment.accept(BORDER_MARGIN_COMMENT);
 		line.accept("then barriers", yesNo(s.barriers));
+		line.accept("then pits", yesNo(s.pits));
 		line.accept("then background image", yesNo(s.backgroundImage));
 		line.accept("then elevation map", yesNo(s.elevationMap));
 		comment.accept("lengths in m, the heading tolerance in rad");
@@ -2019,6 +2034,10 @@ public final class OsmTrackImport
 			+ "it leaves out (or all, with no such section) are as the dialog has them at first." + n
 			+ "The barriers are read from the folder when it has them (barriers, as that" + n
 			+ "section says), else downloaded." + n
+			+ n
+			+ "The pits the editor's Import adds after the barriers aren't made here yet: with" + n
+			+ "then pits = yes the command says it didn't do them. Without the line it's yes in" + n
+			+ "CSR's experimental mode, as the dialog's check box is at first, else no." + n
 			+ n
 			+ "With then background image = yes (as the section has it unless it says no) it" + n
 			+ "then gets the 2D view's background image as the editor's Import does, saved in" + n

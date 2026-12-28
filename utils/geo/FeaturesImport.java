@@ -814,6 +814,16 @@ public final class FeaturesImport
 	/** the barriers that stand at the road's level (Barriers.kind): walls, not a retaining wall (it holds up a difference) */
 	private static final java.util.Set<String>	LEVEL_KINDS	= new java.util.HashSet<String>(
 		java.util.Arrays.asList("wall", "concrete barrier", "stone wall", "noise barrier"));
+	/**
+	 * a retaining wall (Barriers.kind): it holds up the ground on one side of it, its
+	 * high side; OpenStreetMap draws one with its low side on its right. The elevation
+	 * source's points on its line fall either side of it, so the ground's height there
+	 * can be its other side's: the bottom of a cutting where the track is on top (a
+	 * sunken road to a tunnel's mouth), the top of the bank where the track is below.
+	 * On the track's side it's taken no further from the road's edge's height, toward
+	 * the other side's, than that (see ground)
+	 */
+	private static final String					RETAINING	= "retaining wall";
 	/** how long each piece of a segment split for the ground has to be, m */
 	public static final double		MIN_PIECE			= 2;
 	/** how many times the sides are compared with the ground and split at most */
@@ -2840,6 +2850,7 @@ public final class FeaturesImport
 		clearStaleRunoffs = true;
 		runoffsCleared = 0;
 		wallEnds = 0;
+		retainingEnds = 0;
 		staleRunoffs = -1;
 		if (!options.runoffs() || road == null)
 			return true;
@@ -3075,14 +3086,19 @@ public final class FeaturesImport
 			kinds.add(kindOf.get(w.id));
 		}
 		// the road's edges, both sides, with their heights: each step's edge from its
-		// start to its end (x, y, z there), for the walls at the road's level
+		// start to its end (x, y, z there), for the walls at the road's level and the
+		// retaining walls
 		final List<float[]> edges = new ArrayList<float[]>();
 		// (the dialog greys walls at the road's level out without walls or side heights)
 		final boolean level = options.walls() && context.getVariableBorderWidth() && options.heights() && options.wallLevel();
 		final double near = options.wallNear(), most = options.wallOff();
+		// (side heights are CSR's, experimental)
+		final boolean retaining = context.getVariableBorderWidth() && options.heights() && kinds.contains(RETAINING);
 		wallsLevelled.clear();
 		wallsLevelledBy = 0;
-		if (level)
+		retainingLevelled.clear();
+		retainingLevelledBy = 0;
+		if (level || retaining)
 		{
 			utils.circuit.GameTrack track = utils.circuit.GameTrack.build(context);
 			if (track != null)
@@ -3097,6 +3113,8 @@ public final class FeaturesImport
 		return (x, y) -> {
 			double best = ON_BARRIER * ON_BARRIER, z = Double.NaN;
 			String kind = null;
+			// (the piece of the barrier the height is from, for which side of it the track is on)
+			double[] from = null, to = null;
 			for (int k = 0; k < ways.size(); k++)
 			{
 				double[][] w = ways.get(k);
@@ -3111,6 +3129,38 @@ public final class FeaturesImport
 						best = d;
 						z = a[2] + (b[2] - a[2]) * t + offset;
 						kind = kinds.get(k);
+						from = a;
+						to = b;
+					}
+				}
+			}
+			// a retaining wall: the ground on its line can be its other side's (see RETAINING); on the track's side, no
+			// further from the road's edge's height (the nearest edge's) toward it than that. With the track on its high
+			// side (its left, as OpenStreetMap draws it) no lower than the road, on its low side no higher
+			if (retaining && !Double.isNaN(z) && RETAINING.equals(kind) && !(from[0] == to[0] && from[1] == to[1]))
+			{
+				double nearest = Double.MAX_VALUE, road = Double.NaN, rx = Double.NaN, ry = Double.NaN;
+				for (float[] e : edges)
+				{
+					double dx = e[3] - e[0], dy = e[4] - e[1], lg = dx * dx + dy * dy;
+					double t = lg > 0 ? Math.max(0, Math.min(1, ((x - e[0]) * dx + (y - e[1]) * dy) / lg)) : 0;
+					double px = e[0] + dx * t, py = e[1] + dy * t, d = (px - x) * (px - x) + (py - y) * (py - y);
+					if (d < nearest)
+					{
+						nearest = d;
+						road = e[2] + (e[5] - e[2]) * t;
+						rx = px;
+						ry = py;
+					}
+				}
+				if (!Double.isNaN(road))
+				{
+					boolean high = (to[0] - from[0]) * (ry - from[1]) - (to[1] - from[1]) * (rx - from[0]) > 0;
+					if (high ? z < road : z > road)
+					{
+						retainingLevelled.add(Math.round(x * 10) * 1_000_003L + Math.round(y * 10));
+						retainingLevelledBy = Math.max(retainingLevelledBy, Math.abs(z - road));
+						z = road;
 					}
 				}
 			}
@@ -3144,6 +3194,12 @@ public final class FeaturesImport
 	/** the places (x, y to a decimeter) ground put at the road's level, and the most the ground there was off it, m (see WALL_NEAR) */
 	private final java.util.Set<Long>	wallsLevelled	= new java.util.HashSet<Long>();
 	private double						wallsLevelledBy;
+	/** the places (x, y to a decimeter) at retaining walls ground put at the road's level, and the most the ground there was off it, m (see RETAINING) */
+	private final java.util.Set<Long>	retainingLevelled	= new java.util.HashSet<Long>();
+	private double						retainingLevelledBy;
+	/** how many side corners this import put at the road's level at retaining walls, and the most the ground there was off it, m */
+	private int							retainingEnds;
+	private double						retainingEndsBy;
 	/** how many side corners (one shared by two sides counted once) this import put at the road's level at walls, and the most the ground there was off it, m */
 	private int							wallEnds;
 	private double						wallEndsBy;
@@ -3676,6 +3732,8 @@ public final class FeaturesImport
 			// asked for; the splits after also ask along the sides between their ends)
 			wallEnds = wallsLevelled.size();
 			wallEndsBy = wallsLevelledBy;
+			retainingEnds = retainingLevelled.size();
+			retainingEndsBy = retainingLevelledBy;
 			if (options.fit())
 				fitted = fit(ground, undo);
 		}
@@ -3683,11 +3741,13 @@ public final class FeaturesImport
 		// builds its corners from its own segment's edge, and the track climbs across a
 		// corner (a zipper's shared corners, and corners partway along another's edge)
 		int levelled = 0;
+		// (the joins whose sides were given one slope, so the last step doesn't count them again)
+		java.util.Set<utils.circuit.SegmentSide> joins = BarrierSides.joinSet();
 		if (!plan.changes.isEmpty() && context.getVariableBorderWidth())
 		{
 			host.refresh();
 			int[] count = new int[1];
-			undo.add(BarrierSides.levelSharedCorners(context, count));
+			undo.add(BarrierSides.levelSharedCorners(context, count, joins));
 			levelled = count[0];
 		}
 		// the sides' surfaces, from the ground they're on with their widths as they are now
@@ -3731,6 +3791,15 @@ public final class FeaturesImport
 		// no start width or height where a border or its curb carries on from the segment before
 		int[] tidied = { 0 };
 		undo.add(RoadSurface.tidyStarts(context, tidied));
+		// CSR, experimental: the sides meet across every join as one slope again, after the
+		// curbs' and borders' ends were tapered and the sides capped at their curves' centers
+		if (!plan.changes.isEmpty() && context.getVariableBorderWidth())
+		{
+			host.refresh();
+			int[] joined = new int[1];
+			undo.add(BarrierSides.joinSideSlopes(context, joined, joins));
+			levelled += joined[0];
+		}
 		// the paved run-offs don't give the sides a surface (they only split segments)
 		// the marshal posts, as objects
 		int marshals = 0;
@@ -3794,6 +3863,10 @@ public final class FeaturesImport
 		if (wallEnds > 0)
 			results.add(String.format(Locale.US, "%d side corner%s at walls near the road %s at its level (the ground there was up to %.2f m off it).",
 				wallEnds, wallEnds == 1 ? "" : "s", wallEnds == 1 ? "is" : "are", wallEndsBy));
+		if (retainingEnds > 0)
+			results.add(String.format(Locale.US, "%d side corner%s at retaining walls %s at the road's level: the ground on a wall's line was up to %.2f m off it, "
+				+ "toward its other side's (OpenStreetMap draws a retaining wall with its low side on its right).", retainingEnds, retainingEnds == 1 ? "" : "s",
+				retainingEnds == 1 ? "is" : "are", retainingEndsBy));
 		if (levelled > 0)
 			results.add(levelled + " corner" + (levelled == 1 ? " where sides meet was" : "s where sides meet were") + " given one height, so there's no vertical hole there.");
 		if (marshals > 0)
@@ -4068,6 +4141,8 @@ public final class FeaturesImport
 			b.append("Moved to the road's: not moved (no heights under the road, and no altitude in the Georeference to go by)\n");
 		b.append("Dips over tunnels and along bridges filled: ").append(groundStructures).append(" (")
 			.append(structures == null ? 0 : structures.size()).append(" tunnels, bridges and areas in the download)\n");
+		b.append(String.format(Locale.US, "Side corners at retaining walls at the road's level, on the track's side of them: %d%s%n", retainingEnds,
+			retainingEnds > 0 ? String.format(Locale.US, " (the ground on a wall's line up to %.2f m off it)", retainingEndsBy) : ""));
 		return b.toString();
 	}
 

@@ -59,6 +59,38 @@ computer:
 - an elevation map's area, at the overview as fine as asked for, has the same
   heights.
 
+`CanadaCheck` checks Canada's HRDEM mosaic against made-up tiles laid out as NRCan's
+cloud-optimised GeoTIFFs are (BigTIFFs on Canada Atlas Lambert, EPSG:3979, Float32
+tiles compressed with LZW, -32767 for no data, an overview, a list of where the tiles
+are too long to read whole with the header, named `i_j-mosaic-1m-dtm.tif` by their
+square of the 500 km grid) on a server on this computer:
+
+- Canada Atlas Lambert with the datum shift to NAD83(CSRS) puts NRCan's catalog's
+  tile corners (its latitudes and longitudes, WGS84) on the tiles' edges, to its 6
+  decimals' 0.1 m;
+- it covers Calabogie, Mosport and Montreal, not Watkins Glen;
+- the heights between the pixels' middles, from the tile of the place's square;
+  SRTM's (30 m data) where the tile has no data;
+- only the entries of the list of where the tiles are that the tiles read need;
+  asked again in a session, nothing is downloaded from the tiles;
+- where a square has no tile of its own (404), a neighbour's that reaches into it is
+  used (as 5_3, 7_8 and 11_4 do at the mosaic's edges), each tile looked for once a
+  session;
+- an elevation map's area, at the overview as fine as asked for, has the same
+  heights.
+
+`EmiliaRomagnaCheck` checks Emilia-Romagna's LIDAR terrain models against made-up
+coverage services on this computer that answer as the region's do (a piece wholly off
+a survey's rectangle gets 404, one on it a GeoTIFF on latitude and longitude), with a
+home folder of its own for what's kept:
+
+- at Misano, off the newest survey (2025-26, 404) and on 2023-24: 2023-24's heights
+  between the pixels' middles, and the oldest (2022) not asked;
+- the 404 is kept as the survey having nothing there: asked again, nothing is
+  downloaded;
+- a service that isn't there (404 for its capabilities too) stops the import with its
+  error, rather than taking coarser data.
+
 `Gem15Check` checks Google's GEM-15 terrain model against a made-up bucket on this
 computer with one square of it, laid out as the real ones are (a BigTIFF on the
 square's UTM zone, Float32 tiles compressed with Deflate, NaN for no data, an

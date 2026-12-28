@@ -1012,7 +1012,7 @@ public final class Web
 					bytes = body(in, null, 0, startEpoch, active);
 				}
 			keepAlive = true;
-			return new Answer(code, bytes, c.getHeaderFields(), target);
+			return new Answer(code, bytes, headerFields(c), target);
 		}
 		catch (IOException e)
 		{
@@ -1293,17 +1293,42 @@ public final class Web
 	}
 
 	/**
+	 * The headers of a connection's answer in the order the server sent them: each
+	 * name (in any case) with its values in that order. getHeaderFields gives the
+	 * values of a header sent more than once in reverse order before Java 18
+	 * (JDK-8133686), which would have two cookies of one name the wrong way round;
+	 * getHeaderField(n) gives them in order on every version.
+	 *
+	 * @param c the connection, its answer's status read
+	 * @return the headers, without the status line
+	 */
+	static Map<String, List<String>> headerFields(HttpURLConnection c)
+	{
+		Map<String, List<String>> fields = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		// (the status line first, with no name; neither a name nor a value past the
+		// last header; a value can be left out, as an HttpOnly cookie is when a
+		// CookieHandler is set)
+		for (int i = 0;; i++)
+		{
+			String name = c.getHeaderFieldKey(i), value = c.getHeaderField(i);
+			if (name == null && value == null)
+				break;
+			if (name != null && value != null)
+				fields.computeIfAbsent(name, k -> new ArrayList<>()).add(value);
+		}
+		return fields;
+	}
+
+	/**
 	 * Formats all rate-limit headers and the plain-text error body from an HTTP 429
 	 * response for logging or user display.
 	 */
 	private static String busyDetail(HttpURLConnection c)
 	{
 		StringBuilder s = new StringBuilder();
-		for (Map.Entry<String, List<String>> h : c.getHeaderFields().entrySet())
+		for (Map.Entry<String, List<String>> h : headerFields(c).entrySet())
 		{
 			String name = h.getKey();
-			if (name == null)
-				continue;
 			String lower = name.toLowerCase(Locale.ROOT);
 			if (lower.equals("retry-after") || lower.contains("ratelimit") || lower.contains("rate-limit") || lower.contains("quota"))
 			{

@@ -58,6 +58,9 @@ public class SceneCsrSd extends TrackScene
 		borderStrips(TR_SIDE_LFT);
 		side(TR_SIDE_LFT);
 		sideStrips(TR_SIDE_LFT);
+		// CSR, experimental: the sides' pieces share their points where they meet, as trackgen's do
+		if (!sd && trackContext.getVariableBorderWidth())
+			transitions(Part.SIDE);
 		rightBarrier();
 		leftBarrier();
 		furniture();

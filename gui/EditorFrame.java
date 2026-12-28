@@ -2284,10 +2284,19 @@ public final class EditorFrame extends JFrame implements TrackContext
 		// after the barriers (their dialog waits until it's closed): adding them builds
 		// the track again, with a new project's settings (no background image) and new
 		// terrain settings (no elevation map), and only while nothing can be undone
-		if (dialog.wantsBackgroundImage())
-			getBackgroundImage();
-		if (dialog.wantsElevationMap())
-			generateElevationMap();
+		Runnable rest = () -> {
+			if (dialog.wantsBackgroundImage())
+				getBackgroundImage();
+			if (dialog.wantsElevationMap())
+				generateElevationMap();
+		};
+		// the pits after the barriers too: they fit the track again, which would leave the
+		// pit lane behind. Their dialog doesn't block the editor (the map can be looked at
+		// while it's open), so the background image and the elevation map wait until it's
+		// closed; when it can't open (it says why), they come straight away
+		if (dialog.wantsPits() && importPits(rest))
+			return;
+		rest.run();
 	}
 
 	/** View > Get background image: an aerial image where the track is (BackgroundImageDialog), or why there can't be one */
@@ -2684,19 +2693,51 @@ public final class EditorFrame extends JFrame implements TrackContext
 	/** File > Import > Pits from OpenStreetMap: the dialog, or the open one brought to the front */
 	private void importPits()
 	{
-		if (osmPitsDialog != null && osmPitsDialog.isDisplayable())
+		importPits(null);
+	}
+
+	/**
+	 * File > Import > Pits from OpenStreetMap, or after an import (OsmImportDialog's
+	 * Then add the pits): the dialog, or the open one brought to the front, or why the
+	 * track can't have it.
+	 *
+	 * @param then run once the dialog is closed (after an import: the steps asked for
+	 *            after the pits), or null
+	 * @return whether the dialog is open: then runs when it's closed (else not at all)
+	 */
+	private boolean importPits(Runnable then)
+	{
+		if (osmPitsDialog == null || !osmPitsDialog.isDisplayable())
 		{
+			String problem = OsmPitsDialog.problem(this);
+			if (problem != null)
+			{
+				JOptionPane.showMessageDialog(this, problem, OsmPitsDialog.TITLE, JOptionPane.INFORMATION_MESSAGE);
+				return false;
+			}
+			osmPitsDialog = new OsmPitsDialog(this);
+			osmPitsDialog.setVisible(true);
+		}
+		else
 			osmPitsDialog.toFront();
-			return;
-		}
-		String problem = OsmPitsDialog.problem(this);
-		if (problem != null)
+		if (then != null)
 		{
-			JOptionPane.showMessageDialog(this, problem, OsmPitsDialog.TITLE, JOptionPane.INFORMATION_MESSAGE);
-			return;
+			// once it's closed (its X or Close), and only for the same track: another
+			// opened meanwhile closes it too (closeTrackWindows), and isn't the one the
+			// steps after it were asked for
+			final TrackData track = trackData;
+			osmPitsDialog.addWindowListener(new java.awt.event.WindowAdapter()
+			{
+				@Override
+				public void windowClosed(java.awt.event.WindowEvent e)
+				{
+					e.getWindow().removeWindowListener(this);
+					if (trackData == track)
+						then.run();
+				}
+			});
 		}
-		osmPitsDialog = new OsmPitsDialog(this);
-		osmPitsDialog.setVisible(true);
+		return true;
 	}
 
 	/** @return a width for a message: to 0.1 m, without a needless ".0" */

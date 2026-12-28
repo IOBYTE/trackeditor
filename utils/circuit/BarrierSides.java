@@ -3828,10 +3828,26 @@ public class BarrierSides
 	 * edges it's on). Only steps of less than SHARED_STEP between corners together, and
 	 * of less than TEE_STEP to an edge: more is another part of the track, over or under.
 	 *
+	 * @param trackContext the track
 	 * @param count gets how many corners were levelled
 	 * @return the undo step, null for none
 	 */
 	public static UndoInterface levelSharedCorners(TrackContext trackContext, int[] count)
+	{
+		return levelSharedCorners(trackContext, count, joinSet());
+	}
+
+	/**
+	 * As levelSharedCorners(TrackContext, int[]), the joins it gives one slope
+	 * (joinSlopes) added to joins and counted only when they weren't in it yet, so
+	 * that joinSideSlopes after it doesn't count a join twice.
+	 *
+	 * @param trackContext the track
+	 * @param count gets how many corners were levelled
+	 * @param joins the joins given one slope so far (see joinSet)
+	 * @return the undo step, null for none
+	 */
+	public static UndoInterface levelSharedCorners(TrackContext trackContext, int[] count, java.util.Set<SegmentSide> joins)
 	{
 		count[0] = 0;
 		// side heights are experimental (CSR's version 4 file with the preference on):
@@ -4037,10 +4053,47 @@ public class BarrierSides
 				e.getKey().setSideEndHeight(e.getValue()[1]);
 			}
 		}
-		count[0] = levelled.size() + joinSlopes(trackContext, segments, before, owner);
+		count[0] = levelled.size() + joinSlopes(trackContext, segments, before, owner, joins);
 		for (java.util.Map.Entry<SegmentSide, Values> e : before.entrySet())
 			step.add(owner.get(e.getKey()), owner.get(e.getKey()).getRight() == e.getKey(), e.getValue());
 		return before.isEmpty() ? null : step;
+	}
+
+	/**
+	 * CSR, experimental: makes the sides on each hand meet across every segment join
+	 * again (joinSlopes), after the steps that change the sides' widths or heights once
+	 * the shared corners were levelled (levelSharedCorners): the curbs' and borders'
+	 * ends tapered, a side capped at its curve's center.
+	 *
+	 * @param trackContext the track
+	 * @param count gets how many joins were given one slope that weren't in joins yet
+	 * @param joins the joins given one slope so far (see joinSet), this one's added
+	 * @return the undo step, or null when none moved
+	 */
+	public static UndoInterface joinSideSlopes(TrackContext trackContext, int[] count, java.util.Set<SegmentSide> joins)
+	{
+		count[0] = 0;
+		if (!trackContext.getVariableBorderWidth())
+			return null;
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		Values.Step step = new Values.Step(segments, "giving the sides one slope where they meet");
+		java.util.Map<SegmentSide, Values> before = new java.util.LinkedHashMap<SegmentSide, Values>();
+		java.util.Map<SegmentSide, Segment> owner = new java.util.HashMap<SegmentSide, Segment>();
+		count[0] = joinSlopes(trackContext, segments, before, owner, joins);
+		for (java.util.Map.Entry<SegmentSide, Values> e : before.entrySet())
+			step.add(owner.get(e.getKey()), owner.get(e.getKey()).getRight() == e.getKey(), e.getValue());
+		return before.isEmpty() ? null : step;
+	}
+
+	/**
+	 * A set for the joins levelSharedCorners and joinSideSlopes give one slope, so the
+	 * import counts each once.
+	 *
+	 * @return an empty set, of each join by the side starting there, as itself
+	 */
+	public static java.util.Set<SegmentSide> joinSet()
+	{
+		return java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<SegmentSide, Boolean>());
 	}
 
 	/**
@@ -4058,11 +4111,24 @@ public class BarrierSides
 	 * of a corner other sides share too, which keeps its height (a zipper's seam). Not
 	 * where both corners are shared, nor where a corner would move more than
 	 * JOIN_SLOPE_MOVE: the ground really steps that much there, and the border or the
-	 * barrier has to change (the checker says so).
+	 * barrier has to change (the checker says so). Their heights there aren't rounded
+	 * to the millimetre, and slopes that differ by JOIN_SLOPE_SAME or more at the
+	 * narrower one's edge are made one: a crack of a millimetre or two already shows
+	 * as a dotted line along the join. Less is left: the corners are measured in the
+	 * floats the track is built in (as the game builds it), whose rounding alone
+	 * parts slopes made one by a few hundredths of a millimetre, so making them one
+	 * again would move them each time.
 	 *
-	 * @return how many corners were moved
+	 * @param trackContext the track
+	 * @param segments its segments
+	 * @param before gets each side's values before it changed it, for the undo step
+	 * @param owner gets the segment of each side it changed
+	 * @param joins the joins given one slope so far, each by the side starting there;
+	 *        those this one gives one are added
+	 * @return how many joins were given one slope that weren't in joins yet
 	 */
-	private static int joinSlopes(TrackContext trackContext, SegmentVector segments, Map<SegmentSide, Values> before, Map<SegmentSide, Segment> owner)
+	private static int joinSlopes(TrackContext trackContext, SegmentVector segments, Map<SegmentSide, Values> before, Map<SegmentSide, Segment> owner,
+		java.util.Set<SegmentSide> joins)
 	{
 		int n = segments.size(), moved = 0;
 		if (n < 2)
@@ -4108,8 +4174,8 @@ public class BarrierSides
 				if (!(wa > 0.1) || !(wb > 0.1) || Math.abs(wa - wb) < SAME_WIDTH && Math.hypot(outA[0] - outB[0], outA[1] - outB[1]) <= SHARED)
 					continue;
 				double slopeA = (outA[2] - inA[2]) / wa, slopeB = (outB[2] - inB[2]) / wb;
-				// (as deep a crack as that at the narrower one's edge: less is as good as one line)
-				if (Math.abs(slopeA - slopeB) * Math.min(wa, wb) < LEVEL)
+				// (the crack at the narrower one's edge: none, as near as the floats go)
+				if (Math.abs(slopeA - slopeB) * Math.min(wa, wb) < JOIN_SLOPE_SAME)
 					continue;
 				boolean sharedA = false, sharedB = false;
 				for (float[] c : corners)
@@ -4125,10 +4191,12 @@ public class BarrierSides
 				double moveA = (slope - slopeA) * wa, moveB = (slope - slopeB) * wb;
 				if (Math.abs(moveA) > JOIN_SLOPE_MOVE || Math.abs(moveB) > JOIN_SLOPE_MOVE)
 					continue;
+				boolean joined = false;
 				for (int k = 0; k < 2; k++)
 				{
 					double move = k == 0 ? moveA : moveB;
-					if (Math.abs(move) < 0.0005)
+					// (a shared corner's side keeps its slope: it doesn't move)
+					if (move == 0)
 						continue;
 					SegmentSide side = k == 0 ? sa : sb;
 					if (!before.containsKey(side))
@@ -4137,17 +4205,26 @@ public class BarrierSides
 						owner.put(side, k == 0 ? a : b);
 					}
 					if (k == 0)
-						side.setSideEndHeight(Math.round((ha + move) * 1000) / 1000.0);
+						side.setSideEndHeight(ha + move);
 					else
-						side.setSideStartHeight(Math.round((hb + move) * 1000) / 1000.0);
-					moved++;
+						side.setSideStartHeight(hb + move);
+					joined = true;
 				}
+				if (joined && joins.add(sb))
+					moved++;
 			}
 		return moved;
 	}
 
 	/** the most a side's corner moves for its join's two sides to slope as one across, m (joinSlopes) */
 	private static final double	JOIN_SLOPE_MOVE	= 0.25;
+	/**
+	 * how far apart two sides at a join may be at the narrower one's edge and be one
+	 * slope, m (joinSlopes): well past what the floats' rounding parts them by (a few
+	 * hundredths of a millimetre at Algarve), and under what the checker reports (a
+	 * millimetre, TrackChecker.SIDE_CRACK_EXPERIMENTAL)
+	 */
+	private static final double	JOIN_SLOPE_SAME	= 0.0005;
 
 	private static int find(int[] root, int i)
 	{

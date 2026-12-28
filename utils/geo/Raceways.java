@@ -774,6 +774,131 @@ public final class Raceways
 	}
 
 	/**
+	 * @return the ways of others that join a layout's loose ends, for a relation that
+	 *         leaves a piece of its lap out (Palmer's: the 9 m way that closes its lap
+	 *         isn't in it): between two of its ends that join none of its ways, the
+	 *         shortest chain of others joined end to end, the shortest first, then
+	 *         the next two ends; empty when there's none. Its own ways, and areas, aren't
+	 *         others.
+	 * @param layout the layout's ways
+	 * @param others the ways that may join them (racing's: not pit lanes, not left out)
+	 */
+	public static List<Way> joining(List<Way> layout, List<Way> others)
+	{
+		// the layout's points, each way's own once: an end that's no other point is loose
+		Map<String, Integer> nodes = new HashMap<String, Integer>();
+		java.util.Set<Long> ids = new java.util.HashSet<Long>();
+		java.util.Set<Way> own = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Way, Boolean>());
+		for (Way w : layout)
+		{
+			own.add(w);
+			if (w.id != 0)
+				ids.add(w.id);
+			java.util.Set<String> seen = new java.util.HashSet<String>();
+			for (int i = 0; i < w.lat.length; i++)
+				if (seen.add(key(w, i)))
+					count(nodes, key(w, i));
+		}
+		java.util.Set<String> open = new java.util.LinkedHashSet<String>();
+		for (Way w : layout)
+			if (w.lat.length >= 2 && !key(w, 0).equals(key(w, w.lat.length - 1)))
+				for (int i : new int[] { 0, w.lat.length - 1 })
+					if (nodes.get(key(w, i)) == 1)
+						open.add(key(w, i));
+		List<Way> found = new ArrayList<Way>();
+		if (open.size() < 2)
+			return found;
+		// the others, by their ends
+		List<Way> candidates = new ArrayList<Way>();
+		Map<String, List<Integer>> at = new HashMap<String, List<Integer>>();
+		List<Double> lengths = new ArrayList<Double>();
+		for (Way w : others)
+		{
+			if (own.contains(w) || w.id != 0 && ids.contains(w.id) || w.area || w.lat.length < 2)
+				continue;
+			int k = candidates.size();
+			candidates.add(w);
+			double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(w.lat[0])), sum = 0;
+			for (int i = 1; i < w.lat.length; i++)
+				sum += Math.hypot((w.lat[i] - w.lat[i - 1]) * ky, (w.lon[i] - w.lon[i - 1]) * kx);
+			lengths.add(sum);
+			for (String end : new String[] { key(w, 0), key(w, w.lat.length - 1) })
+			{
+				List<Integer> list = at.get(end);
+				if (list == null)
+					at.put(end, list = new ArrayList<Integer>());
+				if (!list.contains(k))
+					list.add(k);
+			}
+		}
+		boolean[] used = new boolean[candidates.size()];
+		while (open.size() >= 2)
+		{
+			// the shortest chain from one loose end to another (Dijkstra from each)
+			double best = Double.POSITIVE_INFINITY;
+			String bestFrom = null, bestTo = null;
+			Map<String, Integer> bestVia = null;
+			for (String from : open)
+			{
+				Map<String, Double> dist = new HashMap<String, Double>();
+				Map<String, Integer> via = new HashMap<String, Integer>();
+				java.util.PriorityQueue<Object[]> queue = new java.util.PriorityQueue<Object[]>((a, b) -> Double.compare((Double) a[1], (Double) b[1]));
+				dist.put(from, 0.0);
+				queue.add(new Object[] { from, 0.0 });
+				while (!queue.isEmpty())
+				{
+					Object[] q = queue.poll();
+					String node = (String) q[0];
+					double d = (Double) q[1];
+					if (d > dist.get(node) || d >= best)
+						continue;
+					if (!node.equals(from) && open.contains(node))
+					{
+						best = d;
+						bestFrom = from;
+						bestTo = node;
+						bestVia = new HashMap<String, Integer>(via);
+						continue;
+					}
+					List<Integer> next = at.get(node);
+					if (next == null)
+						continue;
+					for (int k : next)
+					{
+						if (used[k])
+							continue;
+						Way w = candidates.get(k);
+						String a = key(w, 0), b = key(w, w.lat.length - 1), other = a.equals(node) ? b : a;
+						double nd = d + lengths.get(k);
+						Double old = dist.get(other);
+						if (old == null || nd < old)
+						{
+							dist.put(other, nd);
+							via.put(other, k);
+							queue.add(new Object[] { other, nd });
+						}
+					}
+				}
+			}
+			if (bestFrom == null)
+				break;
+			// the chain, back from where it got to
+			for (String node = bestTo; !node.equals(bestFrom);)
+			{
+				int k = bestVia.get(node);
+				used[k] = true;
+				found.add(candidates.get(k));
+				Way w = candidates.get(k);
+				String a = key(w, 0), b = key(w, w.lat.length - 1);
+				node = a.equals(node) ? b : a;
+			}
+			open.remove(bestFrom);
+			open.remove(bestTo);
+		}
+		return found;
+	}
+
+	/**
 	 * @return the ways that can be the main circuit's: not karting and the like,
 	 *         not named like exclude (a regular expression, case ignored; null or
 	 *         empty for none)

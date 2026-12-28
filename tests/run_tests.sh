@@ -27,6 +27,7 @@ bash tests/featuresimport/run.sh "$jar"
 bash tests/elevationmap/run.sh "$jar"
 bash tests/imagesection/run.sh "$jar"
 bash tests/shape/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/joints/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 # the import dialog needs a screen: on Linux with none (CI), a virtual one when
 # there's xvfb-run; with neither, the test says so and passes
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run > /dev/null 2>&1; then

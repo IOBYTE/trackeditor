@@ -193,6 +193,208 @@ public abstract class TrackScene
 
 	public enum Part { ROAD, BORDER, SIDE, BARRIER, TURN_MARK, START_BRIDGE, PIT_BUILDING, PIT_DOOR, CROSSING, TRACK_LIGHT, TERRAIN, OBJECT, BUILDING, TREE };
 
+	/** how far a point may be from a piece's edge across and still be on it, m; and in from its ends */
+	private static final float	ON_EDGE	= 0.002f, IN_EDGE = 0.001f;
+	/** how far a point on a piece's edge across may be above or below it and still be its neighbor's, m */
+	private static final float	EDGE_STEP	= 0.02f;
+
+	/**
+	 * CSR, experimental (CSR's trackgen does the same): where pieces of a part (the
+	 * sides) meet across the track without sharing their points, gives each piece's
+	 * edge across the others' points that lie on it, and builds its triangles on
+	 * either side of that edge as a transition, zipped from the edge's points to the
+	 * next ones'. A side wider on one side of a joint than on the other has the
+	 * narrower one's outer corner on its edge across, and strips whose edges are apart
+	 * there have each other's; a piece's edge with a point of another's on it but not
+	 * its own (a T joint) leaves pixel gaps along it, the sky showing through, even
+	 * where the two are as high. A point is on an edge within ON_EDGE of it, more than
+	 * IN_EDGE in from its ends, and within EDGE_STEP of its height (not another part
+	 * of the track's side passing by). A piece's edges across are its pairs of points,
+	 * a strip's two a place (as the sides' are made); its texture goes on over the
+	 * points it gets, which it gets as they are, so the edges are the same.
+	 *
+	 * @param part the part whose strips meet
+	 */
+	protected void transitions(Part part)
+	{
+		List<Strip> pieces = new ArrayList<Strip>();
+		Map<Long, List<float[]>> grid = new HashMap<Long, List<float[]>>();
+		for (Strip s : strips)
+		{
+			if (s.part != part || s.triangleList != null || s.count < 4 || s.count % 2 != 0)
+				continue;
+			pieces.add(s);
+			for (int i = 0; i < s.count; i++)
+			{
+				float[] p = { s.x(i), s.y(i), s.z(i) };
+				grid.computeIfAbsent(cell(p[0], p[1]), k -> new ArrayList<float[]>()).add(p);
+			}
+		}
+		for (Strip s : pieces)
+		{
+			int rows = s.count / 2;
+			// each edge across's points from the others: where along it (0 at its first point, 1 at its second), x, y, z
+			List<List<float[]>> on = new ArrayList<List<float[]>>();
+			boolean any = false;
+			for (int r = 0; r < rows; r++)
+			{
+				List<float[]> found = pointsOn(s, 2 * r, 2 * r + 1, grid);
+				on.add(found);
+				any |= !found.isEmpty();
+			}
+			if (!any)
+				continue;
+			// the points each edge across gets, in the strip after its own
+			int[][] rowPoints = new int[rows][];
+			float[][] rowAt = new float[rows][];
+			for (int r = 0; r < rows; r++)
+			{
+				List<float[]> found = on.get(r);
+				int a = 2 * r, b = 2 * r + 1;
+				rowPoints[r] = new int[found.size() + 2];
+				rowAt[r] = new float[found.size() + 2];
+				rowPoints[r][0] = a;
+				rowAt[r][0] = 0;
+				for (int k = 0; k < found.size(); k++)
+				{
+					float[] f = found.get(k);
+					float t = f[0];
+					rowPoints[r][k + 1] = s.count;
+					rowAt[r][k + 1] = t;
+					s.add(s.u(a) + t * (s.u(b) - s.u(a)), s.v(a) + t * (s.v(b) - s.v(a)), f[1], f[2], f[3]);
+				}
+				rowPoints[r][found.size() + 1] = b;
+				rowAt[r][found.size() + 1] = 1;
+			}
+			// the triangles: each place to the next, as the strip has them where neither
+			// edge got points, else zipped along the two, facing as the strip's do there
+			List<Integer> triangles = new ArrayList<Integer>();
+			for (int r = 0; r + 1 < rows; r++)
+			{
+				int a = 2 * r, b = a + 1, c = a + 2, d = a + 3;
+				float facing = area(s, a, b, c);
+				if (Math.abs(facing) < 1e-9f)
+					facing = area(s, c, b, d);
+				if (rowPoints[r].length == 2 && rowPoints[r + 1].length == 2)
+				{
+					add(triangles, a, b, c);
+					add(triangles, c, b, d);
+					continue;
+				}
+				int i = 0, j = 0, n = rowPoints[r].length - 1, m = rowPoints[r + 1].length - 1;
+				while (i < n || j < m)
+				{
+					int p, q, o;
+					if (j == m || i < n && rowAt[r][i + 1] <= rowAt[r + 1][j + 1])
+					{
+						p = rowPoints[r][i];
+						q = rowPoints[r][++i];
+						o = rowPoints[r + 1][j];
+					}
+					else
+					{
+						p = rowPoints[r + 1][j];
+						q = rowPoints[r + 1][++j];
+						o = rowPoints[r][i];
+					}
+					float turn = area(s, p, q, o);
+					if (Math.abs(turn) < 1e-9f)
+						continue;
+					if (turn * facing < 0)
+						add(triangles, p, o, q);
+					else
+						add(triangles, p, q, o);
+				}
+			}
+			int[] t = new int[triangles.size()];
+			for (int k = 0; k < t.length; k++)
+				t[k] = triangles.get(k);
+			s.setTriangles(t);
+		}
+	}
+
+	/**
+	 * Finds the points of the other pieces on one of a strip's edges across (see
+	 * transitions).
+	 *
+	 * @param s the strip
+	 * @param a its edge's first point
+	 * @param b its edge's second point
+	 * @param grid every side piece's points, by their cells (cell)
+	 * @return the points on the edge, each as how far along it (0 at a, 1 at b), then
+	 *         where it is; sorted along it
+	 */
+	private static List<float[]> pointsOn(Strip s, int a, int b, Map<Long, List<float[]>> grid)
+	{
+		List<float[]> found = new ArrayList<float[]>();
+		float ax = s.x(a), ay = s.y(a), az = s.z(a), ex = s.x(b) - ax, ey = s.y(b) - ay, ez = s.z(b) - az;
+		float length = (float) Math.sqrt(ex * ex + ey * ey);
+		if (length < 2 * IN_EDGE)
+			return found;
+		int x0 = (int) Math.floor(Math.min(ax, ax + ex) - 1), x1 = (int) Math.floor(Math.max(ax, ax + ex) + 1);
+		int y0 = (int) Math.floor(Math.min(ay, ay + ey) - 1), y1 = (int) Math.floor(Math.max(ay, ay + ey) + 1);
+		for (int x = x0; x <= x1; x++)
+			for (int y = y0; y <= y1; y++)
+				for (float[] p : grid.getOrDefault(cell(x, y), java.util.Collections.<float[]> emptyList()))
+				{
+					float px = p[0] - ax, py = p[1] - ay;
+					float t = (px * ex + py * ey) / (length * length);
+					float off = Math.abs(px * ey - py * ex) / length;
+					if (off > ON_EDGE || t * length < IN_EDGE || (1 - t) * length < IN_EDGE)
+						continue;
+					if (Math.abs(p[2] - (az + t * ez)) > EDGE_STEP)
+						continue;
+					boolean known = false;
+					for (float[] f : found)
+						known |= Math.abs(f[0] - t) * length < IN_EDGE;
+					if (!known)
+						found.add(new float[] { t, p[0], p[1], p[2] });
+				}
+		found.sort((f, g) -> Float.compare(f[0], g[0]));
+		return found;
+	}
+
+	/**
+	 * The grid's cell (1 m) a place is in.
+	 *
+	 * @param x the place's x, m
+	 * @param y the place's y, m
+	 * @return the cell's key
+	 */
+	private static long cell(float x, float y)
+	{
+		return ((long) Math.floor(x)) * 1000003L + (long) Math.floor(y);
+	}
+
+	/**
+	 * A triangle's area in plan, from three of a strip's points.
+	 *
+	 * @param s the strip
+	 * @param a the triangle's first point
+	 * @param b its second
+	 * @param c its third
+	 * @return twice its area, positive when its points go anticlockwise
+	 */
+	private static float area(Strip s, int a, int b, int c)
+	{
+		return (s.x(b) - s.x(a)) * (s.y(c) - s.y(a)) - (s.x(c) - s.x(a)) * (s.y(b) - s.y(a));
+	}
+
+	/**
+	 * Adds a triangle.
+	 *
+	 * @param triangles the triangles so far, three points each
+	 * @param a its first point
+	 * @param b its second
+	 * @param c its third
+	 */
+	private static void add(List<Integer> triangles, int a, int b, int c)
+	{
+		triangles.add(a);
+		triangles.add(b);
+		triangles.add(c);
+	}
+
 	/** the strips in the order trackgen makes them; empty ones are left out */
 	public final List<Strip>	strips	= new ArrayList<Strip>();
 	/** the terrain file shown with the track (see terrain()), or null when it wasn't asked for or isn't there */

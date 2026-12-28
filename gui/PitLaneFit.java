@@ -45,7 +45,14 @@ import utils.geo.OsmPits;
  * and the side runs from its edge to the lane, its surface kept too outside the
  * stalls;</li>
  * <li>the side is the lane and, away from the stalls, the grass out to a guard
- * rail just past it, so the barrier stands where the rail does;</li>
+ * rail just past it, so the barrier stands where the rail does; the barrier a
+ * side had that the fit moves more than BARRIER_MOVED from where it stood, with
+ * no rail at the lane's edge, isn't the lane's: the side gets none
+ * (BarrierSides.gapStyle);</li>
+ * <li>the lane is level across: the side's outer edge at its inner edge's height
+ * between the lane's ends (the pits, their entry and exit are level), whatever
+ * the ground's heights the side had; at the ends it keeps the heights of the
+ * track beside them, so there's no crack there;</li>
  * <li>where the lane leaves the track and where it joins it, the road narrows or
  * widens over it (OSM's track surface takes it in), so the side grows or shrinks
  * with the road and the lane's edge runs straight into the track's; the track
@@ -73,6 +80,13 @@ public final class PitLaneFit
 	public static final double	REACH		= 80;
 	/** a guard rail further than this past the lane isn't the lane's, m */
 	public static final double	MAX_RAIL	= 8;
+	/**
+	 * a barrier the fit moves further than this from where it stood (the side's
+	 * outer edge, which the barriers' import put on it) isn't where OpenStreetMap
+	 * has it, m: as far as a side's corner can be from a barrier and be on it
+	 * (utils.geo.FeaturesImport's ON_BARRIER)
+	 */
+	public static final double	BARRIER_MOVED	= 2;
 	/** the most of the lane OSM's outline can't be measured for (inside a hairpin), m */
 	public static final double	MAX_UNSEEN	= 150;
 	/** below this sine the ray grazes the outline: its crossing isn't the lane's width */
@@ -131,6 +145,11 @@ public final class PitLaneFit
 		public int					cuts;
 		/** how many of the sides fitted have strips of other surfaces across them */
 		public int					stripped;
+		/** how many places between the lane's ends had a side height levelled, and the most one was off level, m */
+		public int					levelled;
+		public double				levelledBy;
+		/** how many segments' barriers were taken away, left further from the lane's edge than a rail can be */
+		public int					barriersCleared;
 		public final List<String>	notes	= new ArrayList<String>();
 
 		public String report()
@@ -488,6 +507,31 @@ public final class PitLaneFit
 		for (int i = 0; i < m; i++)
 			if (!Double.isNaN(b[i].sideEnd) && Math.abs(b[i].sideEnd - b[i].side) > 0.01)
 				heights[i][0] = 0;
+		// the lane level across between its ends (the pits, their entry and exit are level): the side's heights were the
+		// ground's at the barrier it reached before (a slope down to a wall 20 m out, say), which the lane, narrower, would
+		// tilt by; the ends keep the track's beside them, so they meet it with no crack
+		for (int i = 1; i < m - 1; i++)
+		{
+			double h = heights[i][0];
+			if (!Double.isNaN(h) && Math.abs(h) > 0.001)
+			{
+				r.levelled++;
+				r.levelledBy = Math.max(r.levelledBy, Math.abs(h));
+			}
+			heights[i][0] = 0;
+		}
+		// where each segment's barrier stood before the fit (its side's outer edge from the road's edge at its ends), and its
+		// style: one the fit leaves far from the side's new edge isn't the lane's (below)
+		double[][] outerBefore = new double[Math.max(0, m - 1)][];
+		String[] barrierBefore = new String[Math.max(0, m - 1)];
+		for (int i = 0; i + 1 < m; i++)
+		{
+			utils.circuit.GameSides.State g = utils.circuit.GameSides.of(segs.get(ks.get(i)), !left, context);
+			double b0 = Double.isNaN(g.borderStartWidth) ? g.borderWidth : g.borderStartWidth;
+			double b1 = Double.isNaN(g.borderEndWidth) ? g.borderWidth : g.borderEndWidth;
+			outerBefore[i] = new double[] { b0 + g.sideStartWidth, b1 + g.sideEndWidth };
+			barrierBefore[i] = g.barrierStyle;
+		}
 		// the segment past the fit takes its border from the one before it, the fit's last: what the game has there now set
 		// on it, so its curb carries on past the pits
 		keepBorder(after, left, context);
@@ -517,6 +561,32 @@ public final class PitLaneFit
 				r.cuts++;
 			}
 		}
+		// away from the stalls, a barrier the side had that the fit moved off where it stood (a wall 20 m out at the foot of a
+		// slope, now at the lane's edge), with no rail at the lane's edge, isn't the lane's: none there (the barriers' import's
+		// own for a side with no barrier beside it), so it isn't built where nothing is
+		// (a side with none already, invisible or the game's no barrier, as one cut short of a curve's center gets, left so)
+		String gap = utils.circuit.BarrierSides.gapStyle(context), noBarrier = utils.circuit.BarrierSides.noBarrierStyle(context);
+		for (int i = 0; gap != null && i + 1 < m; i++)
+		{
+			if (stalls(b[i].along, bs, be, lap) && stalls(b[i + 1].along, bs, be, lap) || gap.equals(barrierBefore[i])
+				|| barrierBefore[i] != null && barrierBefore[i].equals(noBarrier))
+				continue;
+			if (railBeside(b[i]) || railBeside(b[i + 1]))
+				continue;
+			double end = Double.isNaN(b[i + 1].sideEnd) ? b[i + 1].side : b[i + 1].sideEnd;
+			double moved = Math.max(Math.abs(b[i].border + b[i].side - outerBefore[i][0]), Math.abs(b[i + 1].border + end - outerBefore[i][1]));
+			if (!(moved > BARRIER_MOVED))
+				continue;
+			SegmentSide side = left ? segs.get(ks.get(i)).getLeft() : segs.get(ks.get(i)).getRight();
+			side.setBarrierStyle(gap);
+			side.setBarrierWidth(0);
+			side.setBarrierHeight(0);
+			side.setBarrierSurface(null);
+			side.setBarrierLocked(false);
+			r.barriersCleared++;
+		}
+		if (r.barriersCleared > 0)
+			reshape(context);
 
 		// the surfaces across the sides fitted, from the ground they're on (OpenStreetMap's surface areas and run-offs, as Import
 		// features gives them): along the stalls the lane's asphalt is the pits', and ground no area covers keeps the side's surface
@@ -637,6 +707,15 @@ public final class PitLaneFit
 				+ "(past the track's curb where OpenStreetMap maps one there), the lane starting past it where there was no room.", r.wallAdded));
 		r.notes.add(String.format(Locale.US, "%s was split where the pit buildings start, and %s where they end (made one step, so the game's buildings stop there).",
 			startPiece.getName(), endPiece.getName()));
+		if (r.levelled > 0)
+			r.notes.add(String.format(Locale.US, "The lane is level across between its ends: %d of its side heights were the ground's at the barrier the side reached "
+				+ "before (up to %.2f m off level), and are level now.", r.levelled, r.levelledBy));
+		if (r.barriersCleared == 1)
+			r.notes.add(String.format(Locale.US, "1 segment on the pit side has no barrier now: its side became the lane's width, which left its barrier more than %.0f m "
+				+ "from where it stood, with no rail at the lane's edge.", BARRIER_MOVED));
+		else if (r.barriersCleared > 1)
+			r.notes.add(String.format(Locale.US, "%d segments on the pit side have no barrier now: their sides became the lane's width, which left their barriers more "
+				+ "than %.0f m from where they stood, with no rail at the lane's edge.", r.barriersCleared, BARRIER_MOVED));
 		if (r.stripped > 0)
 			r.notes.add(String.format(Locale.US, "%d of the sides fitted have strips across them with the surfaces of the ground OpenStreetMap maps there "
 				+ "(its run-offs and surface areas, painted ones painted asphalt; along the stalls the lane's asphalt is the pits').", r.stripped));
@@ -945,6 +1024,13 @@ public final class PitLaneFit
 				: v[lo] + (v[hi] - v[lo]) * (b[i].along - b[lo].along) / (b[hi].along - b[lo].along);
 			put.put(b[i], value);
 		}
+	}
+
+	/** @return whether OpenStreetMap has a rail just past the lane's edge here, near enough to be the lane's (MAX_RAIL) */
+	private static boolean railBeside(Across x)
+	{
+		double past = x.rail - x.outer;
+		return x.measured && past > 0.3 && past < MAX_RAIL;
 	}
 
 	private static boolean stalls(double along, double bs, double be, double lap)

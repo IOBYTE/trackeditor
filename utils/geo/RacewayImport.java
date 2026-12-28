@@ -102,6 +102,11 @@ public final class RacewayImport
 
 	/** the ways the lap is made of: the layout's, or the raceways' main circuit */
 	public List<Raceways.Way>				mainWays			= new ArrayList<Raceways.Way>();
+	/**
+	 * the raceways a layout leaves out that join up its ways into a lap, when they
+	 * don't on their own (Raceways.joining): in mainWays too; empty for none
+	 */
+	public List<Raceways.Way>				layoutJoined		= new ArrayList<Raceways.Way>();
 
 	/** the crossings the track's ways have with others, as OpenStreetMap orders them */
 	public List<RacewayCrossings.Crossing>	crossings			= new ArrayList<RacewayCrossings.Crossing>();
@@ -280,6 +285,44 @@ public final class RacewayImport
 		}
 		forgetCrossings();
 		mainWays = layout != null ? layout.ways : Raceways.mainCircuit(ways, leaveOut);
+		// a layout whose ways don't make a lap on their own (its relation leaves a piece
+		// out): the raceways that join its loose ends, when they make one with them
+		layoutJoined = new ArrayList<Raceways.Way>();
+		if (layout != null && RacewayLoop.build(layout.ways, TRY_WIDTH) == null)
+		{
+			List<Raceways.Way> joining = Raceways.joining(layout.ways, Raceways.racing(allWays, leaveOut));
+			List<Raceways.Way> with = new ArrayList<Raceways.Way>(layout.ways);
+			with.addAll(joining);
+			if (!joining.isEmpty() && RacewayLoop.build(with, TRY_WIDTH) != null)
+			{
+				mainWays = with;
+				layoutJoined = joining;
+			}
+		}
+	}
+
+	/** the width a lap's tried with to see whether ways make one, m: any does */
+	private static final double	TRY_WIDTH	= 12;
+
+	/**
+	 * @return what joins up the layout's ways (layoutJoined), as the import says it:
+	 *         how many ways, their ids and how long they are; null when nothing does
+	 */
+	public String layoutJoinedReport()
+	{
+		if (layoutJoined.isEmpty())
+			return null;
+		double length = 0;
+		List<String> ids = new ArrayList<String>();
+		for (Raceways.Way w : layoutJoined)
+		{
+			double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(w.lat[0]));
+			for (int i = 1; i < w.lat.length; i++)
+				length += Math.hypot((w.lat[i] - w.lat[i - 1]) * ky, (w.lon[i] - w.lon[i - 1]) * kx);
+			ids.add(w.id != 0 ? Long.toString(w.id) : "?");
+		}
+		return String.format(Locale.US, "its ways don't join up on their own: joined by %d raceway way%s it leaves out (way %s, %.1f m)", layoutJoined.size(),
+			layoutJoined.size() == 1 ? "" : "s", String.join(", ", ids), length);
 	}
 
 	/**
@@ -911,6 +954,8 @@ public final class RacewayImport
 		line.accept("OpenStreetMap's data as of", osm != null ? osm : "not known");
 		line.accept("Circuit", layout != null ? layout.toString() + " (relation " + layout.id + ")"
 			: "the main circuit of the raceways, leaving out " + leaveOut);
+		if (layout != null && layoutJoinedReport() != null)
+			line.accept("Layout", layoutJoinedReport());
 		if (loop != null)
 		{
 			double[] at = loop.latLon(loop.x[loopStart], loop.y[loopStart]);

@@ -43,6 +43,13 @@ left as it is. Along the stalls the side reaches the front of the pit buildings
 (the game builds them at its outer edge), and the pits reach from the box line (a
 line painted along the lane, else where the lane widens) out to it. Where the lane
 cuts across the inside of a curve, past its center, the sides stop short of the
-center and of each other: the report says for how much of the lane. Of the
+center and of each other: the report says for how much of the lane. The lane is
+level across between its ends, whatever heights the side had (the barriers'
+import's, the ground's at the barrier it reached); at its ends it keeps the
+track's beside it, so there's no crack. Away from the stalls, a barrier the fit
+moves more than 2 m from where it stood, with no rail at the lane's edge, isn't
+the lane's: the side gets none there (an invisible barrier, as the barriers'
+import gives a side with no barrier beside it). The report says how many of
+each. Of the
 development tracks only COTA has an outline for its pit lane; the older Austin
 imports (`austin`, `austin7`, `austin8`) do too, and also fit with nothing new.

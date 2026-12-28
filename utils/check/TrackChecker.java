@@ -1548,8 +1548,12 @@ public class TrackChecker
 	 * flat strip from its inner edge to its outer one, and where one's inner edge is
 	 * further out than the other's (a run-off ending square beside a curb, say) or
 	 * their heights differ, the two don't meet but at their ends, and the sky shows
-	 * through the crack between them, as wide as they are apart in height. Reported
-	 * for each segment where the widest is more than SIDE_CRACK, once per hand.
+	 * through the crack between them, as wide as they are apart in height. A side
+	 * wider on one side of the joint than on the other meets the narrower one only
+	 * where both tilt the same. Reported for each segment where the widest is more
+	 * than SIDE_CRACK, once per hand; with the experimental preference (CSR), more
+	 * than SIDE_CRACK_EXPERIMENTAL, as its sides' heights are set to meet (the
+	 * features import gives the two sides on each hand one slope where they meet).
 	 */
 	private void checkSideCracks()
 	{
@@ -1565,9 +1569,11 @@ public class TrackChecker
 		if (track == null || track.segs.size() < 2)
 			return;
 		int n = track.segs.size();
+		double limit = trackContext.getVariableBorderWidth() ? SIDE_CRACK_EXPERIMENTAL : SIDE_CRACK;
 		for (int side = 0; side < 2; side++)
 		{
-			// the widest crack where each segment starts (from the step before), and how far out it is
+			// the widest crack where each segment starts (from the step before), how far out
+			// it is, and whether the side is wider on one side of the joint (1) or not (0)
 			java.util.Map<String, double[]> worst = new java.util.LinkedHashMap<String, double[]>();
 			java.util.Map<String, String> before = new java.util.HashMap<String, String>();
 			for (int i = 0; i < n; i++)
@@ -1584,8 +1590,10 @@ public class TrackChecker
 					|| Math.abs(ending[0][2] - starting[0][2]) > SIDE_CRACK)
 					continue;
 				double[] crack = crack(ending, starting);
-				if (crack == null || crack[0] <= SIDE_CRACK)
+				if (crack == null || crack[0] <= limit)
 					continue;
+				boolean wider = Math.abs(ending[ending.length - 1][0] - starting[starting.length - 1][0]) > 0.01;
+				crack = new double[] { crack[0], crack[1], wider ? 1 : 0 };
 				double[] was = worst.get(b.name);
 				if (was == null || crack[0] > was[0])
 				{
@@ -1599,11 +1607,13 @@ public class TrackChecker
 				Segment segment = trackData.getSegments().getSegmentFromName(e.getKey());
 				String from = before.get(e.getKey());
 				boolean within = from != null && from.equals(e.getKey());
+				double apart = e.getValue()[0];
 				report.append("Segment " + e.getKey() + ": on the " + hand + ", the border and side " + (within ? "of one step and the next" : "where it starts and where " + from + " ends")
-					+ " don't meet: they're " + String.format(java.util.Locale.US, "%.0f cm", e.getValue()[0] * 100) + " apart in height "
-					+ metres(e.getValue()[1]) + " out from the road's edge, and the sky shows through the crack between them. "
-					+ "Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across.\n",
-					segment(segment, side == 0 ? "Right" : "Left"));
+					+ " don't meet: they're " + (apart < 0.01 ? String.format(java.util.Locale.US, "%.0f mm", apart * 1000) : String.format(java.util.Locale.US, "%.0f cm", apart * 100))
+					+ " apart in height " + metres(e.getValue()[1]) + " out from the road's edge, and the sky shows through the crack between them. "
+					+ "Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across"
+					+ (e.getValue()[2] > 0 ? ": the side is wider on one side of the joint, so the two should tilt as one there, the narrower one's outer corner as high as the wider one's edge across from it (the features import gives them one slope where they meet)" : "")
+					+ ".\n", segment(segment, side == 0 ? "Right" : "Left"));
 			}
 		}
 	}
@@ -1870,8 +1880,12 @@ public class TrackChecker
 	/** how near two segments' corners at their ends are to be a zipper's nose, m (BarrierSides.CLOSE), and the step between them it reports */
 	private static final double	SEAM_NEAR		= 0.6, SEAM_NEAR_STEP = 0.1;
 
-	/** how far apart in height the strips where two steps meet may be before it is a crack, m */
-	private static final double	SIDE_CRACK	= 0.02;
+	/**
+	 * how far apart in height the strips where two steps meet may be before it is a
+	 * crack, m; with the experimental preference (CSR), whose sides' heights are set
+	 * to meet: a crack of a millimetre or two already shows as a dotted line
+	 */
+	private static final double	SIDE_CRACK	= 0.02, SIDE_CRACK_EXPERIMENTAL = 0.001;
 
 	/** @return whether the lap's last step's end is its first's start there (a closed track) */
 	private static boolean trackClosesForCracks(utils.circuit.GameTrack.Seg last, utils.circuit.GameTrack.Seg first, int side)

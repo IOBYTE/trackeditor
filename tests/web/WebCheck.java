@@ -805,6 +805,10 @@ public class WebCheck
 
 	private static void send(HttpExchange x, int code, byte[] body) throws IOException
 	{
+		// what was sent read first: Java 8's server closes the connection when the
+		// request's body is left unread, and Java 8's client then sends the next
+		// request on it, which fails before it gets here and uses up a try
+		readAll(x.getRequestBody());
 		x.sendResponseHeaders(code, body.length == 0 ? -1 : body.length);
 		if (body.length > 0)
 			x.getResponseBody().write(body);

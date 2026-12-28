@@ -95,9 +95,11 @@ public final class OsmImportDialog extends JDialog
 	/** how far the center line's and the outline's smoothing splines through OpenStreetMap's points may be from them (RacewayLoop, SmoothingSpline) */
 	private final JTextField		splineTolField		= new JTextField(number(utils.geo.SmoothingSpline.TOLERANCE), 4);
 	private final JCheckBox			barriersCheck		= new JCheckBox("Then add barriers from OpenStreetMap", true);
-	/** Get Background Image after the import (and after the barriers, when they're added too) */
+	/** Pits from OpenStreetMap after the import (and after the barriers, when they're added too) */
+	private final JCheckBox			pitsCheck			= new JCheckBox("Then add the pits from OpenStreetMap", true);
+	/** Get Background Image after the import (and after the barriers and the pits, when they're asked for too) */
 	private final JCheckBox			backgroundCheck		= new JCheckBox("Then get a background image", true);
-	/** the terrain's elevation map made after the import (and after the barriers, when they're added too) */
+	/** the terrain's elevation map made after the import (and after the barriers and the pits, when they're asked for too) */
 	private final JCheckBox			elevationMapCheck	= new JCheckBox("Then generate a terrain elevation map", true);
 	/** whether the barriers can be added: as File > Import shows them (EditorFrame.barriersShown) */
 	private final boolean			barriersAllowed;
@@ -160,6 +162,12 @@ public final class OsmImportDialog extends JDialog
 	public String elevationSource()
 	{
 		return imp.heights != null ? imp.heightsSource : null;
+	}
+
+	/** @return whether to open Pits from OpenStreetMap after the import (OsmPitsDialog), after the barriers */
+	public boolean wantsPits()
+	{
+		return barriersAllowed && pitsCheck.isSelected();
 	}
 
 	/** @return whether to get a background image after the import (BackgroundImageDialog) */
@@ -291,6 +299,7 @@ public final class OsmImportDialog extends JDialog
 		line.accept("border margin", number(Double.isNaN(margin) ? utils.circuit.TerrainGeneration.DEFAULT_BORDER_MARGIN : margin));
 		section.comment(utils.OsmTrackImport.BORDER_MARGIN_COMMENT);
 		control.accept("then barriers", barriersCheck);
+		control.accept("then pits", pitsCheck);
 		control.accept("then background image", backgroundCheck);
 		control.accept("then elevation map", elevationMapCheck);
 		section.comment("lengths in m, the heading tolerance in rad");
@@ -719,12 +728,23 @@ public final class OsmImportDialog extends JDialog
 		// where the track keeps where it is on the earth (every game: in its file or its project)
 		if (barriersAllowed)
 			row(p, c, null, flow(barriersCheck));
-		// last, after the barriers: adding them builds the track again, which starts its
-		// project and terrain settings afresh
-		backgroundCheck.setToolTipText("<html>After the import (and after the barriers, when they're added too), Get Background Image opens:<br>"
+		// after the barriers: adding them fits the track again, which would leave the pit
+		// lane behind. Shown and checked as the barriers are (File > Import shows Pits from
+		// OpenStreetMap as it does Features from OpenStreetMap; Fit the Lane needs CSR's
+		// experimental borders)
+		pitsCheck.setToolTipText("<html>After the import (and after the barriers, when they're added too), Pits from OpenStreetMap opens:<br>"
+			+ "what OpenStreetMap has for the pits beside the track, from the raceways the import keeps, with Fit the Lane to fit<br>"
+			+ "the pit lane, the pit wall and the pits to it (CSR, experimental). It doesn't block the editor, so the map can be looked at;<br>"
+			+ "the background image and the elevation map, when they're asked for too, come once it's closed.</html>");
+		pitsCheck.setSelected(variableWidths);
+		if (barriersAllowed)
+			row(p, c, null, flow(pitsCheck));
+		// last, after the barriers and the pits: adding the barriers builds the track again,
+		// which starts its project and terrain settings afresh
+		backgroundCheck.setToolTipText("<html>After the import (and after the barriers and the pits, when they're asked for too), Get Background Image opens:<br>"
 			+ "an aerial image where the track is, turned and scaled to it.</html>");
 		row(p, c, null, flow(backgroundCheck));
-		elevationMapCheck.setToolTipText("<html>After the import (and after the barriers and the background image, when they're asked for too),<br>"
+		elevationMapCheck.setToolTipText("<html>After the import (and after the barriers, the pits and the background image, when they're asked for too),<br>"
 			+ "Generate Elevation Map opens: the ground's real heights around the track, for the terrain trackgen adds,<br>"
 			+ "from the same source as the track's heights when they were downloaded. It sets the Elevation Map,<br>"
 			+ "Minimum Altitude and Maximum Altitude in Properties &gt; Terrain.</html>");
@@ -988,6 +1008,8 @@ public final class OsmImportDialog extends JDialog
 			racewayInfo.setText("No raceways there: check the search center and radius");
 		else if (imp.mainWays.isEmpty())
 			racewayInfo.setText(imp.allWays.size() + " raceway ways, none joined into a circuit: check Leave out");
+		else if (chosenLayout() != null && imp.layoutJoinedReport() != null)
+			racewayInfo.setText(html(String.format(Locale.US, "Layout: %d ways, %.2f km: %s", imp.mainWays.size(), length / 1000, imp.layoutJoinedReport()), null));
 		else if (chosenLayout() != null)
 			racewayInfo.setText(String.format(Locale.US, "Layout: %d ways, %.2f km, as OpenStreetMap maps it", imp.mainWays.size(), length / 1000));
 		else
@@ -1841,7 +1863,8 @@ public final class OsmImportDialog extends JDialog
 			// with its center line's spline, its outline's edges, the kerbs' ends and the heights
 			result = imp.fit(options, kerbCheck.isSelected());
 			importedSettings = imp.describe(options, chosenLayout(), excludeField.getText(), kerbCheck.isSelected(),
-				(wantsBarriers() ? "barriers" : "no barriers") + ", " + (wantsBackgroundImage() ? "a background image" : "no background image") + ", "
+				(wantsBarriers() ? "barriers" : "no barriers") + ", " + (wantsPits() ? "the pits" : "no pits") + ", "
+					+ (wantsBackgroundImage() ? "a background image" : "no background image") + ", "
 					+ (wantsElevationMap() ? "an elevation map" : "no elevation map"), utils.EditorJar.created(), result);
 		}
 		catch (RuntimeException e)

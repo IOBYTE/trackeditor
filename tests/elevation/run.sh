@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks how fine the import's elevation data is and what it's used for, Baden-Wuerttemberg's DGM1, the Welsh Government's LiDAR, Google's GEM-15, Sao Paulo's LiDAR point cloud, Spain's PNOA-LiDAR, the heights the point clouds give, and how an edge off where the other edge and the middle aren't is put right and each edge's crossfall from the middle smoothed (see ElevationCheck.java, BwDgm1Check.java, WalesCheck.java, Gem15Check.java, SaoPauloCheck.java, SpainLidarCheck.java, CloudFitCheck.java, EdgeRepairCheck.java and README.md).
+# Checks how fine the import's elevation data is and what it's used for, Baden-Wuerttemberg's DGM1, the Welsh Government's LiDAR, Canada's HRDEM, Emilia-Romagna's LIDAR, Google's GEM-15, Sao Paulo's LiDAR point cloud, Spain's PNOA-LiDAR, the heights the point clouds give, and how an edge off where the other edge and the middle aren't is put right and each edge's crossfall from the middle smoothed (see ElevationCheck.java, BwDgm1Check.java, WalesCheck.java, CanadaCheck.java, EmiliaRomagnaCheck.java, Gem15Check.java, SaoPauloCheck.java, SpainLidarCheck.java, CloudFitCheck.java, EdgeRepairCheck.java and README.md).
 #   run.sh path/to/trackeditor.jar
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -18,7 +18,7 @@ for lib in "$(dirname "$jar")"/*.jar; do
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/ElevationCheck.java")" "$(native "$here/BwDgm1Check.java")" "$(native "$here/WalesCheck.java")" "$(native "$here/Gem15Check.java")" "$(native "$here/SaoPauloCheck.java")" "$(native "$here/SpainLidarCheck.java")" "$(native "$here/CloudFitCheck.java")" "$(native "$here/EdgeRepairCheck.java")" || exit 2
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/ElevationCheck.java")" "$(native "$here/BwDgm1Check.java")" "$(native "$here/WalesCheck.java")" "$(native "$here/CanadaCheck.java")" "$(native "$here/EmiliaRomagnaCheck.java")" "$(native "$here/Gem15Check.java")" "$(native "$here/SaoPauloCheck.java")" "$(native "$here/SpainLidarCheck.java")" "$(native "$here/CloudFitCheck.java")" "$(native "$here/EdgeRepairCheck.java")" || exit 2
 java -cp "$(native "$classes")$sep$cp" utils.geo.ElevationCheck 2>&1 | grep -v "^Picked up "
 status=${PIPESTATUS[0]}
 # Baden-Wuerttemberg's DGM1, against a made-up Open GeoData portal on this computer
@@ -26,6 +26,12 @@ java -cp "$(native "$classes")$sep$cp" utils.geo.BwDgm1Check 2>&1 | grep -v "^Pi
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 # the Welsh Government's LiDAR, against a made-up cloud-optimised GeoTIFF on this computer
 java -cp "$(native "$classes")$sep$cp" utils.geo.WalesCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# Canada's HRDEM mosaic, against made-up cloud-optimised GeoTIFF tiles on this computer
+java -cp "$(native "$classes")$sep$cp" utils.geo.CanadaCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# Emilia-Romagna's LIDAR, against made-up coverage services on this computer
+java -cp "$(native "$classes")$sep$cp" utils.geo.EmiliaRomagnaCheck 2>&1 | grep -v "^Picked up "
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 # Google's GEM-15, against a made-up bucket with one square of it on this computer
 java -cp "$(native "$classes")$sep$cp" utils.geo.Gem15Check 2>&1 | grep -v "^Picked up "

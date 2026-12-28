@@ -3120,7 +3120,10 @@ public abstract class ElevationSource
 	 * each covering part of the region: Imola and Faenza in 2022), from its coverage
 	 * services, a piece of about 330 m at a time: at each point the newest survey
 	 * with a height there. Where none has one, EU-DEM's (25 m). What's downloaded is
-	 * kept between sessions (pieces with no data too), and not asked for again.
+	 * kept between sessions (pieces with no data too), and not asked for again. A
+	 * survey's service answers 404 for a piece that's wholly off its rectangle (on
+	 * its own grid, UTM 32N), where it has nothing: the next survey's taken, once the
+	 * service itself is seen to be there, and that answer's kept too.
 	 */
 	public static final ElevationSource			EMILIA_ROMAGNA	= new ElevationSource("emilia-romagna-dtm", "Emilia-Romagna LIDAR DTM, 0.5 m (Italy)",
 		"DTM 0,5x0,5m RER 2022, 2023-24 and 2025-26 (Regione Emilia-Romagna, CC BY 4.0) via its WCS; elsewhere EU-DEM", 0.5, 2)
@@ -3131,6 +3134,8 @@ public abstract class ElevationSource
 		private static final double	PIXEL		= 0.5;
 		/** where downloads are kept between sessions: the pieces as downloaded (GeoTIFFs), by survey and place */
 		private final java.io.File	kept		= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "emilia-romagna");
+		/** the services seen to be there this session (their addresses): a 404 from one is a piece off its survey */
+		private final java.util.Set<String>	there	= java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
 		@Override
 		public boolean covers(double lat, double lon)
@@ -3166,6 +3171,8 @@ public abstract class ElevationSource
 					if (left.isEmpty())
 						break;
 					GeoTiff tiff = piece(survey, i, j);
+					if (tiff == null)
+						continue;
 					List<Integer> still = new ArrayList<Integer>();
 					for (int p : left)
 					{
@@ -3202,10 +3209,16 @@ public abstract class ElevationSource
 			return z;
 		}
 
-		/** @return a survey's piece i across and j up (TILE_LON by TILE_LAT), as kept, else downloaded and kept */
+		/**
+		 * @return a survey's piece i across and j up (TILE_LON by TILE_LAT), as kept, else
+		 *         downloaded and kept; null where the survey has nothing (its service's 404
+		 *         for a piece off its rectangle), kept as such too
+		 */
 		private GeoTiff piece(String survey, long i, long j) throws IOException
 		{
-			java.io.File file = new java.io.File(kept, survey + "-" + i + "-" + j + ".tif");
+			java.io.File file = new java.io.File(kept, survey + "-" + i + "-" + j + ".tif"), none = new java.io.File(kept, survey + "-" + i + "-" + j + ".none");
+			if (none.isFile())
+				return null;
 			if (file.isFile())
 				try
 				{
@@ -3223,7 +3236,26 @@ public abstract class ElevationSource
 				"?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=1&CRS=EPSG:4326&BBOX=%.6f,%.6f,%.6f,%.6f&WIDTH=%d&HEIGHT=%d&FORMAT=GeoTIFF",
 				west, south, east, north, width, height);
 			pause(200);
-			byte[] bytes = Web.get(url);
+			byte[] bytes;
+			try
+			{
+				bytes = Web.get(url);
+			}
+			catch (IOException ex)
+			{
+				if (Web.isCancelled(ex) || Web.statusCode(ex) != 404 || !serviceThere(survey))
+					throw ex;
+				try
+				{
+					kept.mkdirs();
+					none.createNewFile();
+				}
+				catch (IOException | RuntimeException e)
+				{
+					// asked again next time
+				}
+				return null;
+			}
 			if (bytes.length < 4 || !(bytes[0] == 'I' && bytes[1] == 'I' || bytes[0] == 'M' && bytes[1] == 'M'))
 			{
 				String text = Web.text(bytes).replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
@@ -3242,6 +3274,26 @@ public abstract class ElevationSource
 				// downloaded again next time
 			}
 			return tiff;
+		}
+
+		/** @return whether a survey's service is there (its capabilities), asked once a session */
+		private boolean serviceThere(String survey) throws IOException
+		{
+			String service = emiliaRomagnaWcs + survey;
+			if (there.contains(service))
+				return true;
+			try
+			{
+				Web.get(service + "?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCapabilities");
+			}
+			catch (IOException ex)
+			{
+				if (Web.isCancelled(ex))
+					throw ex;
+				return false;
+			}
+			there.add(service);
+			return true;
 		}
 	};
 
@@ -3772,23 +3824,32 @@ public abstract class ElevationSource
 		{ 45.45, 10.70 }, { 45.80, 10.90 }, { 46.05, 10.60 }, { 46.65, 10.55 }, { 46.70, 10.10 }, { 46.45, 10.05 }, { 46.30, 9.60 },
 		{ 46.55, 9.35 }, { 46.20, 9.10 }, { 46.00, 9.08 }, { 45.82, 9.05 }, { 45.85, 8.98 }, { 45.98, 8.85 } };
 
-	/** NRCan's coverage service for its HRDEM mosaic (CanElevation series): the LIDAR terrain model, "dtm" */
-	public static String	canadaWcs		= "https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic";
-	/** the pixels across a square asked for from it, each about 1 m on the ground */
-	public static int		canadaPixels	= 512;
+	/**
+	 * where NRCan keeps its HRDEM mosaic at 1 m (CanElevation series): its
+	 * cloud-optimised GeoTIFFs on AWS's open data registry, a terrain model ("dtm")
+	 * for each tile
+	 */
+	public static String	canadaCogs		= "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m";
 
 	/**
 	 * Canada's HRDEM mosaic (Natural Resources Canada, 1 m, from airborne LIDAR,
-	 * Open Government Licence - Canada): squares of about 512 m around the track from
-	 * its WCS, in Web Mercator with pixels of about a meter on the ground (the
-	 * scale for the latitude to the nearest degree, so squares at the same place
-	 * are the same), kept in ~/.trackeditor/canada. Where it has no data (it covers
-	 * the populated south, not all the north): SRTM, or Copernicus north of 60.
+	 * Open Government Licence - Canada): 500 km tiles on Canada Atlas Lambert
+	 * (EPSG:3979), cloud-optimised GeoTIFFs a place's pixels are read from a part at a
+	 * time (RemoteTiff), at full resolution or the overview as fine as asked for.
+	 * Tile i_j has its lower left corner at x -3000 km + 500 km i, y -1500 km + 500 km
+	 * j; a tile at the mosaic's edge reaches into the next square, which has none of
+	 * its own (5_3 50 km south, 7_8 and 11_4 50 km east). Where it has no data (it
+	 * covers the populated south, not all the north): SRTM, or Copernicus north of 60.
+	 * (NRCan's coverage service, WCS, closes on April 1st 2027 and already turns
+	 * requests away; its catalog, STAC, finds the same tiles.)
 	 */
 	public static final ElevationSource			CANADA		= new ElevationSource("hrdem", "HRDEM, 1 m (Canada)",
-		"HRDEM Mosaic, CanElevation Series (Natural Resources Canada, Open Government Licence - Canada) via its WCS; elsewhere SRTM", 1, 2)
+		"HRDEM Mosaic, CanElevation Series (Natural Resources Canada, Open Government Licence - Canada), its cloud-optimised GeoTIFFs; elsewhere SRTM", 1, 2)
 	{
-		private final java.io.File	kept	= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "canada");
+		/** the tiles' size and the grid's lower left corner, EPSG:3979 m */
+		private static final double	TILE	= 500000, WEST = -3000000, SOUTH = -1500000;
+		/** the tiles opened (null for one that isn't there), by name */
+		private final java.util.Map<String, RemoteTiff> opened = new java.util.HashMap<String, RemoteTiff>();
 
 		@Override
 		public boolean covers(double lat, double lon)
@@ -3797,52 +3858,142 @@ public abstract class ElevationSource
 		}
 
 		@Override
+		public boolean sendsAreas()
+		{
+			return true;
+		}
+
+		@Override
 		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
 		{
 			double[] z = new double[lat.length];
 			Arrays.fill(z, Double.NaN);
-			int pixels = canadaPixels;
-			// the points by square: the latitude's degree (the scale), and the square across and up
-			double[][] xy = new double[lat.length][];
-			java.util.Map<String, List<Integer>> squares = new java.util.TreeMap<String, List<Integer>>();
+			double[] x = new double[lat.length], y = new double[lat.length];
+			java.util.Map<RemoteTiff, List<Integer>> byTile = new java.util.LinkedHashMap<RemoteTiff, List<Integer>>();
 			for (int i = 0; i < lat.length; i++)
 			{
 				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
 					continue;
-				xy[i] = Projections.WEB_MERCATOR.project(lat[i], lon[i]);
-				long band = Math.round(lat[i]);
-				double size = pixels / Math.cos(Math.toRadians(band));
-				String key = band + " " + (long) Math.floor(xy[i][0] / size) + " " + (long) Math.floor(xy[i][1] / size);
-				List<Integer> points = squares.get(key);
+				double[] xy = Projections.CANADA_ATLAS_LAMBERT.project(lat[i], lon[i]);
+				RemoteTiff tiff = tileAt(xy[0], xy[1]);
+				if (tiff == null)
+					continue;
+				x[i] = xy[0];
+				y[i] = xy[1];
+				List<Integer> points = byTile.get(tiff);
 				if (points == null)
-					squares.put(key, points = new ArrayList<Integer>());
+					byTile.put(tiff, points = new ArrayList<Integer>());
 				points.add(i);
 			}
-			int asked = 0;
-			for (java.util.Map.Entry<String, List<Integer>> square : squares.entrySet())
+			for (java.util.Map.Entry<RemoteTiff, List<Integer>> e : byTile.entrySet())
 			{
-				String[] k = square.getKey().split(" ");
-				GeoTiff tiff = square(Long.parseLong(k[0]), Long.parseLong(k[1]), Long.parseLong(k[2]), pixels);
-				for (int p : square.getValue())
-					z[p] = tiff.at(xy[p][0], xy[p][1]);
-				asked += square.getValue().size();
-				Web.check(progress == null || progress.done(asked, lat.length));
+				RemoteTiff tiff = e.getKey();
+				double[] px = new double[e.getValue().size()], py = new double[px.length];
+				for (int k = 0; k < px.length; k++)
+				{
+					px[k] = x[e.getValue().get(k)];
+					py[k] = y[e.getValue().get(k)];
+				}
+				tiff.loadPoints(0, px, py, progress);
+				for (int i : e.getValue())
+					z[i] = tiff.at(0, x[i], y[i]);
 			}
 			fillIn(z, lat, lon, progress);
 			return z;
 		}
 
-		/** @return the square i across and j up (in the band's scale), as kept, else downloaded and kept */
-		private GeoTiff square(long band, long i, long j, int pixels) throws IOException
+		/** The heights over the box: its outline on the grid (points along its sides), at the overview as fine as asked for. */
+		@Override
+		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress)
+			throws IOException
 		{
-			double pixel = 1 / Math.cos(Math.toRadians(band)), size = pixels * pixel;
-			double x0 = i * size, y0 = j * size;
-			// WCS 1.1's box runs between the corner pixels' centers
-			String url = canadaWcs + String.format(Locale.US,
-				"?service=WCS&version=1.1.1&request=GetCoverage&identifier=dtm&format=image/geotiff"
-					+ "&BoundingBox=%.4f,%.4f,%.4f,%.4f,urn:ogc:def:crs:EPSG::3857&GridBaseCRS=urn:ogc:def:crs:EPSG::3857&GridOffsets=%.7f,%.7f",
-				x0 + pixel / 2, y0 + pixel / 2, x0 + size - pixel / 2, y0 + size - pixel / 2, pixel, -pixel);
-			return withoutNoData(keptTiff(new java.io.File(kept, band + "_" + i + "_" + j + "_" + pixels + ".tif"), url, "HRDEM"));
+			final int along = 16;
+			double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
+			for (int k = 0; k <= along; k++)
+			{
+				double t = (double) k / along;
+				for (double[] ll : new double[][] { { south, west + (east - west) * t }, { north, west + (east - west) * t }, { south + (north - south) * t, west },
+					{ south + (north - south) * t, east } })
+				{
+					double[] xy = Projections.CANADA_ATLAS_LAMBERT.project(ll[0], ll[1]);
+					x0 = Math.min(x0, xy[0]);
+					y0 = Math.min(y0, xy[1]);
+					x1 = Math.max(x1, xy[0]);
+					y1 = Math.max(y1, xy[1]);
+				}
+			}
+			final List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
+			final List<Integer> levels = new ArrayList<Integer>();
+			for (long j = (long) Math.floor((y0 - SOUTH) / TILE); j <= (long) Math.floor((y1 - SOUTH) / TILE); j++)
+				for (long i = (long) Math.floor((x0 - WEST) / TILE); i <= (long) Math.floor((x1 - WEST) / TILE); i++)
+				{
+					// a point of the box in this square of the grid finds its tile
+					double cx = Math.max(x0, Math.min(x1, WEST + (i + 0.5) * TILE)), cy = Math.max(y0, Math.min(y1, SOUTH + (j + 0.5) * TILE));
+					RemoteTiff tiff = tileAt(cx, cy);
+					if (tiff == null || tiles.contains(tiff))
+						continue;
+					int level = tiff.levelFor(Math.max(resolution, 1e-3));
+					tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress);
+					tiles.add(tiff);
+					levels.add(level);
+				}
+			if (tiles.isEmpty())
+				throw new IOException("HRDEM: no tile there");
+			return (lat, lon) -> {
+				double[] xy = Projections.CANADA_ATLAS_LAMBERT.project(lat, lon);
+				for (int k = 0; k < tiles.size(); k++)
+					if (tiles.get(k).contains(xy[0], xy[1]))
+						return tiles.get(k).at(levels.get(k), xy[0], xy[1]);
+				return Double.NaN;
+			};
+		}
+
+		/**
+		 * @return the tile with a point (EPSG:3979 m), or null where there's none: its
+		 *         square's, else a neighbour's that reaches into it
+		 */
+		private RemoteTiff tileAt(double x, double y) throws IOException
+		{
+			long i = (long) Math.floor((x - WEST) / TILE), j = (long) Math.floor((y - SOUTH) / TILE);
+			RemoteTiff tiff = tile(i, j);
+			if (tiff != null && tiff.contains(x, y))
+				return tiff;
+			for (long dj = -1; dj <= 1; dj++)
+				for (long di = -1; di <= 1; di++)
+				{
+					if (di == 0 && dj == 0)
+						continue;
+					tiff = tile(i + di, j + dj);
+					if (tiff != null && tiff.contains(x, y))
+						return tiff;
+				}
+			return null;
+		}
+
+		/** @return tile i_j, opened once a session (its header and directories), or null where there's none (404) */
+		private RemoteTiff tile(long i, long j) throws IOException
+		{
+			String key = i + "_" + j, url = canadaCogs + "/" + key + "-mosaic-1m-dtm.tif";
+			synchronized (opened)
+			{
+				if (opened.containsKey(url))
+					return opened.get(url);
+			}
+			RemoteTiff found = null;
+			try
+			{
+				found = RemoteTiff.open(url);
+			}
+			catch (IOException ex)
+			{
+				if (Web.isCancelled(ex) || Web.statusCode(ex) != 404)
+					throw ex;
+			}
+			synchronized (opened)
+			{
+				opened.put(url, found);
+			}
+			return found;
 		}
 	};
 
