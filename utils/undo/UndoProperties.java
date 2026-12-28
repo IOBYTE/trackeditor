@@ -18,8 +18,9 @@ import utils.circuit.Reliefs;
 /**
  * Undoes the changes Ok in the Properties dialog made, as one step: everything
  * the track data holds except its segments (pit generation, the only tab that
- * changes segments, adds its own steps when Apply is pressed), and the
- * background image.
+ * changes segments, adds its own steps when Apply is pressed), the background
+ * image, and the project's other settings the tabs set (Settings: what's drawn
+ * over the image, trackgen's start bridge and height bands).
  *
  * Make it before the tabs apply their changes and call captureAfter() once
  * they have.
@@ -37,8 +38,10 @@ public class UndoProperties implements UndoInterface
 	private final TrackData		trackData;
 	private final Snapshot		before;
 	private final Image			imageBefore;
+	private final Settings		settingsBefore;
 	private Snapshot			after;
 	private Image				imageAfter;
+	private Settings			settingsAfter;
 	// what the object map images and the relief file hold, before
 	private final Map<Object, List<Object>>	filesBefore;
 	// the object maps and reliefs whose files Ok changed: only those are written again
@@ -50,6 +53,7 @@ public class UndoProperties implements UndoInterface
 		this.trackData = editorFrame.getTrackData();
 		before = new Snapshot(trackData);
 		imageBefore = new Image();
+		settingsBefore = new Settings();
 		filesBefore = files();
 	}
 
@@ -58,6 +62,7 @@ public class UndoProperties implements UndoInterface
 	{
 		after = new Snapshot(trackData);
 		imageAfter = new Image();
+		settingsAfter = new Settings();
 
 		Map<Object, List<Object>> filesAfter = files();
 		changedFiles.clear();
@@ -117,21 +122,21 @@ public class UndoProperties implements UndoInterface
 	/** @return whether anything changed */
 	public boolean changed()
 	{
-		return after == null || !before.sameAs(after) || !imageBefore.equals(imageAfter);
+		return after == null || !before.sameAs(after) || !imageBefore.equals(imageAfter) || !settingsBefore.equals(settingsAfter);
 	}
 
 	public void undo()
 	{
-		restore(before, imageBefore);
+		restore(before, imageBefore, settingsBefore);
 	}
 
 	public void redo()
 	{
 		if (after != null)
-			restore(after, imageAfter);
+			restore(after, imageAfter, settingsAfter);
 	}
 
-	private void restore(Snapshot snapshot, Image image)
+	private void restore(Snapshot snapshot, Image image, Settings settings)
 	{
 		// whether each file still has to be written: a save since can have written it
 		Map<Object, Boolean> unsaved = new IdentityHashMap<Object, Boolean>();
@@ -164,6 +169,7 @@ public class UndoProperties implements UndoInterface
 		image.restore();
 		if (imageChanged && editorFrame.getCircuitView() != null)
 			editorFrame.getCircuitView().setBackgroundImage(Properties.getInstance().getImage());
+		settings.restore();
 		Properties.getInstance().valueChanged();
 	}
 
@@ -209,6 +215,55 @@ public class UndoProperties implements UndoInterface
 		public int hashCode()
 		{
 			return java.util.Objects.hash(file, scale, offsetX, offsetY, locked);
+		}
+	}
+
+	/**
+	 * The project's settings the tabs set besides the image: the parts of the track
+	 * drawn over it (the Image tab's Show), and trackgen's start bridge and height
+	 * bands in the stepped elevation map (the Terrain tab)
+	 */
+	private static class Settings
+	{
+		final boolean	road, curbs, sides, barriers, startBridge;
+		final int		heightSteps;
+
+		Settings()
+		{
+			Properties properties = Properties.getInstance();
+			road = properties.isShowRoad();
+			curbs = properties.isShowCurbs();
+			sides = properties.isShowSides();
+			barriers = properties.isShowBarriers();
+			startBridge = properties.isStartBridge();
+			heightSteps = properties.getElevationHeightSteps();
+		}
+
+		void restore()
+		{
+			Properties properties = Properties.getInstance();
+			properties.setShowRoad(road);
+			properties.setShowCurbs(curbs);
+			properties.setShowSides(sides);
+			properties.setShowBarriers(barriers);
+			properties.setStartBridge(startBridge);
+			properties.setElevationHeightSteps(heightSteps);
+		}
+
+		@Override
+		public boolean equals(Object other)
+		{
+			if (!(other instanceof Settings))
+				return false;
+			Settings s = (Settings) other;
+			return road == s.road && curbs == s.curbs && sides == s.sides && barriers == s.barriers && startBridge == s.startBridge
+				&& heightSteps == s.heightSteps;
+		}
+
+		@Override
+		public int hashCode()
+		{
+			return java.util.Objects.hash(road, curbs, sides, barriers, startBridge, heightSteps);
 		}
 	}
 }

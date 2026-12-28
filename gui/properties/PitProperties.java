@@ -56,7 +56,7 @@ import utils.circuit.Surface;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class PitProperties extends PropertyPanel
+public final class PitProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 
@@ -143,8 +143,12 @@ public class PitProperties extends PropertyPanel
 	private javax.swing.Timer	fitCheckTimer		= null;
 	// a "pit indicator" value the choices don't have, kept as it is
 	private int					otherIndicator		= Integer.MAX_VALUE;
-	private int					generateCount		= 0;
-	private int					undoCount			= 0;
+	// the generate steps added in this dialog, in order, and those undone in it (the
+	// last the one Redo redoes): its Undo, Redo and Cancel take back only these, and
+	// only while each is the newest step (Check's Fix folded sides, say, can add one
+	// since: its window isn't blocked by this one)
+	private final java.util.List<utils.undo.UndoInterface>	generated	= new java.util.ArrayList<utils.undo.UndoInterface>();
+	private final java.util.List<utils.undo.UndoInterface>	undone		= new java.util.ArrayList<utils.undo.UndoInterface>();
 	private Vector<Segment>		initialSegments		= null;
 	// the segments themselves, put back with the values in initialSegments
 	private Vector<Segment>		initialInstances	= null;
@@ -180,11 +184,7 @@ public class PitProperties extends PropertyPanel
 		initialize();
 	}
 
-	/**
-	 * This method initializes this
-	 *
-	 * @return void
-	 */
+	/** Makes the panel's controls and lays them out */
 	private void initialize()
 	{
 		setLayout(null);
@@ -447,7 +447,6 @@ public class PitProperties extends PropertyPanel
 		return getEditorFrame().getTrackData().getHeader().getVersion() == 3;
 	}
 
-	/** The pit type: TORCS version 4 has none, but its version 3 tracks do */
 	/** The version 3 loaders don't read max pits or an indicator */
 	private boolean showMaxPitsAndIndicator()
 	{
@@ -859,7 +858,7 @@ public class PitProperties extends PropertyPanel
 			border = 0;
 		double total = 0;
 		for (Segment segment : segments)
-			total += gui.view.SegmentSplitter.formulaLength(segment);
+			total += utils.circuit.SegmentSplitter.formulaLength(segment);
 		if (!(total > 0))
 			return;
 		double along = 0;
@@ -867,7 +866,7 @@ public class PitProperties extends PropertyPanel
 		{
 			SegmentSide side = left ? segment.getLeft() : segment.getRight();
 			double startWidth = from + (to - from) * along / total - border;
-			along += gui.view.SegmentSplitter.formulaLength(segment);
+			along += utils.circuit.SegmentSplitter.formulaLength(segment);
 			double endWidth = from + (to - from) * along / total - border;
 			side.setSideStartWidth(Math.max(0, startWidth));
 			side.setSideEndWidth(Math.max(0, endWidth));
@@ -888,7 +887,7 @@ public class PitProperties extends PropertyPanel
 		sideFrom = Double.isNaN(sideFrom) ? 0 : sideFrom;
 		double total = 0;
 		for (Segment segment : segments)
-			total += gui.view.SegmentSplitter.formulaLength(segment);
+			total += utils.circuit.SegmentSplitter.formulaLength(segment);
 		if (!(total > 0))
 			return;
 		double along = 0;
@@ -896,7 +895,7 @@ public class PitProperties extends PropertyPanel
 		{
 			SegmentSide side = left ? segment.getLeft() : segment.getRight();
 			double start = along / total;
-			along += gui.view.SegmentSplitter.formulaLength(segment);
+			along += utils.circuit.SegmentSplitter.formulaLength(segment);
 			double end = along / total;
 			side.setBorderStartWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * start));
 			side.setBorderEndWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * end));
@@ -938,11 +937,6 @@ public class PitProperties extends PropertyPanel
 	}
 
 	/**
-	 * Sets the border width the game uses on the segment's pit side, before the
-	 * generator changes the segments next to it; with variable-width borders
-	 * (CSR) its start and end widths when they differ, so it keeps its taper
-	 */
-	/**
 	 * Sets the border height the game uses on the segment's pit side, before the
 	 * generator changes the segments next to it: with variable-width borders (CSR)
 	 * its start and end heights when they differ, as a start height not set is the
@@ -965,6 +959,12 @@ public class PitProperties extends PropertyPanel
 		side.setBorderHeight(state.borderHeight);
 	}
 
+	/**
+	 * Sets the border width the game uses on the segment's pit side, and its height
+	 * (keepBorderHeight), before the generator changes the segments next to it; with
+	 * variable-width borders (CSR) its start and end widths when they differ, so it
+	 * keeps its taper
+	 */
 	private void keepBorderWidth(Segment segment, boolean right)
 	{
 		SegmentSide side = right ? segment.getRight() : segment.getLeft();
@@ -1047,7 +1047,7 @@ public class PitProperties extends PropertyPanel
 		int n = data.size();
 		double[] pos = new double[n + 1];
 		for (int i = 0; i < n; i++)
-			pos[i + 1] = pos[i] + gui.view.SegmentSplitter.formulaLength(data.get(i));
+			pos[i + 1] = pos[i] + utils.circuit.SegmentSplitter.formulaLength(data.get(i));
 		double trackLength = pos[n];
 		Segment first = data.getSegmentFromName(layout.firstName);
 		if (first == null)
@@ -1082,7 +1082,7 @@ public class PitProperties extends PropertyPanel
 			start = segment;
 		else
 		{
-			gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(getEditorFrame());
+			utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 			String name = segment.getName();
 			start = splitter.splitAtFraction(segment, (at - pos[i]) / (pos[i + 1] - pos[i]));
 			if (start == null)
@@ -1116,7 +1116,7 @@ public class PitProperties extends PropertyPanel
 			return;
 		boolean wasModified = getEditorFrame().documentIsModified;
 		saveInitialState();
-		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame());
+		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame(), getEditorFrame()::redrawCircuit);
 		// fit the pits as they are in the dialog
 		applyFields();
 		utils.circuit.GameTrack.PitLayout layout = pitLayout();
@@ -1179,7 +1179,7 @@ public class PitProperties extends PropertyPanel
 			String next = layout.nextName;
 			if (Math.abs(layout.endInto - layout.endLength) >= 0.005f)
 			{
-				gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(getEditorFrame());
+				utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 				Segment piece2 = segment == null ? null : splitter.splitAtFraction(segment, layout.endInto / layout.endLength);
 				if (piece2 == null)
 				{
@@ -1238,8 +1238,8 @@ public class PitProperties extends PropertyPanel
 			if (now != null && now.endsOnStopSegment() && now.stopSteps > 1)
 			{
 				Segment stop = data.getSegmentFromName(now.stopName);
-				double length = stop == null ? 0 : gui.view.SegmentSplitter.formulaLength(stop);
-				gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(getEditorFrame());
+				double length = stop == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(stop);
+				utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 				Segment piece2 = stop == null || !(length > 0) ? null : splitter.splitAtFraction(stop, now.stopStepLength / length);
 				if (piece2 == null)
 				{
@@ -1270,7 +1270,7 @@ public class PitProperties extends PropertyPanel
 		String problem = after == null ? "the pits are gone" : after.endProblem() != null ? after.endProblem() : after.lineProblem();
 		if (problem != null)
 		{
-			double at = segment == null ? 0 : gui.view.SegmentSplitter.formulaLength(segment);
+			double at = segment == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(segment);
 			undo.undo();
 			getEditorFrame().documentIsModified = wasModified;
 			refillFields();
@@ -1288,8 +1288,8 @@ public class PitProperties extends PropertyPanel
 
 		undo.captureAfter();
 		Undo.add(undo);
-		generateCount++;
-		undoCount = 0;
+		generated.add(undo);
+		undone.clear();
 		updateGenerateButtons();
 		refreshView();
 		getEditorFrame().documentIsModified = true;
@@ -1394,7 +1394,7 @@ public class PitProperties extends PropertyPanel
 
 		boolean wasModified = getEditorFrame().documentIsModified;
 		saveInitialState();
-		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame());
+		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame(), getEditorFrame()::redrawCircuit);
 		// generate from what's in the dialog, not the last accepted values
 		applyFields();
 		storeTabs();
@@ -1421,8 +1421,8 @@ public class PitProperties extends PropertyPanel
 		getEditorFrame().getPits().getGenerator().setSegmentsKey(pitSegmentsKey());
 		undo.captureAfter();
 		Undo.add(undo);
-		generateCount++;
-		undoCount = 0;
+		generated.add(undo);
+		undone.clear();
 		updateGenerateButtons();
 		refreshView();
 		getEditorFrame().documentIsModified = true;
@@ -1529,7 +1529,7 @@ public class PitProperties extends PropertyPanel
 	{
 		double[] pos = new double[data.size() + 1];
 		for (int i = 0; i < data.size(); i++)
-			pos[i + 1] = pos[i] + gui.view.SegmentSplitter.formulaLength(data.get(i));
+			pos[i + 1] = pos[i] + utils.circuit.SegmentSplitter.formulaLength(data.get(i));
 		return pos;
 	}
 
@@ -1778,12 +1778,12 @@ public class PitProperties extends PropertyPanel
 
 		Segment segment = data.get(i);
 		String name = segment.getName();
-		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(getEditorFrame());
+		utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 		Segment piece2 = splitter.splitAtFraction(segment, (at - pos[i]) / (pos[i + 1] - pos[i]));
 		if (piece2 == null)
 			return new String[] { null, String.format("%s couldn't be split %s m from its start: %s", name, meters(at - pos[i]),
 				splitter.getProblem()) };
-		double actual = pos[i] + gui.view.SegmentSplitter.formulaLength(segment);
+		double actual = pos[i] + utils.circuit.SegmentSplitter.formulaLength(segment);
 		if (Math.abs(actual - at) >= 0.01)
 			return new String[] { null, String.format("%s is a spiral, which the game builds in steps, so it can only be split "
 				+ "where a step ends: %s m from where it's needed. Change the lengths so the pits' segments start elsewhere", name,
@@ -1870,8 +1870,8 @@ public class PitProperties extends PropertyPanel
 			if (now != null && now.endsOnStopSegment() && now.stopSteps > 1)
 			{
 				Segment stop = data.getSegmentFromName(now.stopName);
-				double length = stop == null ? 0 : gui.view.SegmentSplitter.formulaLength(stop);
-				gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(getEditorFrame());
+				double length = stop == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(stop);
+				utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 				Segment piece2 = stop == null || !(length > 0) ? null : splitter.splitAtFraction(stop, now.stopStepLength / length);
 				if (piece2 == null)
 					return new String[] { done.toString(), now.stopName + " couldn't be split to make the stop buildings segment one step long: "
@@ -2010,7 +2010,7 @@ public class PitProperties extends PropertyPanel
 			typed[i] = names[i].getText();
 		boolean wasModified = getEditorFrame().documentIsModified;
 		saveInitialState();
-		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame());
+		UndoPitGeneration undo = new UndoPitGeneration(getEditorFrame(), getEditorFrame()::redrawCircuit);
 		utils.undo.UndoCameras cameras = new utils.undo.UndoCameras(getEditorFrame().getTrackData());
 		String[] result;
 		try
@@ -2046,8 +2046,8 @@ public class PitProperties extends PropertyPanel
 		getEditorFrame().getPits().getGenerator().setSegmentsKey(pitSegmentsKey());
 		undo.captureAfter();
 		Undo.add(undo);
-		generateCount++;
-		undoCount = 0;
+		generated.add(undo);
+		undone.clear();
 		updateGenerateButtons();
 		refreshView();
 		getEditorFrame().documentIsModified = true;
@@ -2070,40 +2070,58 @@ public class PitProperties extends PropertyPanel
 			camerasChanged.run();
 	}
 
+	/** @return the last of the steps, or null */
+	private static utils.undo.UndoInterface last(java.util.List<utils.undo.UndoInterface> steps)
+	{
+		return steps.isEmpty() ? null : steps.get(steps.size() - 1);
+	}
+
 	private void doUndoGenerate()
 	{
-		if (generateCount > 0)
+		if (generated.isEmpty())
+			return;
+		if (Undo.undoStep() != last(generated))
 		{
-			utils.undo.UndoCameras cameras = new utils.undo.UndoCameras(getEditorFrame().getTrackData());
-			Undo.undo();
-			camerasChanged(cameras);
-			refillFields();
-			generateCount--;
-			undoCount++;
-			updateGenerateButtons();
-			refreshView();
+			JOptionPane.showMessageDialog(this, "A change was made since the pits were last added, in another window (Check's Fix folded sides, say),\n"
+				+ "so the pits can't be taken back here: that change would be lost. Close this dialog with Ok and use the editor's Undo.", "Undo",
+				JOptionPane.WARNING_MESSAGE);
+			return;
 		}
+		utils.undo.UndoCameras cameras = new utils.undo.UndoCameras(getEditorFrame().getTrackData());
+		Undo.undo();
+		undone.add(generated.remove(generated.size() - 1));
+		camerasChanged(cameras);
+		refillFields();
+		updateGenerateButtons();
+		refreshView();
 	}
 
 	private void doRedoGenerate()
 	{
-		if (undoCount > 0)
+		if (undone.isEmpty())
+			return;
+		if (Undo.redoStep() != last(undone))
 		{
-			utils.undo.UndoCameras cameras = new utils.undo.UndoCameras(getEditorFrame().getTrackData());
-			Undo.redo();
-			camerasChanged(cameras);
-			refillFields();
-			generateCount++;
-			undoCount--;
+			// a change made since dropped what there was to redo
+			undone.clear();
 			updateGenerateButtons();
-			refreshView();
+			JOptionPane.showMessageDialog(this, "A change was made since the pits were taken back, in another window (Check's Fix folded sides, say):\n"
+				+ "there's nothing to redo any more.", "Redo", JOptionPane.WARNING_MESSAGE);
+			return;
 		}
+		utils.undo.UndoCameras cameras = new utils.undo.UndoCameras(getEditorFrame().getTrackData());
+		Undo.redo();
+		generated.add(undone.remove(undone.size() - 1));
+		camerasChanged(cameras);
+		refillFields();
+		updateGenerateButtons();
+		refreshView();
 	}
 
 	private void updateGenerateButtons()
 	{
-		getUndoButton().setEnabled(generateCount > 0);
-		getRedoButton().setEnabled(undoCount > 0);
+		getUndoButton().setEnabled(!generated.isEmpty());
+		getRedoButton().setEnabled(!undone.isEmpty());
 		// adding the pits, or undoing it, changes the segments
 		if (fitCheckTimer != null)
 			fitCheckTimer.restart();
@@ -2124,29 +2142,38 @@ public class PitProperties extends PropertyPanel
 	{
 		if (initialSegments != null)
 		{
-			// remove every generate step from the global undo and redo stacks.
-			// Undoing a step moves it to the redo stack, where the steps already
-			// undone in this dialog are waiting, so all of them are popped there.
-			int steps = generateCount + undoCount;
-			while (generateCount > 0)
+			// every generate step made here taken back: undone, newest first, then dropped
+			// from the redo list with those undone here before (undoing one puts it there,
+			// on them). Only while each is the newest step: one made since in another
+			// window is newer, and undoing past it would lose it
+			while (!generated.isEmpty() && Undo.undoStep() == last(generated))
 			{
 				Undo.undo();
-				generateCount--;
+				undone.add(generated.remove(generated.size() - 1));
 			}
-			while (steps > 0)
+			boolean kept = !generated.isEmpty();
+			while (!undone.isEmpty() && Undo.redoStep() == last(undone))
 			{
 				Undo.popRedo();
-				steps--;
+				undone.remove(undone.size() - 1);
 			}
-			undoCount = 0;
+			generated.clear();
+			undone.clear();
 			updateGenerateButtons();
-			// restore to the exact initial state, with the same segments: the other undo
-			// steps and the segment dialog refer to them
-			getEditorFrame().getTrackData().getSegments().replaceAll(
-				utils.undo.UndoPitGeneration.restoreSegments(initialInstances, initialSegments));
-			getEditorFrame().getTrackData().getMainTrack().setPits(initialPits);
+			if (kept)
+				// the pits added stay, as steps the editor's Undo takes back
+				JOptionPane.showMessageDialog(this, "The pits added here stay: a change was made since in another window (Check's Fix folded sides, say),\n"
+					+ "and taking them back would lose it. Use the editor's Undo to take them back.", "Cancel", JOptionPane.WARNING_MESSAGE);
+			else
+			{
+				// restore to the exact initial state, with the same segments: the other undo
+				// steps and the segment dialog refer to them
+				getEditorFrame().getTrackData().getSegments().replaceAll(
+					utils.undo.UndoPitGeneration.restoreSegments(initialInstances, initialSegments));
+				getEditorFrame().getTrackData().getMainTrack().setPits(initialPits);
+				getEditorFrame().documentIsModified = initialModified;
+			}
 			refreshView();
-			getEditorFrame().documentIsModified = initialModified;
 			initialSegments = null;
 			initialInstances = null;
 			initialPits = null;
@@ -3266,9 +3293,6 @@ public class PitProperties extends PropertyPanel
 		return null;
 	}
 
-	/**
-	 *
-	 */
 	/** Returns the value if explicitly set (not NaN), otherwise the default. */
 	private static double valueOrDefault(double value, double defaultValue)
 	{
@@ -3312,8 +3336,8 @@ public class PitProperties extends PropertyPanel
 		initialPits = null;
 		// nor take back the generations accepted (Apply keeps the dialog open:
 		// the next generate starts again from here)
-		generateCount = 0;
-		undoCount = 0;
+		generated.clear();
+		undone.clear();
 		updateGenerateButtons();
 	}
 

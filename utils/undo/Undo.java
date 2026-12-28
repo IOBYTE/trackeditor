@@ -24,14 +24,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
 
-import javax.swing.SwingUtilities;
-
 
 /**
+ * The editor's undo and redo lists, one of each (everything here is static). A
+ * step (UndoInterface) is added once its edit is done; undo and redo move it from
+ * one list to the other once it has undone or redone its edit. Loading another
+ * track clears them.
+ *
  * @author Charalampos Alexopoulos
- * 
- * TODO To change the template for this generated type comment go to Window -
- * Preferences - Java - Code Style - Code Templates
  */
 public class Undo
 {
@@ -39,6 +39,8 @@ public class Undo
 	private static Vector<UndoInterface>	redoSegments	= new Vector<UndoInterface>();
 	/** Told whenever there may be a different step to undo or redo, for the buttons and menu items */
 	private static List<Runnable>			listeners		= new ArrayList<Runnable>();
+	/** Told of each step added, undone or redone, once it has been */
+	private static List<java.util.function.Consumer<UndoInterface>>	stepListeners	= new ArrayList<java.util.function.Consumer<UndoInterface>>();
 	/** what the steps added with one say they undo, in place of their own (getDescription) */
 	private static java.util.Map<UndoInterface, String>	descriptions	= new java.util.IdentityHashMap<UndoInterface, String>();
 	/** the steps that can be made again from what's kept (addReproducible) */
@@ -70,9 +72,10 @@ public class Undo
 	}
 
 	/**
-	 * Adds a step that can be made again from what's kept: a dialog's whose settings
-	 * the project keeps (Import features), or an edit kept in a file in the track's
-	 * source folder (the invisible barriers).
+	 * Adds a step that can be made again from what's kept: one made by a dialog whose
+	 * settings the project keeps (Import features), or one kept in files beside the
+	 * track (the invisible barriers, your barrier types, the background image, a fit
+	 * again from the import's record).
 	 */
 	public static void addReproducible(UndoInterface undo, String description)
 	{
@@ -80,20 +83,17 @@ public class Undo
 		add(undo, description);
 	}
 
-	/**
-	 *  
-	 */
+	/** Not needed: everything in it is static */
 	public Undo()
 	{
 
 	}
 
-	/*
-	 * (non-Javadoc)
-	 * 
-	 * @see undo.UndoInterface#undo()
-	 */
 	/**
+	 * Undoes the last step. It goes on the redo list only once it's undone: when its
+	 * undo fails (the exception is passed on) it stays the step to undo, so the lists
+	 * still say what's done (a group puts back what of it it undid, see UndoGroup).
+	 *
 	 * @return the step that was undone, or null if there was nothing to undo
 	 */
 	public static UndoInterface undo()
@@ -101,22 +101,21 @@ public class Undo
 		if (undoSegments.size() > 0)
 		{
 			UndoInterface last = undoSegments.lastElement();
-			undoSegments.remove(last);
-			redoSegments.add(last);
 			last.undo();
+			undoSegments.remove(undoSegments.lastIndexOf(last));
+			redoSegments.add(last);
 			record(last, -1);
 			changed();
+			stepped(last);
 			return last;
 		}
 		return null;
 	}
 
-	/*
-	 * (non-Javadoc)
-	 * 
-	 * @see undo.UndoInterface#redo()
-	 */
 	/**
+	 * Redoes the last step undone. As undo: it goes back on the undo list only once
+	 * it's redone, and stays the step to redo when its redo fails.
+	 *
 	 * @return the step that was redone, or null if there was nothing to redo
 	 */
 	public static UndoInterface redo()
@@ -124,21 +123,18 @@ public class Undo
 		if (redoSegments.size() > 0)
 		{
 			UndoInterface last = redoSegments.lastElement();
-			redoSegments.remove(last);
-			undoSegments.add(last);
 			last.redo();
+			redoSegments.remove(redoSegments.lastIndexOf(last));
+			undoSegments.add(last);
 			record(last, 1);
 			changed();
+			stepped(last);
 			return last;
 		}
 		return null;
 	}
 
-	/*
-	 * (non-Javadoc)
-	 * 
-	 * @see undo.UndoInterface#add(utils.circuit.Segment)
-	 */
+	/** Adds a step just done: it's the step to undo, and what there was to redo is dropped. */
 	public static void add(UndoInterface undo)
 	{
 		undoSegments.add(undo);
@@ -150,6 +146,7 @@ public class Undo
 		redoSegments.clear();
 		record(undo, 1);
 		changed();
+		stepped(undo);
 	}
 
 	/**
@@ -161,6 +158,18 @@ public class Undo
 		if (description != null)
 			descriptions.put(undo, description);
 		add(undo);
+	}
+
+	/** @return the step undo undoes now, or null when there's none */
+	public static UndoInterface undoStep()
+	{
+		return undoSegments.isEmpty() ? null : undoSegments.lastElement();
+	}
+
+	/** @return the step redo redoes now, or null when there's none */
+	public static UndoInterface redoStep()
+	{
+		return redoSegments.isEmpty() ? null : redoSegments.lastElement();
 	}
 
 	/** @return what undoing the next step undoes, or null when it doesn't say or there's none */
@@ -231,22 +240,34 @@ public class Undo
 	}
 
 	/**
-	 * Tells the listener whenever there may be a different step to undo or redo,
-	 * on the event dispatch thread.
+	 * Tells the listener whenever there may be a different step to undo or redo, on
+	 * the thread that changed them (the editor's listener goes on to the event
+	 * dispatch thread itself: the steps here use no window, for the import command).
 	 */
 	public static void addListener(Runnable listener)
 	{
 		listeners.add(listener);
 	}
 
+	/**
+	 * Tells the listener of each step added, undone or redone, once it has been, on
+	 * the thread that did it: the track may be different, and what keeps its own view
+	 * of it (the open segment dialog's undo step) has to start again from it.
+	 */
+	public static void addStepListener(java.util.function.Consumer<UndoInterface> listener)
+	{
+		stepListeners.add(listener);
+	}
+
+	private static void stepped(UndoInterface step)
+	{
+		for (java.util.function.Consumer<UndoInterface> listener : stepListeners)
+			listener.accept(step);
+	}
+
 	private static void changed()
 	{
 		for (Runnable listener : listeners)
-		{
-			if (SwingUtilities.isEventDispatchThread())
-				listener.run();
-			else
-				SwingUtilities.invokeLater(listener);
-		}
+			listener.run();
 	}
 }

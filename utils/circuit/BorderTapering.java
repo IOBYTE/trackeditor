@@ -1,11 +1,9 @@
-package gui;
+package utils.circuit;
 
 import java.util.List;
 import java.util.Map;
 
-import gui.view.SegmentSplitter;
-import utils.circuit.RoadSurface;
-import utils.circuit.Segment;
+import utils.check.TrackContext;
 import utils.undo.UndoGroup;
 
 /**
@@ -21,12 +19,15 @@ public final class BorderTapering
 	}
 
 	/**
+	 * @param editorFrame the track
+	 * @param refresh works out the track's shapes again once it's split (the editor
+	 *            draws it again too)
 	 * @param undo gets an undo step for each split and one for the tapers
 	 * @return how many sides were split, and how many tapered: { splits, tapers }
 	 */
-	public static int[] apply(EditorFrame editorFrame, UndoGroup undo)
+	public static int[] apply(TrackContext editorFrame, Runnable refresh, UndoGroup undo)
 	{
-		int splits = split(editorFrame, undo);
+		int splits = split(editorFrame, refresh, undo);
 		int[] count = new int[1];
 		undo.add(RoadSurface.applyBorderTapers(editorFrame, count));
 		return new int[] { splits, count[0] };
@@ -36,10 +37,13 @@ public final class BorderTapering
 	 * Only the splits for the tapers (the barrier import splits them off before it
 	 * measures the track's widths and sides, so the new ends get theirs too).
 	 *
+	 * @param editorFrame the track
+	 * @param refresh works out the track's shapes again once it's split (the editor
+	 *            draws it again too)
 	 * @param undo gets an undo step for each split
 	 * @return how many sides were split
 	 */
-	public static int split(EditorFrame editorFrame, UndoGroup undo)
+	public static int split(TrackContext editorFrame, Runnable refresh, UndoGroup undo)
 	{
 		int splits = 0;
 		Map<Segment, List<Double>> cuts = RoadSurface.borderTaperCuts(editorFrame);
@@ -66,10 +70,10 @@ public final class BorderTapering
 				}
 			}
 			// the pieces as the file will have them (their arcs and lengths floats), so
-			// what's measured on them is what importing again measures
+			// what's measured on them is what importing again measures; undone with them
 			if (splits > 0)
-				plugin.torcs.RoundTrip.normalize(editorFrame);
-			editorFrame.refresh();
+				undo.add(plugin.torcs.RoundTrip.normalizeStep(editorFrame));
+			refresh.run();
 		}
 		return splits;
 	}

@@ -57,6 +57,7 @@ import utils.circuit.ObjShapeTerrain;
 import utils.circuit.ObjectMap;
 import utils.circuit.Reliefs;
 import utils.circuit.Segment;
+import utils.circuit.SegmentSplitter;
 import utils.circuit.Straight;
 import utils.circuit.TerrainGeneration;
 import utils.circuit.XmlObjPits;
@@ -73,7 +74,6 @@ import utils.undo.UndoDeleteAllObjects;
 import utils.undo.UndoDeleteGraphicObject;
 import utils.undo.UndoDeleteObject;
 import utils.undo.UndoDeleteRelief;
-import utils.undo.UndoDeleteSegment;
 import utils.undo.UndoEditAllObjects;
 import utils.undo.UndoEditGraphicObject;
 import utils.undo.UndoEditObject;
@@ -100,7 +100,7 @@ import utils.undo.UndoMoveGraphicObject;
  * @version 0.1a
  */
 
-public class CircuitView extends JComponent implements KeyListener, MouseListener, MouseMotionListener, WindowListener, MouseWheelListener
+public final class CircuitView extends JComponent implements KeyListener, MouseListener, MouseMotionListener, WindowListener, MouseWheelListener
 {
 	private static final long serialVersionUID = 1L;
 
@@ -110,7 +110,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	AffineTransform				affineTransform					= new AffineTransform();
 	AffineTransform				inverseAffineTransform			= new AffineTransform();
 
-	/** xml document containing current circuit */
+	// xml document containing current circuit
 	//	EPXMLDocument circuit;
 	/** bounding rectangle of all elements of the circuits, in meters */
 	Rectangle2D.Double			boundingRectangle				= new Rectangle2D.Double(0, 0, 0, 0);
@@ -254,6 +254,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	// where each camera's marker was drawn, for its tooltip
 	private final java.util.Map<utils.circuit.Camera, Point>	cameraMarkers	= new java.util.LinkedHashMap<utils.circuit.Camera, Point>();
 	private java.util.Set<utils.circuit.Camera>	filmingCameras	= new java.util.HashSet<utils.circuit.Camera>();
+	/** the cameras' colors as drawCameras drew them last, by what the legend calls them */
+	private final java.util.Map<String, Color>	cameraLegend	= new java.util.LinkedHashMap<String, Color>();
 
 	/** upward link to parent frame */
 	EditorFrame					editorFrame;
@@ -270,6 +272,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	 */
 	public CircuitView(EditorFrame editorFrame)
 	{
+		// it takes the keyboard focus (its keys)
+		setFocusable(true);
 		try
 		{
 			addKeyListener(this);
@@ -316,16 +320,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	public Rectangle2D.Double getBoundingRectangle()
 	{
 		return boundingRectangle;
-	}
-
-	/**
-	 * Identifies whether or not this component can receive the focus.
-	 *
-	 * @return
-	 */
-	public boolean isFocusTraversable()
-	{
-		return true;
 	}
 
 	public void screenToReal(MouseEvent e, Point2D.Double point)
@@ -475,27 +469,12 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 								segmentParamDialog = null;
 							}
 
-							// must check for a segment under the mouse
-							SegmentVector data = editorFrame.getTrackData().getSegments();
-							int pos = data.indexOf(handledShape);
 							// the segment after keeps its look and where it ends, so only the
-							// deleted segment's part of the track changes (see Segment.keep)
-							Segment next = pos + 1 < data.size() ? data.get(pos + 1) : null;
-							Segment.Carried carried = null;
-							if (next != null)
-							{
-								editorFrame.getTrackData().calculateSegmentValues(editorFrame);
-								carried = next.getCarried(editorFrame);
-							}
-							UndoDeleteSegment undo = new UndoDeleteSegment(editorFrame, handledShape, next);
-							Undo.add(undo);
-							data.remove(pos);
-							if (next != null)
-							{
-								editorFrame.getTrackData().calculateSegmentValues(editorFrame);
-								next.keep(editorFrame, carried);
-								undo.nextChanged();
-							}
+							// deleted segment's part of the track changes, and the pit and
+							// camera references to it name the segment after it (SegmentDeleter)
+							utils.undo.UndoInterface undo = SegmentDeleter.delete(editorFrame, handledShape);
+							if (undo != null)
+								Undo.add(undo);
 							handledShape = null;
 							//selectedShape = newShape;
 
@@ -2236,6 +2215,15 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (editorFrame.getShowOsmRoadEdges() || editorFrame.getShowOsmCenterLine())
 				drawOsmRaceways((Graphics2D) g, editorFrame.getShowOsmCenterLine(), editorFrame.getShowOsmRoadEdges());
 
+			if (editorFrame.getShowOsmVenue())
+				drawOsmVenue((Graphics2D) g);
+
+			if (editorFrame.getShowOsmSlopes())
+				drawOsmSlopes((Graphics2D) g);
+
+			if (editorFrame.getShowOsmUnknownAreas())
+				drawOsmUnknownAreas((Graphics2D) g);
+
 			if (editorFrame.getEditTrackEdges())
 				drawEdgeHandles((Graphics2D) g);
 
@@ -2331,10 +2319,466 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				for (ObjShapeRelief line : reliefs.getBuildingReliefs())
 					line.draw(g, affineTransform);
 			}
+
+			// what the colors are, over it all, when the preferences say
+			if (editorFrame.getColorLegend())
+				drawLegend((Graphics2D) g, r, parts);
 		}
 		// over the track, so it can be read
 		drawCursorText(g, r, mouse);
 	}
+
+	/** how a row of the legend shows its colors (drawLegend) */
+	private enum LegendSample
+	{
+		/** a line, dashed or not */
+		LINE,
+		/** a line over a wider one: fill the wider one's color (a marking's outline), dashed the top one's */
+		CASED,
+		/** a box filled, its outline in line, dashed or not */
+		AREA,
+		/** a dot filled, its outline in line */
+		DOT,
+		/** a diamond filled, its outline in line */
+		DIAMOND,
+		/** stripes of the segments' colors */
+		STRIPES
+	}
+
+	/** one row of the 2D view's legend (drawLegend): a color of a thing shown, how it's drawn and what it is */
+	private static final class LegendRow
+	{
+		final String		label;
+		final LegendSample	sample;
+		final Color			line, fill;
+		final float[]		dash;
+		final float			width;
+
+		LegendRow(String label, LegendSample sample, Color line, Color fill, float width, float... dash)
+		{
+			this.label = label;
+			this.sample = sample;
+			this.line = line;
+			this.fill = fill;
+			this.width = width;
+			this.dash = dash.length == 0 ? null : dash;
+		}
+
+		static LegendRow line(String label, Color line, float width, float... dash)
+		{
+			return new LegendRow(label, LegendSample.LINE, line, null, width, dash);
+		}
+
+		static LegendRow area(String label, Color line, Color fill, float... dash)
+		{
+			return new LegendRow(label, LegendSample.AREA, line, fill, 1.5f, dash);
+		}
+
+		static LegendRow dot(String label, Color line, Color fill)
+		{
+			return new LegendRow(label, LegendSample.DOT, line, fill, 1);
+		}
+	}
+
+	/** @return color with alpha (0 to 255) */
+	private static Color alpha(Color color, int alpha)
+	{
+		return new Color(color.getRed(), color.getGreen(), color.getBlue(), alpha);
+	}
+
+	/** the most rows the legend gives the colors of one thing (the objects, the cameras), the rest a row of how many more */
+	private static final int	LEGEND_MOST	= 12;
+
+	/**
+	 * @return the rows of the legend: a row for each color of each thing shown now (the
+	 *         View menu's Show items, the tool bar's barriers, buildings, trees,
+	 *         cameras, objects and reliefs), in the order they're drawn; only colors
+	 *         something is drawn in
+	 */
+	private List<LegendRow> legendRows(int parts)
+	{
+		List<LegendRow> rows = new ArrayList<LegendRow>();
+		if (editorFrame.getColorSegments())
+			rows.add(new LegendRow("Segments (colors in turn)", LegendSample.STRIPES, null, null, 1));
+		if (editorFrame.getShowOsmSurfaces() && osmSurfaces() != null)
+		{
+			java.util.Set<String> names = new java.util.TreeSet<String>();
+			for (String name : osmSurfaceNames)
+				names.add(name == null ? "" : name);
+			for (String name : names)
+			{
+				Color c = osmSurfaceColor(name);
+				rows.add(LegendRow.area("OSM surface: " + (name.isEmpty() ? "other" : name), c, alpha(c, 85)));
+			}
+		}
+		double[][][] runoffs = editorFrame.getShowOsmRunoffs() ? osmRunoffs() : null;
+		if (runoffs != null)
+		{
+			boolean[] used = osmRunoffsTouching(runoffs);
+			boolean plain = false;
+			java.util.Map<String, Color> painted = new java.util.TreeMap<String, Color>();
+			for (int i = 0; i < runoffs.length; i++)
+				if (!used[i])
+					continue;
+				else if (osmRunoffColors[i] == null)
+					plain = true;
+				else
+					painted.put(osmRunoffInfo.get(i).colour, osmRunoffColors[i]);
+			if (plain)
+				rows.add(LegendRow.line("OSM run-off", new Color(0x00, 0xCC, 0x70), 1.5f));
+			for (java.util.Map.Entry<String, Color> e : painted.entrySet())
+				rows.add(LegendRow.area("OSM run-off painted " + e.getKey(), e.getValue().darker(), alpha(e.getValue(), 110)));
+		}
+		double[][][] kerbs = editorFrame.getShowOsmKerbs() ? osmKerbs() : null;
+		if (kerbs != null)
+		{
+			boolean[] used = osmKerbsUsed(kerbs);
+			boolean area = false, line = false;
+			for (int i = 0; i < kerbs.length; i++)
+				if (used[i])
+				{
+					area |= osmKerbAreas[i];
+					line |= !osmKerbAreas[i];
+				}
+			if (area)
+				rows.add(LegendRow.area("OSM kerb", new Color(0x00, 0x7A, 0xCC), KERB_FILL));
+			if (line)
+				rows.add(LegendRow.line("OSM kerb (a line)", new Color(0x00, 0x7A, 0xCC), 1.5f));
+		}
+		if ((parts & Segment.DRAW_SIDES) != 0 && editorFrame.getTrackData().getMainTrack() != null && pitOutlines != null
+			&& !pitOutlines.pits.isEmpty())
+			rows.add(pitOutlines.noBuilding ? LegendRow.line("Pit walls", new Color(230, 120, 0), 2)
+				: LegendRow.area("Pit buildings", new Color(230, 120, 0), new Color(230, 120, 0, 50)));
+		if (showCameras && !cameraLegend.isEmpty())
+		{
+			int n = 0;
+			for (java.util.Map.Entry<String, Color> e : cameraLegend.entrySet())
+				if (n++ < LEGEND_MOST)
+					rows.add(LegendRow.area(e.getKey(), e.getValue(), alpha(e.getValue(), 120)));
+			if (n > LEGEND_MOST)
+				rows.add(LegendRow.line("... " + (n - LEGEND_MOST) + " more cameras", null, 0));
+		}
+		if (editorFrame.getShowCenterLine())
+			rows.add(LegendRow.line("Center line", new Color(0xFF, 0x4D, 0xD2), 1.2f, 8, 5));
+		if (editorFrame.getShowRoadEdges())
+			rows.add(LegendRow.line("Road edges", new Color(0x00, 0xA6, 0xD6), 1.4f, 9, 4));
+		OsmRaceways raceways = editorFrame.getShowOsmCenterLine() || editorFrame.getShowOsmRoadEdges() ? osmRaceways() : null;
+		if (raceways != null && editorFrame.getShowOsmCenterLine() && !raceways.lines.isEmpty())
+		{
+			if (raceways.pitLanes.contains(Boolean.FALSE))
+				rows.add(LegendRow.line("OSM center line", OSM_CENTER_LINE_COLOR, 1.5f));
+			if (raceways.pitLanes.contains(Boolean.TRUE))
+				rows.add(LegendRow.line("OSM pit lane center line", OSM_PIT_LANE_LINE_COLOR, 1.5f));
+		}
+		if (raceways != null && editorFrame.getShowOsmRoadEdges())
+		{
+			if (!raceways.outlines.isEmpty())
+				rows.add(LegendRow.line("OSM road edges", OSM_EDGE_COLOR, 1.5f));
+			if (!raceways.areas.isEmpty())
+				rows.add(LegendRow.line("OSM road edges (an area)", OSM_EDGE_COLOR, 1.5f, 6, 4));
+		}
+		if (editorFrame.getShowOsmVenue() && osmVenue() != null && !osmVenue.isEmpty())
+			rows.add(LegendRow.line("OSM venue outline", new Color(0x9B, 0x3F, 0xC8), 2));
+		if (editorFrame.getShowOsmSlopes() && osmSlopes() != null)
+		{
+			boolean cliff = false, embankment = false;
+			for (utils.geo.Barriers.Slope s : osmSlopeInfo)
+			{
+				cliff |= s.kind.equals("cliff");
+				embankment |= !s.kind.equals("cliff");
+			}
+			if (cliff)
+				rows.add(LegendRow.line("OSM cliff (ticks on its low side)", new Color(0x7A, 0x4A, 0x24), 1.5f));
+			if (embankment)
+				rows.add(LegendRow.line("OSM embankment (ticks on its low side)", new Color(0xA8, 0x74, 0x3C), 1.5f));
+		}
+		if (editorFrame.getShowOsmUnknownAreas() && osmUnknownAreas() != null)
+		{
+			boolean not = false, unknown = false;
+			for (utils.geo.Barriers.UnknownArea a : osmUnknownAreaInfo)
+			{
+				not |= a.notBarrier;
+				unknown |= !a.notBarrier;
+			}
+			if (unknown)
+				rows.add(LegendRow.area("OSM unknown area", UNKNOWN_AREA, UNKNOWN_AREA_FILL, 6, 4));
+			if (not)
+				rows.add(LegendRow.area("OSM area you said isn't a barrier", NOT_BARRIER, NOT_BARRIER_FILL, 6, 4));
+		}
+		if (editorFrame.getShowMarshalPosts() && marshalPosts() != null && marshalPosts().length > 0)
+			rows.add(new LegendRow("OSM marshal post", LegendSample.DIAMOND, new Color(0x5A, 0x2E, 0x00), new Color(0xF2, 0x8C, 0x28), 1.2f));
+		if (editorFrame.getShowOsmPitLanes() && osmPitLanes() != null)
+		{
+			boolean area = false;
+			for (boolean a : osmPitLaneAreas)
+				area |= a;
+			if (area)
+				rows.add(LegendRow.area("OSM pit lane or road", OSM_PIT_LANE_COLOR, alpha(OSM_PIT_LANE_COLOR, 50)));
+		}
+		if (editorFrame.getShowOsmServiceWays() && osmServiceWays() != null)
+		{
+			boolean road = false, path = false;
+			for (boolean r : osmServiceRoads)
+			{
+				road |= r;
+				path |= !r;
+			}
+			if (road)
+				rows.add(LegendRow.line("OSM service road", OSM_SERVICE_ROAD_COLOR, 3));
+			if (path)
+				rows.add(LegendRow.line("OSM path", OSM_PATH_COLOR, 1.8f, 5, 4));
+		}
+		if (editorFrame.getShowOsmMarkings() && osmMarkings() != null)
+		{
+			java.util.Map<String, Color> colours = new java.util.TreeMap<String, Color>();
+			boolean chequered = false;
+			for (int i = 0; i < osmMarkings.length; i++)
+				if (osmMarkingsChequered[i])
+					chequered = true;
+				else
+					colours.put(osmMarkingColourNames[i] != null ? osmMarkingColourNames[i] : "(no colour: white)", osmMarkingColors[i]);
+			for (java.util.Map.Entry<String, Color> e : colours.entrySet())
+				rows.add(new LegendRow("OSM marking " + e.getKey(), LegendSample.CASED, e.getValue(), OSM_MARKING_OUTLINE, 2));
+			if (chequered)
+				rows.add(new LegendRow("OSM chequered marking", LegendSample.CASED, Color.BLACK, Color.WHITE, 2, 4, 4));
+		}
+		if (osmWoods != null && !osmWoods.isEmpty())
+			rows.add(LegendRow.area("OSM wood", new Color(0x3A, 0x6E, 0x2C, 120), new Color(0x4E, 0x8F, 0x3E, 45)));
+		if (osmTrees != null && !osmTrees.isEmpty())
+		{
+			boolean conifer = false, broad = false;
+			for (utils.geo.Trees.Placed tree : osmTrees)
+			{
+				conifer |= tree.conifer;
+				broad |= !tree.conifer;
+			}
+			if (broad)
+				rows.add(LegendRow.dot("OSM tree", new Color(0x3A, 0x6E, 0x2C), new Color(0x5C, 0xA0, 0x48, 90)));
+			if (conifer)
+				rows.add(LegendRow.dot("OSM conifer", new Color(0x1C, 0x48, 0x2C), new Color(0x2E, 0x6B, 0x45, 110)));
+		}
+		if (osmBuildings != null && !osmBuildings.isEmpty())
+		{
+			boolean whole = false, part = false;
+			for (OsmBuilding b : osmBuildings)
+			{
+				part |= b.part;
+				whole |= !b.part;
+			}
+			if (whole)
+				rows.add(LegendRow.area("OSM building", new Color(0x6E, 0x4A, 0x2A), new Color(0xC8, 0xA0, 0x78, 90)));
+			if (part)
+				rows.add(LegendRow.area("OSM building part", new Color(0x6E, 0x4A, 0x2A), new Color(0xC8, 0xA0, 0x78, 90), 4, 3));
+		}
+		if (osmPoles != null)
+		{
+			if (!osmPoles.lines.isEmpty())
+				rows.add(LegendRow.line("OSM power line", POWER_LINE, 1));
+			java.util.EnumSet<utils.geo.Poles.BoardKind> boards = java.util.EnumSet.noneOf(utils.geo.Poles.BoardKind.class);
+			for (utils.geo.Poles.Board board : osmPoles.boards)
+				boards.add(board.kind);
+			for (utils.geo.Poles.BoardKind kind : boards)
+				rows.add(LegendRow.line("OSM " + kind.label, boardColor(kind), 4));
+			java.util.EnumSet<utils.geo.Poles.Kind> kinds = java.util.EnumSet.noneOf(utils.geo.Poles.Kind.class);
+			for (utils.geo.Poles.Placed pole : osmPoles.poles)
+				kinds.add(pole.kind);
+			// (kinds of the same color in one row)
+			java.util.Map<Color, String> poles = new java.util.LinkedHashMap<Color, String>();
+			for (utils.geo.Poles.Kind kind : kinds)
+				poles.merge(poleColor(kind), kind.label, (a, b) -> a + ", " + b);
+			for (java.util.Map.Entry<Color, String> e : poles.entrySet())
+				rows.add(LegendRow.dot("OSM " + e.getValue(), Color.DARK_GRAY, e.getKey()));
+		}
+		if (osmBarriers != null)
+		{
+			rows.add(LegendRow.line("OSM barrier (circles: its ends)", Color.RED, 2));
+			boolean footprints = false;
+			for (int k = 0; k < osmBarriers.size() && !footprints; k++)
+				footprints = footprint(k);
+			if (footprints)
+				rows.add(LegendRow.area("OSM barrier mapped as an area", Color.RED, BARRIER_AREA));
+			if (invisibleLines != null)
+			{
+				boolean yours = false, imports = false, drawn = false;
+				for (Invisible line : invisibleLines)
+				{
+					drawn |= line.kind != null;
+					yours |= line.kind == null && line.yours;
+					imports |= line.kind == null && !line.yours;
+				}
+				if (yours)
+					rows.add(LegendRow.line("Invisible barrier, yours", INVISIBLE_YOURS, 2));
+				if (imports)
+					rows.add(LegendRow.line("Invisible barrier, the import's", INVISIBLE_EDITORS, 2, 6, 4));
+				if (drawn)
+					rows.add(LegendRow.line("Barrier you drew, with its type", DRAWN_BARRIER, 3));
+			}
+		}
+		if (pitsPreview != null)
+			rows.add(LegendRow.area("Pits to make (preview)", new Color(0xFF, 0x8C, 0x00), new Color(0xFF, 0x8C, 0x00, 60)));
+		if (showObjects)
+		{
+			// the objects by color, named as the track's objects, else the default ones, name them
+			java.util.Map<Integer, String> names = new java.util.HashMap<Integer, String>();
+			for (utils.circuit.TrackObject object : editorFrame.getTrackData().getObjects())
+				names.putIfAbsent(object.getColor(), object.getName());
+			if (editorFrame.getTrackData().getHasObjectsReference())
+				for (utils.circuit.TrackObject object : editorFrame.getDefaultObjects())
+					names.putIfAbsent(object.getColor(), object.getName());
+			java.util.Map<Integer, Color> colors = new java.util.LinkedHashMap<Integer, Color>();
+			for (ObjectMap objectMap : editorFrame.getObjectMaps())
+				for (ObjShapeObject object : objectMap.getObjects())
+					colors.putIfAbsent(object.getRGB(), object.getColor());
+			for (GraphicObject graphicObject : shownGraphicObjects())
+				colors.putIfAbsent(graphicObject.getShape().getRGB(), graphicObject.getShape().getColor());
+			int n = 0;
+			for (java.util.Map.Entry<Integer, Color> e : colors.entrySet())
+				if (n++ < LEGEND_MOST)
+				{
+					String name = names.get(e.getKey());
+					rows.add(LegendRow.dot("Object " + (name != null ? name : String.format("0x%06X (none has this color)", e.getKey())), e.getValue(),
+						e.getValue()));
+				}
+			if (n > LEGEND_MOST)
+				rows.add(LegendRow.line("... " + (n - LEGEND_MOST) + " more kinds of object", null, 0));
+		}
+		if (showReliefs)
+		{
+			if (!editorFrame.getReliefs().getReliefs().isEmpty())
+				rows.add(LegendRow.line("Relief", Color.BLUE, 1));
+			if (!editorFrame.getReliefs().getBuildingReliefs().isEmpty())
+				rows.add(LegendRow.line("Building line (from the elevation map)", BUILDING_LINE, 1));
+		}
+		return rows;
+	}
+
+	/** the legend's margin from the view's edges, its padding, a row's height and a sample's width, pixels */
+	private static final int	LEGEND_MARGIN	= 8, LEGEND_PAD = 6, LEGEND_ROW = 16, LEGEND_SAMPLE = 26;
+
+	/**
+	 * The legend, in the view's top right corner: a row for each color of each thing
+	 * shown (legendRows), in more columns when there are more rows than the view's
+	 * height has room for; nothing when nothing in color is shown. The track's own
+	 * lines are black, so they have none.
+	 */
+	private void drawLegend(Graphics2D g, Rectangle r, int parts)
+	{
+		List<LegendRow> rows = legendRows(parts);
+		if (rows.isEmpty())
+			return;
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		java.awt.Stroke stroke = g.getStroke();
+		java.awt.Font font = g.getFont();
+		Color color = g.getColor();
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setFont(font.deriveFont(java.awt.Font.PLAIN, 11f));
+		java.awt.FontMetrics metrics = g.getFontMetrics();
+		int perColumn = Math.max(1, Math.min(rows.size(), (r.height - 2 * LEGEND_MARGIN - 2 * LEGEND_PAD) / LEGEND_ROW));
+		int columns = (rows.size() + perColumn - 1) / perColumn;
+		// (as few rows to a column as the columns allow, so they're even)
+		perColumn = (rows.size() + columns - 1) / columns;
+		int[] widths = new int[columns];
+		for (int i = 0; i < rows.size(); i++)
+			widths[i / perColumn] = Math.max(widths[i / perColumn], LEGEND_SAMPLE + LEGEND_PAD + metrics.stringWidth(rows.get(i).label));
+		int width = LEGEND_PAD;
+		for (int w : widths)
+			width += w + LEGEND_PAD * 2;
+		width -= LEGEND_PAD;
+		int height = LEGEND_PAD * 2 + perColumn * LEGEND_ROW;
+		int x = r.x + r.width - width - LEGEND_MARGIN, y = r.y + LEGEND_MARGIN;
+		g.setColor(new Color(255, 255, 255, 230));
+		g.fillRect(x, y, width, height);
+		g.setStroke(new BasicStroke(1f));
+		g.setColor(new Color(0x90, 0x90, 0x90));
+		g.drawRect(x, y, width, height);
+		int left = x + LEGEND_PAD;
+		for (int i = 0; i < rows.size(); i++)
+		{
+			if (i > 0 && i % perColumn == 0)
+				left += widths[i / perColumn - 1] + LEGEND_PAD * 2;
+			LegendRow row = rows.get(i);
+			int middle = y + LEGEND_PAD + (i % perColumn) * LEGEND_ROW + LEGEND_ROW / 2;
+			drawLegendSample(g, row, left, middle);
+			// (a row of how many more: its text only)
+			boolean more = row.sample == LegendSample.LINE && row.line == null;
+			g.setColor(more ? Color.DARK_GRAY : Color.BLACK);
+			g.drawString(row.label, more ? left : left + LEGEND_SAMPLE + LEGEND_PAD, middle + metrics.getAscent() / 2 - 1);
+		}
+		g.setFont(font);
+		g.setStroke(stroke);
+		g.setColor(color);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** a legend row's sample, from left, its middle at middle (pixels) */
+	private void drawLegendSample(Graphics2D g, LegendRow row, int left, int middle)
+	{
+		java.awt.Stroke stroke = row.dash != null
+			? new BasicStroke(row.width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, row.dash, 0f)
+			: new BasicStroke(row.width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER);
+		java.awt.geom.Line2D.Double line = new java.awt.geom.Line2D.Double(left, middle, left + LEGEND_SAMPLE, middle);
+		switch (row.sample)
+		{
+		case LINE:
+			if (row.line == null)
+				return;
+			g.setColor(row.line);
+			g.setStroke(stroke);
+			g.draw(line);
+			break;
+		case CASED:
+			g.setColor(row.fill);
+			g.setStroke(new BasicStroke(row.dash != null ? row.width : 3.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER));
+			g.draw(line);
+			g.setColor(row.line);
+			g.setStroke(stroke);
+			g.draw(line);
+			break;
+		case AREA:
+		{
+			java.awt.geom.Rectangle2D.Double box = new java.awt.geom.Rectangle2D.Double(left + 1, middle - 5, LEGEND_SAMPLE - 2, 10);
+			g.setColor(row.fill);
+			g.fill(box);
+			g.setColor(row.line);
+			g.setStroke(stroke);
+			g.draw(box);
+			break;
+		}
+		case DOT:
+		{
+			java.awt.geom.Ellipse2D.Double dot = new java.awt.geom.Ellipse2D.Double(left + LEGEND_SAMPLE / 2.0 - 5, middle - 5, 10, 10);
+			g.setColor(row.fill);
+			g.fill(dot);
+			g.setColor(row.line);
+			g.setStroke(stroke);
+			g.draw(dot);
+			break;
+		}
+		case DIAMOND:
+		{
+			int cx = left + LEGEND_SAMPLE / 2, d = 6;
+			int[] xs = { cx, cx + d, cx, cx - d }, ys = { middle - d, middle, middle + d, middle };
+			g.setColor(row.fill);
+			g.fillPolygon(xs, ys, 4);
+			g.setColor(row.line);
+			g.setStroke(stroke);
+			g.drawPolygon(xs, ys, 4);
+			break;
+		}
+		case STRIPES:
+		{
+			double w = (double) LEGEND_SAMPLE / SEGMENT_COLORS.length;
+			for (int k = 0; k < SEGMENT_COLORS.length; k++)
+			{
+				g.setColor(SEGMENT_COLORS[k]);
+				g.fill(new java.awt.geom.Rectangle2D.Double(left + k * w, middle - 5, w, 10));
+			}
+			break;
+		}
+		}
+	}
+
 
 	/** The cursor's coordinates and the name of what's under it, when the preferences say */
 	private void drawCursorText(Graphics g, Rectangle r, Point mouse)
@@ -3003,6 +3447,16 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		for (utils.circuit.Camera camera : cameras)
 			if (!colors.containsKey(camera))
 				colors.put(camera, CAMERA_COLORS[colors.size() % CAMERA_COLORS.length]);
+		// the legend's rows: the cameras in the order they film round the lap, the road none films, then those that film nothing
+		cameraLegend.clear();
+		for (utils.circuit.Camera owner : owners)
+			if (owner != null)
+				cameraLegend.putIfAbsent("Camera " + (owner.getName() == null ? "" : owner.getName()), colors.get(owner));
+		if (java.util.Arrays.asList(owners).contains(null))
+			cameraLegend.put("Road no camera films", new Color(150, 150, 150));
+		for (utils.circuit.Camera camera : cameras)
+			if (!filmingCameras.contains(camera))
+				cameraLegend.putIfAbsent("Camera " + (camera.getName() == null ? "" : camera.getName()) + " (films none of the road)", colors.get(camera));
 		cameraMarkers.clear();
 
 		Graphics2D g2 = (Graphics2D) g;
@@ -3228,8 +3682,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	{
 		/** the pit lane's points, as OpenStreetMap has it; null for none */
 		public double[][]	lane;
-		/** the pit lane's outline (closed), as OpenStreetMap has it; null for none */
+		/** the pit lane's outline (closed), as OpenStreetMap has it, or made (outlineMade); null for none */
 		public double[][]	outline;
+		/** whether the outline is made, OpenStreetMap having none (OsmPits.Proposal.outlineMade): drawn dotted, fainter */
+		public boolean		outlineMade;
 		/** its width, m */
 		public double		laneWidth;
 		/** the places marked (x, y), and their names */
@@ -3264,9 +3720,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				path.lineTo(p.outline[i][0], p.outline[i][1]);
 			path.closePath();
 			java.awt.Shape shape = affineTransform.createTransformedShape(path);
-			g.setColor(new Color(orange.getRed(), orange.getGreen(), orange.getBlue(), 60));
+			g.setColor(new Color(orange.getRed(), orange.getGreen(), orange.getBlue(), p.outlineMade ? 35 : 60));
 			g.fill(shape);
-			g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10f, new float[] { 6f, 4f }, 0f));
+			g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10f, p.outlineMade ? new float[] { 2f, 3f } : new float[] { 6f, 4f }, 0f));
 			g.setColor(orange);
 			g.draw(shape);
 		}
@@ -3357,7 +3813,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
 		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 		g.setStroke(new java.awt.BasicStroke(1f));
-		g.setColor(new Color(0x5A, 0x5A, 0x6E));
+		g.setColor(POWER_LINE);
 		for (double[][] line : osmPoles.lines)
 		{
 			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
@@ -3377,8 +3833,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		{
 			g.setStroke(new java.awt.BasicStroke((float) Math.max(3, board.kind.thickness * scale), java.awt.BasicStroke.CAP_BUTT,
 				java.awt.BasicStroke.JOIN_ROUND));
-			g.setColor(board.kind == utils.geo.Poles.BoardKind.GANTRY ? new Color(0x7A, 0x4A, 0xA8)
-				: board.kind == utils.geo.Poles.BoardKind.SCREEN ? new Color(0x30, 0x30, 0x38) : new Color(0xE8, 0x80, 0x20));
+			g.setColor(boardColor(board.kind));
 			g.draw(boardPath(board));
 		}
 		g.setStroke(new java.awt.BasicStroke(1f));
@@ -3396,6 +3851,16 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		g.setStroke(stroke);
 		if (antialias != null)
 			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** the color of OpenStreetMap's power lines between its poles */
+	private static final Color	POWER_LINE	= new Color(0x5A, 0x5A, 0x6E);
+
+	/** @return the 2D view's color for a kind of board: a gantry, a screen, else an advertising one */
+	private static Color boardColor(utils.geo.Poles.BoardKind kind)
+	{
+		return kind == utils.geo.Poles.BoardKind.GANTRY ? new Color(0x7A, 0x4A, 0xA8)
+			: kind == utils.geo.Poles.BoardKind.SCREEN ? new Color(0x30, 0x30, 0x38) : new Color(0xE8, 0x80, 0x20);
 	}
 
 	/** @return the 2D view's color for a kind of tower or pole */
@@ -3803,6 +4268,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				previous = s;
 			}
 		}
+		// none near a line: a barrier area the point is in
+		if (best < 0)
+			for (int k = 0; k < osmBarriers.size(); k++)
+				if (footprint(k) && osmBarriers.get(k).length >= 4 && screenPath(osmBarriers.get(k)).contains(x, y))
+					return k;
 		return best;
 	}
 
@@ -3818,13 +4288,18 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (b != null)
 		{
 			text.append("OpenStreetMap way ").append(b.id).append(": https://www.openstreetmap.org/way/").append(b.id).append("\n\n");
-			text.append("Kind: ").append(b.kind).append("\n");
+			text.append("Kind: ").append(b.kind).append(b.yours ? " (yours: Set barrier type)" : "").append("\n");
 			utils.geo.Barriers.Profile profile = utils.geo.Barriers.profile(b.kind);
-			text.append(String.format(java.util.Locale.US, "Built as: %s (surface %s), %s high, %s wide\n", b.style, profile.surface,
+			String surface = utils.geo.Barriers.TYRE_WALL.equals(b.kind) ? utils.circuit.TyreWalls.surfaceName(utils.circuit.TyreWalls.rows(Double.isNaN(b.width) ? profile.width : b.width)) : profile.surface;
+			text.append(String.format(java.util.Locale.US, "Built as: %s (surface %s), %s high, %s wide\n", b.style, surface,
 				Double.isNaN(b.height) ? meters(profile.height) + " (OpenStreetMap doesn't say: the kind's)" : meters(b.height),
 				Double.isNaN(b.width) ? meters(profile.width) + (utils.geo.Barriers.FENCE.equals(b.style) ? " (a fence)" : " (OpenStreetMap doesn't say: the kind's)") : meters(b.width)));
 		}
 		text.append(String.format(java.util.Locale.US, "Length: %.1f m, %d points\n", length, line.length));
+		if (b != null && b.footprint)
+			text.append("Drawn as an area (its footprint): its outline is the barrier's face, the barrier built out from it")
+				.append(utils.geo.Barriers.TYRE_WALL.equals(b.kind) && !b.tags.containsKey("width") && !Double.isNaN(b.width) ? ", as wide as the area is on average" : "")
+				.append("\n");
 		Segment beside = segmentAcross((line[0][0] + line[line.length - 1][0]) / 2, (line[0][1] + line[line.length - 1][1]) / 2);
 		if (beside != null)
 			text.append("Beside: ").append(beside.getName()).append(" (its middle)\n");
@@ -3847,28 +4322,51 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return Double.isNaN(value) ? "?" : String.format(java.util.Locale.US, "%.2f m", value).replace(".00 m", " m");
 	}
 
-	/** Draws OpenStreetMap's barriers as red lines, over the track. */
+	/** a barrier area's fill (Barriers.Barrier.footprint): the barriers' red, see-through */
+	private static final Color	BARRIER_AREA	= new Color(255, 0, 0, 80);
+
+	/** @return whether the k'th barrier shown is drawn as an area, its footprint (Barriers.Barrier.footprint) */
+	private boolean footprint(int k)
+	{
+		return osmBarrierInfo != null && k < osmBarrierInfo.size() && osmBarrierInfo.get(k) != null && osmBarrierInfo.get(k).footprint;
+	}
+
+	/** @return a line in the track's frame (m) as a path on the screen */
+	private java.awt.geom.Path2D.Double screenPath(double[][] line)
+	{
+		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+		for (int i = 0; i < line.length; i++)
+		{
+			Point2D.Double p = new Point2D.Double(line[i][0], line[i][1]);
+			affineTransform.transform(p, p);
+			if (i == 0)
+				path.moveTo(p.x, p.y);
+			else
+				path.lineTo(p.x, p.y);
+		}
+		return path;
+	}
+
+	/** Draws OpenStreetMap's barriers as red lines, over the track; those drawn as areas filled. */
 	private void drawOsmBarriers(Graphics2D g)
 	{
 		java.awt.Stroke stroke = g.getStroke();
 		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
 		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 		g.setStroke(new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-		g.setColor(Color.RED);
-		for (double[][] line : osmBarriers)
+		for (int k = 0; k < osmBarriers.size(); k++)
 		{
+			double[][] line = osmBarriers.get(k);
 			if (line.length < 2)
 				continue;
-			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
-			for (int i = 0; i < line.length; i++)
+			java.awt.geom.Path2D.Double path = screenPath(line);
+			// a barrier drawn as an area (its footprint): filled
+			if (footprint(k))
 			{
-				Point2D.Double p = new Point2D.Double(line[i][0], line[i][1]);
-				affineTransform.transform(p, p);
-				if (i == 0)
-					path.moveTo(p.x, p.y);
-				else
-					path.lineTo(p.x, p.y);
+				g.setColor(BARRIER_AREA);
+				g.fill(path);
 			}
+			g.setColor(Color.RED);
 			g.draw(path);
 			// its ends, which a segment can be split at (right-click one)
 			for (double[] end : new double[][] { line[0], line[line.length - 1] })
@@ -3889,6 +4387,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		/** whether it's yours (drawn or changed here), not one the barrier import added */
 		public final boolean		yours;
 		public final List<double[]>	points;
+		/** the kind of barrier you've said it is (Set barrier type): built as that barrier; null for an invisible one */
+		public String				kind;
 
 		public Invisible(boolean yours, List<double[]> points)
 		{
@@ -4125,6 +4625,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			return line;
 		removed.add(ends(line));
 		Invisible yours = new Invisible(true, line.points);
+		yours.kind = line.kind;
 		invisibleLines.set(invisibleLines.indexOf(line), yours);
 		return yours;
 	}
@@ -4210,6 +4711,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					if (i == 0)
 						java.util.Collections.reverse(points);
 					invisibleDrawing.points.addAll(points);
+					// (a barrier you drew given a kind stays that kind)
+					invisibleDrawing.kind = yours.kind;
 					invisibleContinued = yours;
 				});
 				menu.add(on);
@@ -4230,6 +4733,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			});
 			menu.add(add);
 		}
+		JMenuItem type = new JMenuItem("Set barrier type...");
+		type.setToolTipText("Build it as a barrier of the kind you choose (a barrier OpenStreetMap is missing), or as an invisible one: used by Import features");
+		type.addActionListener(a -> setInvisibleBarrierType(line));
+		menu.add(type);
 		JMenuItem delete = new JMenuItem("Delete " + whose);
 		delete.setToolTipText(line.yours ? "Gone" : "The barrier import doesn't add it again (it's kept as removed)");
 		delete.addActionListener(a -> {
@@ -4244,6 +4751,41 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		menu.show(this, e.getX(), e.getY());
 		return true;
 	}
+
+	/**
+	 * Asks what kind of barrier an invisible barrier is to be built as (one of the
+	 * editor's kinds: a barrier OpenStreetMap is missing), or an invisible one; an
+	 * editor's is made yours. Import features builds it so when applied again.
+	 */
+	private void setInvisibleBarrierType(Invisible line)
+	{
+		String invisible = "Invisible (no barrier built: the cars hit nothing you see)";
+		java.util.List<String> choices = new ArrayList<String>();
+		choices.add(invisible);
+		for (String k : utils.geo.BarrierTypes.KINDS)
+			if (!utils.geo.BarrierTypes.NONE.equals(k))
+				choices.add(k);
+		javax.swing.JComboBox<String> box = new javax.swing.JComboBox<String>(choices.toArray(new String[0]));
+		box.setSelectedItem(line.kind == null ? invisible : line.kind);
+		javax.swing.JPanel panel = new javax.swing.JPanel(new java.awt.BorderLayout(0, 8));
+		panel.add(new javax.swing.JLabel("<html>What is this barrier you drew to be built as?<br>A kind: that barrier along the line (its middle), as OpenStreetMap's are built;"
+			+ " invisible: the sides end there with nothing built.<br>Import features builds it so when you apply it again.</html>"), java.awt.BorderLayout.NORTH);
+		panel.add(box, java.awt.BorderLayout.CENTER);
+		if (JOptionPane.showConfirmDialog(editorFrame, panel, "Set barrier type", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION)
+			return;
+		String chosen = (String) box.getSelectedItem();
+		String kind = invisible.equals(chosen) ? null : chosen;
+		if (kind == null ? line.kind == null : kind.equals(line.kind))
+			return;
+		List<double[][]> removed = new ArrayList<double[][]>();
+		Invisible yours = makeYours(line, removed);
+		yours.kind = kind;
+		saveInvisible(removed, kind == null ? "making a barrier you drew invisible" : "making a barrier you drew a " + kind);
+		repaint();
+	}
+
+	/** your drawn barriers given a kind (Set barrier type): solid, the barriers' red darkened, thicker */
+	private static final Color	DRAWN_BARRIER	= new Color(0xB0, 0x00, 0x60);
 
 	/** A point of an invisible barrier dragged (snapping to barriers' ends and the others' points). */
 	private void invisibleDragged(MouseEvent e)
@@ -4264,7 +4806,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		if (!line.yours)
 		{
 			removed.add(invisibleDragEnds);
-			invisibleLines.set(invisibleLines.indexOf(line), new Invisible(true, line.points));
+			Invisible yours = new Invisible(true, line.points);
+			yours.kind = line.kind;
+			invisibleLines.set(invisibleLines.indexOf(line), yours);
 		}
 		saveInvisible(removed, "moving an invisible barrier's point");
 		repaint();
@@ -4281,9 +4825,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			all.add(invisibleDrawing);
 		for (Invisible line : all)
 		{
-			g.setColor(line.yours ? INVISIBLE_YOURS : INVISIBLE_EDITORS);
-			g.setStroke(line.yours ? new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-				: new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 6, 4 }, 0));
+			// (one given a kind: a barrier, not an invisible one)
+			g.setColor(line.kind != null ? DRAWN_BARRIER : line.yours ? INVISIBLE_YOURS : INVISIBLE_EDITORS);
+			g.setStroke(line.kind != null ? new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+				: line.yours ? new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+					: new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[] { 6, 4 }, 0));
 			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
 			for (int i = 0; i < line.points.size(); i++)
 			{
@@ -4421,7 +4967,13 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		final OsmBuilding building = osmBuildingAt(e.getX(), e.getY());
 		final int surface = editorFrame.getShowOsmSurfaces() ? osmSurfaceAt(e.getX(), e.getY()) : -1;
 		final int pitLane = editorFrame.getShowOsmPitLanes() ? osmPitLaneAt(e.getX(), e.getY()) : -1;
-		if (end == null && barrier < 0 && runoff < 0 && kerb < 0 && building == null && surface < 0 && pitLane < 0)
+		final int[] raceway = osmRacewayAt(e.getX(), e.getY());
+		final int serviceWay = editorFrame.getShowOsmServiceWays() ? osmServiceWayAt(e.getX(), e.getY()) : -1;
+		final boolean venue = editorFrame.getShowOsmVenue() && osmVenueAt(e.getX(), e.getY());
+		final int slope = editorFrame.getShowOsmSlopes() ? osmSlopeAt(e.getX(), e.getY()) : -1;
+		final int unknown = editorFrame.getShowOsmUnknownAreas() ? osmUnknownAreaAt(e.getX(), e.getY()) : -1;
+		if (end == null && barrier < 0 && runoff < 0 && kerb < 0 && building == null && surface < 0 && pitLane < 0 && raceway == null && serviceWay < 0
+			&& !venue && slope < 0 && unknown < 0)
 			return false;
 		JPopupMenu menu = new JPopupMenu();
 		if (end != null)
@@ -4432,6 +4984,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			info.setToolTipText("What OpenStreetMap has on this barrier, and what the track builds it as");
 			info.addActionListener(a -> showBarrierInfo(barrier));
 			menu.add(info);
+			utils.geo.Barriers.Barrier b = osmBarrierInfo != null && barrier < osmBarrierInfo.size() ? osmBarrierInfo.get(barrier) : null;
+			if (b != null)
+			{
+				JMenuItem type = new JMenuItem("Set barrier type...");
+				type.setToolTipText("Say what kind of barrier this is (or that it isn't one), whatever OpenStreetMap's tags say: kept with the track, used by Import features");
+				type.addActionListener(a -> setBarrierType(b.id, b.yours ? b.kind : null, b.kind));
+				menu.add(type);
+			}
 		}
 		if (runoff >= 0)
 		{
@@ -4467,6 +5027,52 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			info.setToolTipText("What OpenStreetMap has on this area, and the surface it gives the sides on it");
 			info.addActionListener(a -> showSurfaceInfo(surface));
 			menu.add(info);
+		}
+		if (raceway != null)
+		{
+			JMenuItem info = new JMenuItem(raceway[0] == 0 ? "OpenStreetMap center line info" : "OpenStreetMap road edge info");
+			info.setToolTipText(raceway[0] == 0 ? "What OpenStreetMap has on this raceway line: its tags, points and sharp turns, and the import's road on it"
+				: "What OpenStreetMap has on this outline of the road, and the import's road edges on it");
+			info.addActionListener(a -> {
+				if (raceway[0] == 0)
+					showOsmRacewayLineInfo(raceway[1]);
+				else
+					showOsmOutlineInfo(raceway[0], raceway[1]);
+			});
+			menu.add(info);
+		}
+		if (serviceWay >= 0)
+		{
+			JMenuItem info = new JMenuItem(osmServiceRoads[serviceWay] ? "Service road info" : "Path info");
+			info.setToolTipText("What OpenStreetMap has on this " + (osmServiceRoads[serviceWay] ? "road" : "path") + ": its tags, length, and where it's shown beside the track");
+			info.addActionListener(a -> showOsmServiceWayInfo(serviceWay));
+			menu.add(info);
+		}
+		if (venue)
+		{
+			JMenuItem info = new JMenuItem("Venue outline info");
+			info.setToolTipText("What OpenStreetMap has on the circuit's grounds: its tags, size, and how much of the track is in it");
+			info.addActionListener(a -> showOsmVenueInfo());
+			menu.add(info);
+		}
+		if (slope >= 0)
+		{
+			JMenuItem info = new JMenuItem(osmSlopeInfo.get(slope).kind.equals("cliff") ? "Cliff info" : "Embankment info");
+			info.setToolTipText("What OpenStreetMap has on this steep slope: its tags, length, and which side is lower");
+			info.addActionListener(a -> showOsmSlopeInfo(slope));
+			menu.add(info);
+		}
+		if (unknown >= 0)
+		{
+			JMenuItem info = new JMenuItem("Unknown area info");
+			info.setToolTipText("What OpenStreetMap has on this area tagged with nothing saying what it is: its tags, size and how far it is from the road");
+			info.addActionListener(a -> showOsmUnknownAreaInfo(unknown));
+			menu.add(info);
+			utils.geo.Barriers.UnknownArea u = osmUnknownAreaInfo.get(unknown);
+			JMenuItem type = new JMenuItem("Set barrier type...");
+			type.setToolTipText("Make this area a barrier of the kind you choose (or say it isn't one): kept with the track, used by Import features");
+			type.addActionListener(a -> setBarrierType(u.id, u.notBarrier ? utils.geo.BarrierTypes.NONE : null, null));
+			menu.add(type);
 		}
 		menu.show(this, e.getX(), e.getY());
 		return true;
@@ -4528,6 +5134,602 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			segment.fill(g, affineTransform, parts);
 		}
 		g.setColor(color);
+	}
+
+	/** OpenStreetMap's venue the track is in: its rings (x, y in the editor's frame), and the file, its time, the georeference and the track it's for */
+	private List<double[][]>	osmVenue;
+	private String				osmVenueKey;
+	/** what OpenStreetMap has on the venue osmVenue draws, how many venues the download has, and how many segment starts are in it */
+	private utils.geo.Barriers.Venue	osmVenueInfo;
+	private int							osmVenueCount, osmVenueTrackIn;
+
+	/**
+	 * @return the rings of OpenStreetMap's venue outline the track is in, from Import
+	 *         features' download (Barriers.parseVenues), loaded again when the file, the
+	 *         georeference or the track changes; null for none
+	 */
+	private List<double[][]> osmVenue()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
+		List<Segment> segments = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getSegments();
+		String key = json == null || geo == null || segments == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading() + "|"
+				+ segments.size();
+		if (key == null)
+			return null;
+		if (!key.equals(osmVenueKey))
+		{
+			osmVenueKey = key;
+			osmVenue = null;
+			osmVenueInfo = null;
+			osmVenueCount = 0;
+			osmVenueTrackIn = 0;
+			try
+			{
+				if (json.isFile())
+				{
+					List<utils.geo.Barriers.Venue> venues = utils.geo.Barriers.parseVenues(new String(java.nio.file.Files.readAllBytes(json.toPath()),
+						java.nio.charset.StandardCharsets.UTF_8));
+					osmVenueCount = venues.size();
+					Object[] picked = trackVenue(venues, new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading()), segments);
+					if (picked != null)
+					{
+						@SuppressWarnings("unchecked")
+						List<double[][]> rings = (List<double[][]>) picked[0];
+						osmVenue = rings;
+						osmVenueInfo = (utils.geo.Barriers.Venue) picked[1];
+						osmVenueTrackIn = (Integer) picked[2];
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				osmVenue = null;
+			}
+		}
+		return osmVenue;
+	}
+
+	/**
+	 * @return the rings, in the editor's frame, of the venue the most of the track is
+	 *         in (each segment's start): of those as much, one tagged a motor sport's,
+	 *         else the smallest; with the venue and how many segment starts are in it
+	 *         ({ rings, venue, count }); null when the track is in none
+	 */
+	private static Object[] trackVenue(List<utils.geo.Barriers.Venue> venues, utils.geo.Imagery.Frame frame, List<Segment> segments)
+	{
+		List<double[]> points = new ArrayList<double[]>();
+		for (Segment s : segments)
+		{
+			utils.circuit.Point3D[] q = s.getPoints();
+			if (q != null && q.length > 0)
+				points.add(new double[] { q[0].x, q[0].y });
+		}
+		List<double[][]> best = null;
+		utils.geo.Barriers.Venue bestVenue = null;
+		int bestIn = 0;
+		boolean bestMotor = false;
+		double bestArea = Double.POSITIVE_INFINITY;
+		for (utils.geo.Barriers.Venue v : venues)
+		{
+			List<double[][]> rings = new ArrayList<double[][]>();
+			for (double[][] ring : v.rings)
+			{
+				double[][] xy = new double[ring.length][];
+				for (int i = 0; i < ring.length; i++)
+					xy[i] = frame.xy(ring[i][0], ring[i][1]);
+				rings.add(xy);
+			}
+			int in = 0;
+			for (double[] p : points)
+			{
+				// in an outer ring and no hole
+				boolean outer = false, hole = false;
+				for (int k = 0; k < rings.size(); k++)
+					if (ringContains(rings.get(k), p[0], p[1]))
+					{
+						if (v.inner.get(k))
+							hole = true;
+						else
+							outer = true;
+					}
+				if (outer && !hole)
+					in++;
+			}
+			double area = 0;
+			for (int k = 0; k < rings.size(); k++)
+				area += (v.inner.get(k) ? -1 : 1) * Math.abs(ringArea(rings.get(k)));
+			if (in == 0)
+				continue;
+			boolean better = in > bestIn || in == bestIn && (v.motor() && !bestMotor || v.motor() == bestMotor && area < bestArea);
+			if (better)
+			{
+				best = rings;
+				bestVenue = v;
+				bestIn = in;
+				bestMotor = v.motor();
+				bestArea = area;
+			}
+		}
+		return best == null ? null : new Object[] { best, bestVenue, bestIn };
+	}
+
+	private static boolean ringContains(double[][] ring, double x, double y)
+	{
+		boolean in = false;
+		for (int i = 0, j = ring.length - 1; i < ring.length; j = i++)
+			if ((ring[i][1] > y) != (ring[j][1] > y) && x < (ring[j][0] - ring[i][0]) * (y - ring[i][1]) / (ring[j][1] - ring[i][1]) + ring[i][0])
+				in = !in;
+		return in;
+	}
+
+	private static double ringArea(double[][] ring)
+	{
+		double a = 0;
+		for (int i = 0, j = ring.length - 1; i < ring.length; j = i++)
+			a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+		return a / 2;
+	}
+
+	/** @return whether a place on the screen is on the venue's outline (shown), within BARRIER_END_PICK */
+	private boolean osmVenueAt(int x, int y)
+	{
+		List<double[][]> rings = osmVenue();
+		if (rings == null)
+			return false;
+		java.awt.geom.Point2D.Double a = new java.awt.geom.Point2D.Double(), b = new java.awt.geom.Point2D.Double();
+		for (double[][] ring : rings)
+			for (int k = 0; k + 1 < ring.length; k++)
+			{
+				affineTransform.transform(new java.awt.geom.Point2D.Double(ring[k][0], ring[k][1]), a);
+				affineTransform.transform(new java.awt.geom.Point2D.Double(ring[k + 1][0], ring[k + 1][1]), b);
+				if (java.awt.geom.Line2D.ptSegDist(a.x, a.y, b.x, b.y, x, y) <= BARRIER_END_PICK)
+					return true;
+			}
+		return false;
+	}
+
+	/** Shows what OpenStreetMap has on the venue's outline, and how the track lies in it. */
+	private void showOsmVenueInfo()
+	{
+		List<double[][]> rings = osmVenue();
+		utils.geo.Barriers.Venue v = osmVenueInfo;
+		if (rings == null || v == null)
+			return;
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		text.append("OpenStreetMap ").append(v.type).append(" ").append(v.id).append(": https://www.openstreetmap.org/").append(v.type).append("/").append(v.id)
+			.append("\n\n");
+		if (v.name() != null)
+			text.append("Name: ").append(v.name()).append("\n");
+		text.append("Kind: leisure=").append(v.tags.get("leisure")).append(v.tags.get("sport") != null ? ", sport=" + v.tags.get("sport") : "").append("\n");
+		double area = 0, outline = 0;
+		int points = 0, holes = 0;
+		double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+		for (int k = 0; k < rings.size(); k++)
+		{
+			double[][] ring = rings.get(k);
+			boolean hole = v.inner.get(k);
+			area += (hole ? -1 : 1) * Math.abs(ringArea(ring));
+			holes += hole ? 1 : 0;
+			points += ring.length - 1;
+			for (int i = 0; i + 1 < ring.length; i++)
+				outline += Math.hypot(ring[i + 1][0] - ring[i][0], ring[i + 1][1] - ring[i][1]);
+			for (double[] q : ring)
+			{
+				minX = Math.min(minX, q[0]);
+				maxX = Math.max(maxX, q[0]);
+				minY = Math.min(minY, q[1]);
+				maxY = Math.max(maxY, q[1]);
+			}
+		}
+		text.append(String.format(us, "An area: %.1f ha, outline %.0f m, %d points, %d ring%s%s%n", area / 10000, outline, points, rings.size() - holes,
+			rings.size() - holes == 1 ? "" : "s", holes > 0 ? ", " + holes + " hole" + (holes == 1 ? "" : "s") : ""));
+		text.append(String.format(us, "Its extent in the editor's frame: %.0f m by %.0f m%n", maxX - minX, maxY - minY));
+		int segments = editorFrame.getTrackData() == null ? 0 : editorFrame.getTrackData().getSegments().size();
+		text.append(String.format(us, "The track in it: %d of its %d segment starts%n", osmVenueTrackIn, segments));
+		if (osmVenueCount > 1)
+			text.append(String.format(us, "The download has %d venues: this is the one the most of the track is in%n", osmVenueCount));
+		text.append("Only shown: nothing is built from it yet.\n");
+		appendTags(text, v.tags);
+		infoDialog(text, "OpenStreetMap venue outline");
+	}
+
+	/** OpenStreetMap's venue outline: a purple line, its holes too */
+	private void drawOsmVenue(Graphics2D g)
+	{
+		List<double[][]> rings = osmVenue();
+		if (rings == null)
+			return;
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		Color color = g.getColor();
+		g.setStroke(new BasicStroke(2f));
+		g.setColor(new Color(0x9B, 0x3F, 0xC8));
+		for (double[][] ring : rings)
+		{
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int i = 0; i < ring.length; i++)
+			{
+				Point2D q = affineTransform.transform(new Point2D.Double(ring[i][0], ring[i][1]), null);
+				if (i == 0)
+					path.moveTo(q.getX(), q.getY());
+				else
+					path.lineTo(q.getX(), q.getY());
+			}
+			g.draw(path);
+		}
+		g.setColor(color);
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** OpenStreetMap's embankments and cliffs: their points (x, y in the editor's frame), what OpenStreetMap has on them, and the file, its time and the georeference they're for */
+	private List<double[][]>					osmSlopes;
+	private List<utils.geo.Barriers.Slope>		osmSlopeInfo;
+	private String								osmSlopesKey;
+
+	/**
+	 * @return the points of OpenStreetMap's embankments and cliffs, from Import features'
+	 *         download (Barriers.parseSlopes), loaded again when the file or the
+	 *         georeference changes; null for none (osmSlopeInfo has what OpenStreetMap
+	 *         has on each)
+	 */
+	private List<double[][]> osmSlopes()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading();
+		if (key == null)
+			return null;
+		if (!key.equals(osmSlopesKey))
+		{
+			osmSlopesKey = key;
+			osmSlopes = null;
+			osmSlopeInfo = null;
+			try
+			{
+				if (json.isFile())
+				{
+					List<utils.geo.Barriers.Slope> slopes = utils.geo.Barriers.parseSlopes(new String(java.nio.file.Files.readAllBytes(json.toPath()),
+						java.nio.charset.StandardCharsets.UTF_8));
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					List<double[][]> lines = new ArrayList<double[][]>();
+					for (utils.geo.Barriers.Slope s : slopes)
+					{
+						double[][] xy = new double[s.points.length][];
+						for (int i = 0; i < xy.length; i++)
+							xy[i] = frame.xy(s.points[i][0], s.points[i][1]);
+						lines.add(xy);
+					}
+					if (!lines.isEmpty())
+					{
+						osmSlopes = lines;
+						osmSlopeInfo = slopes;
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				osmSlopes = null;
+				osmSlopeInfo = null;
+			}
+		}
+		return osmSlopes;
+	}
+
+	/** @return the index of the embankment or cliff (shown) at a place on the screen, within BARRIER_END_PICK; -1 for none */
+	private int osmSlopeAt(int x, int y)
+	{
+		List<double[][]> lines = osmSlopes();
+		if (lines == null)
+			return -1;
+		java.awt.geom.Point2D.Double a = new java.awt.geom.Point2D.Double(), b = new java.awt.geom.Point2D.Double();
+		for (int n = 0; n < lines.size(); n++)
+		{
+			double[][] line = lines.get(n);
+			for (int k = 0; k + 1 < line.length; k++)
+			{
+				affineTransform.transform(new java.awt.geom.Point2D.Double(line[k][0], line[k][1]), a);
+				affineTransform.transform(new java.awt.geom.Point2D.Double(line[k + 1][0], line[k + 1][1]), b);
+				if (java.awt.geom.Line2D.ptSegDist(a.x, a.y, b.x, b.y, x, y) <= BARRIER_END_PICK)
+					return n;
+			}
+		}
+		return -1;
+	}
+
+	/** Shows what OpenStreetMap has on an embankment or cliff (osmSlopes' index) */
+	private void showOsmSlopeInfo(int index)
+	{
+		List<double[][]> lines = osmSlopes();
+		if (lines == null || index < 0 || index >= lines.size())
+			return;
+		utils.geo.Barriers.Slope s = osmSlopeInfo.get(index);
+		double[][] line = lines.get(index);
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		text.append("OpenStreetMap way ").append(s.id).append(": https://www.openstreetmap.org/way/").append(s.id).append("\n\n");
+		if (s.tags.get("name") != null)
+			text.append("Name: ").append(s.tags.get("name")).append("\n");
+		text.append("Kind: ").append(s.kind.equals("cliff") ? "a cliff (natural=cliff)" : "an embankment (man_made=embankment)")
+			.append(s.area ? ", mapped as an area: its rock face" : "").append("\n");
+		double length = 0;
+		for (int i = 0; i + 1 < line.length; i++)
+			length += Math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]);
+		text.append(String.format(us, "%s %.0f m, %d points%n", s.area ? "Outline" : "Length", length, line.length));
+		if (!s.area)
+			text.append("Lower side: the right of the way's direction (the ticks' side)\n");
+		text.append(Double.isNaN(s.height) ? "Height: OpenStreetMap doesn't say\n" : String.format(us, "Height: %.1f m%n", s.height));
+		text.append("Only shown: nothing is built from it yet.\n");
+		appendTags(text, s.tags);
+		infoDialog(text, "OpenStreetMap " + s.kind);
+	}
+
+	/** OpenStreetMap's areas tagged only area=yes (Barriers.UnknownArea): their outlines in the editor's frame, what OpenStreetMap has on them, and the file, its time and the georeference they're for */
+	private List<double[][]>						osmUnknownAreas;
+	private List<utils.geo.Barriers.UnknownArea>	osmUnknownAreaInfo;
+	private String									osmUnknownAreasKey;
+
+	/**
+	 * @return the outlines of the areas OpenStreetMap tags with nothing saying what they
+	 *         are, from Import features' download (Barriers.parseUnknownAreas), loaded
+	 *         again when the file or the georeference changes; null for none
+	 *         (osmUnknownAreaInfo has what OpenStreetMap has on each)
+	 */
+	private List<double[][]> osmUnknownAreas()
+	{
+		utils.circuit.Georeference geo = editorFrame.getTrackData() == null ? null : editorFrame.getTrackData().getGeoreference();
+		java.io.File json = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), gui.OsmFeaturesDialog.SAVED);
+		java.io.File typesFile = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), utils.geo.BarrierTypes.SAVED);
+		String key = json == null || geo == null ? null
+			: json.getAbsolutePath() + "|" + json.lastModified() + "|" + geo.getLatitude() + "|" + geo.getLongitude() + "|" + geo.getHeading() + "|"
+				+ (typesFile == null ? 0 : typesFile.lastModified());
+		if (key == null)
+			return null;
+		if (!key.equals(osmUnknownAreasKey))
+		{
+			osmUnknownAreasKey = key;
+			osmUnknownAreas = null;
+			osmUnknownAreaInfo = null;
+			try
+			{
+				if (json.isFile())
+				{
+					// (your barrier types: those given a barrier's kind are barriers, not shown here)
+					List<utils.geo.Barriers.UnknownArea> areas = utils.geo.Barriers.parseUnknownAreas(new String(java.nio.file.Files.readAllBytes(json.toPath()),
+						java.nio.charset.StandardCharsets.UTF_8), utils.geo.BarrierTypes.read(typesFile));
+					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
+					List<double[][]> outlines = new ArrayList<double[][]>();
+					for (utils.geo.Barriers.UnknownArea a : areas)
+					{
+						double[][] xy = new double[a.points.length][];
+						for (int i = 0; i < xy.length; i++)
+							xy[i] = frame.xy(a.points[i][0], a.points[i][1]);
+						outlines.add(xy);
+					}
+					if (!outlines.isEmpty())
+					{
+						osmUnknownAreas = outlines;
+						osmUnknownAreaInfo = areas;
+					}
+				}
+			}
+			catch (java.io.IOException e)
+			{
+				osmUnknownAreas = null;
+				osmUnknownAreaInfo = null;
+			}
+		}
+		return osmUnknownAreas;
+	}
+
+	/** @return the index of the unknown area (shown) at a place on the screen: in it, or within BARRIER_END_PICK of its outline; -1 for none */
+	private int osmUnknownAreaAt(int x, int y)
+	{
+		List<double[][]> outlines = osmUnknownAreas();
+		if (outlines == null)
+			return -1;
+		for (int n = 0; n < outlines.size(); n++)
+		{
+			java.awt.geom.Path2D.Double path = screenPath(outlines.get(n));
+			if (path.contains(x, y) || path.intersects(x - BARRIER_END_PICK, y - BARRIER_END_PICK, 2 * BARRIER_END_PICK, 2 * BARRIER_END_PICK)
+				&& !path.contains(new java.awt.geom.Rectangle2D.Double(x - BARRIER_END_PICK, y - BARRIER_END_PICK, 2 * BARRIER_END_PICK, 2 * BARRIER_END_PICK)))
+				return n;
+		}
+		return -1;
+	}
+
+	/** Shows what OpenStreetMap has on an unknown area (osmUnknownAreas' index): its tags, size, and how near the track's road it is */
+	private void showOsmUnknownAreaInfo(int index)
+	{
+		List<double[][]> outlines = osmUnknownAreas();
+		if (outlines == null || index < 0 || index >= outlines.size())
+			return;
+		utils.geo.Barriers.UnknownArea a = osmUnknownAreaInfo.get(index);
+		double[][] ring = outlines.get(index);
+		java.util.Locale us = java.util.Locale.US;
+		double area = 0, perimeter = 0, cx = 0, cy = 0;
+		for (int i = 0; i + 1 < ring.length; i++)
+		{
+			area += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+			perimeter += Math.hypot(ring[i + 1][0] - ring[i][0], ring[i + 1][1] - ring[i][1]);
+			cx += ring[i][0];
+			cy += ring[i][1];
+		}
+		area = Math.abs(area) / 2;
+		cx /= Math.max(1, ring.length - 1);
+		cy /= Math.max(1, ring.length - 1);
+		StringBuilder text = new StringBuilder();
+		text.append("OpenStreetMap way ").append(a.id).append(": https://www.openstreetmap.org/way/").append(a.id).append("\n\n");
+		if (a.tags.get("name") != null)
+			text.append("Name: ").append(a.tags.get("name")).append("\n");
+		text.append(a.notBarrier ? "Kind: not a barrier, as you've said (Set barrier type)\n"
+			: "Kind: not said: tagged area=yes with nothing saying what it is (a barrier missing its barrier tag, grass, gravel, a pad...)\n");
+		text.append(String.format(us, "Size: %.0f m\u00b2, %.0f m round, %.1f m wide on average (2 \u00d7 its area \u00f7 its outline)%n", area, perimeter,
+			perimeter > 0 ? 2 * area / perimeter : 0));
+		Segment beside = segmentAcross(cx, cy);
+		if (beside != null)
+			text.append("Beside: ").append(beside.getName()).append(" (its middle)\n");
+		text.append("Only shown: nothing is built from it. Set barrier type (right-click) makes it a barrier of the kind you choose, kept with the track;\n"
+			+ "tagging it in OpenStreetMap (barrier=wall, landuse=grass...) and downloading again makes it what it is for everyone.\n");
+		appendTags(text, a.tags);
+		infoDialog(text, "OpenStreetMap unknown area");
+	}
+
+	/**
+	 * Asks what kind of barrier an OpenStreetMap way is, or that it isn't one, or for it
+	 * as OpenStreetMap has it; and keeps the answer in the track's source folder
+	 * (BarrierTypes), the 2D view drawing it so. Import features builds it so when
+	 * applied again.
+	 *
+	 * @param yours the kind you've given it, or null for none
+	 * @param osm the kind OpenStreetMap's tags make it, or null for none (an unknown area)
+	 */
+	private void setBarrierType(long id, String yours, String osm)
+	{
+		java.io.File file = utils.SourceFolder.file(utils.Properties.getInstance().getPath(), utils.geo.BarrierTypes.SAVED);
+		if (file == null)
+		{
+			JOptionPane.showMessageDialog(editorFrame, "The track has no folder yet: save it first.", "Set barrier type", JOptionPane.WARNING_MESSAGE);
+			return;
+		}
+		String asOsm = osm == null ? "As OpenStreetMap has it (not a barrier: an unknown area)" : "As OpenStreetMap has it (" + osm + ")";
+		String[] choices = new String[utils.geo.BarrierTypes.KINDS.length + 1];
+		choices[0] = asOsm;
+		System.arraycopy(utils.geo.BarrierTypes.KINDS, 0, choices, 1, utils.geo.BarrierTypes.KINDS.length);
+		javax.swing.JComboBox<String> box = new javax.swing.JComboBox<String>(choices);
+		box.setSelectedItem(yours == null ? asOsm : yours);
+		javax.swing.JPanel panel = new javax.swing.JPanel(new java.awt.BorderLayout(0, 8));
+		panel.add(new javax.swing.JLabel("<html>OpenStreetMap way " + id + ": what kind of barrier is it?<br>"
+			+ "Kept in the track's source folder (" + utils.geo.BarrierTypes.SAVED + "), whatever OpenStreetMap's tags say, through a download again.<br>"
+			+ "Import features builds it so when you apply it again.</html>"), java.awt.BorderLayout.NORTH);
+		panel.add(box, java.awt.BorderLayout.CENTER);
+		if (JOptionPane.showConfirmDialog(editorFrame, panel, "Set barrier type", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION)
+			return;
+		String chosen = (String) box.getSelectedItem();
+		// the file as it is, for undo (it's beside the track: undoing it doesn't change the track)
+		utils.undo.UndoSourceFile undo = new utils.undo.UndoSourceFile(file, "setting OpenStreetMap way " + id + "'s barrier type", () -> {
+			osmUnknownAreasKey = null;
+			editorFrame.barrierTypesChanged();
+		});
+		utils.geo.BarrierTypes types = utils.geo.BarrierTypes.read(file);
+		types.set(id, asOsm.equals(chosen) ? null : chosen);
+		try
+		{
+			types.write(file);
+		}
+		catch (java.io.IOException e)
+		{
+			JOptionPane.showMessageDialog(editorFrame, "Couldn't write " + file + ": " + e.getMessage(), "Set barrier type", JOptionPane.ERROR_MESSAGE);
+			return;
+		}
+		// (kept in the source folder: made again from it)
+		utils.undo.UndoInterface step = undo.finish();
+		if (step != null)
+			Undo.addReproducible(step, null);
+		osmUnknownAreasKey = null;
+		editorFrame.barrierTypesChanged();
+	}
+
+	/** the unknown areas' color: dashed blue, filled see-through */
+	private static final Color	UNKNOWN_AREA		= new Color(0x10, 0x30, 0xFF), UNKNOWN_AREA_FILL = new Color(0x10, 0x30, 0xFF, 60);
+	/** an unknown area you've said isn't a barrier (BarrierTypes.NONE): faint grey */
+	private static final Color	NOT_BARRIER			= new Color(0x80, 0x80, 0x80, 160), NOT_BARRIER_FILL = new Color(0x80, 0x80, 0x80, 35);
+
+	/** OpenStreetMap's areas tagged only area=yes: a dashed blue outline, filled see-through */
+	private void drawOsmUnknownAreas(Graphics2D g)
+	{
+		List<double[][]> outlines = osmUnknownAreas();
+		if (outlines == null)
+			return;
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		Color color = g.getColor();
+		g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10f, new float[] { 6f, 4f }, 0f));
+		for (int n = 0; n < outlines.size(); n++)
+		{
+			java.awt.geom.Path2D.Double path = screenPath(outlines.get(n));
+			// (one you've said isn't a barrier: faint grey)
+			boolean not = osmUnknownAreaInfo.get(n).notBarrier;
+			g.setColor(not ? NOT_BARRIER_FILL : UNKNOWN_AREA_FILL);
+			g.fill(path);
+			g.setColor(not ? NOT_BARRIER : UNKNOWN_AREA);
+			g.draw(path);
+		}
+		g.setColor(color);
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
+	}
+
+	/** tick spacing and length on a slope's lower side (drawOsmSlopes), pixels */
+	private static final double	SLOPE_TICK_STEP	= 8, SLOPE_TICK_LENGTH = 5;
+
+	/**
+	 * OpenStreetMap's embankments and cliffs: a brown line with ticks on its lower side
+	 * (the right of the way's direction), a cliff's area its outline only
+	 */
+	private void drawOsmSlopes(Graphics2D g)
+	{
+		List<double[][]> lines = osmSlopes();
+		if (lines == null)
+			return;
+		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		java.awt.Stroke stroke = g.getStroke();
+		Color color = g.getColor();
+		g.setStroke(new BasicStroke(1.5f));
+		for (int n = 0; n < lines.size(); n++)
+		{
+			double[][] line = lines.get(n);
+			utils.geo.Barriers.Slope s = osmSlopeInfo.get(n);
+			g.setColor(s.kind.equals("cliff") ? new Color(0x7A, 0x4A, 0x24) : new Color(0xA8, 0x74, 0x3C));
+			Point2D[] q = new Point2D[line.length];
+			java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+			for (int i = 0; i < line.length; i++)
+			{
+				q[i] = affineTransform.transform(new Point2D.Double(line[i][0], line[i][1]), null);
+				if (i == 0)
+					path.moveTo(q[i].getX(), q[i].getY());
+				else
+					path.lineTo(q[i].getX(), q[i].getY());
+			}
+			g.draw(path);
+			if (s.area)
+				continue;
+			// the ticks on the lower side, the right of the way's direction: on the screen, whose y runs down
+			// when the editor's runs up, the right is where the transform puts it, so it's worked out from the
+			// screen's points with the transform's handedness
+			double det = affineTransform.getDeterminant();
+			double carry = SLOPE_TICK_STEP / 2;
+			for (int i = 0; i + 1 < q.length; i++)
+			{
+				double dx = q[i + 1].getX() - q[i].getX(), dy = q[i + 1].getY() - q[i].getY(), len = Math.hypot(dx, dy);
+				if (len < 1e-9)
+					continue;
+				double ux = dx / len, uy = dy / len;
+				// the right of (ux, uy) in the editor's frame (y up): (uy, -ux) there; on a screen that flips y it's (-uy, ux)
+				double rx = det < 0 ? -uy : uy, ry = det < 0 ? ux : -ux;
+				for (double t = carry; t < len; t += SLOPE_TICK_STEP)
+				{
+					double px = q[i].getX() + ux * t, py = q[i].getY() + uy * t;
+					g.draw(new java.awt.geom.Line2D.Double(px, py, px + rx * SLOPE_TICK_LENGTH, py + ry * SLOPE_TICK_LENGTH));
+				}
+				carry = SLOPE_TICK_STEP - ((len - carry) % SLOPE_TICK_STEP);
+				if (carry >= SLOPE_TICK_STEP)
+					carry = 0;
+			}
+		}
+		g.setColor(color);
+		g.setStroke(stroke);
+		if (antialias != null)
+			g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, antialias);
 	}
 
 	/** OpenStreetMap's marshal posts (x, y in the editor's frame) and their labels, and the file, its time and the georeference they're for */
@@ -4807,11 +6009,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return osmRunoffs;
 	}
 
-	/**
-	 * OpenStreetMap's runoffs: each one's outline (or line, when it's mapped as one),
-	 * only those that touch the road or a curb (their outline comes within
-	 * RUNOFF_REACH of them, or they overlap them)
-	 */
 	/** how near the road or a curb a run-off's outline must come to be shown, m */
 	public static final double	RUNOFF_REACH	= 1.0;
 
@@ -5604,10 +6801,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * @return an area's ways joined end to end into closed rings (a multipolygon's
-	 *         members come in pieces), the holes left by the even-odd rule
-	 */
-	/**
 	 * @return the lanes without the outlines found for a pit road (Barriers.parsePitLanes:
 	 *         a raceway area round the road, the pit lane's surface not tagged as such)
 	 *         that hold more of the track's center line than of the pit roads: the
@@ -5689,6 +6882,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			points.add(new double[] { a[0] + (b[0] - a[0]) * s / steps, a[1] + (b[1] - a[1]) * s / steps });
 	}
 
+	/**
+	 * @return an area's ways joined end to end into closed rings (a multipolygon's
+	 *         members come in pieces), the holes left by the even-odd rule
+	 */
 	private static java.awt.geom.Path2D.Double rings(List<List<double[]>> pieces)
 	{
 		java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double(java.awt.geom.Path2D.WIND_EVEN_ODD);
@@ -5887,6 +7084,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	private java.awt.geom.Path2D.Double[]	osmServiceWays;
 	private boolean[]						osmServiceRoads;
 	private String							osmServiceWaysKey;
+	/** what OpenStreetMap has on each, in osmServiceWays' order */
+	private List<utils.geo.Barriers.ServiceWay>	osmServiceWayInfo;
 
 	/** @return how many service roads and paths Import features' download has (0 for none, or no download) */
 	public int osmServiceWayCount()
@@ -5913,6 +7112,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			osmServiceWaysKey = key;
 			osmServiceWays = null;
 			osmServiceRoads = null;
+			osmServiceWayInfo = null;
 			try
 			{
 				if (json.isFile())
@@ -5937,6 +7137,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						osmServiceWays[i] = line;
 						osmServiceRoads[i] = way.isRoad();
 					}
+					osmServiceWayInfo = ways;
 				}
 			}
 			catch (java.io.IOException e)
@@ -5947,13 +7148,109 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		return osmServiceWays;
 	}
 
+	/**
+	 * @return the service road or path (shown) at a place on the screen: the nearest
+	 *         within BARRIER_END_PICK, anywhere it's drawn (faint away from the track's
+	 *         curbs and sides); -1 for none
+	 */
+	private int osmServiceWayAt(int x, int y)
+	{
+		java.awt.geom.Path2D.Double[] ways = osmServiceWays();
+		if (ways == null)
+			return -1;
+		java.awt.geom.Rectangle2D pick = new java.awt.geom.Rectangle2D.Double(x - BARRIER_END_PICK, y - BARRIER_END_PICK, 2 * BARRIER_END_PICK,
+			2 * BARRIER_END_PICK);
+		int best = -1;
+		double nearest = BARRIER_END_PICK;
+		for (int i = 0; i < ways.length; i++)
+		{
+			java.awt.Shape shape = affineTransform.createTransformedShape(ways[i]);
+			if (!shape.getBounds2D().intersects(pick))
+				continue;
+			double[] c = new double[6], last = null;
+			for (java.awt.geom.PathIterator it = shape.getPathIterator(null); !it.isDone(); it.next())
+			{
+				int kind = it.currentSegment(c);
+				if (kind == java.awt.geom.PathIterator.SEG_LINETO && last != null)
+				{
+					double d = java.awt.geom.Line2D.ptSegDist(last[0], last[1], c[0], c[1], x, y);
+					if (d <= nearest)
+					{
+						nearest = d;
+						best = i;
+					}
+				}
+				last = new double[] { c[0], c[1] };
+			}
+		}
+		return best;
+	}
+
+	/** Shows what OpenStreetMap has on one of its service roads or paths, and where it's shown beside the track. */
+	private void showOsmServiceWayInfo(int index)
+	{
+		if (osmServiceWays == null || osmServiceWayInfo == null || index >= osmServiceWayInfo.size())
+			return;
+		utils.geo.Barriers.ServiceWay way = osmServiceWayInfo.get(index);
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		text.append("OpenStreetMap way ").append(way.id).append(": https://www.openstreetmap.org/way/").append(way.id).append("\n\n");
+		text.append("Kind: highway=").append(way.highway).append(way.isRoad() ? " (a road: drawn solid)" : " (a path: drawn dashed)").append("\n");
+		for (String[] t : new String[][] { { "name", "Name" }, { "service", "Service" }, { "surface", "Surface" }, { "width", "Width" },
+			{ "access", "Access" }, { "oneway", "One way" } })
+			if (way.tags.get(t[0]) != null)
+				text.append(t[1]).append(": ").append(way.tags.get(t[0])).append("\n");
+		// its length, and how much of it is shown: between the track's road and its barriers
+		List<double[]> points = new ArrayList<double[]>();
+		for (java.awt.geom.PathIterator it = osmServiceWays[index].getPathIterator(null); !it.isDone(); it.next())
+		{
+			double[] c = new double[6];
+			it.currentSegment(c);
+			points.add(new double[] { c[0], c[1] });
+		}
+		double[][] line = points.toArray(new double[0][]);
+		double length = 0, shown = 0;
+		java.awt.geom.Path2D.Double between = osmSurfaceClip();
+		java.util.Set<String> beside = new java.util.LinkedHashSet<String>();
+		for (int i = 0; i + 1 < line.length; i++)
+		{
+			double piece = Math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]);
+			length += piece;
+			int n = Math.max(1, (int) Math.ceil(piece / 0.5));
+			for (int k = 0; k < n; k++)
+			{
+				double t = (k + 0.5) / n, mx = line[i][0] + (line[i + 1][0] - line[i][0]) * t, my = line[i][1] + (line[i + 1][1] - line[i][1]) * t;
+				if (between.contains(mx, my))
+				{
+					shown += piece / n;
+					Segment s = segmentAcross(mx, my);
+					if (s != null)
+						beside.add(s.getName());
+				}
+			}
+		}
+		boolean closed = line.length > 2 && Math.hypot(line[0][0] - line[line.length - 1][0], line[0][1] - line[line.length - 1][1]) < 0.01;
+		text.append(String.format(us, "%s %.1f m long, %d points%n", closed ? "A ring" : "A line", length, line.length));
+		text.append(String.format(us, "Between the track's road and its barriers (drawn strong there, faint elsewhere): %.1f m%n", shown));
+		if (!beside.isEmpty())
+		{
+			List<String> names = new ArrayList<String>(beside);
+			text.append("Beside: ").append(names.size() <= 12 ? String.join(", ", names) : String.join(", ", names.subList(0, 12)) + " and " + (names.size() - 12) + " more")
+				.append("\n");
+		}
+		text.append("Only shown: it isn't part of the track.\n");
+		appendTags(text, way.tags);
+		infoDialog(text, way.isRoad() ? "OpenStreetMap service road" : "OpenStreetMap path");
+	}
+
 	/** the colors OpenStreetMap's service roads and paths are drawn in */
 	private static final Color	OSM_SERVICE_ROAD_COLOR	= new Color(0xD9, 0x7A, 0x1F);
 	private static final Color	OSM_PATH_COLOR			= new Color(0xA0, 0x52, 0x2D);
 
 	/**
-	 * OpenStreetMap's service roads (orange, solid) and paths (brown, dashed), only
-	 * where they're between the track's road and its barriers (on its curbs and
+	 * OpenStreetMap's service roads (orange, solid) and paths (brown, dashed): faint
+	 * everywhere (OSM_OUTSIDE_ALPHA), so what's round the track can be seen, and
+	 * strong where they're between the track's road and its barriers (on its curbs and
 	 * sides). Only shown: they aren't part of the track.
 	 */
 	private void drawOsmServiceWays(Graphics2D g)
@@ -5961,11 +7258,22 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		java.awt.geom.Path2D.Double[] ways = osmServiceWays();
 		if (ways == null)
 			return;
+		drawOsmServiceWays(g, ways, OSM_OUTSIDE_ALPHA);
 		java.awt.geom.Path2D.Double between = osmSurfaceClip();
 		if (between.getBounds2D().isEmpty())
 			return;
 		java.awt.Shape oldClip = g.getClip();
 		g.clip(affineTransform.createTransformedShape(between));
+		drawOsmServiceWays(g, ways, 255);
+		g.setClip(oldClip);
+	}
+
+	/** how opaque OpenStreetMap's surface areas and service ways are away from the track's curbs and sides, 0 to 255 */
+	private static final int	OSM_OUTSIDE_ALPHA	= 90;
+
+	/** the service roads and paths, as opaque as alpha (0 to 255), in the clip as it is */
+	private void drawOsmServiceWays(Graphics2D g, java.awt.geom.Path2D.Double[] ways, int alpha)
+	{
 		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
 		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 		java.awt.Stroke stroke = g.getStroke();
@@ -5979,10 +7287,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (clip != null && !shape.getBounds2D().intersects(clip))
 				continue;
 			g.setStroke(osmServiceRoads[i] ? road : path);
-			g.setColor(osmServiceRoads[i] ? OSM_SERVICE_ROAD_COLOR : OSM_PATH_COLOR);
+			Color c = osmServiceRoads[i] ? OSM_SERVICE_ROAD_COLOR : OSM_PATH_COLOR;
+			g.setColor(alpha >= 255 ? c : new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
 			g.draw(shape);
 		}
-		g.setClip(oldClip);
 		g.setColor(color);
 		g.setStroke(stroke);
 		if (antialias != null)
@@ -5996,6 +7304,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	 */
 	private java.awt.geom.Path2D.Double[]	osmMarkings;
 	private Color[]							osmMarkingColors;
+	/** each marking's colour as mapped, null for none (the legend's names) */
+	private String[]						osmMarkingColourNames;
 	private boolean[]						osmMarkingsChequered;
 	private String							osmMarkingsKey;
 
@@ -6024,6 +7334,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			osmMarkingsKey = key;
 			osmMarkings = null;
 			osmMarkingColors = null;
+			osmMarkingColourNames = null;
 			osmMarkingsChequered = null;
 			try
 			{
@@ -6034,6 +7345,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
 					osmMarkings = new java.awt.geom.Path2D.Double[markings.size()];
 					osmMarkingColors = new Color[markings.size()];
+					osmMarkingColourNames = new String[markings.size()];
 					osmMarkingsChequered = new boolean[markings.size()];
 					for (int i = 0; i < markings.size(); i++)
 					{
@@ -6051,6 +7363,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 							line.closePath();
 						osmMarkings[i] = line;
 						osmMarkingColors[i] = markingColor(marking.colour);
+						osmMarkingColourNames[i] = marking.colour;
 						osmMarkingsChequered[i] = marking.chequered;
 					}
 				}
@@ -6217,8 +7530,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/**
 	 * OpenStreetMap's areas of ground with a surface (grass, sand, gravel, asphalt,
 	 * concrete, dirt), as Import features gives the sides their surfaces from: each
-	 * filled see-through in its surface's color and outlined, the largest first,
-	 * shown only between the track's road and its barriers (on its curbs and sides),
+	 * filled see-through in its surface's color and outlined, the largest first:
+	 * faint everywhere (OSM_OUTSIDE_ALPHA), so what's round the track can be seen,
+	 * and strong between the track's road and its barriers (on its curbs and sides),
 	 * where they give the sides their surfaces
 	 */
 	private void drawOsmSurfaces(Graphics2D g)
@@ -6226,11 +7540,19 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		java.awt.geom.Path2D.Double[] areas = osmSurfaces();
 		if (areas == null)
 			return;
+		drawOsmSurfaces(g, areas, OSM_OUTSIDE_ALPHA);
 		java.awt.geom.Path2D.Double between = osmSurfaceClip();
 		if (between.getBounds2D().isEmpty())
 			return;
 		java.awt.Shape oldClip = g.getClip();
 		g.clip(affineTransform.createTransformedShape(between));
+		drawOsmSurfaces(g, areas, 255);
+		g.setClip(oldClip);
+	}
+
+	/** the surface areas, as opaque as alpha (0 to 255: the fill a third of it), in the clip as it is */
+	private void drawOsmSurfaces(Graphics2D g, java.awt.geom.Path2D.Double[] areas, int alpha)
+	{
 		Object antialias = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
 		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 		java.awt.Stroke stroke = g.getStroke();
@@ -6243,12 +7565,11 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			if (clip != null && !shape.intersects(clip))
 				continue;
 			Color c = osmSurfaceColor(osmSurfaceNames[i]);
-			g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 90));
+			g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 90 * alpha / 255));
 			g.fill(shape);
-			g.setColor(c);
+			g.setColor(alpha >= 255 ? c : new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
 			g.draw(shape);
 		}
-		g.setClip(oldClip);
 		g.setColor(color);
 		g.setStroke(stroke);
 		if (antialias != null)
@@ -6290,6 +7611,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	/** the locked barriers as the drag found them (BarrierLock), and the steps putting them back */
 	private utils.circuit.BarrierLock.Held	edgeHeld;
 	private utils.undo.UndoGroup			edgeLockSteps;
+	// the "track widths from the outline" preference before the drag (an edge edited by
+	// hand turns it off: OsmFeaturesDialog.trackEdgesEdited), put back by its undo
+	private Boolean							edgeWidthsPreference;
 	private EdgeHandle			edgeHover;
 
 	private static boolean sameHandle(EdgeHandle a, EdgeHandle b)
@@ -6360,6 +7684,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			"changing the track's " + (h.left ? "left" : "right") + " edge where " + editorFrame.getTrackData().getSegments().get(h.segment).getName() + " starts");
 		edgeHeld = utils.circuit.BarrierLock.hold(editorFrame);
 		edgeLockSteps = new utils.undo.UndoGroup();
+		edgeWidthsPreference = utils.Properties.getInstance().getBarrierTrackWidths();
 		return true;
 	}
 
@@ -6386,6 +7711,39 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			steps.add(kept.step);
 	}
 
+	/**
+	 * @return the step with the "track widths from the outline" preference as it was
+	 *         before put back by its undo, and as it is now by its redo, when the edit
+	 *         changed it (an edge edited by hand turns it off); the step itself otherwise.
+	 *         With no step (nothing changed) the preference is put back now.
+	 */
+	private static utils.undo.UndoInterface withWidthsPreference(utils.undo.UndoInterface step, final Boolean before)
+	{
+		final Boolean after = utils.Properties.getInstance().getBarrierTrackWidths();
+		if (java.util.Objects.equals(before, after))
+			return step;
+		if (step == null)
+		{
+			utils.Properties.getInstance().setBarrierTrackWidths(before);
+			return null;
+		}
+		utils.undo.UndoGroup group = new utils.undo.UndoGroup();
+		group.add(step);
+		group.add(new utils.undo.UndoInterface()
+		{
+			public void undo()
+			{
+				utils.Properties.getInstance().setBarrierTrackWidths(before);
+			}
+
+			public void redo()
+			{
+				utils.Properties.getInstance().setBarrierTrackWidths(after);
+			}
+		});
+		return group;
+	}
+
 	/** @return the track widths' step with the locked barriers' steps after it, as one; null when nothing changed */
 	private static utils.undo.UndoInterface withLockSteps(utils.undo.UndoInterface widths, utils.undo.UndoGroup lockSteps)
 	{
@@ -6399,7 +7757,7 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 	private void edgeReleased()
 	{
-		utils.undo.UndoInterface step = edgeUndo == null ? null : withLockSteps(edgeUndo.finish(), edgeLockSteps);
+		utils.undo.UndoInterface step = edgeUndo == null ? null : withWidthsPreference(withLockSteps(edgeUndo.finish(), edgeLockSteps), edgeWidthsPreference);
 		if (step != null)
 		{
 			utils.undo.Undo.add(step);
@@ -6473,9 +7831,10 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 				"snapping the track's " + (h.left ? "left" : "right") + " edge where " + name + " starts to the OpenStreetMap road edge");
 			utils.circuit.BarrierLock.Held held = utils.circuit.BarrierLock.hold(editorFrame);
 			utils.undo.UndoGroup lockSteps = new utils.undo.UndoGroup();
+			Boolean preference = utils.Properties.getInstance().getBarrierTrackWidths();
 			setEdgeWidth(h, snap, undo);
 			keepLockedBarriers(held, lockSteps);
-			utils.undo.UndoInterface step = withLockSteps(undo.finish(), lockSteps);
+			utils.undo.UndoInterface step = withWidthsPreference(withLockSteps(undo.finish(), lockSteps), preference);
 			if (step != null)
 			{
 				utils.undo.Undo.add(step);
@@ -6606,9 +7965,14 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 		/** the center lines (highway=raceway lines), and whether each is a pit lane */
 		final List<double[][]>	lines		= new ArrayList<double[][]>();
 		final List<Boolean>		pitLanes	= new ArrayList<Boolean>();
+		/** what OpenStreetMap has on each center line (its id, tags), for its info */
+		final List<utils.geo.Raceways.Way>	ways	= new ArrayList<utils.geo.Raceways.Way>();
 		/** the surface's outlines (area:highway=raceway), and the areas mapped the older way (highway=raceway, area=yes) */
 		final List<double[][]>	outlines	= new ArrayList<double[][]>();
 		final List<double[][]>	areas		= new ArrayList<double[][]>();
+		/** what OpenStreetMap has on each (its id, tags), for its info */
+		final List<utils.geo.Raceways.Outline>	outlineInfo	= new ArrayList<utils.geo.Raceways.Outline>();
+		final List<utils.geo.Raceways.Outline>	areaInfo	= new ArrayList<utils.geo.Raceways.Outline>();
 	}
 
 	/** @return OpenStreetMap's raceways from the OSM import's download, loaded again when the file or the georeference changes; null for none */
@@ -6636,11 +8000,18 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						{
 							r.lines.add(inFrame(frame, way.lat, way.lon));
 							r.pitLanes.add(way.pitLane);
+							r.ways.add(way);
 						}
 					for (utils.geo.Raceways.Outline o : utils.geo.Raceways.parseOutlines(text))
+					{
 						r.outlines.add(inFrame(frame, o.lat, o.lon));
+						r.outlineInfo.add(o);
+					}
 					for (utils.geo.Raceways.Outline o : utils.geo.Raceways.parseAreaOutlines(text))
+					{
 						r.areas.add(inFrame(frame, o.lat, o.lon));
+						r.areaInfo.add(o);
+					}
 					osmRaceways = r;
 				}
 			}
@@ -6650,6 +8021,212 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			}
 		}
 		return osmRaceways;
+	}
+
+	/**
+	 * @return the OpenStreetMap raceway line or outline shown within a few pixels of
+	 *         a point in the view, the nearest: {0, line}, {1, outline} or {2, area
+	 *         mapped the older way}; null for none
+	 */
+	private int[] osmRacewayAt(int x, int y)
+	{
+		boolean lines = editorFrame.getShowOsmCenterLine(), edges = editorFrame.getShowOsmRoadEdges();
+		OsmRaceways r = lines || edges ? osmRaceways() : null;
+		if (r == null)
+			return null;
+		int[] best = null;
+		double nearest = BARRIER_END_PICK;
+		for (int kind = 0; kind < 3; kind++)
+		{
+			if (kind == 0 ? !lines : !edges)
+				continue;
+			List<double[][]> all = kind == 0 ? r.lines : kind == 1 ? r.outlines : r.areas;
+			for (int i = 0; i < all.size(); i++)
+			{
+				double[][] line = all.get(i);
+				java.awt.geom.Point2D.Double a = new java.awt.geom.Point2D.Double(), b = new java.awt.geom.Point2D.Double();
+				for (int k = 0; k + 1 < line.length; k++)
+				{
+					affineTransform.transform(new java.awt.geom.Point2D.Double(line[k][0], line[k][1]), a);
+					affineTransform.transform(new java.awt.geom.Point2D.Double(line[k + 1][0], line[k + 1][1]), b);
+					double d = java.awt.geom.Line2D.ptSegDist(a.x, a.y, b.x, b.y, x, y);
+					if (d < nearest)
+					{
+						nearest = d;
+						best = new int[] { kind, i };
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	/** what counts as a sharp turn at one of a raceway line's points (osm line info), degrees */
+	private static final double	OSM_SHARP_TURN	= 30;
+
+	/** Shows what OpenStreetMap has on one of its raceway lines, and how the import's road lies on it. */
+	private void showOsmRacewayLineInfo(int index)
+	{
+		OsmRaceways r = osmRaceways();
+		if (r == null || index >= r.lines.size())
+			return;
+		double[][] line = r.lines.get(index);
+		utils.geo.Raceways.Way way = r.ways.get(index);
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		if (way.id != 0)
+			text.append("OpenStreetMap way ").append(way.id).append(": https://www.openstreetmap.org/way/").append(way.id).append("\n\n");
+		text.append(way.name != null ? "Name: " + way.name + "\n" : "No name\n");
+		text.append("A raceway line (highway=raceway)").append(way.pitLane ? ": a pit lane, not part of the lap" : "").append("\n");
+		if (way.oneway != 0)
+			text.append("One-way: ").append(way.oneway > 0 ? "the way its points run" : "against the way its points run").append("\n");
+		if (!Double.isNaN(way.width))
+			text.append(String.format(us, "Width tag: %s m%n", number(way.width)));
+		// its points: how far apart, and where it turns sharply at one
+		double length = 0, longest = 0;
+		int longestAt = 0;
+		for (int k = 0; k + 1 < line.length; k++)
+		{
+			double d = Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
+			length += d;
+			if (d > longest)
+			{
+				longest = d;
+				longestAt = k;
+			}
+		}
+		text.append(String.format(us, "%.1f m long, %d points: %.1f m apart on average, %.1f m at most (points %d to %d)%n", length, line.length,
+			line.length > 1 ? length / (line.length - 1) : 0, longest, longestAt + 1, longestAt + 2));
+		List<String> sharp = new ArrayList<String>();
+		boolean closed = line.length > 3 && line[0][0] == line[line.length - 1][0] && line[0][1] == line[line.length - 1][1];
+		for (int k = 0; k < line.length; k++)
+		{
+			int p = k - 1, q = k + 1;
+			if (closed && p < 0)
+				p = line.length - 2;
+			if (closed && q == line.length)
+				continue;
+			if (p < 0 || q >= line.length)
+				continue;
+			double ax = line[k][0] - line[p][0], ay = line[k][1] - line[p][1], bx = line[q][0] - line[k][0], by = line[q][1] - line[k][1];
+			double turn = Math.toDegrees(Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)));
+			if (turn >= OSM_SHARP_TURN)
+			{
+				Segment beside = segmentAcross(line[k][0], line[k][1]);
+				sharp.add(String.format(us, "point %d turns %.0f\u00b0%s", k + 1, turn, beside == null ? "" : " (by " + beside.getName() + ")"));
+			}
+		}
+		if (sharp.isEmpty())
+			text.append(String.format(us, "No sharp turns: none of %.0f\u00b0 or more at one point%n", OSM_SHARP_TURN));
+		else
+			text.append(String.format(us, "Sharp turns (%.0f\u00b0 or more at one point; the import's spline keeps those of %.0f\u00b0 or more as corners):%n  ", OSM_SHARP_TURN,
+				utils.geo.SmoothingSpline.CORNER_ANGLE)).append(sharp.size() <= 12 ? String.join(", ", sharp)
+				: String.join(", ", sharp.subList(0, 12)) + " and " + (sharp.size() - 12) + " more").append("\n");
+		Segment first = segmentAcross(line[0][0], line[0][1]), last = segmentAcross(line[line.length - 1][0], line[line.length - 1][1]);
+		if (first != null || last != null)
+			text.append("Beside: ").append(first == null ? "nothing" : first.getName()).append(" at its first point, ").append(last == null ? "nothing" : last.getName())
+				.append(" at its last\n");
+		// how much of it the import's road covers
+		double[][][] edges = roadEdges();
+		if (edges == null)
+			text.append("The import's road edges (").append(utils.SourceFolder.NAME).append("/").append(gui.OsmImportDialog.HEIGHTS_SAVED)
+				.append(") aren't there to compare it with.\n");
+		else
+		{
+			int inside = 0, samples = 0;
+			for (int k = 0; k + 1 < line.length; k++)
+			{
+				double d = Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
+				int steps = Math.max(1, (int) Math.ceil(d / 2));
+				for (int s = 0; s < steps; s++)
+				{
+					double px = line[k][0] + (line[k + 1][0] - line[k][0]) * s / steps, py = line[k][1] + (line[k + 1][1] - line[k][1]) * s / steps;
+					samples++;
+					if (onImportedRoad(edges, px, py))
+						inside++;
+				}
+			}
+			text.append(String.format(us, "On the import's road (between its road edges): %.0f%% of it%n", samples == 0 ? 0 : 100.0 * inside / samples));
+		}
+		appendTags(text, way.tags);
+		infoDialog(text, "OpenStreetMap center line");
+	}
+
+	/** @return whether a point is on the import's road: within a metre and a half of one of its cross-lines (the right edge's point to the left edge's) */
+	private static boolean onImportedRoad(double[][][] edges, double x, double y)
+	{
+		double[][] right = edges[0], left = edges[1];
+		for (int i = 0; i < Math.min(right.length, left.length); i++)
+			if (java.awt.geom.Line2D.ptSegDist(right[i][0], right[i][1], left[i][0], left[i][1], x, y) <= 1.5)
+				return true;
+		return false;
+	}
+
+	/** Shows what OpenStreetMap has on one of its outlines of the road (kind 1) or areas mapped the older way (kind 2), and the import's road edges on it. */
+	private void showOsmOutlineInfo(int kind, int index)
+	{
+		OsmRaceways r = osmRaceways();
+		List<double[][]> all = r == null ? null : kind == 1 ? r.outlines : r.areas;
+		if (all == null || index >= all.size())
+			return;
+		double[][] line = all.get(index);
+		utils.geo.Raceways.Outline o = (kind == 1 ? r.outlineInfo : r.areaInfo).get(index);
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		if (o.id != 0)
+		{
+			String type = o.relation ? "relation" : "way";
+			text.append("OpenStreetMap ").append(type).append(" ").append(o.id).append(": https://www.openstreetmap.org/").append(type).append("/").append(o.id).append("\n");
+			if (o.relation && o.member != 0)
+				text.append("Its member way ").append(o.member).append(": https://www.openstreetmap.org/way/").append(o.member).append("\n");
+			text.append("\n");
+		}
+		if (o.tags.get("name") != null)
+			text.append("Name: ").append(o.tags.get("name")).append("\n");
+		text.append(kind == 1 ? "An outline of the road (area:highway=raceway): the import takes the road's edges from it.\n"
+			: "An area mapped the older way (highway=raceway, area=yes): the import takes the road's edges from it only where\n"
+				+ "no area:highway=raceway outline gives one on that side.\n");
+		double length = 0;
+		for (int k = 0; k + 1 < line.length; k++)
+			length += Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
+		boolean closed = line.length > 3 && line[0][0] == line[line.length - 1][0] && line[0][1] == line[line.length - 1][1];
+		text.append(String.format(us, "%s %.1f m long, %d points: %.1f m apart on average%n", closed ? "A ring" : "A line", length, line.length,
+			line.length > 1 ? length / (line.length - 1) : 0));
+		double[][][] edges = roadEdges();
+		if (edges == null)
+			text.append("The import's road edges (").append(utils.SourceFolder.NAME).append("/").append(gui.OsmImportDialog.HEIGHTS_SAVED)
+				.append(") aren't there to compare it with.\n");
+		else
+		{
+			double[] on = new double[2];
+			for (int e = 0; e < 2; e++)
+			{
+				double[][] edge = edges[e];
+				for (int i = 0; i + 1 < edge.length; i++)
+				{
+					double mx = (edge[i][0] + edge[i + 1][0]) / 2, my = (edge[i][1] + edge[i + 1][1]) / 2;
+					for (int k = 0; k + 1 < line.length; k++)
+						if (java.awt.geom.Line2D.ptSegDist(line[k][0], line[k][1], line[k + 1][0], line[k + 1][1], mx, my) <= 1)
+						{
+							on[e] += Math.hypot(edge[i + 1][0] - edge[i][0], edge[i + 1][1] - edge[i][1]);
+							break;
+						}
+				}
+			}
+			text.append(String.format(us, "The import's road edges within a metre of it: %.0f m of the right edge, %.0f m of the left%n", on[0], on[1]));
+		}
+		appendTags(text, o.tags);
+		infoDialog(text, kind == 1 ? "OpenStreetMap road outline" : "OpenStreetMap road area");
+	}
+
+	/** adds the tags, one a line, to an info's text */
+	private static void appendTags(StringBuilder text, java.util.Map<String, String> tags)
+	{
+		if (tags == null || tags.isEmpty())
+			return;
+		text.append("\nTags:\n");
+		for (java.util.Map.Entry<String, String> t : tags.entrySet())
+			text.append("  ").append(t.getKey()).append(" = ").append(t.getValue()).append("\n");
 	}
 
 	private static double[][] inFrame(utils.geo.Imagery.Frame frame, double[] lat, double[] lon)
@@ -6887,10 +8464,6 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 	}
 
 	/**
-	 * After an undo or redo the open segment dialog shows the segment as it is now,
-	 * and later edits start from that state. It closes if its segment was removed.
-	 */
-	/**
 	 * Called when another track replaces the one shown: the segment dialog and the
 	 * selection belong to the old track.
 	 */
@@ -6913,8 +8486,39 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 			fireSelectionChanged(selectionChangedEvent);
 	}
 
+	/** an undoneOrRedone asked for by undoStepped, not made yet */
+	private boolean	dialogRestartPending	= false;
+
+	/**
+	 * Another undo step was added, undone or redone (Undo.addStepListener): it may
+	 * have changed the segment the open segment dialog shows. The dialog shows it
+	 * again as it is now, and its next edit is a step of its own. Else that edit is
+	 * folded into the dialog's step from before the other one (undo and redo lose
+	 * it), or the dialog's step starts from the segment as it was before the other
+	 * one (undoing it takes back the other's changes too). Not for the dialog's own
+	 * steps. It's done once the event that added the step is over, as some steps are
+	 * added before their change is made; an undoneOrRedone by then (an undo or redo,
+	 * an edge drag) does it instead.
+	 */
+	public void undoStepped(utils.undo.UndoInterface step)
+	{
+		if (segmentParamDialog == null || !segmentParamDialog.isVisible() || segmentParamDialog.isAddingStep() || dialogRestartPending)
+			return;
+		dialogRestartPending = true;
+		SwingUtilities.invokeLater(() -> {
+			if (dialogRestartPending)
+				undoneOrRedone();
+		});
+	}
+
+	/**
+	 * After an undo or redo, or another step (undoStepped), the open segment dialog
+	 * shows the segment as it is now, and later edits start from that state. It
+	 * closes if its segment was removed.
+	 */
 	public void undoneOrRedone()
 	{
+		dialogRestartPending = false;
 		if (segmentParamDialog == null)
 			return;
 
@@ -7233,7 +8837,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 					{
 						if (graphicObject.getShape() == shape)
 						{
-							Undo.add(new UndoEditGraphicObject(graphicObject));
+							// the object as it is, added as a step only when the dialog changes it:
+							// adding one drops what there is to redo
+							UndoEditGraphicObject undo = new UndoEditGraphicObject(graphicObject);
 
 							TrackObjectDialog editObjectDialog = new TrackObjectDialog(editorFrame, false, graphicObject, me.getXOnScreen(), me.getYOnScreen());
 
@@ -7242,11 +8848,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 							if (editObjectDialog.isChanged())
 							{
+								Undo.add(undo);
 								editorFrame.documentIsModified = true;
-							}
-							else
-							{
-								Undo.pop();
 							}
 
 							selectedShape = null;
@@ -7272,7 +8875,9 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 						{
 							editorFrame.setCurrentObjectMap(i);
 
-							Undo.add(new UndoEditObject(objectMap, shape));
+							// the object as it is, added as a step only when the dialog changes it:
+							// adding one drops what there is to redo
+							UndoEditObject undo = new UndoEditObject(objectMap, shape);
 
 							TrackObjectDialog editObjectDialog = new TrackObjectDialog(editorFrame, false, shape, me.getXOnScreen(), me.getYOnScreen());
 
@@ -7281,11 +8886,8 @@ public class CircuitView extends JComponent implements KeyListener, MouseListene
 
 							if (editObjectDialog.isChanged())
 							{
+								Undo.add(undo);
 								editorFrame.documentIsModified = true;
-							}
-							else
-							{
-								Undo.pop();
 							}
 
 							selectedShape = null;

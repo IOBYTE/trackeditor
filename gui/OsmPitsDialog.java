@@ -38,7 +38,7 @@ import utils.geo.OsmPits;
  * get, each from OpenStreetMap or a default, to change. It doesn't change the
  * track.
  */
-public class OsmPitsDialog extends JDialog
+public final class OsmPitsDialog extends JDialog
 {
 	private static final long 		serialVersionUID = 1L;
 
@@ -116,7 +116,8 @@ public class OsmPitsDialog extends JDialog
 		showCheck.setToolTipText("<html>Shows the pit lane OpenStreetMap has on the 2D view, in orange as wide as it is,<br>"
 			+ "and where the entry, the pits' start and end, and the exit are.</html>");
 		showCheck.addActionListener(e -> preview());
-		fitButton.setToolTipText("<html>Fits the pit lane to OpenStreetMap's outline: the pit side's border and side segment by segment from where the lane<br>"
+		fitButton.setToolTipText("<html>Fits the pit lane to OpenStreetMap's outline (with none, one made from the lane's line, the fast lane, and the pit buildings<br>"
+			+ "or an area in front of the garages beside the pits): the pit side's border and side segment by segment from where the lane<br>"
 			+ "leaves the track to where it joins it, the pit wall and guard rails from the features' download, the segments split where<br>"
 			+ "the pit buildings start and end, and the pits' settings. The lane is the side the whole way. Undo puts the track back.<br>"
 			+ "It needs borders whose width changes along a segment (CSR, experimental).</html>");
@@ -131,7 +132,8 @@ public class OsmPitsDialog extends JDialog
 		buttons.add(closeButton);
 
 		JLabel note = new JLabel("<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Fit the Lane changes the track.<br>"
-			+ "Only a pit lane with an outline is used, and only its entry and exit that are attached to the track as OpenStreetMap has them.</html>");
+			+ "Only a pit lane with an outline is used (or with the pit buildings beside it to make one from), and only its entry and exit that are<br>"
+			+ "attached to the track as OpenStreetMap has them.</html>");
 		JPanel top = new JPanel(new BorderLayout(0, 4));
 		top.setBorder(BorderFactory.createEmptyBorder(6, 6, 0, 6));
 		top.add(status, BorderLayout.NORTH);
@@ -268,7 +270,8 @@ public class OsmPitsDialog extends JDialog
 		String why = p.side == null ? "OpenStreetMap has no pit lane beside the track."
 			: !p.pitsAttached ? "The pit lane beside the pits is detached from the track as OpenStreetMap has it: the games have pits only on the track's side."
 			: p.outline == null ? "OpenStreetMap has no outline for the pit lane: no area tagged as the pit lane, and no road's surface (area:highway=raceway) "
-				+ "around it that isn't the track's too. Without one, there isn't enough to go on."
+				+ "around it that isn't the track's too. Nor is there enough to make one from: an area in front of the garages, or the pit buildings, beside "
+				+ "the pits. Without one, there isn't enough to go on."
 			: !entryOk && !exitOk ? "Neither the pit lane's entry nor its exit can be used: its entry " + whyNot(entryAttached, "before") + ", and its exit "
 				+ whyNot(exitAttached, "after") + "."
 			: null;
@@ -330,7 +333,8 @@ public class OsmPitsDialog extends JDialog
 		OsmPits.Proposal p = proposal;
 		if (p == null || !usable)
 			return;
-		int answer = javax.swing.JOptionPane.showConfirmDialog(this, "<html>This fits the pit lane to OpenStreetMap's outline: it changes the pit side's<br>"
+		int answer = javax.swing.JOptionPane.showConfirmDialog(this, "<html>This fits the pit lane to " + (p.outlineMade ? "an outline made from " + p.outlineMadeFrom
+			+ ",<br>OpenStreetMap having none" : "OpenStreetMap's outline") + ": it changes the pit side's<br>"
 			+ "border and side from the lane's entry to its exit, splits the segments where the pit buildings start and end,<br>"
 			+ "and sets the pits (how many and the speed limit as typed here). Undo puts the track back.</html>", TITLE, javax.swing.JOptionPane.OK_CANCEL_OPTION);
 		if (answer != javax.swing.JOptionPane.OK_OPTION)
@@ -357,7 +361,7 @@ public class OsmPitsDialog extends JDialog
 		String barriers = null;
 		File features = featuresFile();
 		boolean wasModified = editorFrame.documentIsModified;
-		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame);
+		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame, editorFrame::redrawCircuit);
 		gui.PitLaneFit.Result r;
 		try
 		{
@@ -450,11 +454,13 @@ public class OsmPitsDialog extends JDialog
 	/** @return where each value is from, as OpenStreetMap gave it, in the fields' order */
 	private static String[] origins(OsmPits.Proposal p)
 	{
-		String entry = p.entryFromOutline ? "OpenStreetMap: where the outline starts to split" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
+		String entry = p.entryFromOutline && p.outlineMade ? "OpenStreetMap: where the lane leaves the track" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
+			: p.entryFromOutline ? "OpenStreetMap: where the outline starts to split" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
 			: p.entryMadeUp ? "made up: a ramp to where the lane is attached"
 			: p.entryBranch != null ? "OpenStreetMap: " + p.entryBranch + (p.entryNode != 0 ? ", node " + p.entryNode : "") + " (the lane's own is detached)"
 			: p.entryNode != 0 ? "OpenStreetMap: node " + p.entryNode + ", shared with the track" : "OpenStreetMap: the lane's first point";
-		String exit = p.exitFromOutline ? "OpenStreetMap: where the outline finishes merging" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
+		String exit = p.exitFromOutline && p.outlineMade ? "OpenStreetMap: where the lane joins the track" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
+			: p.exitFromOutline ? "OpenStreetMap: where the outline finishes merging" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
 			: p.exitMadeUp ? "made up: a ramp from where the lane is attached"
 			: p.exitNode != 0 ? "OpenStreetMap: node " + p.exitNode + ", shared with the track" : "OpenStreetMap: the lane's last point";
 		boolean buildings = !Double.isNaN(p.buildingsStart);
@@ -478,6 +484,7 @@ public class OsmPitsDialog extends JDialog
 		gui.view.CircuitView.PitsPreview preview = new gui.view.CircuitView.PitsPreview();
 		preview.lane = p.lane;
 		preview.outline = p.outline;
+		preview.outlineMade = p.outlineMade;
 		double width = number(laneWidthField.getText());
 		preview.laneWidth = Double.isNaN(width) || width <= 0 ? p.laneWidth : width;
 		if (usable)

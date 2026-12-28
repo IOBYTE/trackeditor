@@ -7,11 +7,9 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 
-import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -25,11 +23,8 @@ import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
-import utils.EditorPoint;
 import utils.Properties;
-import utils.circuit.Georeference;
-import utils.circuit.Point3D;
-import utils.circuit.Segment;
+import utils.geo.BackgroundImageJob;
 import utils.geo.Imagery;
 
 /**
@@ -37,23 +32,26 @@ import utils.geo.Imagery;
  * earth (its Georeference): from a source that allows it to be saved, or the
  * user's own image with its world file. It's turned and scaled to the editor's
  * frame and saved in the track's folder, so the image settings (Properties >
- * Image) place it: file, scale and offset.
+ * Image) place it: file, scale and offset. Report shows what the last Get image
+ * did, with Save report to keep it in the track's reports folder (ReportDialog):
+ * what was downloaded and what came of it, the image made, what Check finds, how
+ * it was asked for, and every value it used as a command file's section. What
+ * Get image does is utils.geo.BackgroundImageJob's, which the import command uses
+ * too (then background image).
  */
-public class BackgroundImageDialog extends JDialog
+public final class BackgroundImageDialog extends JDialog
 {
 	private static final long		serialVersionUID	= 1L;
 	private static final String		OWN					= "Your own image, with its world file...";
-	private static final String[]	PROJECTIONS			= { "From its .prj file", "Latitude and longitude", "Web Mercator (EPSG:3857)",
-		"UTM, the track's zone", "RD New (the Netherlands)" };
 	/** the image's size limit, pixels, so the 2D view can hold it */
-	private static final int		MAX_PIXELS			= 8192;
+	private static final int		MAX_PIXELS			= BackgroundImageJob.MAX_PIXELS;
 
 	private final EditorFrame		editorFrame;
 	private final JComboBox<Object>	sourceCombo			= new JComboBox<Object>();
 	private final JLabel			creditLabel			= new JLabel(" ");
 	private final JTextField		ownField			= new JTextField(24);
 	private final JButton			ownBrowse			= new JButton("Browse...");
-	private final JComboBox<String>	projectionCombo		= new JComboBox<String>(PROJECTIONS);
+	private final JComboBox<String>	projectionCombo		= new JComboBox<String>(BackgroundImageJob.PROJECTIONS.toArray(new String[0]));
 	private final JTextField		marginField			= new JTextField("50", 5);
 	private final JTextField		resolutionField		= new JTextField(5);
 	private final JTextField		fileField			= new JTextField("background.jpg", 16);
@@ -70,6 +68,12 @@ public class BackgroundImageDialog extends JDialog
 		}
 	};
 	private final JButton			getButton			= new JButton("Get image");
+	/** shows the last Get image's report (showReport): off until there's been one, and while one is going */
+	private final JButton			reportButton		= new JButton("Report");
+	/** the last Get image, for its report (showReport): null before the first */
+	private transient BackgroundImageJob.Run	last;
+	/** whether an image was got: the button says Get image again */
+	private boolean					got;
 	/** how far the download is: a bar, and in words with the time it's taken */
 	private final javax.swing.JProgressBar	bar		= new javax.swing.JProgressBar(0, 1000);
 	private javax.swing.Timer		clock;
@@ -81,9 +85,9 @@ public class BackgroundImageDialog extends JDialog
 	private volatile long			bytes, stageStarted;
 	private SwingWorker<?, ?>		worker;
 
-	/** the track's extent in the editor's frame, m: left, bottom, right, top */
-	private final double[]			extent;
-	private final Imagery.Frame		frame;
+	/** what Get image does: the image's area and pixels, getting it, its report */
+	private final transient BackgroundImageJob	job;
+	/** where the track is on the earth (its Georeference): degrees */
 	private final double			lat0, lon0;
 
 	public BackgroundImageDialog(EditorFrame editorFrame)
@@ -92,11 +96,9 @@ public class BackgroundImageDialog extends JDialog
 		this.editorFrame = editorFrame;
 		// closing it (its X too) disposes it, which keeps where it is for next time
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-		Georeference geo = editorFrame.getTrackData().getGeoreference();
-		lat0 = geo.getLatitude();
-		lon0 = geo.getLongitude();
-		frame = new Imagery.Frame(lat0, lon0, Double.isNaN(geo.getHeading()) ? 90 : geo.getHeading());
-		extent = extent(editorFrame);
+		job = new BackgroundImageJob(editorFrame);
+		lat0 = job.lat0;
+		lon0 = job.lon0;
 		// the margin the terrain has (trackgen's border margin), so the image covers it all
 		marginField.setText(format(terrainMargin(editorFrame)));
 
@@ -135,8 +137,12 @@ public class BackgroundImageDialog extends JDialog
 
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
 		JButton close = new JButton("Close");
-		buttons.add(close);
 		buttons.add(getButton);
+		buttons.add(reportButton);
+		buttons.add(close);
+		reportButton.setEnabled(false);
+		reportButton.setToolTipText("<html>What the last Get image did: what it downloaded and what came of it, the image, what Check finds,<br>"
+			+ "how it was asked for and every value it used, with Save report to keep it in the track's " + utils.Reports.NAME + " folder</html>");
 		JPanel content = new JPanel(new BorderLayout());
 		content.add(p, BorderLayout.CENTER);
 		content.add(buttons, BorderLayout.SOUTH);
@@ -147,6 +153,7 @@ public class BackgroundImageDialog extends JDialog
 		ownBrowse.addActionListener(e -> browse());
 		marginField.addActionListener(e -> suggestResolution());
 		close.addActionListener(e -> dispose());
+		reportButton.addActionListener(e -> showReport());
 		getButton.addActionListener(e -> {
 			// while it's getting one, the button stops it
 			if (worker != null)
@@ -154,6 +161,8 @@ public class BackgroundImageDialog extends JDialog
 				// it stops at once here; the download's thread stops at its next piece
 				worker.cancel(true);
 				worker = null;
+				// (the download going on noted as stopped: its thread notes nothing more)
+				last.stop("Stopped.");
 				endProgress();
 				info.setText("<html><div width=320>Stopped.</div></html>");
 				return;
@@ -197,52 +206,37 @@ public class BackgroundImageDialog extends JDialog
 		super.dispose();
 	}
 
-	/** @return why the open track can't have one, or null */
+	/**
+	 * Why the open track can't have one (BackgroundImageJob.problem).
+	 *
+	 * @param editorFrame the editor
+	 * @return why, or null
+	 */
 	public static String problem(EditorFrame editorFrame)
 	{
-		if (editorFrame.getTrackData() == null || editorFrame.getTrackData().getSegments().isEmpty())
-			return "There's no track.";
-		Georeference geo = editorFrame.getTrackData().getGeoreference();
-		if (geo == null || Double.isNaN(geo.getLatitude()) || Double.isNaN(geo.getLongitude()))
-			return "The track has no place on the earth: set its latitude, longitude and heading in Properties > Georeference\n"
-				+ "(File > Import > Track from OpenStreetMap sets them).";
-		if (Double.isNaN(geo.getHeading()))
-			return "The track's Georeference has no heading: set it in Properties > Georeference\n"
-				+ "(the direction the track starts in, degrees clockwise from north).";
-		return null;
+		return BackgroundImageJob.problem(editorFrame);
 	}
 
-	/** @return the track's terrain border margin, m: Terrain Generation's border margin, or trackgen's 100 m when it has none */
+	/**
+	 * The margin the image goes round the track by at first (BackgroundImageJob.terrainMargin).
+	 *
+	 * @param editorFrame the editor
+	 * @return the track's terrain border margin, m: Terrain Generation's border margin, or trackgen's 100 m when it has none
+	 */
 	static double terrainMargin(EditorFrame editorFrame)
 	{
-		double margin = editorFrame.getTrackData().getGraphic().getTerrainGeneration().getBorderMargin();
-		return Double.isNaN(margin) || margin < 0 ? utils.circuit.TerrainGeneration.DEFAULT_BORDER_MARGIN : margin;
+		return BackgroundImageJob.terrainMargin(editorFrame);
 	}
 
-	/** @return a number of meters without a needless .0 */
+	/**
+	 * A length for the labels.
+	 *
+	 * @param meters the length, m
+	 * @return it without a needless .0
+	 */
 	private static String format(double meters)
 	{
-		return meters == Math.rint(meters) ? String.format(Locale.US, "%.0f", meters) : String.format(Locale.US, "%.1f", meters);
-	}
-
-	private static double[] extent(EditorFrame editorFrame)
-	{
-		double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
-		for (Segment s : editorFrame.getTrackData().getSegments())
-		{
-			Point3D[] points = s.getPoints();
-			if (points == null)
-				continue;
-			for (Point3D q : points)
-				if (q != null && !Double.isNaN(q.x) && !Double.isNaN(q.y))
-				{
-					minX = Math.min(minX, q.x);
-					maxX = Math.max(maxX, q.x);
-					minY = Math.min(minY, q.y);
-					maxY = Math.max(maxY, q.y);
-				}
-		}
-		return new double[] { minX, minY, maxX, maxY };
+		return BackgroundImageJob.format(meters);
 	}
 
 	private static void row(JPanel p, GridBagConstraints c, String label, JComponent field)
@@ -289,22 +283,15 @@ public class BackgroundImageDialog extends JDialog
 			info.setText("<html><div width=320 style='color:#a32d2d'>" + s.name + " doesn't cover this track.</div></html>");
 		else
 			info.setText(" ");
-		// (the world's source, the last: sources() makes them anew each time, so by name)
-		java.util.List<Imagery.Source> all = Imagery.sources();
-		boolean world = !own && s != null && s.name.equals(all.get(all.size() - 1).name);
-		fileField.setText(world ? "background-sentinel2.jpg" : "background.jpg");
+		fileField.setText(BackgroundImageJob.fileName(s));
 		suggestResolution();
 	}
 
 	/** the finest pixels the source has, unless the image would be larger than MAX_PIXELS */
 	private void suggestResolution()
 	{
-		Imagery.Source s = source();
-		double finest = s == null ? 0.25 : s.resolution;
 		double margin = number(marginField, terrainMargin(editorFrame));
-		double width = extent[2] - extent[0] + 2 * margin, height = extent[3] - extent[1] + 2 * margin;
-		double res = Math.max(finest, Math.max(width, height) / MAX_PIXELS);
-		resolutionField.setText(String.format(Locale.US, "%.2f", Math.ceil(res * 100) / 100));
+		resolutionField.setText(String.format(Locale.US, "%.2f", job.resolution(source(), margin)));
 	}
 
 	private static double number(JTextField field, double otherwise)
@@ -350,7 +337,7 @@ public class BackgroundImageDialog extends JDialog
 			info.setText("<html><div style='color:#a32d2d'>Pixels needs a size in meters.</div></html>");
 			return;
 		}
-		final double left = extent[0] - margin, right = extent[2] + margin, bottom = extent[1] - margin, top = extent[3] + margin;
+		final double left = job.extent[0] - margin, right = job.extent[2] + margin, bottom = job.extent[1] - margin, top = job.extent[3] + margin;
 		final int width = (int) Math.ceil((right - left) / res), height = (int) Math.ceil((top - bottom) / res);
 		if (width > 2 * MAX_PIXELS || height > 2 * MAX_PIXELS)
 		{
@@ -358,11 +345,7 @@ public class BackgroundImageDialog extends JDialog
 				width, height));
 			return;
 		}
-		String name = fileField.getText().trim();
-		if (name.isEmpty())
-			name = "background.jpg";
-		if (!name.toLowerCase(Locale.ROOT).endsWith(".jpg") && !name.toLowerCase(Locale.ROOT).endsWith(".jpeg"))
-			name += ".jpg";
+		String name = BackgroundImageJob.saveAs(fileField.getText());
 		final File out = new File(Properties.getInstance().getPath(), name);
 		final String fileName = name;
 		// the image as it is, and the file the new one replaces, for Undo
@@ -389,7 +372,7 @@ public class BackgroundImageDialog extends JDialog
 				}
 				return;
 			}
-			ownProjection = ownProjection(ownFile);
+			ownProjection = job.projection(projectionCombo.getSelectedIndex(), ownFile);
 			if (ownProjection == null)
 			{
 				stop("Its .prj isn't one the editor knows: choose its coordinates.");
@@ -399,17 +382,11 @@ public class BackgroundImageDialog extends JDialog
 		else
 			ownProjection = null;
 
-		// the area on the earth: the corners of the editor's rectangle
-		double south = 90, north = -90, west = 180, east = -180;
-		for (double[] corner : new double[][] { { left, bottom }, { left, top }, { right, bottom }, { right, top } })
-		{
-			double[] ll = frame.latLon(corner[0], corner[1]);
-			south = Math.min(south, ll[0]);
-			north = Math.max(north, ll[0]);
-			west = Math.min(west, ll[1]);
-			east = Math.max(east, ll[1]);
-		}
-		final double s0 = south, n0 = north, w0 = west, e0 = east;
+		// what it's asked for and every value it uses, for its report, as they are now
+		final BackgroundImageJob.Run run = job.new Run(s, ownFile, ownProjection, String.valueOf(projectionCombo.getSelectedItem()), margin, res, fileName);
+		run.parameters = parameters(s, margin, res, fileName);
+		last = run;
+		reportButton.setEnabled(false);
 		final long started = System.currentTimeMillis();
 		setStage(s == null ? "Reading " + ownFile.getName() : "Asking " + s.name + " for the image");
 		pieces = piecesOf = 0;
@@ -426,54 +403,44 @@ public class BackgroundImageDialog extends JDialog
 			@Override
 			protected BufferedImage doInBackground() throws Exception
 			{
-				Imagery.Picture picture;
-				String credit;
-				if (s == null)
+				return run.make(new BackgroundImageJob.Watch()
 				{
-					BufferedImage image = ImageIO.read(ownFile);
-					if (image == null)
-						throw new IOException("can't read " + ownFile.getName());
-					picture = new Imagery.Picture(image, ownProjection, Imagery.readWorldFile(Imagery.worldFileFor(ownFile)));
-					credit = null;
-				}
-				else
-				{
-					picture = s.fetch(s0, w0, n0, e0, res, new Imagery.Progress()
+					@Override
+					public void stage(String what)
 					{
-						@Override
-						public boolean done(int count, int of)
-						{
-							// stopped: another download may be showing its progress now
-							if (isCancelled())
-								return false;
-							pieces = count;
-							piecesOf = of;
-							bytes = -1;
-							return !isCancelled();
-						}
+						setStage(what);
+					}
 
-						@Override
-						public void received(long b, int a)
-						{
-							if (isCancelled())
-								return;
-							if (bytes < 0 && pieces == 0)
-								setStage("Downloading from " + s.name);
-							bytes = b;
-							attempt = a;
-						}
-					});
-					credit = s.credit;
-				}
-				if (isCancelled())
-					return null;
-				setStage("Turning it to the track");
-				BufferedImage image = Imagery.warp(picture, frame, left, top, res, width, height, credit);
-				if (isCancelled())
-					return null;
-				setStage("Saving " + out.getName());
-				Imagery.writeJpeg(image, out);
-				return image;
+					@Override
+					public void source(String from)
+					{
+						setStage("Asking " + from);
+						bytes = -1;
+					}
+
+					@Override
+					public void done(int count, int of)
+					{
+						pieces = count;
+						piecesOf = of;
+						bytes = -1;
+					}
+
+					@Override
+					public void received(long b, int a, String from)
+					{
+						if (bytes < 0 && pieces == 0)
+							setStage("Downloading from " + from);
+						bytes = b;
+						attempt = a;
+					}
+
+					@Override
+					public boolean stopped()
+					{
+						return isCancelled();
+					}
+				});
 			}
 
 			@Override
@@ -486,6 +453,7 @@ public class BackgroundImageDialog extends JDialog
 				endProgress();
 				if (isCancelled())
 				{
+					run.stop("Stopped.");
 					info.setText("<html><div width=320>Stopped.</div></html>");
 					return;
 				}
@@ -493,29 +461,109 @@ public class BackgroundImageDialog extends JDialog
 				{
 					get();
 					apply(fileName, left, top, res);
+					// where it came from and when, for the track's file's data sources (DataCredits):
+					// before the undo step is finished, which keeps it as it is after
+					run.keepRecord();
 					// (the picture and where it is are kept, in the track's folder and the project)
 					utils.undo.Undo.addReproducible(undo.finish(), null);
-					info.setText(String.format(Locale.US, "<html><div width=320 style='color:#3b6d11'>Saved %s, %d by %d pixels of %.2f m: "
-						+ "it's the 2D view's background (Properties > Image).</div></html>", fileName, width, height, res));
+					got = true;
+					getButton.setText("Get image again");
+					info.setText("<html><div width=320 style='color:#3b6d11'>" + run.saved() + "</div></html>");
+					run.image = run.imageReport();
+					run.result = plain(info.getText());
 				}
 				catch (InterruptedException | ExecutionException e)
 				{
 					Throwable t = e.getCause() != null ? e.getCause() : e;
-					stop("Can't get the image: " + (t.getMessage() == null ? t.toString() : t.getMessage()));
+					String why = "Can't get the image: " + (t.getMessage() == null ? t.toString() : t.getMessage());
+					run.result = why;
+					run.failed = true;
+					stop(why);
 				}
 			}
 		};
 		worker.execute();
 	}
 
-	/** the bar and the clock away, the button back */
+	/**
+	 * Shows the last Get image's report, with Save report next to OK
+	 * (ReportDialog): what came of it, then what Check finds on the track now (its
+	 * count; Save report lists them); the report kept in the track's reports folder
+	 * (utils.Reports) adds what was downloaded and what came of each (Download), the
+	 * image made (imageReport), Check's messages, how it was asked for (settings) and
+	 * every value it used as a command file's section (parameters).
+	 */
+	private void showReport()
+	{
+		final BackgroundImageJob.Run run = last;
+		if (run == null)
+			return;
+		final BackgroundImageJob.Report report = run.report(utils.Reports.messages(editorFrame));
+		ReportDialog.show(this, getTitle(), report.shown, run.failed ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE,
+			Properties.getInstance().getPath(), "background image", job.reportName(), () -> report.text);
+	}
+
+	/**
+	 * Every value Get image uses, as a command file's section ("[background image]",
+	 * BackgroundImageJob.section, CommandSection): what a command line needs to get
+	 * the same image again. A control the section leaves out is named in a comment
+	 * at the end, so it's not missed.
+	 *
+	 * @param s the source, null for the user's own image
+	 * @param margin how far round the track it goes, m, as used
+	 * @param res its pixels, m, as used
+	 * @param fileName the file it's saved as, as used
+	 * @return the section, a line each
+	 */
+	private String parameters(Imagery.Source s, double margin, double res, String fileName)
+	{
+		CommandSection section = new CommandSection(this, BackgroundImageJob.SECTION);
+		job.section(new utils.CommandFile.Section()
+		{
+			@Override
+			public void line(String name, Object value)
+			{
+				section.line(name, value);
+			}
+
+			@Override
+			public void comment(String comment)
+			{
+				section.comment(comment);
+			}
+
+			@Override
+			public void control(String name, String control, Object value)
+			{
+				section.covered(control);
+				section.line(name, value);
+			}
+
+			@Override
+			public void hidden(String... controls)
+			{
+				section.covered(controls);
+			}
+		}, s, ownField.getText(), String.valueOf(projectionCombo.getSelectedItem()), margin, res, fileName);
+		return section.finish();
+	}
+
+	/** @return the dialog's text (HTML) as plain text */
+	private static String plain(String html)
+	{
+		return html.replaceAll("(?i)<br\\s*/?>", "\n").replaceAll("<[^>]*>", "").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+			.replace("&amp;", "&").replaceAll("[ \\t]+", " ").trim();
+	}
+
+	/** the bar and the clock away, the buttons back */
 	private void endProgress()
 	{
 		if (clock != null)
 			clock.stop();
 		bar.setIndeterminate(false);
 		barCards.show(barCard, "idle");
-		getButton.setText("Get image");
+		getButton.setText(got ? "Get image again" : "Get image");
+		reportButton.setEnabled(last != null);
 	}
 
 	private void setStage(String s)
@@ -561,43 +609,27 @@ public class BackgroundImageDialog extends JDialog
 		JOptionPane.showMessageDialog(this, why, "Get Background Image", JOptionPane.WARNING_MESSAGE);
 	}
 
-	private Imagery.Projection ownProjection(File image)
-	{
-		switch (projectionCombo.getSelectedIndex())
-		{
-			case 0:
-				return Imagery.projectionFor(image, new StringBuilder());
-			case 1:
-				return Imagery.LAT_LON;
-			case 2:
-				return Imagery.WEB_MERCATOR;
-			case 3:
-				int zone = (int) Math.floor((lon0 + 180) / 6) + 1;
-				return Imagery.utm(Math.max(1, Math.min(60, zone)), lat0 < 0);
-			default:
-				return Imagery.RD_NEW;
-		}
-	}
-
 	/** makes the saved image the background: its top left at left, top (editor m) */
 	private void apply(String fileName, double left, double top, double res)
 	{
 		apply(editorFrame, fileName, left, top, res);
 	}
 
-	/** makes an image saved in the track's folder the background: its top left at left, top (editor m), res m a pixel */
+	/**
+	 * Makes an image saved in the track's folder the background
+	 * (BackgroundImageJob.apply), and shows it.
+	 *
+	 * @param editorFrame the editor
+	 * @param fileName the image, in the track's folder
+	 * @param left its left edge in the editor's frame, m
+	 * @param top its top edge
+	 * @param res its pixels, m
+	 */
 	static void apply(EditorFrame editorFrame, String fileName, double left, double top, double res)
 	{
-		Properties properties = Properties.getInstance();
-		// the view places the image's top left at the first segment's first point plus the offset
-		Point3D first = editorFrame.getTrackData().getSegments().get(0).getPoints()[0];
 		// the view loads it by name, and Java keeps images by name: forget the old one
-		java.awt.Toolkit.getDefaultToolkit().getImage(new File(properties.getPath(), fileName).getPath()).flush();
-		properties.setImage(fileName);
-		properties.setImageScale(res);
-		properties.setImgOffset(new EditorPoint(left - first.x, top - first.y));
-		// placed where it is on the earth: locked, so a drag can't move it off
-		properties.setImageLocked(true);
+		java.awt.Toolkit.getDefaultToolkit().getImage(new File(Properties.getInstance().getPath(), fileName).getPath()).flush();
+		BackgroundImageJob.apply(editorFrame, fileName, left, top, res);
 		editorFrame.documentIsModified = true;
 		editorFrame.getCircuitView().setBackgroundImage(fileName);
 	}

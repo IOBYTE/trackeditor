@@ -21,6 +21,10 @@ import java.util.Locale;
  * <li>removed: the editor's that were deleted or changed in the 2D view (by their
  * ends): the import doesn't add those again</li>
  * </ul>
+ * One of yours can be given a kind of barrier (Set barrier type in the 2D view):
+ * it's then built as that barrier along it, not an invisible one (a barrier
+ * OpenStreetMap is missing).
+ * <p>
  * In latitude and longitude, so they stay put when the track is placed again.
  */
 public final class InvisibleBarriers
@@ -34,6 +38,11 @@ public final class InvisibleBarriers
 		/** whether it's yours (drawn, or changed), not the editor's */
 		public final boolean	yours;
 		public final double[]	lat, lon;
+		/**
+		 * the kind of barrier you've said it is (BarrierTypes.KINDS, Set barrier type):
+		 * built as that barrier along it, its middle; null for an invisible one
+		 */
+		public String			kind;
 
 		public Line(boolean yours, double[] lat, double[] lon)
 		{
@@ -82,7 +91,13 @@ public final class InvisibleBarriers
 			{
 				double[] lat = numbers(Json.array(o, "lat")), lon = numbers(Json.array(o, "lon"));
 				if (lat != null && lon != null && lat.length == lon.length && lat.length >= 2)
-					b.lines.add(new Line(!"editor".equals(Json.string(o, "by")), lat, lon));
+				{
+					Line line = new Line(!"editor".equals(Json.string(o, "by")), lat, lon);
+					String kind = Json.string(o, "kind");
+					if (kind != null && BarrierTypes.known(kind) && !BarrierTypes.NONE.equals(kind))
+						line.kind = kind;
+					b.lines.add(line);
+				}
 			}
 		List<Object> removed = Json.array(root, "removed");
 		if (removed != null)
@@ -133,6 +148,8 @@ public final class InvisibleBarriers
 			numbers(s, line.lat);
 			s.append(", \"lon\": ");
 			numbers(s, line.lon);
+			if (line.kind != null)
+				s.append(", \"kind\": \"").append(line.kind.replace("\"", "")).append('"');
 			s.append('}');
 		}
 		s.append(lines.isEmpty() ? "],\n  \"removed\": [" : "\n  ],\n  \"removed\": [");

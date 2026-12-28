@@ -29,7 +29,12 @@ public class BarrierSides
 	public static final double	SAMPLE			= 2;
 	/** how much of a segment's side has to find a barrier for the segment to follow it */
 	public static final double	MATCHED			= 0.6;
-	/** the nearest a barrier can be to the border's edge and count, m */
+	/**
+	 * how far in on the road, past the track's edge, a barrier still counts, as at
+	 * the side's inner edge, m (see Sample.back): OpenStreetMap's wall along the
+	 * road's edge (a pit wall), a little either side of it, is the side's barrier at
+	 * no width, not the next one out
+	 */
 	public static final double	NEAREST			= 0.3;
 	/** a side's barrier width with no barrier beside it, when the side and the Main Track have none, m */
 	public static final double	WALL_WIDTH		= 0.25;
@@ -49,6 +54,12 @@ public class BarrierSides
 		 * barrier at its nearer end
 		 */
 		final boolean			invisible;
+		/**
+		 * whether the line is the barrier's face, not its middle (a footprint's outline,
+		 * Barriers.Barrier.footprint): the barrier is built out from it, its width all
+		 * beyond it
+		 */
+		public boolean			face;
 
 		public Line(String style, String kind, double height, double[][] points)
 		{
@@ -78,6 +89,7 @@ public class BarrierSides
 			this.bridgeFrom = a;
 			this.bridgeTo = b;
 			this.invisible = invisible;
+			this.face = !invisible && b.face;
 		}
 	}
 
@@ -267,12 +279,14 @@ public class BarrierSides
 		Line		line;
 		/**
 		 * how far back in from here, across the border (a curb, a run-off), a barrier
-		 * still counts, m: the border's width less NEAREST (0 with none). OpenStreetMap
+		 * still counts, m: the border's width and NEAREST more. OpenStreetMap
 		 * sometimes has a barrier a little on the curb or the run-off (a wall drawn a
 		 * few centimetres in); the side then follows it at no width, rather than the
-		 * next barrier out, behind it.
+		 * next barrier out, behind it; one on the road's edge (a pit wall) the same.
 		 */
 		double		back;
+		/** whether the barrier found (cast) is on the track's edge, NEAREST either side of it: no curb in front of it */
+		boolean		onEdge;
 		/** how much of the side it stands for, m */
 		double		weight;
 		/** how far along the track it is, m, along the road's middle */
@@ -285,6 +299,45 @@ public class BarrierSides
 		 * barrier before it that's that part's, m; NaN for no other part in reach
 		 */
 		double		ahead	= Double.NaN;
+		/** its height: the road's edge's beside it, m (another part of the track LEVELS_APART above or below isn't this side's edge) */
+		double		z		= Double.NaN;
+	}
+
+	/**
+	 * how far apart in height another part of the track can be and still be the edge a side
+	 * goes out to, and the part whose barrier it takes, m (the checker's clearance): one
+	 * further above or below is another level (a bridge over it, a road under it, or the
+	 * track climbing past itself), and isn't. A workaround for barriers OpenStreetMap is
+	 * missing there
+	 */
+	public static final double	LEVELS_APART	= 2.5;
+
+	/**
+	 * @return whether the road's edge (roadEdges) is at the sample's level: within LEVELS_APART of its height (a hairpin's
+	 *         other leg too: where its legs climb apart, the ground between them isn't the side's)
+	 */
+	private static boolean level(Sample sample, double[] edge)
+	{
+		return Double.isNaN(sample.z) || edge.length < 7 || Double.isNaN(edge[6]) || Math.abs(edge[6] - sample.z) <= LEVELS_APART;
+	}
+
+	/** @return how far out from the sample another part of the track is, at any level (roadAhead, all of them) */
+	private static double roadAheadAny(Sample sample, double[][] road)
+	{
+		double ox = sample.at[0], oy = sample.at[1], nx = sample.normal[0], ny = sample.normal[1];
+		double best = Double.MAX_VALUE;
+		for (double[] e : road)
+		{
+			double ex = e[2] - e[0], ey = e[3] - e[1];
+			double den = nx * ey - ny * ex;
+			if (Math.abs(den) < 1e-12)
+				continue;
+			double wx = e[0] - ox, wy = e[1] - oy;
+			double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
+			if (u >= 0 && u <= 1 && t > 0.05 && t < best)
+				best = t;
+		}
+		return best;
 	}
 
 	/**
@@ -366,9 +419,20 @@ public class BarrierSides
 					if (found)
 						reach = Math.min(reach, sample.distance - face(sample.line));
 					boolean theirs = found && !ours(sample, road, lapLength);
+					// another part's at another level (over or under this one): not this side's at all, nor one it goes out
+					// to
+					// and one past a part of the track at another level, straight out (the barrier beyond a hairpin's other leg
+					// that climbs away): that part between
+					boolean otherLevel = found && (theirs && !nearestLevel(sample, road, lapLength)
+						|| sample.distance > roadAheadAny(sample, road) && roadAheadAny(sample, road) < ahead);
+					if (otherLevel)
+					{
+						found = false;
+						reach = ahead;
+					}
 					// another part's barrier between the track here and that part: kept aside (a
 					// side with no barrier of its own goes out to it, see gaps)
-					if (theirs && sample.distance < ahead)
+					if (theirs && !otherLevel && sample.distance < ahead)
 					{
 						sample.foreignDistance = sample.distance;
 						sample.foreignLine = sample.line;
@@ -441,7 +505,6 @@ public class BarrierSides
 					: main.getBarrierWidth() > 0 ? main.getBarrierWidth() : WALL_WIDTH;
 				// the kind of barrier most of it is, and the heights and widths OpenStreetMap gives
 				Map<String, Double> styles = new LinkedHashMap<String, Double>();
-				List<Double> heights = new ArrayList<Double>(), widths = new ArrayList<Double>();
 				double length = 0, found = 0;
 				for (Sample sample : samples)
 				{
@@ -452,6 +515,15 @@ public class BarrierSides
 					add(styles, sample.line.style, sample.weight);
 					add(change.kinds, sample.line.kind, sample.weight);
 					add(plan.kinds.get(hand), sample.line.kind, sample.weight);
+				}
+				// the heights and widths of the barriers of the kind it's built as only: not an
+				// invisible one across a gap beside it (0 wide), nor another kind
+				String kind = change.kinds.isEmpty() ? null : most(change.kinds);
+				List<Double> heights = new ArrayList<Double>(), widths = new ArrayList<Double>();
+				for (Sample sample : samples)
+				{
+					if (sample.hit == null || sample.weight <= 0 || kind == null || !kind.equals(sample.line.kind))
+						continue;
 					if (!Double.isNaN(sample.line.height))
 						heights.add(sample.line.height);
 					if (!Double.isNaN(sample.line.width))
@@ -472,14 +544,18 @@ public class BarrierSides
 				{
 					// the barrier as OpenStreetMap's kind of it is built: its style, surface,
 					// width and height, the height and width its tags give (the middle one)
-					utils.geo.Barriers.Profile profile = utils.geo.Barriers.profile(change.kinds.isEmpty() ? null : most(change.kinds));
+					utils.geo.Barriers.Profile profile = utils.geo.Barriers.profile(kind);
 					change.style = profile.style;
 					change.surface = profile.surface;
 					change.height = heights.isEmpty() ? profile.height : middle(heights);
 					change.barrierWidth = utils.geo.Barriers.FENCE.equals(profile.style) ? 0 : widths.isEmpty() ? profile.width : middle(widths);
+					// a tire wall more than a row of tires deep: a surface of its own (TyreWalls)
+					if (utils.geo.Barriers.TYRE_WALL.equals(kind))
+						change.surface = TyreWalls.surfaceName(TyreWalls.rows(change.barrierWidth));
 				}
-				double half = change.barrierWidth / 2;
 				Sample first = steadyHit(samples, false), last = steadyHit(samples, true);
+				// (a barrier's line is its middle; a footprint's outline is its face: all of it beyond)
+				double half = first.line != null && first.line.face ? 0 : change.barrierWidth / 2;
 				change.startWidth = Math.max(0, endDistance(samples.get(0), first, lines) - half);
 				change.endWidth = Math.max(0, endDistance(samples.get(samples.size() - 1), last, lines) - half);
 				change.startSample = samples.get(0);
@@ -899,19 +975,19 @@ public class BarrierSides
 		}
 	}
 
-	/**
-	 * Where a side follows a barrier on from the side before it with no step (the
-	 * same barrier, or pieces of it end to end), both are as wide where they meet:
-	 * as far out as the barrier is there, straight out from where they meet between
-	 * the two sides' ways out. Each side's width at its ends was where it found the
-	 * barrier first and last, out its own way, which can be far apart where the
-	 * barrier isn't parallel to the track: their outer corners, and the barrier the
-	 * game builds on them, would not meet. Not where they follow different barriers
-	 * further apart than JOIN_NEAR there: that's a step.
-	 */
 	/** how near two barriers have to be where two sides meet to be joined there, m */
 	private static final double	JOIN_NEAR	= 1;
 
+	/**
+	 * Where a side follows a barrier on from the side before it with no step (the
+	 * same barrier, or pieces of it end to end), both reach out to the same place on
+	 * the barrier where they meet: as far out as the barrier is there, straight out
+	 * from where they meet between the two sides' ways out. Each side's width at its
+	 * ends was where it found the barrier first and last, out its own way, which can
+	 * be far apart where the barrier isn't parallel to the track: their outer corners,
+	 * and the barrier the game builds on them, would not meet. Not where they follow
+	 * different barriers further apart than JOIN_NEAR there: that's a step.
+	 */
 	private static void joinRuns(Plan plan, SegmentVector segments)
 	{
 		int n = segments.size();
@@ -1541,7 +1617,7 @@ public class BarrierSides
 	/** how much further out than the sides either side of a hole another part's barrier has to be for the hole to be filled (as far as bridges reach), m */
 	static final double			FILL_WIDER	= 8;
 
-	/** @return the filled side's widths, from the side before's end to the side after's start (see gaps) */
+	/** Gives the filled side its widths, from the side before's end to the side after's start (see gaps) */
 	private static void fill(Change c)
 	{
 		double a = c.fillBefore.endWidth, b = c.fillAfter.startWidth;
@@ -1593,8 +1669,8 @@ public class BarrierSides
 	 * @param alongStart filled with how far along the track each segment starts, and
 	 *        (last) the lap's length, m along the road's middle
 	 * @return the road's edges, each step's left and right: x0, y0, x1, y1, how
-	 *         far along the track the step's middle is, and which hand it is (0
-	 *         left, 1 right)
+	 *         far along the track the step's middle is, which hand it is (0
+	 *         left, 1 right), and its middle's height
 	 */
 	private static double[][] roadEdges(SegmentVector segments, double[] alongStart)
 	{
@@ -1613,9 +1689,9 @@ public class BarrierSides
 				int o = step * stride;
 				double lg = stepLength(p, o), middle = along + lg / 2;
 				edges.add(new double[] { p[o + Segment.TRACK_START_LEFT].x, p[o + Segment.TRACK_START_LEFT].y, p[o + Segment.TRACK_END_LEFT].x,
-					p[o + Segment.TRACK_END_LEFT].y, middle, 0 });
+					p[o + Segment.TRACK_END_LEFT].y, middle, 0, (p[o + Segment.TRACK_START_LEFT].z + p[o + Segment.TRACK_END_LEFT].z) / 2 });
 				edges.add(new double[] { p[o + Segment.TRACK_START_RIGHT].x, p[o + Segment.TRACK_START_RIGHT].y, p[o + Segment.TRACK_END_RIGHT].x,
-					p[o + Segment.TRACK_END_RIGHT].y, middle, 1 });
+					p[o + Segment.TRACK_END_RIGHT].y, middle, 1, (p[o + Segment.TRACK_START_RIGHT].z + p[o + Segment.TRACK_END_RIGHT].z) / 2 });
 				along += lg;
 			}
 		}
@@ -1666,11 +1742,33 @@ public class BarrierSides
 	}
 
 	/**
-	 * @return how far out from the sample the road is, where the look out reaches
-	 *         another part of the track: a barrier past it is beside that part, not
-	 *         this one (inside a hairpin with no barrier, the look out goes on across
-	 *         the infield to the other leg's)
+	 * @return whether the other part of the track nearest the barrier the sample found
+	 *         (one not this part, see ours) is at the sample's level (level)
 	 */
+	private static boolean nearestLevel(Sample sample, double[][] road, double lap)
+	{
+		double[] h = sample.hit;
+		double reach = OWN_REACH + 2 * sample.distance, far = Double.MAX_VALUE;
+		double[] nearest = null;
+		for (double[] e : road)
+		{
+			double apart = Math.abs(e[4] - sample.along);
+			if (lap > 0)
+				apart = Math.min(apart, lap - apart);
+			if (apart <= reach)
+				continue;
+			double ex = e[2] - e[0], ey = e[3] - e[1], lg = ex * ex + ey * ey;
+			double t = lg > 0 ? Math.max(0, Math.min(1, ((h[0] - e[0]) * ex + (h[1] - e[1]) * ey) / lg)) : 0;
+			double d = Math.hypot(e[0] + ex * t - h[0], e[1] + ey * t - h[1]);
+			if (d < far)
+			{
+				far = d;
+				nearest = e;
+			}
+		}
+		return nearest == null || level(sample, nearest);
+	}
+
 	/** @return how far in front of a barrier's middle its face is, m: half its width, and a little more */
 	private static double face(Line line)
 	{
@@ -1707,7 +1805,7 @@ public class BarrierSides
 				continue;
 			double wx = e[0] - ox, wy = e[1] - oy;
 			double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-			if (u >= 0 && u <= 1 && t > 0.05 && t < best)
+			if (u >= 0 && u <= 1 && t > 0.05 && t < best && level(sample, e))
 			{
 				best = t;
 				along = e[4];
@@ -1716,6 +1814,11 @@ public class BarrierSides
 		return along;
 	}
 
+	/**
+	 * @return how far out from the sample the road is, where the look out reaches
+	 *         another part of the track at its level (level: one above or below, over or
+	 *         under it, isn't its edge)
+	 */
 	private static double roadAhead(Sample sample, double[][] road)
 	{
 		double ox = sample.at[0], oy = sample.at[1], nx = sample.normal[0], ny = sample.normal[1];
@@ -1728,7 +1831,7 @@ public class BarrierSides
 				continue;
 			double wx = e[0] - ox, wy = e[1] - oy;
 			double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-			if (u >= 0 && u <= 1 && t > 0.05 && t < best)
+			if (u >= 0 && u <= 1 && t > 0.05 && t < best && level(sample, e))
 				best = t;
 		}
 		return best;
@@ -1804,9 +1907,13 @@ public class BarrierSides
 			{
 				Sample sample = new Sample();
 				sample.at = new double[] { a[0] + dx * k / n, a[1] + dy * k / n };
+				// (the road's edge's height there: the border's and side's points have none)
+				Point3D za = p[step * stride + (hand == 0 ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)],
+					zb = p[step * stride + (hand == 0 ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
+				sample.z = za.z + (zb.z - za.z) * k / n;
 				double[] ea = xy(p[step * stride + EDGE_START[hand]]), eb = xy(p[step * stride + EDGE_END[hand]]);
 				double edgeX = ea[0] + (eb[0] - ea[0]) * k / n, edgeY = ea[1] + (eb[1] - ea[1]) * k / n;
-				sample.back = Math.max(0, Math.hypot(sample.at[0] - edgeX, sample.at[1] - edgeY) - NEAREST);
+				sample.back = Math.hypot(sample.at[0] - edgeX, sample.at[1] - edgeY) + NEAREST;
 				sample.normal = normal;
 				if (from != null && to != null)
 				{
@@ -2225,10 +2332,12 @@ public class BarrierSides
 					continue;
 				double wx = q[i][0] - ox, wy = q[i][1] - oy;
 				double t = (wx * ey - wy * ex) / den, u = (wx * ny - wy * nx) / den;
-				// on the border (see Sample.back): as at its edge
-				if (u < 0 || u > 1 || t < (sample.back > 0 ? -sample.back : NEAREST) || t > best || line.bridgeFrom != null && !line.invisible && t < BRIDGE_FROM)
+				// on the border or the road's edge (see Sample.back): as at its edge
+				if (u < 0 || u > 1 || t < -sample.back || t > best || line.bridgeFrom != null && !line.invisible && t < BRIDGE_FROM)
 					continue;
 				best = t;
+				// (the border's width is back less NEAREST)
+				sample.onEdge = t + sample.back - NEAREST <= NEAREST;
 				sample.hit = new double[] { ox + nx * Math.max(0, t), oy + ny * Math.max(0, t) };
 				sample.distance = Math.max(0, t);
 				sample.line = line.bridgeFrom == null || line.invisible ? line : u < 0.5 ? line.bridgeFrom : line.bridgeTo;
@@ -2812,6 +2921,10 @@ public class BarrierSides
 		for (Change c : plan.changes)
 		{
 			SegmentSide side = c.right ? c.segment.getRight() : c.segment.getLeft();
+			// a barrier on the track's edge: no border in front of it (the next side keeping its own, which it may take from this)
+			boolean noBorder = !plan.typesOnly && onEdge(c, c.style == null ? "" : c.style);
+			if (noBorder)
+				keepBorder(trackContext, segments.get((segments.indexOf(c.segment) + 1) % segments.size()), c.right, step);
 			step.before(c.segment, c.right);
 			if (!plan.typesOnly && !Double.isNaN(c.startWidth))
 				side.setSideStartWidth(c.exact ? exact(c.startWidth) : round(c.startWidth));
@@ -2827,7 +2940,15 @@ public class BarrierSides
 			if (!Double.isNaN(c.barrierWidth))
 				side.setBarrierWidth(round(c.barrierWidth));
 			if (c.surface != null)
-				side.setBarrierSurface(c.surface);
+			{
+				List<Surface> made = new ArrayList<Surface>();
+				List<String> written = new ArrayList<String>();
+				side.setBarrierSurface(GeneratedSurfaces.ensure(trackContext, c.surface, made, written));
+				// a surface made for it, and its texture: part of the step, so undo takes them
+				// out and redo puts them back
+				if (!made.isEmpty())
+					step.made(trackContext, made, written);
+			}
 			// no barrier (a zipper's side clipped short of its barrier, say), or an
 			// invisible one (a gap): its width and height 0, as the game takes them
 			// whatever is set. A fence has no width either: none is set (the checker
@@ -2840,6 +2961,19 @@ public class BarrierSides
 			}
 			else if (style.startsWith("fence"))
 				side.setBarrierWidth(Double.NaN);
+			// a barrier on the track's edge: no border (a curb) in front of it, the side from the edge
+			if (noBorder)
+			{
+				side.setBorderStrips(new ArrayList<BorderStrip>());
+				if (trackContext.getVariableBorderWidth())
+				{
+					side.setBorderWidth(Double.NaN);
+					side.setBorderStartWidth(0);
+					side.setBorderEndWidth(0);
+				}
+				else
+					side.setBorderWidth(0);
+			}
 			// CSR, experimental: straight, or curving with the barrier by its slopes
 			if (trackContext.getVariableBorderWidth() && !plan.typesOnly)
 			{
@@ -2858,6 +2992,48 @@ public class BarrierSides
 		if (!plan.typesOnly)
 			meetCorners(trackContext, plan, segments, changed, step);
 		return step;
+	}
+
+	/** the side's border as the game has it now set on the side itself, where it takes it from the side before */
+	private static void keepBorder(TrackContext trackContext, Segment segment, boolean right, Values.Step step)
+	{
+		SegmentSide side = right ? segment.getRight() : segment.getLeft();
+		boolean variable = trackContext.getVariableBorderWidth();
+		boolean own = !Double.isNaN(side.getBorderWidth()) || variable && !Double.isNaN(side.getBorderStartWidth()) && !Double.isNaN(side.getBorderEndWidth());
+		if (own)
+			return;
+		GameSides.State state = GameSides.of(segment, right, trackContext);
+		step.before(segment, right);
+		if (variable)
+		{
+			side.setBorderStartWidth(state.borderStartWidth);
+			side.setBorderEndWidth(state.borderEndWidth);
+		}
+		else
+			side.setBorderWidth(state.borderWidth);
+		step.after(segment, right);
+	}
+
+	/**
+	 * @return whether the side's barrier is on the track's edge (NEAREST either side
+	 *         of it) where it's found along most of the side (MATCHED), with a border
+	 *         in front of it: the border goes, the barrier at the edge
+	 */
+	private static boolean onEdge(Change c, String style)
+	{
+		if (c.gap || c.foreign || c.samples == null || c.startWidth > 0.01 || c.endWidth > 0.01 || style.equals(GameSides.INVISIBLE)
+			|| style.equals("no barrier"))
+			return false;
+		double found = 0, edge = 0, border = 0;
+		for (Sample s : c.samples)
+			if (s.hit != null)
+			{
+				found += s.weight;
+				if (s.onEdge)
+					edge += s.weight;
+				border = Math.max(border, s.back - NEAREST);
+			}
+		return found > 0 && edge >= MATCHED * found && border > 0.01;
 	}
 
 	/**
@@ -3251,11 +3427,13 @@ public class BarrierSides
 		for (int hand = 0; hand < 2; hand++)
 			for (int s = 0; s < n; s++)
 			{
-				SegmentSide side = side(segments.get(s), hand == 1), p = side(segments.get((s + n - 1) % n), hand == 1),
-					q = side(segments.get((s + 1) % n), hand == 1);
+				Segment segment = segments.get(s), before = segments.get((s + n - 1) % n), after = segments.get((s + 1) % n);
+				SegmentSide side = side(segment, hand == 1), p = side(before, hand == 1), q = side(after, hand == 1);
 				double a = side.getSideStartHeight(), b = side.getSideEndHeight();
 				boolean none = Double.isNaN(a) && Double.isNaN(b);
-				boolean joined = (a == 0 || equal(a, p.getSideEndHeight())) && (b == 0 || equal(b, q.getSideStartHeight()));
+				// (a taper's heights: the sides beyond's, or theirs where this one's edge is, see joining)
+				boolean joined = (a == 0 || equal(a, p.getSideEndHeight()) || equal(a, joining(trackContext, segment, before, hand == 1, true, p.getSideEndHeight())))
+					&& (b == 0 || equal(b, q.getSideStartHeight()) || equal(b, joining(trackContext, segment, after, hand == 1, false, q.getSideStartHeight())));
 				if (!pit[hand][s] && (none || joined))
 					loose.add(side);
 			}
@@ -3313,10 +3491,11 @@ public class BarrierSides
 				if (!free[s] && r != null && r.barrier && Double.isNaN(start[s]) != Double.isNaN(end[s]))
 				{
 					// a barrier's side with a height at one end only: the other as the side beyond's
+					// is where this one's edge is
 					if (Double.isNaN(start[s]) && !free[p])
-						start[s] = side[p].getSideEndHeight();
+						start[s] = joining(trackContext, segments.get(s), segments.get(p), right, true, side[p].getSideEndHeight());
 					if (Double.isNaN(end[s]) && !free[q])
-						end[s] = side[q].getSideStartHeight();
+						end[s] = joining(trackContext, segments.get(s), segments.get(q), right, false, side[q].getSideStartHeight());
 					change[s] = true;
 					continue;
 				}
@@ -3324,8 +3503,8 @@ public class BarrierSides
 				if (!free[s])
 					continue;
 				change[s] = true;
-				start[s] = free[p] ? Double.NaN : side[p].getSideEndHeight();
-				end[s] = free[q] ? Double.NaN : side[q].getSideStartHeight();
+				start[s] = free[p] ? Double.NaN : joining(trackContext, segments.get(s), segments.get(p), right, true, side[p].getSideEndHeight());
+				end[s] = free[q] ? Double.NaN : joining(trackContext, segments.get(s), segments.get(q), right, false, side[q].getSideStartHeight());
 				// a slope from the run's height down to none
 				if (Double.isNaN(start[s]) != Double.isNaN(end[s]))
 				{
@@ -3345,6 +3524,32 @@ public class BarrierSides
 				side[s].setSideEndHeight(end[s]);
 			}
 		}
+	}
+
+	/**
+	 * @return the side height a side joining another at one end is to have there: the
+	 *         other side's (rise, its outer edge's above its tilt) where this one's outer
+	 *         edge is. The two share the line across the track there, and a side rises
+	 *         evenly from its inner edge out, so that's the other's rise for as far out
+	 *         along its width as this one's edge is (all of it at its edge and past it):
+	 *         a gap's side 4 m wide beside a run-off's 40 m wide 5 m up gets 0.5 m, not
+	 *         5 m (a crack of 4.5 m between them otherwise). NaN or 0 stays as it is.
+	 * @param atStart whether it's this segment's start (the other's end) that joins
+	 */
+	static double joining(TrackContext trackContext, Segment segment, Segment beyond, boolean right, boolean atStart, double rise)
+	{
+		if (Double.isNaN(rise) || rise == 0)
+			return rise;
+		GameSides.State a = GameSides.of(segment, right, trackContext), b = GameSides.of(beyond, right, trackContext);
+		double aBorder = atStart ? a.borderStartWidth : a.borderEndWidth, aSide = atStart ? a.sideStartWidth : a.sideEndWidth;
+		double bBorder = atStart ? b.borderEndWidth : b.borderStartWidth, bSide = atStart ? b.sideEndWidth : b.sideStartWidth;
+		aBorder = Double.isNaN(aBorder) ? 0 : aBorder;
+		bBorder = Double.isNaN(bBorder) ? 0 : bBorder;
+		if (!(aSide >= 0) || !(bSide > 0))
+			return rise;
+		double share = (aBorder + aSide - bBorder) / bSide;
+		share = Math.max(0, Math.min(1, share));
+		return Math.round(rise * share * 1000) / 1000.0;
 	}
 
 	/** @return the segment a side is of, or null */
@@ -3832,11 +4037,117 @@ public class BarrierSides
 				e.getKey().setSideEndHeight(e.getValue()[1]);
 			}
 		}
-		count[0] = levelled.size();
+		count[0] = levelled.size() + joinSlopes(trackContext, segments, before, owner);
 		for (java.util.Map.Entry<SegmentSide, Values> e : before.entrySet())
 			step.add(owner.get(e.getKey()), owner.get(e.getKey()).getRight() == e.getKey(), e.getValue());
 		return before.isEmpty() ? null : step;
 	}
+
+	/**
+	 * Makes the sides on each hand meet across every segment join: each side is one
+	 * flat strip from its inner edge to its outer corner, so two sides meeting at a join
+	 * only meet if their cross sections there are one line out to the narrower one's
+	 * edge. With the inner edges one (the borders as wide and as high), that's one
+	 * slope across: the outer corner's rise above the inner edge over the side's width.
+	 * Where the outer corners aren't one (the barrier the sides follow steps out or in:
+	 * two tire walls end to end, a wall carried on further out) each took the ground's
+	 * height at its own place, or was levelled with the other to one height at two
+	 * widths, and the two slopes differ: a crack between the sides open to the sky,
+	 * deepest at the narrower one's edge. Each such join gets one slope, the two sides'
+	 * heights there from it (rise = slope x width): halfway between theirs, or the one
+	 * of a corner other sides share too, which keeps its height (a zipper's seam). Not
+	 * where both corners are shared, nor where a corner would move more than
+	 * JOIN_SLOPE_MOVE: the ground really steps that much there, and the border or the
+	 * barrier has to change (the checker says so).
+	 *
+	 * @return how many corners were moved
+	 */
+	private static int joinSlopes(TrackContext trackContext, SegmentVector segments, Map<SegmentSide, Values> before, Map<SegmentSide, Segment> owner)
+	{
+		int n = segments.size(), moved = 0;
+		if (n < 2)
+			return 0;
+		Map<String, List<GameTrack.Seg>> steps = steps(trackContext);
+		// every side's outer corners at its segment's ends: a corner near another's that
+		// isn't its join's other one is shared, and stays
+		List<float[]> corners = new ArrayList<float[]>();
+		for (Segment segment : segments)
+		{
+			List<GameTrack.Seg> e = steps.get(segment.getName());
+			if (e == null || e.isEmpty())
+				continue;
+			for (boolean right : new boolean[] { false, true })
+			{
+				GameTrack.Seg first = side(e.get(0), right), last = side(e.get(e.size() - 1), right);
+				if (first != null && last != null)
+				{
+					corners.add(outer(first, right, true));
+					corners.add(outer(last, right, false));
+				}
+			}
+		}
+		for (int s = 0; s < n; s++)
+			for (boolean right : new boolean[] { false, true })
+			{
+				Segment a = segments.get((s + n - 1) % n), b = segments.get(s);
+				List<GameTrack.Seg> ea = steps.get(a.getName()), eb = steps.get(b.getName());
+				if (a == b || ea == null || eb == null || ea.isEmpty() || eb.isEmpty())
+					continue;
+				GameTrack.Seg ga = side(ea.get(ea.size() - 1), right), gb = side(eb.get(0), right);
+				SegmentSide sa = side(a, right), sb = side(b, right);
+				double ha = sa.getSideEndHeight(), hb = sb.getSideStartHeight();
+				if (ga == null || gb == null || Double.isNaN(ha) || Double.isNaN(hb))
+					continue;
+				float[] outA = outer(ga, right, false), outB = outer(gb, right, true);
+				float[] inA = ga.vertex[right ? GameTrack.TR_EL : GameTrack.TR_ER], inB = gb.vertex[right ? GameTrack.TR_SL : GameTrack.TR_SR];
+				// (one inner edge: the borders meet as wide and as high; else the crack is
+				// the border's, which has to taper to the one beside it)
+				if (Math.hypot(inA[0] - inB[0], inA[1] - inB[1]) > SHARED || Math.abs(inA[2] - inB[2]) > LEVEL)
+					continue;
+				double wa = Math.hypot(outA[0] - inA[0], outA[1] - inA[1]), wb = Math.hypot(outB[0] - inB[0], outB[1] - inB[1]);
+				if (!(wa > 0.1) || !(wb > 0.1) || Math.abs(wa - wb) < SAME_WIDTH && Math.hypot(outA[0] - outB[0], outA[1] - outB[1]) <= SHARED)
+					continue;
+				double slopeA = (outA[2] - inA[2]) / wa, slopeB = (outB[2] - inB[2]) / wb;
+				// (as deep a crack as that at the narrower one's edge: less is as good as one line)
+				if (Math.abs(slopeA - slopeB) * Math.min(wa, wb) < LEVEL)
+					continue;
+				boolean sharedA = false, sharedB = false;
+				for (float[] c : corners)
+				{
+					if (c == outA || c == outB)
+						continue;
+					sharedA |= Math.hypot(c[0] - outA[0], c[1] - outA[1]) < CLOSE;
+					sharedB |= Math.hypot(c[0] - outB[0], c[1] - outB[1]) < CLOSE;
+				}
+				if (sharedA && sharedB)
+					continue;
+				double slope = sharedA ? slopeA : sharedB ? slopeB : (slopeA + slopeB) / 2;
+				double moveA = (slope - slopeA) * wa, moveB = (slope - slopeB) * wb;
+				if (Math.abs(moveA) > JOIN_SLOPE_MOVE || Math.abs(moveB) > JOIN_SLOPE_MOVE)
+					continue;
+				for (int k = 0; k < 2; k++)
+				{
+					double move = k == 0 ? moveA : moveB;
+					if (Math.abs(move) < 0.0005)
+						continue;
+					SegmentSide side = k == 0 ? sa : sb;
+					if (!before.containsKey(side))
+					{
+						before.put(side, new Values(side));
+						owner.put(side, k == 0 ? a : b);
+					}
+					if (k == 0)
+						side.setSideEndHeight(Math.round((ha + move) * 1000) / 1000.0);
+					else
+						side.setSideStartHeight(Math.round((hb + move) * 1000) / 1000.0);
+					moved++;
+				}
+			}
+		return moved;
+	}
+
+	/** the most a side's corner moves for its join's two sides to slope as one across, m (joinSlopes) */
+	private static final double	JOIN_SLOPE_MOVE	= 0.25;
 
 	private static int find(int[] root, int i)
 	{
@@ -4325,9 +4636,16 @@ public class BarrierSides
 		final double		start, end, height, barrierWidth;
 		final double		sideStart, sideEnd, startTangent, endTangent;
 		final boolean		locked;
+		/** the border (taken away in front of a barrier on the track's edge) */
+		final double		borderWidth, borderStart, borderEnd;
+		final List<BorderStrip>	strips;
 
 		Values(SegmentSide side)
 		{
+			borderWidth = side.getBorderWidth();
+			borderStart = side.getBorderStartWidth();
+			borderEnd = side.getBorderEndWidth();
+			strips = new ArrayList<BorderStrip>(side.getBorderStrips());
 			locked = side.isBarrierLocked();
 			edgeMode = side.getSideEdgeMode();
 			startTangent = side.getSideStartTangent();
@@ -4344,6 +4662,10 @@ public class BarrierSides
 
 		void set(SegmentSide side)
 		{
+			side.setBorderWidth(borderWidth);
+			side.setBorderStartWidth(borderStart);
+			side.setBorderEndWidth(borderEnd);
+			side.setBorderStrips(strips);
 			side.setBarrierStyle(style);
 			side.setBarrierSurface(surface);
 			side.setSideStartWidth(start);
@@ -4375,6 +4697,10 @@ public class BarrierSides
 			private final String			description;
 			private final List<Object[]>	sides	= new ArrayList<Object[]>();
 			private Values					pending;
+			/** the surfaces made for the sides (GeneratedSurfaces), the textures written for them, and the track they're in */
+			private final List<Surface>		made	= new ArrayList<Surface>();
+			private final List<String>		written	= new ArrayList<String>();
+			private TrackContext			trackContext;
 
 			Step(SegmentVector segments)
 			{
@@ -4395,6 +4721,18 @@ public class BarrierSides
 			void after(Segment segment, boolean right)
 			{
 				add(segment, right, pending);
+			}
+
+			/**
+			 * Surfaces made for the sides (GeneratedSurfaces.ensure), and the textures
+			 * written for them in the track's folder: undo takes them out of the track (and
+			 * the folder) again, once no side of the step uses them, and redo puts them back.
+			 */
+			void made(TrackContext trackContext, List<Surface> surfaces, List<String> textures)
+			{
+				this.trackContext = trackContext;
+				made.addAll(surfaces);
+				written.addAll(textures);
 			}
 
 			/** adds a side's values before, and as they are now after */
@@ -4421,11 +4759,39 @@ public class BarrierSides
 					if (side != null)
 						((Values) sides.get(i)[2]).set(side);
 				}
+				if (made.isEmpty())
+					return;
+				// the surfaces made for them, which none of them uses now
+				java.util.Vector<Surface> surfaces = trackContext.getTrackData().getSurfaces();
+				for (int i = made.size() - 1; i >= 0; i--)
+					for (int k = surfaces.size() - 1; k >= 0; k--)
+						if (surfaces.get(k) == made.get(i))
+							surfaces.remove(k);
+				// and the textures written for them, where no surface the track has uses one
+				String path = utils.Properties.getInstance().getPath();
+				for (String texture : written)
+				{
+					boolean used = false;
+					for (Surface s : surfaces)
+						used |= texture.equals(s.getTextureName());
+					if (!used && path != null)
+						new java.io.File(path, texture).delete();
+				}
 			}
 
 			@Override
 			public void redo()
 			{
+				// the surfaces made for the sides first, as when they were made, and their
+				// textures where the track's folder hasn't them
+				String path = utils.Properties.getInstance().getPath();
+				for (Surface surface : made)
+				{
+					if (GeneratedSurfaces.find(trackContext.getTrackData().getSurfaces(), surface.getName()) == null)
+						trackContext.getTrackData().getSurfaces().add(surface);
+					if (path != null)
+						GeneratedSurfaces.rewrite(trackContext, path, surface);
+				}
 				for (Object[] s : sides)
 				{
 					SegmentSide side = side(s);

@@ -17,7 +17,9 @@ import java.util.Locale;
  * Each piece is a parametric cubic spline, x and y each a cubic between each two
  * of its knots, with the same first and second derivatives either side of each
  * knot (round a closed line with no corners, its end too). The knots are the
- * line's points, and guide points along its long straight pieces, the parameter
+ * line's points, and guide points along its long straight pieces and wherever the
+ * curve would stray from a piece of the line further than the line's bend there
+ * explains (as before a tight bend at the end of a short straight), the parameter
  * the distance along the line through them. It's Reinsch's smoothing spline: the
  * least of the bending times a weight plus each point's distance from its knot
  * squared (in tolerances), the weight the most that keeps every point within its
@@ -43,6 +45,20 @@ public final class SmoothingSpline
 	 * curve would swing far off the line)
 	 */
 	public static final double	GUIDE_GAP		= 30, GUIDE_SPACING = 15, GUIDE_TOLERANCE = 1;
+	/**
+	 * how many times at most a piece is smoothed again with guide points where its
+	 * curve strays from the line: between two points, a curve may be off the
+	 * straight line between them by the sagitta of an arc that turns as the line
+	 * does at the two points (half each), and the tolerance. Further than that, a
+	 * guide point goes on the line where the curve is furthest off it (no nearer
+	 * either point than STRAY_GUIDE_GAP), held that near, and the piece is
+	 * smoothed again.
+	 */
+	static final int			STRAY_ROUNDS	= 8;
+	/** how close to a point or another guide point a guide point for a stray curve may be, m (one nearer is held closer instead) */
+	static final double			STRAY_GUIDE_GAP	= 1;
+	/** how many places along each span between knots the curve's stray is measured at */
+	private static final int	STRAY_SAMPLES	= 12;
 
 	/**
 	 * A piece of a curve: a cubic spline through its knots, from its first knot to
@@ -716,7 +732,10 @@ public final class SmoothingSpline
 	/**
 	 * @param idx the piece's points (first and last its corners, unless periodic)
 	 * @return the piece: knots at its points and at guide points along its long
-	 *         straight pieces, smoothed as much as the tolerance lets it be
+	 *         straight pieces, smoothed as much as the tolerance lets it be; then,
+	 *         where the curve strays further from a piece of the line than the line's
+	 *         bend there explains (stray), a guide point there too, and smoothed
+	 *         again (STRAY_ROUNDS times at most)
 	 */
 	private static Piece piece(double[] vx, double[] vy, int[] idx, List<Integer> keep, boolean periodic, double tolerance)
 	{
@@ -728,25 +747,144 @@ public final class SmoothingSpline
 			at[j + 1] = at[j] + Math.hypot(vx[b] - vx[a], vy[b] - vy[a]);
 		}
 		double total = at[segs];
-		// the knots: each point, and guide points along long pieces (and round a closed
-		// line with few points, enough for its spline); x, y, t, tolerance, point
-		List<double[]> knots = new ArrayList<double[]>();
-		boolean few = periodic && k < 6;
-		for (int j = 0; j < k; j++)
+		// how much the line turns at each point, rad: none at the piece's ends (its corners,
+		// whose turn is between it and the next piece)
+		double[] turn = new double[k];
+		for (int j = periodic ? 0 : 1; j < (periodic ? k : k - 1); j++)
 		{
-			knots.add(new double[] { vx[idx[j]], vy[idx[j]], at[Math.min(j, segs)], tolerance, keep.get(idx[j]) });
-			if (j < segs && (at[j + 1] - at[j] > GUIDE_GAP || few))
+			int a = idx[(j - 1 + k) % k], c = idx[j], b = idx[(j + 1) % k];
+			double ax = vx[c] - vx[a], ay = vy[c] - vy[a], bx = vx[b] - vx[c], by = vy[b] - vy[c];
+			turn[j] = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+		}
+		// the guide points along each piece of the line: how far along it (0 to 1) and
+		// how far the curve may be from each, m. Along long pieces (and round a closed
+		// line with few points, enough for its spline) to start with.
+		List<List<double[]>> guides = new ArrayList<List<double[]>>();
+		boolean few = periodic && k < 6;
+		for (int j = 0; j < segs; j++)
+		{
+			List<double[]> g = new ArrayList<double[]>();
+			if (at[j + 1] - at[j] > GUIDE_GAP || few)
+			{
+				int count = Math.max(few ? 2 : 0, (int) Math.floor((at[j + 1] - at[j]) / GUIDE_SPACING));
+				for (int i = 1; i < count; i++)
+					g.add(new double[] { (double) i / count, Math.max(tolerance, GUIDE_TOLERANCE) });
+			}
+			guides.add(g);
+		}
+		Piece fitted = null;
+		for (int round = 0;; round++)
+		{
+			// the knots: each point, and the guide points; x, y, t, tolerance, point. Each
+			// point's knot, the end's last (round a closed line, the first again)
+			List<double[]> knots = new ArrayList<double[]>();
+			int[] pointKnot = new int[segs + 1];
+			for (int j = 0; j < k; j++)
+			{
+				pointKnot[Math.min(j, segs)] = knots.size();
+				knots.add(new double[] { vx[idx[j]], vy[idx[j]], at[Math.min(j, segs)], tolerance, keep.get(idx[j]) });
+				if (j < segs)
+				{
+					int a = idx[j], b = idx[(j + 1) % k];
+					for (double[] g : guides.get(j))
+						knots.add(new double[] { vx[a] + (vx[b] - vx[a]) * g[0], vy[a] + (vy[b] - vy[a]) * g[0], at[j] + (at[j + 1] - at[j]) * g[0], g[1],
+							keep.get(a) });
+				}
+			}
+			if (periodic)
+				pointKnot[segs] = knots.size();
+			fitted = smooth(knots, periodic, total, tolerance);
+			if (round == STRAY_ROUNDS)
+				return fitted;
+			boolean added = false;
+			for (int j = 0; j < segs; j++)
 			{
 				int a = idx[j], b = idx[(j + 1) % k];
-				int guides = Math.max(few ? 2 : 0, (int) Math.floor((at[j + 1] - at[j]) / GUIDE_SPACING));
-				for (int g = 1; g < guides; g++)
+				double length = at[j + 1] - at[j];
+				// the most the curve may be off the line here: the sagitta of an arc that
+				// turns as the line does at this piece's two ends, and the tolerance
+				double allowed = length * (turn[j] + turn[(j + 1) % k]) / 16 + tolerance;
+				double[] worst = stray(fitted, pointKnot[j], pointKnot[j + 1], vx[a], vy[a], vx[b], vy[b]);
+				if (worst[0] <= allowed * (1 + 1e-6) || length < 2 * STRAY_GUIDE_GAP)
+					continue;
+				double f = Math.max(STRAY_GUIDE_GAP / length, Math.min(1 - STRAY_GUIDE_GAP / length, worst[1]));
+				// a guide near there already is held closer, else a new one
+				double[] near = null;
+				for (double[] g : guides.get(j))
+					if (Math.abs(g[0] - f) * length < STRAY_GUIDE_GAP && (near == null || Math.abs(g[0] - f) < Math.abs(near[0] - f)))
+						near = g;
+				if (near == null)
 				{
-					double f = (double) g / guides;
-					knots.add(new double[] { vx[a] + (vx[b] - vx[a]) * f, vy[a] + (vy[b] - vy[a]) * f, at[j] + (at[j + 1] - at[j]) * f,
-						Math.max(tolerance, GUIDE_TOLERANCE), keep.get(a) });
+					List<double[]> g = guides.get(j);
+					int i = 0;
+					while (i < g.size() && g.get(i)[0] < f)
+						i++;
+					g.add(i, new double[] { f, allowed });
+					added = true;
+				}
+				else if (near[1] > allowed * (1 + 1e-6))
+				{
+					near[1] = allowed;
+					added = true;
+				}
+			}
+			if (!added)
+				return fitted;
+		}
+	}
+
+	/**
+	 * How far a curve strays from a piece of the line: measured STRAY_SAMPLES times
+	 * across each span between knots from one of the line's points to the next.
+	 *
+	 * @param p the curve
+	 * @param from the knot at the piece's first point
+	 * @param to the knot at its second
+	 * @param ax the first point's x, m
+	 * @param ay its y, m
+	 * @param bx the second point's x, m
+	 * @param by its y, m
+	 * @return how far the curve is from the straight line between the points at
+	 *         most, m, and where along the line (0 to 1) that is
+	 */
+	private static double[] stray(Piece p, int from, int to, double ax, double ay, double bx, double by)
+	{
+		double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, l = Math.sqrt(l2);
+		double[] worst = { 0, 0.5 };
+		if (l < 1e-9)
+			return worst;
+		for (int i = from; i < to; i++)
+		{
+			double h = p.t[i + 1] - p.t[i];
+			for (int s = 1; s < STRAY_SAMPLES; s++)
+			{
+				double[] q = p.eval(i, h * s / STRAY_SAMPLES);
+				double off = Math.abs((q[0] - ax) * dy - (q[1] - ay) * dx) / l;
+				if (off > worst[0])
+				{
+					worst[0] = off;
+					worst[1] = ((q[0] - ax) * dx + (q[1] - ay) * dy) / l2;
 				}
 			}
 		}
+		return worst;
+	}
+
+	/**
+	 * The smoothest spline through knots that keeps within each one's tolerance: the
+	 * smoothing found by bisection.
+	 *
+	 * @param knots each knot's x, y, t, how far the curve may be from it and the line's
+	 *            point it's at or after
+	 * @param periodic whether the curve goes round (else held at its ends exactly)
+	 * @param total the line's length round, m (periodic)
+	 * @param tolerance the points' tolerance, m: each knot is held as loosely as its
+	 *            own tolerance is in these
+	 * @return the curve through the knots, smoothed as much as their tolerances let it
+	 *         be (round, its first knot again at its end)
+	 */
+	private static Piece smooth(List<double[]> knots, boolean periodic, double total, double tolerance)
+	{
 		int n = knots.size();
 		double[] t = new double[n], kx = new double[n], ky = new double[n], tol = new double[n], d = new double[n];
 		int[] point = new int[n];

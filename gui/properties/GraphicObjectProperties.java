@@ -35,7 +35,7 @@ import gui.TrackObjectDialog;
 import utils.MutableString;
 import utils.circuit.GraphicObject;
 
-public class GraphicObjectProperties extends PropertyPanel implements PropertyPanel.NameChecked
+public final class GraphicObjectProperties extends PropertyPanel implements PropertyPanel.NameChecked
 {
 	private static final long serialVersionUID = 1L;
 

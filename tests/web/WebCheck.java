@@ -176,6 +176,16 @@ public class WebCheck
 			x.getResponseHeaders().add("Content-Range", "bytes 1-2/4");
 			answer(x, 206, "bc");
 		});
+		// "abcd"'s last two bytes, asked for as its end (bytes=-2)
+		server.createContext("/tail", x -> {
+			if (!"bytes=-2".equals(x.getRequestHeaders().getFirst("Range")))
+			{
+				answer(x, 400, "asked for " + x.getRequestHeaders().getFirst("Range"));
+				return;
+			}
+			x.getResponseHeaders().add("Content-Range", "bytes 2-3/4");
+			answer(x, 206, "cd");
+		});
 		server.createContext("/post", x -> {
 			byte[] in = readAll(x.getRequestBody());
 			send(x, 200, in);
@@ -294,6 +304,7 @@ public class WebCheck
 		is("post sends the form", "data=x".equals(text(() -> Web.post(base + "/post", "data=x"))));
 		is("postJson sends JSON", "{\"a\":1}".equals(text(() -> Web.postJson(base + "/post", "{\"a\":1}"))));
 		is("getRange gets the part", "bc".equals(text(() -> Web.getRange(base + "/part", 1, 2))));
+		is("getTail gets the end, asked for as the end", "cd".equals(text(() -> Web.getTail(base + "/tail", 2))));
 	}
 
 	/** exchange: one request, not following redirects, its answer whatever its status */

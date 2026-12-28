@@ -30,17 +30,21 @@ import utils.TrackData;
  */
 public final class TrackFolders
 {
+	/** the separator between a path's folders on this computer */
 	private static final String	sep	= System.getProperty("file.separator");
 
+	/** Only static methods: not made. */
 	private TrackFolders()
 	{
 	}
 
 	/**
+	 * The game's local directory, where it keeps the user's settings and tracks.
+	 *
+	 * @param game the game
 	 * @param setting the local directory set for the game, or null
-	 * @return the game's local directory, where it keeps the user's settings and
-	 *         tracks: the one set, or the game's standard one when that exists; null
-	 *         for a game without one (see GameType.hasLocalTracks)
+	 * @return the one set, or the game's standard one when that exists; null for a
+	 *         game without one (see GameType.hasLocalTracks)
 	 */
 	public static String localDirectory(GameType game, String setting)
 	{
@@ -53,6 +57,8 @@ public final class TrackFolders
 	}
 
 	/**
+	 * The data folder a track is in, when it's in one's tracks folder.
+	 *
 	 * @param trackFolder the track's folder
 	 * @return the data folder of a track in a data folder's tracks folder,
 	 *         &lt;data&gt;/tracks/&lt;category&gt;/&lt;name&gt;: the folder three up
@@ -75,8 +81,11 @@ public final class TrackFolders
 	}
 
 	/**
-	 * @return whether the folder is a game's data folder: it has
-	 *         data/tracks/surfaces.xml, the default surfaces every track includes
+	 * Whether a folder is a game's data folder.
+	 *
+	 * @param folder the folder, or null
+	 * @return whether it has data/tracks/surfaces.xml, the default surfaces every
+	 *         track includes
 	 */
 	public static boolean isDataFolder(File folder)
 	{
@@ -91,6 +100,12 @@ public final class TrackFolders
 		/** the data folder that was likely meant, or null */
 		public final String	suggestion;
 
+		/**
+		 * A problem with a data folder.
+		 *
+		 * @param text what's wrong, as a sentence
+		 * @param suggestion the data folder that was likely meant, or null
+		 */
 		DataFolderProblem(String text, File suggestion)
 		{
 			this.text = text;
@@ -104,7 +119,10 @@ public final class TrackFolders
 	 * (the one with the data folder in it), too low (the data folder's own data
 	 * folder, or its tracks folder) or a track's folder.
 	 *
-	 * @return what's wrong with the folder as a data folder, or null when it is one
+	 * @param folder the folder given as the data folder
+	 * @return what's wrong with the folder as a data folder (also one without
+	 *         data/tracks/objects.xml, which tracks include too), or null when it's
+	 *         one with both
 	 */
 	public static DataFolderProblem dataFolderProblem(File folder)
 	{
@@ -144,16 +162,12 @@ public final class TrackFolders
 	}
 
 	/**
-	 * @return the default files the track includes that the game won't find,
-	 *         "surfaces.xml" and "objects.xml", none when there are none. A track
-	 *         includes them as ../../../data/tracks/surfaces.xml and objects.xml,
-	 *         which the game reads from the track's folder, or for a Speed Dreams
-	 *         track in its local tracks folder from the data folder. Without them
-	 *         it can't read the track at all (params.cpp, xmlExternalEntityRefHandler
-	 *         in each game).
-	 * @param trackPath the track's folder
+	 * Whether a track is in the local directory's tracks folder (Speed Dreams').
+	 *
+	 * @param localDirectory the game's local directory, or null
+	 * @param trackPath the track's folder, or null
+	 * @return whether the track's folder is in &lt;local directory&gt;/tracks/&lt;category&gt;
 	 */
-	/** @return whether the track's folder is in the local directory's tracks folder (Speed Dreams') */
 	public static boolean isLocalTrack(String localDirectory, String trackPath)
 	{
 		if (localDirectory == null || trackPath == null)
@@ -163,6 +177,21 @@ public final class TrackFolders
 		return tracks != null && sameFile(tracks, new File(localDirectory, "tracks"));
 	}
 
+	/**
+	 * The default files a track includes that the game won't find. A track includes
+	 * them as ../../../data/tracks/surfaces.xml and objects.xml, which the game reads
+	 * from the track's folder, or for a Speed Dreams track in its local tracks folder
+	 * from the data folder. Without them it can't read the track at all (params.cpp,
+	 * xmlExternalEntityRefHandler in each game).
+	 *
+	 * @param localDirectory the game's local directory, or null
+	 * @param dataDirectory the game's data folder, or null
+	 * @param trackPath the track's folder, or null
+	 * @param trackData the track, for which of them it includes
+	 * @return "surfaces.xml" and "objects.xml", those it includes that aren't there;
+	 *         none when there are none, or for a track in the local tracks folder
+	 *         when the data folder isn't set (where they'd be isn't known)
+	 */
 	public static List<String> missingSharedFiles(String localDirectory, String dataDirectory, String trackPath, TrackData trackData)
 	{
 		List<String> missing = new ArrayList<String>();
@@ -186,9 +215,13 @@ public final class TrackFolders
 	}
 
 	/**
-	 * @return the folders a game lists tracks from, as
-	 *         <folder>/<category>/<name>/<name>.xml: the local directory's tracks
-	 *         first, then the data directory's. Empty when neither is set.
+	 * The folders a game lists tracks from, as
+	 * &lt;folder&gt;/&lt;category&gt;/&lt;name&gt;/&lt;name&gt;.xml.
+	 *
+	 * @param localDirectory the game's local directory, or null
+	 * @param dataDirectory the game's data folder, or null
+	 * @return the local directory's tracks folder first, then the data folder's;
+	 *         empty when neither is set
 	 */
 	public static List<File> tracksDirectories(String localDirectory, String dataDirectory)
 	{
@@ -201,11 +234,16 @@ public final class TrackFolders
 	}
 
 	/**
+	 * Why the game won't list the track where it is, or lists it under another
+	 * category: games list &lt;tracks folder&gt;/&lt;category&gt;/&lt;name&gt;, taking
+	 * the category from the folder, not the track's header.
+	 *
+	 * @param game the game
 	 * @param tracks the folders the game lists tracks from (see tracksDirectories)
 	 * @param path the track's folder
-	 * @return why the game won't list the track where it is, or null: games list
-	 *         <tracks folder>/<category>/<name>, taking the category from the
-	 *         folder. Null when there are no tracks folders or no track.
+	 * @param trackData the track, for its header's category, or null
+	 * @return what's wrong, or null; null too when there are no tracks folders or
+	 *         no track
 	 */
 	public static String placementProblem(GameType game, List<File> tracks, String path, TrackData trackData)
 	{
@@ -233,6 +271,10 @@ public final class TrackFolders
 	}
 
 	/**
+	 * The installed track a track in the local tracks folder stands in for.
+	 *
+	 * @param localDirectory the game's local directory, or null
+	 * @param dataDirectory the game's data folder, or null
 	 * @param path the track's folder
 	 * @return the installed track of the same category and name, when the track is in
 	 *         the local tracks folder and there is one, or null. Speed Dreams'
@@ -255,8 +297,11 @@ public final class TrackFolders
 	}
 
 	/**
+	 * The folders the game finds a track's own files in.
+	 *
 	 * @param path the track's folder
 	 * @param installed the installed track's folder, or null (see installedTrackFolder)
+	 * @param more other folders after them, each null for none
 	 * @return the folders the game finds the track's own textures and 3D model in, in
 	 *         the order it looks: the track's folder, then the installed track's, then
 	 *         the other folders given that aren't null
@@ -275,7 +320,13 @@ public final class TrackFolders
 		return folders.toArray(new String[folders.size()]);
 	}
 
-	/** @return whether both are the same file or folder, false when either doesn't exist */
+	/**
+	 * Whether two paths are the same file or folder.
+	 *
+	 * @param a one
+	 * @param b the other
+	 * @return whether they are, false when either doesn't exist
+	 */
 	public static boolean sameFile(File a, File b)
 	{
 		try
@@ -294,6 +345,9 @@ public final class TrackFolders
 	// does, so a full path isn't found (see TrackChecker.findFile).
 
 	/**
+	 * Where the game finds the track's textures.
+	 *
+	 * @param trackContext the track
 	 * @return the folders the game finds the track's textures (its surfaces' and
 	 *         its 3D model's) in, in its order: the track's folders, then the data
 	 *         folder's data/textures and data/img, then the data folder itself; only
@@ -310,17 +364,26 @@ public final class TrackFolders
 		return trackContext.getTrackFolders(data + sep + "data" + sep + "textures", data + sep + "data" + sep + "img", data);
 	}
 
-	/** @return a texture of the track, where the game finds it (see textureFolders), or null */
+	/**
+	 * Finds a texture of the track.
+	 *
+	 * @param trackContext the track
+	 * @param texture the texture's name, as the track has it
+	 * @return the texture, where the game finds it (see textureFolders), or null
+	 */
 	public static File findTexture(TrackContext trackContext, String texture)
 	{
 		return texture == null || texture.isEmpty() ? null : TrackChecker.findFile(texture, textureFolders(trackContext));
 	}
 
 	/**
-	 * @return a light's texture: the game loads it from its data folder, where
-	 *         it runs (the game's tracks name them like
-	 *         data/textures/start-light-red.png); null when it isn't there or the
-	 *         data folder isn't known
+	 * Finds a light's texture.
+	 *
+	 * @param trackContext the track
+	 * @param texture the texture's name, as the track has it
+	 * @return the texture: the game loads it from its data folder, where it runs (the
+	 *         game's tracks name them like data/textures/start-light-red.png); null
+	 *         when it isn't there or the data folder isn't known
 	 */
 	public static File findLightTexture(TrackContext trackContext, String texture)
 	{
@@ -331,10 +394,12 @@ public final class TrackFolders
 	}
 
 	/**
-	 * @return the pit indicator's model (pit_indicator.ac or
-	 *         normal_pit_indicator.ac), as Speed Dreams finds it: in the track's
-	 *         folders, then the data folder's data/objects, where the game has
-	 *         them; or null
+	 * Finds the pit indicator's model.
+	 *
+	 * @param trackContext the track
+	 * @param name the model's file name: pit_indicator.ac or normal_pit_indicator.ac
+	 * @return the model, as Speed Dreams finds it: in the track's folders, then the
+	 *         data folder's data/objects, where the game has them; or null
 	 */
 	public static File findPitIndicator(TrackContext trackContext, String name)
 	{
@@ -345,6 +410,9 @@ public final class TrackFolders
 	}
 
 	/**
+	 * Where Speed Dreams finds the pit indicator's textures.
+	 *
+	 * @param trackContext the track
 	 * @return the folders Speed Dreams finds the pit indicator's textures in, as
 	 *         its OpenSceneGraph graphics do: the track's folders, then the data
 	 *         folder's data/objects (where the game's are), data/textures and

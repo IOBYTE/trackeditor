@@ -40,7 +40,6 @@ import utils.circuit.Straight;
  */
 public final class TrackFitter
 {
-	/** How closely the track follows the data. */
 	/**
 	 * How a corner whose sides are zipped is fitted (Options.zipped). The zipper
 	 * (Zipper) can't zip a spiral, and splits one there into a segment for each of its
@@ -110,6 +109,33 @@ public final class TrackFitter
 		 *         edge is, m; NaN when there's none within most
 		 */
 		double edge(double x, double y, double dx, double dy, double most);
+
+		/**
+		 * How tightly the edge nearest a point turns there (roundTightCurves).
+		 *
+		 * @param x the point's x
+		 * @param y its y
+		 * @param most how far from it the edge may be, m
+		 * @return the edge's radius there, m (infinite where it's straight); NaN when
+		 *         none is within most of it, or it isn't known
+		 */
+		default double radius(double x, double y, double most)
+		{
+			return Double.NaN;
+		}
+
+		/**
+		 * The outline's corners, for segment ends where the edges stray from them
+		 * (measureWidths).
+		 *
+		 * @return where the edges turn sharply (SmoothingSpline's corners: where a road
+		 *         joins, where the road starts to widen and where it stops; and where an
+		 *         edge ends), x and y; none when they aren't known
+		 */
+		default List<double[]> corners()
+		{
+			return Collections.emptyList();
+		}
 	}
 
 	/** @return the edges as these curves (SmoothingSpline's outline splines, in the data's frame), measured exactly on their cubics */
@@ -118,9 +144,56 @@ public final class TrackFitter
 		if (curves == null || curves.isEmpty())
 			return null;
 		final utils.geo.SmoothingSpline.Index index = new utils.geo.SmoothingSpline.Index(curves);
-		return (x, y, dx, dy, most) -> index.ray(x, y, dx, dy, 1e-9, most);
+		// each piece of a curve starts at a corner (a closed one with none has one piece,
+		// and no corner); an open one's ends are corners too (where it was cut from a
+		// line across the track, RacewayLoop.edgeSplines, the outline turns there)
+		final List<double[]> corners = new ArrayList<double[]>();
+		for (utils.geo.SmoothingSpline.Curve c : curves)
+		{
+			if (!c.closed || !c.corners.isEmpty())
+				for (utils.geo.SmoothingSpline.Piece piece : c.pieces)
+					corners.add(new double[] { piece.x[0], piece.y[0] });
+			if (!c.closed)
+			{
+				utils.geo.SmoothingSpline.Piece last = c.pieces.get(c.pieces.size() - 1);
+				corners.add(new double[] { last.x[last.x.length - 1], last.y[last.y.length - 1] });
+			}
+		}
+		return new Edges()
+		{
+			@Override
+			public List<double[]> corners()
+			{
+				return corners;
+			}
+
+			@Override
+			public double edge(double x, double y, double dx, double dy, double most)
+			{
+				return index.ray(x, y, dx, dy, 1e-9, most);
+			}
+
+			@Override
+			public double radius(double x, double y, double most)
+			{
+				double nearest = most, curvature = Double.NaN;
+				for (utils.geo.SmoothingSpline.Curve c : curves)
+				{
+					double along = c.nearest(x, y);
+					double[] at = c.at(along);
+					double d = Math.hypot(at[0] - x, at[1] - y);
+					if (d <= nearest)
+					{
+						nearest = d;
+						curvature = c.curvature(along);
+					}
+				}
+				return Double.isNaN(curvature) ? Double.NaN : 1 / Math.abs(curvature);
+			}
+		};
 	}
 
+	/** How closely the track follows the data. */
 	public static final class Options
 	{
 		/**
@@ -198,6 +271,17 @@ public final class TrackFitter
 		 * point (where barriers end, say); null for none
 		 */
 		public double[]	breaks				= null;
+		/** how many of breaks were asked for, the rest added for the widths (fitWidths); -1 for all */
+		int				askedBreaks			= -1;
+		/**
+		 * the sharp corners made two curves in the width rounds' first fit (fitWidths,
+		 * roundTightCurves): from, to (m along the data, where segments end in the
+		 * later rounds), the margin their curves kept inside and the outline's tightest
+		 * inside edge's radius along them (0 for one that grew into a curve tighter
+		 * than the road is wide too); made two curves again just there in the later
+		 * rounds, and no other sharp one found then; null to find them
+		 */
+		List<double[]>	sharp				= null;
 		/**
 		 * where segments should end when they end nearby, m along the data's center
 		 * line from its first point (where kerbs end, say): an end the fit needs within
@@ -255,7 +339,10 @@ public final class TrackFitter
 		public double				typicalWidth;
 		public double				length;
 		public int					straights, curves;
-		/** of the curves, how many are spirals (Options.spirals), and how many corners became them */
+		/**
+		 * of the curves, how many are spirals (Options.spirals), and how many corners
+		 * became them (a spiral of one step is written as an arc: TrackFitter.curve)
+		 */
 		public int					spirals, spiralCorners;
 		/** how far the fitted center line is from the data's, at the segments' ends, m */
 		public double				maxOffset, meanOffset;
@@ -265,6 +352,16 @@ public final class TrackFitter
 		public double[]				endOffsets;
 		/** the stretches fitted again with a tighter heading tolerance, the center line having drifted off the data's there (DRIFT_LIMIT) */
 		public int					driftStretches;
+		/** the curves tighter than the road is wide made two wider curves with the pieces round them (roundTightCurves) */
+		public int					tightCurves;
+		/** of them, the ones with a sharp corner in them: as Options.sharp has them */
+		final List<double[]>		sharpRuns	= new ArrayList<double[]>();
+		/** where the curves made wider are: from, to, m along the data */
+		final List<double[]>		roundedAlong	= new ArrayList<double[]>();
+		/** which segment ends are inside them: their center line is off the data's as made, not drifting (fit, drifting) */
+		boolean[]					rounded;
+		/** how far the center line is from the data's at the segment ends outside them at most, m */
+		double						driftOffset;
 		/** the narrowest and widest the track is, m */
 		public double				minWidth, maxWidth;
 		public final List<String>	warnings	= new ArrayList<String>();
@@ -505,6 +602,10 @@ public final class TrackFitter
 	static final double	WIDTH_SPACING	= 2.0;
 	/** how far a measured width may be from the data's and still be the same edge, m (else the data's, moved by the fit's offset) */
 	static final double	WIDTH_REACH		= 3.0;
+	/** how far out an edge is looked for (measureSide, cornersOff), m */
+	static final double	WIDTH_FAR		= 30.0;
+	/** how much nearer than an outline's corner, square to the center line, another edge may be for the corner still to be on the one the widths are measured to (cornersOff), m */
+	static final double	CORNER_ON		= 0.3;
 
 	/**
 	 * Fits straights and arcs to a closed center line with its widths and the heights
@@ -512,7 +613,8 @@ public final class TrackFitter
 	 * measured from the fitted center line (measureWidths), and where a segment's
 	 * edges, straight from one end's widths to the other's as the game makes them,
 	 * stray from the measured ones by more than the width tolerance, it's fitted again
-	 * with a segment end there (WIDTH_ROUNDS times at most).
+	 * with segment ends there: at the outline's corners it strays from (cornersOff),
+	 * else at its worst place, WIDTH_ROUNDS times at most.
 	 */
 	public static Result fit(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options)
 	{
@@ -521,7 +623,7 @@ public final class TrackFitter
 		// little to be curves, the heading they all keep a little off the data's), those
 		// stretches fitted again with a tighter heading tolerance, so they bend as the data does
 		List<double[]> tight = new ArrayList<double[]>();
-		for (int round = 0; round < DRIFT_ROUNDS && result.maxOffset > DRIFT_LIMIT && result.endOffsets != null; round++)
+		for (int round = 0; round < DRIFT_ROUNDS && result.driftOffset > DRIFT_LIMIT && result.endOffsets != null; round++)
 		{
 			List<double[]> drifting = drifting(result);
 			if (drifting.isEmpty())
@@ -536,7 +638,7 @@ public final class TrackFitter
 				tight.add(new double[] { stretch[0], stretch[1], factor / 2 });
 			}
 			Result again = fitWidths(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, tight);
-			if (!(again.maxOffset < result.maxOffset))
+			if (!(again.driftOffset < result.driftOffset))
 				break;
 			again.driftStretches = tight.size();
 			result = again;
@@ -564,7 +666,7 @@ public final class TrackFitter
 		boolean[] in = new boolean[m];
 		for (int i = 0; i <= m; i++)
 		{
-			if (!(result.endOffsets[i] > DRIFT_LIMIT))
+			if (!(result.endOffsets[i] > DRIFT_LIMIT) || result.rounded != null && result.rounded[i])
 				continue;
 			// the segments meeting there, and the straights either side of them
 			int lo = (i - 1 + m) % m, hi = i % m;
@@ -609,6 +711,8 @@ public final class TrackFitter
 			return result;
 		double[] asked = options.breaks;
 		List<Double> added = new ArrayList<Double>();
+		// the sharp corners made two curves kept as they are (ends there) in the later rounds
+		List<double[]> sharp = new ArrayList<double[]>(result.sharpRuns);
 		try
 		{
 			for (int round = 0;; round++)
@@ -618,20 +722,30 @@ public final class TrackFitter
 					break;
 				for (double d : split)
 					added.add(d);
-				double[] breaks = new double[(asked == null ? 0 : asked.length) + added.size()];
+				double[] breaks = new double[(asked == null ? 0 : asked.length) + 2 * sharp.size() + added.size()];
 				int k = 0;
 				if (asked != null)
 					for (double d : asked)
 						breaks[k++] = d;
+				for (double[] s : sharp)
+				{
+					breaks[k++] = s[0];
+					breaks[k++] = s[1];
+				}
+				int kept = k;
 				for (double d : added)
 					breaks[k++] = d;
 				options.breaks = breaks;
+				options.askedBreaks = kept;
+				options.sharp = sharp;
 				result = fitOnce(xIn, yIn, rightIn, leftIn, zlIn, zrIn, options, tight);
 			}
 		}
 		finally
 		{
 			options.breaks = asked;
+			options.askedBreaks = -1;
+			options.sharp = null;
 		}
 		result.widthEnds = added.size();
 		return result;
@@ -641,19 +755,22 @@ public final class TrackFitter
 	 * Measures the half widths from the fitted center line, square to it, out to the
 	 * edges (Options.edges), at each segment's start (shared with the segment before)
 	 * and every WIDTH_SPACING along it, and gives the segments those at their ends.
-	 * Where a measure finds no edge, or one further than WIDTH_REACH from the data's
-	 * width, the segment's width from the data is kept there.
+	 * Where a measure at an end finds no edge, or one neither within WIDTH_REACH of the
+	 * data's width there nor of the width so measured at a sample next to it
+	 * (measureSide), the segment's width from the data is kept there.
 	 *
-	 * @return where a segment needs an end for its edges to stay within the width
+	 * @return where segments need ends for their edges to stay within the width
 	 *         tolerance of the measured ones, m along the data (Options.breaks): each
-	 *         such segment's worst place
+	 *         segment's at the outline's corners its edges stray from (cornersOff), or,
+	 *         where they stray from none, at its worst WIDTH_SPACING sample
 	 */
 	static double[] measureWidths(Result result, Options options)
 	{
 		List<Segment> segments = result.segments;
 		int m = segments.size();
-		// the data's widths at the segments' starts, and the measured ones; each segment's samples
-		double[] dataLeft = new double[m], dataRight = new double[m], left = new double[m], right = new double[m];
+		// the data's widths at the segments' starts; each segment's start, length and samples
+		double[] dataLeft = new double[m], dataRight = new double[m], lengths = new double[m];
+		List<double[]> starts = new ArrayList<double[]>();
 		List<double[][]> samples = new ArrayList<double[][]>();
 		double x = result.startX, y = result.startY, h = result.startHeading;
 		for (int i = 0; i < m; i++)
@@ -662,42 +779,23 @@ public final class TrackFitter
 			Segment before = segments.get((i + m - 1) % m);
 			dataLeft[i] = i == 0 ? s.getWidthStartLeft() : before.getWidthEndLeft();
 			dataRight[i] = i == 0 ? s.getWidthStartRight() : before.getWidthEndRight();
-			double length;
-			double[][] at;
-			if (s instanceof Curve)
-			{
-				Curve c = (Curve) s;
-				double arc = Math.toRadians(c.getArcDeg()) * ("lft".equals(c.getType()) ? 1 : -1);
-				double rs = c.getRadiusStart(), re = c.getValidRadiusEnd();
-				length = Spiral.length(rs, re, arc, STEP_LENGTH);
-				int count = Math.max(1, (int) Math.ceil(length / WIDTH_SPACING));
-				double[] fractions = new double[count];
-				for (int j = 0; j < count; j++)
-					fractions[j] = (double) j / count;
-				at = Spiral.walk(rs, re, arc, STEP_LENGTH, x, y, h, fractions);
-			}
-			else
-			{
-				length = s.getLength();
-				int count = Math.max(1, (int) Math.ceil(length / WIDTH_SPACING));
-				at = new double[count + 1][];
-				for (int j = 0; j <= count; j++)
-				{
-					double d = length * j / count;
-					at[j] = new double[] { x + d * Math.cos(h), y + d * Math.sin(h), h };
-				}
-			}
+			lengths[i] = segmentLength(s);
+			starts.add(new double[] { x, y, h });
+			double[][] at = walkSegment(s, x, y, h, Math.max(1, (int) Math.ceil(lengths[i] / WIDTH_SPACING)));
 			samples.add(at);
 			double[] end = at[at.length - 1];
 			x = end[0];
 			y = end[1];
 			h = end[2];
 		}
+		// and the measured ones
+		List<double[]> measuredLeft = measureSide(options.edges, samples, dataLeft, true);
+		List<double[]> measuredRight = measureSide(options.edges, samples, dataRight, false);
+		double[] left = new double[m], right = new double[m];
 		for (int i = 0; i < m; i++)
 		{
-			double[] p = samples.get(i)[0];
-			left[i] = measure(options.edges, p, true, dataLeft[i]);
-			right[i] = measure(options.edges, p, false, dataRight[i]);
+			left[i] = measuredLeft.get(i)[0];
+			right[i] = measuredRight.get(i)[0];
 		}
 		List<Double> split = new ArrayList<Double>();
 		double[] widths = new double[m];
@@ -723,7 +821,8 @@ public final class TrackFitter
 			widths[i] = l0 + r0;
 			result.minWidth = Math.min(result.minWidth, widths[i]);
 			result.maxWidth = Math.max(result.maxWidth, widths[i]);
-			// the edges as the game makes them, straight from one end's widths to the other's, against the measured ones
+			// the edges as the game makes them, straight from one end's widths to the
+			// other's, against the measured ones (those taken, else those near them)
 			double[][] at = samples.get(i);
 			int count = at.length - 1;
 			double worst = options.widthTolerance;
@@ -731,7 +830,11 @@ public final class TrackFitter
 			for (int j = 1; j < count; j++)
 			{
 				double f = (double) j / count;
-				double l = measure(options.edges, at[j], true, l0 + (l1 - l0) * f), r = measure(options.edges, at[j], false, r0 + (r1 - r0) * f);
+				double l = measuredLeft.get(i)[j], r = measuredRight.get(i)[j];
+				if (Double.isNaN(l))
+					l = measure(options.edges, at[j], true, l0 + (l1 - l0) * f);
+				if (Double.isNaN(r))
+					r = measure(options.edges, at[j], false, r0 + (r1 - r0) * f);
 				double off = Math.max(Double.isNaN(l) ? 0 : Math.abs(l - (l0 + (l1 - l0) * f)), Double.isNaN(r) ? 0 : Math.abs(r - (r0 + (r1 - r0) * f)));
 				if (off > worst)
 				{
@@ -739,8 +842,14 @@ public final class TrackFitter
 					worstAt = j;
 				}
 			}
-			if (worstAt > 0 && result.startsAlong != null && i + 1 < result.startsAlong.length)
-				split.add(result.startsAlong[i] + (result.startsAlong[i + 1] - result.startsAlong[i]) * worstAt / count);
+			if (result.startsAlong == null || i + 1 >= result.startsAlong.length)
+				continue;
+			double from = result.startsAlong[i], span = result.startsAlong[i + 1] - from;
+			List<Double> corners = cornersOff(options.edges, at, lengths[i], new double[] { l0, l1 }, new double[] { r0, r1 }, options.widthTolerance);
+			for (double f : corners)
+				split.add(from + span * f);
+			if (corners.isEmpty() && worstAt > 0)
+				split.add(from + span * worstAt / count);
 		}
 		Arrays.sort(widths);
 		result.typicalWidth = round(widths[widths.length / 2], 10);
@@ -748,9 +857,15 @@ public final class TrackFitter
 		// the inside of the tightest hairpins again, with these widths
 		result.warnings.removeIf(w -> w.contains("its inside half width"));
 		clampInsideWidths(result);
-		double[] out = new double[split.size()];
+		// (a corner a metre from the end two segments share found by both: once)
+		Collections.sort(split);
+		List<Double> once = new ArrayList<Double>();
+		for (double d : split)
+			if (once.isEmpty() || d - once.get(once.size() - 1) > 0.05)
+				once.add(d);
+		double[] out = new double[once.size()];
 		for (int i = 0; i < out.length; i++)
-			out[i] = split.get(i);
+			out[i] = once.get(i);
 		return out;
 	}
 
@@ -763,9 +878,201 @@ public final class TrackFitter
 	 */
 	private static double measure(Edges edges, double[] at, boolean left, double data)
 	{
-		double dx = left ? -Math.sin(at[2]) : Math.sin(at[2]), dy = left ? Math.cos(at[2]) : -Math.cos(at[2]);
-		double t = edges.edge(at[0], at[1], dx, dy, data + WIDTH_REACH);
+		double t = edgeFrom(edges, at, left, data + WIDTH_REACH);
 		return Double.isNaN(t) || Math.abs(t - data) > WIDTH_REACH ? Double.NaN : t;
+	}
+
+	/**
+	 * Measures from a point on the fitted center line, square to it, out to the
+	 * nearest edge.
+	 *
+	 * @param edges the road's edges
+	 * @param at x, y and the heading of a point on the fitted center line
+	 * @param left the left edge, else the right
+	 * @param most how far out to look, m
+	 * @return how far the nearest edge is; NaN when there's none within most
+	 */
+	private static double edgeFrom(Edges edges, double[] at, boolean left, double most)
+	{
+		double dx = left ? -Math.sin(at[2]) : Math.sin(at[2]), dy = left ? Math.cos(at[2]) : -Math.cos(at[2]);
+		return edges.edge(at[0], at[1], dx, dy, most);
+	}
+
+	/**
+	 * Measures one side's half widths at all the segments' samples, square to the
+	 * fitted center line. A measure is taken where it's within WIDTH_REACH of the
+	 * data's width there (straight between the segments' ends), or of the measure taken
+	 * at a sample next to it (again and again, round the lap, until no more are): the
+	 * data's widths are straight between OpenStreetMap's points, which can be tens of
+	 * metres apart, so where the edge widens or narrows fast (where a road joins, or the
+	 * asphalt goes out to a wall) they lag it by more than the reach, and samples a few
+	 * metres apart would have the measured edge at some and the data's width at the
+	 * others. A step wider than the reach is reached from the side of it the data's
+	 * widths agree with.
+	 *
+	 * @param edges the road's edges
+	 * @param samples each segment's samples, its start first and its end last (the next one's start)
+	 * @param data the data's widths at the segments' starts
+	 * @param left the left side, else the right
+	 * @return for each segment, the widths taken at its samples, NaN where none is
+	 */
+	private static List<double[]> measureSide(Edges edges, List<double[][]> samples, double[] data, boolean left)
+	{
+		int m = data.length, n = 0;
+		for (double[][] at : samples)
+			n += at.length - 1;
+		// the samples round the lap, each once
+		double[] raw = new double[n];
+		boolean[] taken = new boolean[n];
+		for (int i = 0, k = 0; i < m; i++)
+		{
+			double[][] at = samples.get(i);
+			int count = at.length - 1;
+			for (int j = 0; j < count; j++, k++)
+			{
+				double d = data[i] + (data[(i + 1) % m] - data[i]) * j / count;
+				raw[k] = edgeFrom(edges, at[j], left, Math.max(WIDTH_FAR, d + WIDTH_REACH));
+				taken[k] = !Double.isNaN(raw[k]) && Math.abs(raw[k] - d) <= WIDTH_REACH;
+			}
+		}
+		for (boolean more = true; more;)
+		{
+			more = false;
+			for (int k = 0; k < n; k++)
+			{
+				int before = (k + n - 1) % n, after = (k + 1) % n;
+				if (!taken[k] && !Double.isNaN(raw[k])
+					&& (taken[before] && Math.abs(raw[k] - raw[before]) <= WIDTH_REACH || taken[after] && Math.abs(raw[k] - raw[after]) <= WIDTH_REACH))
+				{
+					taken[k] = true;
+					more = true;
+				}
+			}
+		}
+		List<double[]> out = new ArrayList<double[]>();
+		for (int i = 0, k = 0; i < m; i++)
+		{
+			int count = samples.get(i).length - 1;
+			double[] w = new double[count + 1];
+			for (int j = 0; j <= count; j++)
+			{
+				int at = (k + j) % n;
+				w[j] = taken[at] ? raw[at] : Double.NaN;
+			}
+			out.add(w);
+			k += count;
+		}
+		return out;
+	}
+
+	/**
+	 * The outline's corners at a segment (Edges.corners: where a road joins, where the
+	 * road starts to widen and where it stops) that its edges, straight from one end's
+	 * widths to the other's, are further from than the width tolerance: ends go there
+	 * rather than at the nearest WIDTH_SPACING sample, which can be a metre off, so
+	 * that it takes another end, and then another between them, a metre apart, for
+	 * what one at each corner does. A corner counts where its foot on the center line
+	 * is on the segment, or within MIN_BREAK of it (a free end the fitter put that near
+	 * a corner moves to it), and it's on the edge the widths are measured to there:
+	 * no other more than CORNER_ON nearer (a ray at the corner itself, where two of the
+	 * curve's pieces meet, can be rounded off both).
+	 *
+	 * @param edges the road's edges
+	 * @param at the segment's samples, its start first and its end last
+	 * @param length its length, m
+	 * @param wl its left half widths at its start and end
+	 * @param wr and its right ones
+	 * @param tolerance the width tolerance, m
+	 * @return where the corners are, as fractions of the segment's length (a little
+	 *         before 0 or after 1 for those just past its ends), sorted
+	 */
+	private static List<Double> cornersOff(Edges edges, double[][] at, double length, double[] wl, double[] wr, double tolerance)
+	{
+		List<Double> out = new ArrayList<Double>();
+		int count = at.length - 1;
+		if (length <= 0)
+			return out;
+		double step = length / count;
+		double[] middle = at[count / 2];
+		for (double[] c : edges.corners())
+		{
+			if (Math.hypot(c[0] - middle[0], c[1] - middle[1]) > length / 2 + MIN_BREAK + WIDTH_FAR)
+				continue;
+			// its foot, from the sample nearest it
+			int near = 0;
+			double best = Double.POSITIVE_INFINITY;
+			for (int j = 0; j <= count; j++)
+			{
+				double d = Math.hypot(c[0] - at[j][0], c[1] - at[j][1]);
+				if (d < best)
+				{
+					best = d;
+					near = j;
+				}
+			}
+			double[] p = at[near];
+			double tx = Math.cos(p[2]), ty = Math.sin(p[2]), dx = c[0] - p[0], dy = c[1] - p[1];
+			double ahead = dx * tx + dy * ty, side = -dx * ty + dy * tx, along = near * step + ahead;
+			if (along <= -MIN_BREAK || along >= length + MIN_BREAK)
+				continue;
+			boolean left = side > 0;
+			double width = Math.abs(side);
+			if (width > CORNER_ON && !Double.isNaN(edgeFrom(edges, new double[] { p[0] + ahead * tx, p[1] + ahead * ty, p[2] }, left, width - CORNER_ON)))
+				continue;
+			double f = along / length;
+			double[] w = left ? wl : wr;
+			if (Math.abs(width - (w[0] + (w[1] - w[0]) * f)) > tolerance)
+				out.add(f);
+		}
+		Collections.sort(out);
+		return out;
+	}
+
+	/**
+	 * A segment's length as the game makes it.
+	 *
+	 * @param s the segment
+	 * @return how long it is, m: a curve along the steps the game makes it of
+	 */
+	private static double segmentLength(Segment s)
+	{
+		if (!(s instanceof Curve))
+			return s.getLength();
+		Curve c = (Curve) s;
+		double arc = Math.toRadians(c.getArcDeg()) * ("lft".equals(c.getType()) ? 1 : -1);
+		return Spiral.length(c.getRadiusStart(), c.getValidRadiusEnd(), arc, STEP_LENGTH);
+	}
+
+	/**
+	 * Walks a segment as the game makes it.
+	 *
+	 * @param s the segment
+	 * @param x where it starts, x
+	 * @param y and y
+	 * @param h its heading there
+	 * @param count how many pieces to walk it in
+	 * @return count + 1 points evenly along it, x, y and the heading, its start first
+	 *         and its end last (a curve along the steps the game makes it of)
+	 */
+	private static double[][] walkSegment(Segment s, double x, double y, double h, int count)
+	{
+		if (s instanceof Curve)
+		{
+			Curve c = (Curve) s;
+			double arc = Math.toRadians(c.getArcDeg()) * ("lft".equals(c.getType()) ? 1 : -1);
+			double[] fractions = new double[count];
+			for (int j = 0; j < count; j++)
+				fractions[j] = (double) j / count;
+			return Spiral.walk(c.getRadiusStart(), c.getValidRadiusEnd(), arc, STEP_LENGTH, x, y, h, fractions);
+		}
+		double length = s.getLength();
+		double[][] at = new double[count + 1][];
+		for (int j = 0; j <= count; j++)
+		{
+			double d = length * j / count;
+			at[j] = new double[] { x + d * Math.cos(h), y + d * Math.sin(h), h };
+		}
+		return at;
 	}
 
 	private static Result fitOnce(double[] xIn, double[] yIn, double[] rightIn, double[] leftIn, double[] zlIn, double[] zrIn, Options options,
@@ -1127,6 +1434,37 @@ public final class TrackFitter
 			}
 		}
 
+		// curves tighter than the road is wide (the inside edge would fold over) made two
+		// wider curves with the pieces round them (roundTightCurves)
+		// (not past the ends asked for: those added for the widths, fitWidths, may go)
+		int[] asked = fixed;
+		if (options.askedBreaks >= 0 && options.breaks != null)
+		{
+			double[] user = Arrays.copyOf(options.breaks, Math.min(options.askedBreaks, options.breaks.length));
+			Arrays.sort(user);
+			List<Integer> kept = new ArrayList<Integer>();
+			for (int f : fixed)
+				if (Arrays.binarySearch(user, along[f]) >= 0)
+					kept.add(f);
+			asked = new int[kept.size()];
+			for (int i = 0; i < asked.length; i++)
+				asked[i] = kept.get(i);
+		}
+		Pieces rounded = roundTightCurves(new Pieces(ends, length, arc, straight, shape), startHeading, x, y, wl, wr, along, n, asked, fixed, options.edges,
+			options.widthTolerance * SHARP_CUTS, options.sharp, result);
+		if (rounded != null)
+		{
+			ends = rounded.ends;
+			length = rounded.length;
+			arc = rounded.arc;
+			straight = rounded.straight;
+			shape = rounded.shape;
+			pieces = length.length;
+			result.startsAlong = new double[ends.size()];
+			for (int i = 0; i < ends.size(); i++)
+				result.startsAlong[i] = along[ends.get(i)];
+		}
+
 		// the lengths nudged so that it closes: the end is linear in them (a spiral's
 		// too: its radii grow with its length, its shape and turn staying the same)
 		double[] ux = new double[pieces], uy = new double[pieces];
@@ -1208,11 +1546,20 @@ public final class TrackFitter
 		{
 			int k = ends.get(i) % n;
 			double nx = -Math.sin(h), ny = Math.cos(h);
-			double offset = options.foldOffset ? (x[k] - px) * nx + (y[k] - py) * ny : 0;
+			if (i == 0)
+				result.rounded = new boolean[pieces + 1];
+			for (double[] r : result.roundedAlong)
+				result.rounded[i] |= along[ends.get(i)] > r[0] + 1e-6 && along[ends.get(i)] < r[1] - 1e-6;
+			// inside a curve made wider, with an outline, the edges kept where the data
+			// has them too: the widths measured to it from there (measureWidths) are
+			// looked for near those, the center line moved off the data's on purpose
+			double offset = options.foldOffset || options.edges != null && result.rounded[i] ? (x[k] - px) * nx + (y[k] - py) * ny : 0;
 			double off = Math.hypot(x[k] - px, y[k] - py);
 			if (i == 0)
 				result.endOffsets = new double[pieces + 1];
 			result.endOffsets[i] = off;
+			if (!result.rounded[i])
+				result.driftOffset = Math.max(result.driftOffset, off);
 			if (off > result.maxOffset)
 			{
 				result.maxOffset = off;
@@ -1278,18 +1625,10 @@ public final class TrackFitter
 			}
 			else
 			{
-				double radius = length[i] / Math.abs(arc[i]), radiusEnd = radius;
-				if (!Double.isNaN(shape[i]))
-				{
-					radius = Spiral.startRadius(length[i], arc[i], shape[i], STEP_LENGTH);
-					radiusEnd = radius * shape[i];
+				Curve curve = curve(length[i], arc[i], shape[i], previous);
+				double radius = Math.min(curve.getRadiusStart(), curve.getRadiusEnd());
+				if (curve.getRadiusEnd() != curve.getRadiusStart())
 					result.spirals++;
-				}
-				Curve curve = new Curve(arc[i] > 0 ? "lft" : "rgt", previous);
-				curve.setRadiusStart(radius);
-				curve.setRadiusEnd(radiusEnd);
-				curve.setArcDeg(Math.toDegrees(Math.abs(arc[i])));
-				radius = Math.min(radius, radiusEnd);
 				s = curve;
 				curves++;
 				s.setName("curve " + curves);
@@ -1331,6 +1670,660 @@ public final class TrackFitter
 			result.warnings.add("The file has no widths: the track is " + result.typicalWidth + " m wide all round.");
 		}
 		return result;
+	}
+
+	/**
+	 * The curve a fitted piece is written as: an arc of its length over its turn, or
+	 * a spiral whose radii walk its length in the game's steps (Spiral). A spiral the
+	 * game builds in one step is written as the arc of its start radius that it then
+	 * is: the game turns such a step by its length over that radius, not by its arc
+	 * (track4.cpp), so it would turn more or less than fitted and the rest of the lap
+	 * swing off; the arc turns as the fitter walked the piece (Spiral.walk).
+	 *
+	 * @param length the piece's length, m
+	 * @param arc its turn, rad: positive to the left
+	 * @param shape its end radius over its start radius, NaN for an arc
+	 * @param previous the segment before it
+	 * @return the curve
+	 */
+	static Curve curve(double length, double arc, double shape, Segment previous)
+	{
+		double radius = length / Math.abs(arc), radiusEnd = radius;
+		if (!Double.isNaN(shape))
+		{
+			radius = Spiral.startRadius(length, arc, shape, STEP_LENGTH);
+			radiusEnd = Spiral.steps(radius, radius * shape, arc, STEP_LENGTH) > 1 ? radius * shape : radius;
+		}
+		Curve curve = new Curve(arc > 0 ? "lft" : "rgt", previous);
+		curve.setRadiusStart(radius);
+		curve.setRadiusEnd(radiusEnd);
+		curve.setArcDeg(Math.toDegrees(Math.abs(arc)));
+		return curve;
+	}
+
+	/** how much more than its inside half width roundTightCurves makes a tight curve's radius, m */
+	static final double	TIGHT_MARGIN	= 2;
+	/** how far roundTightCurves may move the center line off the data's, m */
+	static final double	TIGHT_MOVE		= 2;
+	/** how long a stretch roundTightCurves may make two curves of, m */
+	static final double	TIGHT_REACH		= 120;
+	/**
+	 * a curve whose inside edge (its radius less its inside half width) is less than
+	 * this much of the outline's inside edge's radius there (Options.edges) is made two
+	 * wider curves too (roundTightCurves): at it the curbs and run-off inside it fan
+	 * out, where the outline's edge turns more slowly
+	 */
+	static final double	SHARPER			= 0.6;
+	/** but only an inside edge tighter than this, m: a wider one doesn't fan them out */
+	static final double	SHARP_BELOW		= 10;
+	/**
+	 * such a curve's two curves keep their inside edges this much of the outline's
+	 * tightest inside edge's radius along them at least (and no tighter than the
+	 * pieces' tightest)
+	 */
+	static final double	SHARP_KEEP		= 0.8;
+	/** and their center line no more than this off the data's, m (the widths are measured to the outline from wherever it is) */
+	static final double	SHARP_MOVE		= 3;
+	/**
+	 * the two curves are cut where their edges, straight from one end's widths to
+	 * the next's, stray from the measured widths by more than this much of the width
+	 * tolerance: the cuts are at the data's points, and the widths measured again at
+	 * the segments' ends
+	 */
+	static final double	SHARP_CUTS		= 0.5;
+
+	/** a fit's pieces: the data point each starts at (and, last, where the lap ends), and each one's length, turn (rad), whether it's straight and its spiral shape (NaN for none) */
+	private static final class Pieces
+	{
+		final List<Integer>	ends;
+		final double[]		length, arc, shape;
+		final boolean[]		straight;
+
+		Pieces(List<Integer> ends, double[] length, double[] arc, boolean[] straight, double[] shape)
+		{
+			this.ends = ends;
+			this.length = length;
+			this.arc = arc;
+			this.straight = straight;
+			this.shape = shape;
+		}
+	}
+
+	/**
+	 * Where a curve is tighter than the road is wide (its radius less than its inside
+	 * half width: its inside edge would fold over, as at a sharp corner in
+	 * OpenStreetMap's line), makes it and the pieces round it two curves with the same
+	 * ends (the place and heading where the first starts and the last ends: a biarc),
+	 * each one's radius TIGHT_MARGIN more than its inside half width at least, the
+	 * center line no more than TIGHT_MOVE off the data's: the pieces either side
+	 * added one at a time until they are, as far as TIGHT_REACH, not past a segment
+	 * end asked for (fixed) or the lap's start. Runs that meet are made one. Each is
+	 * reported (a warning); one that can't be is too, and its inside width is cut to
+	 * its radius later (clampInsideWidths). So too, with an outline, where a curve's
+	 * inside edge is far tighter than the outline's there (SHARPER, below SHARP_BELOW:
+	 * at a hairpin whose center line in OpenStreetMap turns sharply near its inside),
+	 * the two curves' inside edges SHARP_KEEP of the outline's tightest inside edge's
+	 * radius along them at least and no tighter than the pieces', the center line no
+	 * more than SHARP_MOVE off the data's; one that can't be is left as it is. Those
+	 * are found only in the width rounds' first fit (keep null) and made again just
+	 * where they were in the later ones (keep), so the widths' segment ends found
+	 * from one round fit the next; each made's curves are cut where segments must end
+	 * (widthEnds) and where their edges need ends for the widths (widthCuts).
+	 *
+	 * @param p the pieces
+	 * @param startHeading the heading the first starts at, rad
+	 * @param x the data's points' x
+	 * @param y their y
+	 * @param wl their left half widths
+	 * @param wr their right ones
+	 * @param along their distances
+	 * @param n the points in the lap
+	 * @param fixed the segment ends asked for, as data points
+	 * @param widthEnds all the data points where segments must end
+	 * @param edges the outline, null for none
+	 * @param widthTolerance how far the edges may stray from the widths measured along a curve made, m
+	 * @param keep the sharp corners to make again (Options.sharp), null to find them
+	 * @param result told what was made, and warned
+	 * @return the pieces with the tight curves made wider, or null when none were
+	 */
+	private static Pieces roundTightCurves(Pieces p, double startHeading, double[] x, double[] y, double[] wl, double[] wr, double[] along, int n,
+		int[] fixed, int[] widthEnds, Edges edges, double widthTolerance, List<double[]> keep, Result result)
+	{
+		int pieces = p.length.length;
+		if (pieces < 2)
+			return null;
+		// where each piece starts: x, y, heading
+		double[][] pose = new double[pieces + 1][];
+		double px = x[p.ends.get(0) % n], py = y[p.ends.get(0) % n], h = startHeading;
+		for (int i = 0; i < pieces; i++)
+		{
+			pose[i] = new double[] { px, py, h };
+			double[] d = move(p.length[i], p.arc[i], p.straight[i], p.shape[i], h);
+			px += d[0];
+			py += d[1];
+			h += p.arc[i];
+		}
+		pose[pieces] = new double[] { px, py, h };
+		// the runs made two curves: first piece, last piece, the data point the second
+		// starts at, then each curve's turn and length, the radius it had, how far the
+		// center line moved, the margin its curves keep inside (more than TIGHT_MARGIN
+		// for a sharp one), the data's inside edge's radius there (sharp ones; 0 for one
+		// with a curve tighter than the road is wide in it) and 1 for one with a sharp
+		// corner in it (kept as it is in the later width rounds, Options.sharp)
+		List<double[]> runs = new ArrayList<double[]>();
+		// the data's inside edges' radii at its points, left then right, as they're needed (dataInsideRadius)
+		double[][] dataRadii = new double[2][n];
+		Arrays.fill(dataRadii[0], Double.NaN);
+		Arrays.fill(dataRadii[1], Double.NaN);
+		// the sharp corners made two curves before (the width rounds' first fit): just there again
+		if (keep != null)
+			for (double[] k : keep)
+			{
+				int a = -1, b = -1;
+				for (int i = 0; i < pieces; i++)
+				{
+					if (Math.abs(along[p.ends.get(i)] - k[0]) < 1e-6)
+						a = i;
+					if (Math.abs(along[p.ends.get(i + 1)] - k[1]) < 1e-6)
+						b = i;
+				}
+				// (the curves needn't keep the margin again: the widths they're measured
+				// against are a little off the first fit's; only not fold)
+				double[] found = a >= 0 && b >= a && !inRun(runs, a) && !inRun(runs, b)
+					? twoCurves(p, a, b, pose, x, y, wl, wr, along, n, edges, TIGHT_MARGIN, SHARP_MOVE) : null;
+				if (found == null)
+				{
+					result.warnings.add(String.format(Locale.US,
+						"%.0f m from the start: a corner whose inside edge was much tighter than the outline's couldn't be made two curves again: it's left as it is.", k[0]));
+					continue;
+				}
+				double tightest = Double.POSITIVE_INFINITY;
+				for (int i = a; i <= b; i++)
+					if (!Double.isNaN(radius(p, i)))
+						tightest = Math.min(tightest, radius(p, i));
+				runs.add(new double[] { a, b, found[0], found[1], found[2], found[3], found[4], tightest, found[5], k[2], k[3], 1 });
+			}
+		// the pieces whose run couldn't be made two curves, with what to warn: only
+		// when no run found after it, with it in, was (each piece is tried on its own
+		// first, and one further along may grow back over it)
+		List<Integer> unmade = new ArrayList<Integer>();
+		List<String> unmadeWarnings = new ArrayList<String>();
+		for (int i = 0; i < pieces; i++)
+		{
+			double radius = radius(p, i);
+			if (Double.isNaN(radius) || inRun(runs, i))
+				continue;
+			boolean toLeft = p.arc[i] > 0;
+			double inside = inside(toLeft ? wl : wr, p.ends.get(i), p.ends.get(i + 1), n);
+			boolean folds = radius < inside;
+			// (only in the width rounds' first fit: kept as they are in the later ones)
+			double dataRadius = folds || edges == null || keep != null || radius - inside >= SHARP_BELOW ? Double.NaN
+				: dataInsideRadius(x, y, toLeft ? wl : wr, toLeft, p.ends.get(i), p.ends.get(i + 1), n, edges, dataRadii[toLeft ? 0 : 1]);
+			// (none where the outline isn't near the curve's inside edge, its radius there
+			// infinite: nothing says the corner is tighter than the road there)
+			boolean sharp = !folds && dataRadius < Double.POSITIVE_INFINITY && radius - inside < Math.min(SHARPER * dataRadius, SHARP_BELOW);
+			if (!folds && !sharp)
+				continue;
+			double margin = folds ? TIGHT_MARGIN : Math.max(TIGHT_MARGIN, SHARP_KEEP * dataRadius);
+			int a = i, b = i;
+			boolean left = true;
+			double[] found = null;
+			// the runs this one grows into, put back if it can't be made two curves
+			List<double[]> absorbed = new ArrayList<double[]>();
+			// whether it has a sharp corner in it, grown into one or not
+			boolean holdsSharp = sharp;
+			double tightest = radius, insideThere = inside;
+			while (true)
+			{
+				// the runs it has grown into made one with it
+				for (int r = runs.size() - 1; r >= 0; r--)
+				{
+					double[] run = runs.get(r);
+					if (run[0] <= b && a <= run[1])
+					{
+						a = Math.min(a, (int) run[0]);
+						b = Math.max(b, (int) run[1]);
+						tightest = Math.min(tightest, run[7]);
+						margin = Math.max(margin, run[9]);
+						if (run[10] > 0)
+							dataRadius = Math.min(dataRadius, run[10]);
+						folds |= run[10] == 0;
+						holdsSharp |= run[11] > 0;
+						absorbed.add(runs.remove(r));
+					}
+				}
+				// a sharp one's curves keep their inside edges SHARP_KEEP of the data's
+				// tightest inside edge's radius along the run at least, and no tighter
+				// than the pieces' tightest
+				if (!folds)
+				{
+					dataRadius = dataInsideRadius(x, y, toLeft ? wl : wr, toLeft, p.ends.get(a), p.ends.get(b + 1), n, edges, dataRadii[toLeft ? 0 : 1]);
+					double pieceEdge = Double.POSITIVE_INFINITY;
+					for (int k = a; k <= b; k++)
+						if (!Double.isNaN(radius(p, k)) && p.arc[k] > 0 == toLeft)
+							pieceEdge = Math.min(pieceEdge, radius(p, k) - inside(toLeft ? wl : wr, p.ends.get(k), p.ends.get(k + 1), n));
+					margin = Math.max(TIGHT_MARGIN, Math.max(SHARP_KEEP * dataRadius, pieceEdge));
+				}
+				found = twoCurves(p, a, b, pose, x, y, wl, wr, along, n, edges, margin, folds ? TIGHT_MOVE : SHARP_MOVE);
+				if (found != null)
+					break;
+				if (along[p.ends.get(b + 1)] - along[p.ends.get(a)] >= TIGHT_REACH)
+					break;
+				boolean canLeft = a > 0 && !contains(fixed, p.ends.get(a)), canRight = b + 1 < pieces && !contains(fixed, p.ends.get(b + 1));
+				if (!canLeft && !canRight)
+					break;
+				if (left && canLeft || !canRight)
+					a--;
+				else
+					b++;
+				left = !left;
+			}
+			if (found == null)
+			{
+				runs.addAll(absorbed);
+				unmade.add(i);
+				if (folds)
+					unmadeWarnings.add(String.format(Locale.US,
+						"%.0f m from the start: a curve tighter than the road is wide (radius %.1f m, the inside half width %.1f m) couldn't be made wider"
+							+ " without moving the center line more than %s m: its inside width is cut to its radius instead.",
+						along[p.ends.get(i)], radius, insideThere, TIGHT_MOVE));
+				else
+					unmadeWarnings.add(String.format(Locale.US,
+						"%.0f m from the start: a curve whose inside edge is much tighter than the outline's (radius %.1f m, the outline's %.1f m)"
+							+ " couldn't be made wider without moving the center line more than %s m: it's left as it is.",
+						along[p.ends.get(i)], radius - insideThere, dataRadius, SHARP_MOVE));
+				continue;
+			}
+			runs.add(new double[] { a, b, found[0], found[1], found[2], found[3], found[4], tightest, found[5], margin, folds ? 0 : dataRadius, holdsSharp ? 1 : 0 });
+		}
+		for (int k = 0; k < unmade.size(); k++)
+			if (!inRun(runs, unmade.get(k)))
+				result.warnings.add(unmadeWarnings.get(k));
+		if (runs.isEmpty())
+			return null;
+		runs.sort((r1, r2) -> Double.compare(r1[0], r2[0]));
+		List<Integer> ends = new ArrayList<Integer>();
+		List<double[]> made = new ArrayList<double[]>();
+		int next = 0;
+		for (double[] run : runs)
+		{
+			int a = (int) run[0], b = (int) run[1];
+			for (; next < a; next++)
+			{
+				ends.add(p.ends.get(next));
+				made.add(new double[] { p.length[next], p.arc[next], p.straight[next] ? 1 : 0, p.shape[next] });
+			}
+			// each curve cut where its edges need ends too, so they follow the edges' widths
+			double[] joint = pose[a].clone();
+			double[] d = move(run[4], run[3], Math.abs(run[3]) < 1e-12, Double.NaN, joint[2]);
+			joint[0] += d[0];
+			joint[1] += d[1];
+			joint[2] += run[3];
+			split(ends, made, p.ends.get(a), (int) run[2], run[3], run[4], widthEnds,
+				widthCuts(pose[a], run[3], run[4], p.ends.get(a), (int) run[2], x, y, wl, wr, along, n, edges, widthTolerance), along);
+			split(ends, made, (int) run[2], p.ends.get(b + 1), run[5], run[6], widthEnds,
+				widthCuts(joint, run[5], run[6], (int) run[2], p.ends.get(b + 1), x, y, wl, wr, along, n, edges, widthTolerance), along);
+			next = b + 1;
+			double r1 = Math.abs(run[3]) < 1e-12 ? Double.POSITIVE_INFINITY : run[4] / Math.abs(run[3]),
+				r2 = Math.abs(run[5]) < 1e-12 ? Double.POSITIVE_INFINITY : run[6] / Math.abs(run[5]);
+			if (run[10] == 0)
+				result.warnings.add(String.format(Locale.US,
+					"%.0f m from the start: curves tighter than the road is wide (radius %.1f m): %d segment%s made two curves (radius %.1f and %.1f m),"
+						+ " the center line moved up to %.2f m.",
+					along[p.ends.get(a)], run[7], b - a + 1, b > a ? "s" : "", r1, r2, run[8]));
+			else
+				result.warnings.add(String.format(Locale.US,
+					"%.0f m from the start: curves whose inside edge was much tighter than the outline's (the outline's %.1f m): %d segment%s made two curves"
+						+ " (radius %.1f and %.1f m), the center line moved up to %.2f m.",
+					along[p.ends.get(a)], run[10], b - a + 1, b > a ? "s" : "", r1, r2, run[8]));
+			result.tightCurves++;
+			result.roundedAlong.add(new double[] { along[p.ends.get(a)], along[p.ends.get(b + 1)] });
+			// (one with a sharp corner in it kept, whether or not it grew into a curve
+			// tighter than the road too: the later rounds find only those)
+			if (run[11] > 0)
+				result.sharpRuns.add(new double[] { along[p.ends.get(a)], along[p.ends.get(b + 1)], run[9], run[10] });
+		}
+		for (; next < pieces; next++)
+		{
+			ends.add(p.ends.get(next));
+			made.add(new double[] { p.length[next], p.arc[next], p.straight[next] ? 1 : 0, p.shape[next] });
+		}
+		ends.add(p.ends.get(pieces));
+		int count = made.size();
+		double[] length = new double[count], arc = new double[count], shape = new double[count];
+		boolean[] straight = new boolean[count];
+		for (int i = 0; i < count; i++)
+		{
+			double[] piece = made.get(i);
+			length[i] = piece[0];
+			arc[i] = piece[1];
+			straight[i] = piece[2] != 0;
+			shape[i] = piece[3];
+		}
+		return new Pieces(ends, length, arc, straight, shape);
+	}
+
+	/**
+	 * Where a curve made (roundTightCurves) needs segment ends for its edges,
+	 * straight from one end's widths to the next's, to stay within a tolerance of
+	 * the widths measured to the edges along it (every half metre, as measureWidths
+	 * measures them): each at the data point as far along the data's as it is along
+	 * the curve, a metre (MIN_BREAK) from the others and the curve's ends at least.
+	 *
+	 * @param start where the curve starts: x, y, heading (rad)
+	 * @param turn its turn, rad
+	 * @param length its length, m
+	 * @param from the data point it starts at
+	 * @param to the one the next piece starts at
+	 * @param x the data's points' x
+	 * @param y their y
+	 * @param wl their left half widths
+	 * @param wr their right ones
+	 * @param along their distances
+	 * @param n the points in the lap
+	 * @param edges the outline, null for none
+	 * @param tolerance the tolerance, m
+	 * @return the data points, in order; none without an outline
+	 */
+	private static int[] widthCuts(double[] start, double turn, double length, int from, int to, double[] x, double[] y, double[] wl, double[] wr,
+		double[] along, int n, Edges edges, double tolerance)
+	{
+		if (edges == null || !(tolerance < 1e6) || to - from < 2)
+			return new int[0];
+		int steps = Math.max(1, (int) Math.ceil(length / 0.5));
+		boolean bends = Math.abs(turn) > 1e-12;
+		double[][] w = new double[steps + 1][2];
+		double[] at = start.clone();
+		for (int k = 0; k <= steps; k++)
+		{
+			if (k > 0)
+			{
+				double[] d = move(length / steps, turn / steps, !bends, Double.NaN, at[2]);
+				at[0] += d[0];
+				at[1] += d[1];
+				at[2] += turn / steps;
+			}
+			double off = Double.MAX_VALUE;
+			int nearest = from;
+			for (int q = from - 1; q <= to; q++)
+			{
+				int q0 = ((q % n) + n) % n, q1 = (q0 + 1) % n;
+				double dist = java.awt.geom.Line2D.ptSegDist(x[q0], y[q0], x[q1], y[q1], at[0], at[1]);
+				if (dist < off)
+				{
+					off = dist;
+					nearest = q0;
+				}
+			}
+			w[k][0] = measure(edges, at, true, wl[nearest]);
+			w[k][1] = measure(edges, at, false, wr[nearest]);
+		}
+		List<Integer> cuts = new ArrayList<Integer>();
+		int j0 = 0, last = from;
+		for (int j1 = 2; j1 <= steps; j1++)
+		{
+			boolean fits = true;
+			for (int side = 0; side < 2 && fits; side++)
+			{
+				double a = w[j0][side], b = w[j1][side];
+				if (Double.isNaN(a) || Double.isNaN(b))
+					continue;
+				for (int k = j0 + 1; k < j1 && fits; k++)
+					fits = Double.isNaN(w[k][side]) || Math.abs(a + (b - a) * (k - j0) / (j1 - j0) - w[k][side]) <= tolerance;
+			}
+			if (fits)
+				continue;
+			// the data point as far along the data's as the sample is along the curve
+			double target = along[from] + (along[to] - along[from]) * (j1 - 1) / steps;
+			int best = -1;
+			for (int q = last + 1; q < to; q++)
+				if (best < 0 || Math.abs(along[q] - target) < Math.abs(along[best] - target))
+					best = q;
+			if (best > last && along[best] - along[last] >= MIN_BREAK && along[to] - along[best] >= MIN_BREAK)
+			{
+				cuts.add(best);
+				last = best;
+			}
+			j0 = j1 - 1;
+		}
+		int[] out = new int[cuts.size()];
+		for (int i = 0; i < out.length; i++)
+			out[i] = cuts.get(i);
+		return out;
+	}
+
+	/**
+	 * Adds a curve made (roundTightCurves), in pieces where segments must end inside
+	 * it, so the edges follow the measured widths there: each its share of the
+	 * curve's turn and length, as far along the data's as it is. The ends the widths
+	 * ask for (fitWidths) are all kept; the curve's own (widthCuts) only a metre
+	 * (MIN_BREAK) from them at least, as any break is, so none makes a piece shorter
+	 * than that, or one with no length where it's one of the widths' ends too.
+	 *
+	 * @param ends the pieces' first data points, added to
+	 * @param made the pieces (length, turn, 1 for a straight, shape), added to
+	 * @param from the data point the curve starts at
+	 * @param to the one the next piece starts at
+	 * @param turn the curve's turn, rad
+	 * @param length its length, m
+	 * @param must the data points segments must end at (the widths' ends)
+	 * @param more the ones the curve's edges need too (widthCuts)
+	 * @param along the data's points' distances
+	 */
+	static void split(List<Integer> ends, List<double[]> made, int from, int to, double turn, double length, int[] must, int[] more, double[] along)
+	{
+		java.util.TreeSet<Integer> cuts = new java.util.TreeSet<Integer>();
+		for (int k : must)
+			if (k > from && k < to)
+				cuts.add(k);
+		for (int k : more)
+		{
+			Integer before = cuts.floor(k), after = cuts.ceiling(k);
+			if (k > from && k < to && (before == null || along[k] - along[before] >= MIN_BREAK) && (after == null || along[after] - along[k] >= MIN_BREAK))
+				cuts.add(k);
+		}
+		cuts.add(to);
+		double total = along[to] - along[from];
+		int start = from;
+		for (int k : cuts)
+		{
+			double share = total > 0 ? (along[k] - along[start]) / total : 1;
+			ends.add(start);
+			made.add(new double[] { length * share, turn * share, Math.abs(turn) < 1e-12 ? 1 : 0, Double.NaN });
+			start = k;
+		}
+	}
+
+	/** @return whether a piece is in one of the runs (roundTightCurves) */
+	private static boolean inRun(List<double[]> runs, int i)
+	{
+		for (double[] run : runs)
+			if (run[0] <= i && i <= run[1])
+				return true;
+		return false;
+	}
+
+	private static boolean contains(int[] values, int value)
+	{
+		for (int v : values)
+			if (v == value)
+				return true;
+		return false;
+	}
+
+	/** @return a piece's smallest radius, NaN for a straight */
+	private static double radius(Pieces p, int i)
+	{
+		if (p.straight[i] || Math.abs(p.arc[i]) < 1e-12)
+			return Double.NaN;
+		if (Double.isNaN(p.shape[i]))
+			return p.length[i] / Math.abs(p.arc[i]);
+		double rs = Spiral.startRadius(p.length[i], p.arc[i], p.shape[i], STEP_LENGTH);
+		return Math.min(rs, rs * p.shape[i]);
+	}
+
+	/**
+	 * How tightly the outline's inside edge turns from one of the data's points to
+	 * another (roundTightCurves): its radius at each point's edge (the half width out
+	 * square to the data's center line; with an outline the data's half widths are
+	 * to it), the tightest.
+	 *
+	 * @param x the data's points' x
+	 * @param y their y
+	 * @param w their half widths on that side
+	 * @param left whether it's the left side
+	 * @param from the first point
+	 * @param to the last (past n, round the lap)
+	 * @param n the points in the lap
+	 * @param edges the outline
+	 * @param known the radii found at the points so far (NaN where not yet), added to
+	 * @return the radius, m: infinite for none
+	 */
+	private static double dataInsideRadius(double[] x, double[] y, double[] w, boolean left, int from, int to, int n, Edges edges, double[] known)
+	{
+		double least = Double.POSITIVE_INFINITY;
+		for (int k = from; k <= to; k++)
+		{
+			int q = k % n;
+			if (!Double.isNaN(known[q]))
+			{
+				least = Math.min(least, known[q]);
+				continue;
+			}
+			double heading = Math.atan2(y[(q + 1) % n] - y[(q + n - 1) % n], x[(q + 1) % n] - x[(q + n - 1) % n]);
+			double nx = left ? -Math.sin(heading) : Math.sin(heading), ny = left ? Math.cos(heading) : -Math.cos(heading);
+			double r = edges.radius(x[q] + w[q] * nx, y[q] + w[q] * ny, WIDTH_REACH);
+			known[q] = Double.isNaN(r) ? Double.POSITIVE_INFINITY : r;
+			if (r < least)
+				least = r;
+		}
+		return least;
+	}
+
+	/** @return the widest the data's half width (on the inside) is from one point to another */
+	private static double inside(double[] half, int from, int to, int n)
+	{
+		double most = 0;
+		for (int k = from; k <= to; k++)
+			most = Math.max(most, half[k % n]);
+		return most;
+	}
+
+	/** @return where a piece starting with heading h ends, from where it starts */
+	private static double[] move(double length, double arc, boolean straight, double shape, double h)
+	{
+		if (straight || Math.abs(arc) < 1e-12)
+			return new double[] { length * Math.cos(h), length * Math.sin(h) };
+		if (!Double.isNaN(shape))
+		{
+			double rs = Spiral.startRadius(length, arc, shape, STEP_LENGTH);
+			double[][] e = Spiral.walk(rs, rs * shape, arc, STEP_LENGTH, 0, 0, h, new double[0]);
+			return new double[] { e[0][0], e[0][1] };
+		}
+		return new double[] { length * (Math.sin(h + arc) - Math.sin(h)) / arc, length * (Math.cos(h) - Math.cos(h + arc)) / arc };
+	}
+
+	/**
+	 * The two curves (a biarc, its tangents equally long) from where piece a starts
+	 * to where piece b ends, the same place and heading at both, when each one's
+	 * radius is margin more than its inside half width at least (measured square to
+	 * it, to the edges when there are, else the data's at the nearest point) and the
+	 * center line is no more than most off the data's.
+	 *
+	 * @param margin how much more than its inside half width each curve's radius is at least, m
+	 * @param most how far the center line may be off the data's, m
+	 * @return the data point the second starts at, the first's turn and length, the
+	 *         second's, and how far the center line is off the data's at most, m;
+	 *         null when there's no such pair
+	 */
+	private static double[] twoCurves(Pieces p, int a, int b, double[][] pose, double[] x, double[] y, double[] wl, double[] wr, double[] along, int n,
+		Edges edges, double margin, double most)
+	{
+		double[] s = pose[a], e = pose[b + 1];
+		double turn = 0;
+		for (int i = a; i <= b; i++)
+			turn += p.arc[i];
+		double tax = Math.cos(s[2]), tay = Math.sin(s[2]), tbx = Math.cos(e[2]), tby = Math.sin(e[2]);
+		double vx = e[0] - s[0], vy = e[1] - s[1], tx = tax + tbx, ty = tay + tby, vt = vx * tx + vy * ty, vv = vx * vx + vy * vy;
+		double tt = 2 * (1 - (tax * tbx + tay * tby));
+		double d = tt < 1e-9 ? vv / (4 * (vx * tbx + vy * tby)) : (-vt + Math.sqrt(vt * vt + tt * vv)) / tt;
+		if (!(d > 0) || Double.isInfinite(d))
+			return null;
+		double jx = (s[0] + d * tax + e[0] - d * tbx) / 2, jy = (s[1] + d * tay + e[1] - d * tby) / 2;
+		double[] first = arcThrough(s[0], s[1], s[2], jx, jy);
+		double turn1 = first[0], turn2 = turn - turn1;
+		double[] second = arcThrough(jx, jy, s[2] + turn1, e[0], e[1]);
+		// the second's turn as the turns add up must be the one that gets there
+		if (Math.abs(second[0] - turn2) > 1e-4)
+			return null;
+		// the data point the second starts at: as far along the data's as the joint is along the pair
+		int from = p.ends.get(a), to = p.ends.get(b + 1);
+		double target = along[from] + (along[to] - along[from]) * first[1] / (first[1] + second[1]);
+		int joint = -1;
+		for (int k = from + 1; k < to; k++)
+			if (joint < 0 || Math.abs(along[k] - target) < Math.abs(along[joint] - target))
+				joint = k;
+		if (joint < 0)
+			return null;
+		// each curve no tighter than its inside half width and the margin, and no
+		// further off the data's than TIGHT_MOVE
+		double[][] curves = { { turn1, first[1] }, { turn2, second[1] } };
+		double moved = 0, cx = s[0], cy = s[1], ch = s[2];
+		for (double[] c : curves)
+		{
+			boolean bends = Math.abs(c[0]) > 1e-12, left = c[0] > 0;
+			double widest = 0;
+			int steps = Math.max(1, (int) Math.ceil(c[1] / 0.5));
+			for (int k = 0; k <= steps; k++)
+			{
+				if (k > 0)
+				{
+					double[] m = move(c[1] / steps, c[0] / steps, !bends, Double.NaN, ch);
+					cx += m[0];
+					cy += m[1];
+					ch += c[0] / steps;
+				}
+				double off = Double.MAX_VALUE;
+				int nearest = from;
+				for (int q = from - 1; q <= to; q++)
+				{
+					int q0 = ((q % n) + n) % n, q1 = (q0 + 1) % n;
+					double dist = java.awt.geom.Line2D.ptSegDist(x[q0], y[q0], x[q1], y[q1], cx, cy);
+					if (dist < off)
+					{
+						off = dist;
+						nearest = q0;
+					}
+				}
+				moved = Math.max(moved, off);
+				if (moved > most)
+					return null;
+				if (bends)
+				{
+					double data = (left ? wl : wr)[nearest];
+					double half = edges == null ? Double.NaN
+						: edges.edge(cx, cy, left ? -Math.sin(ch) : Math.sin(ch), left ? Math.cos(ch) : -Math.cos(ch), data + WIDTH_REACH);
+					widest = Math.max(widest, Double.isNaN(half) ? data : half);
+				}
+			}
+			if (bends && c[1] / Math.abs(c[0]) < widest + margin)
+				return null;
+		}
+		return new double[] { joint, turn1, first[1], turn2, second[1], moved };
+	}
+
+	/** @return the turn (rad, left +) and length of the arc from (x, y) heading h through (qx, qy) */
+	private static double[] arcThrough(double x, double y, double h, double qx, double qy)
+	{
+		double tx = Math.cos(h), ty = Math.sin(h), dx = qx - x, dy = qy - y;
+		double across = -ty * dx + tx * dy, chord = Math.hypot(dx, dy);
+		if (Math.abs(across) < 1e-9 * Math.max(1, chord))
+			return new double[] { 0, chord };
+		double r = chord * chord / (2 * across);
+		double angle = 2 * Math.asin(Math.min(1, chord / (2 * Math.abs(r))));
+		if (dx * tx + dy * ty < 0)
+			angle = 2 * Math.PI - angle;
+		return new double[] { Math.signum(r) * angle, Math.abs(r) * angle };
 	}
 
 	/**
@@ -1638,8 +2631,7 @@ public final class TrackFitter
 	 * Splits the samples into pieces in which the heading, each half width and each
 	 * edge's height change linearly to within the tolerances (Douglas-Peucker on all
 	 * of them at once).
-	 */
-	/**
+	 *
 	 * @param profiles values from this index on are heights: within their tolerance of
 	 *            the profile a segment gives them (the spline through its ends with the
 	 *            data's slopes there, as the segments' profile tangents have them), not
@@ -1798,8 +2790,9 @@ public final class TrackFitter
 		return out;
 	}
 
-	/** A Gaussian smoothing of a closed sequence. */
 	/**
+	 * A Gaussian smoothing of a closed sequence.
+	 *
 	 * @param along how far along the lap each value is (and, last, the lap's length), m
 	 * @param sigma the Gaussian's sigma, m
 	 * @return the values smoothed round the lap by how far apart they are (they needn't
@@ -1876,7 +2869,10 @@ public final class TrackFitter
 	 * A curve as the game builds it (track4.cpp; Curve.calcShape): in steps as long
 	 * as each other, each an arc, the radius changing by as much from one to the next
 	 * between the start radius and the end radius. A spiral's steps turn by
-	 * different amounts; an arc's (the radii the same) by the same.
+	 * different amounts; an arc's (the radii the same) by the same. A spiral of one
+	 * step is taken here as the arc of its start radius turning its arc; the game
+	 * builds it as that radius's arc as long as the radii's mean times its arc,
+	 * which turns more or less, so the fit writes it as an arc (curve).
 	 */
 	static final class Spiral
 	{

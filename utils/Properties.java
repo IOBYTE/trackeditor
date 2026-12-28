@@ -26,10 +26,18 @@ import java.util.Vector;
 import utils.circuit.Pits;
 
 /**
+ * The open project's settings: the background image, the views, the import
+ * options and how the track was made. EditorFrame saves them in the project
+ * file (.prj.xml) with XMLEncoder, which writes every property with a getter
+ * and a setter that isn't at its default, and ProjectFile reads them back. The
+ * one in use is getInstance: opening a project or importing a track puts a new
+ * instance in place.
+ * <p>
+ * A few properties are the editor's working values, not settings, but are
+ * saved all the same: where the next segment starts while the segments' shapes
+ * are worked out (getCurrentX, getCurrentY, getCurrentA).
+ *
  * @author babis
- * 
- * TODO To change the template for this generated type comment go to Window -
- * Preferences - Java - Code Style - Code Templates
  */
 public  class Properties
 {
@@ -91,6 +99,8 @@ public  class Properties
 	private Boolean				barrierWallLevel		= null;
 	private double				barrierWallLevelNear	= Double.NaN;
 	private double				barrierWallLevelOff		= Double.NaN;
+	private Boolean				barrierInner			= null;
+	private double				barrierInnerGap			= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
 	private String				elevationSource			= null;
 	/** how the track was imported from OpenStreetMap: the import's settings, a line each (OsmImportDialog.importSettings); null when it wasn't */
@@ -114,14 +124,14 @@ public  class Properties
 	private double				initx;
 	// the track view: its zoom (0 when not saved) and the point at its center
 	private double				viewZoom				= 0;
+	private double				viewCenterX				= 0;
+	private double				viewCenterY				= 0;
 	// the track's Georeference, where its file doesn't keep one (see
 	// TrackContext.keepsGeoreference): NaN when not set
 	private double				geoLatitude				= Double.NaN;
 	private double				geoLongitude			= Double.NaN;
 	private double				geoAltitude				= Double.NaN;
 	private double				geoHeading				= Double.NaN;
-	private double				viewCenterX				= 0;
-	private double				viewCenterY				= 0;
 	// the 3D view's camera and raceline layer (see Track3DWindow), null when not saved
 	private String				view3D					= null;
 	// the pit generator's last settings, null when not saved
@@ -139,9 +149,7 @@ public  class Properties
 	private int					curveNameCount			= 0;
 	private int					straightNameCount		= 0;
 
-	/**
-	 *  
-	 */
+	/** A project with every setting at its default */
 	public Properties()
 	{
 //		System.out.println("Properties constructor");
@@ -254,9 +262,6 @@ public  class Properties
 		this.inity = inity;
 	}
 
-	/**
-	 * @return the track view's zoom when the project was saved, 0 when it wasn't
-	 */
 	/** @return the track's Georeference latitude, kept here where its file doesn't keep one; NaN for none */
 	public double getGeoLatitude()
 	{
@@ -312,7 +317,11 @@ public  class Properties
 		return g.isEmpty() ? null : g;
 	}
 
-	/** Keeps the track's Georeference here, or none (null) */
+	/**
+	 * Keeps the track's Georeference here.
+	 *
+	 * @param g the Georeference, or null for none
+	 */
 	public void storeGeoreference(utils.circuit.Georeference g)
 	{
 		geoLatitude = g == null ? Double.NaN : g.getLatitude();
@@ -321,6 +330,7 @@ public  class Properties
 		geoHeading = g == null ? Double.NaN : g.getHeading();
 	}
 
+	/** @return the track view's zoom when the project was saved, 0 when it wasn't */
 	public double getViewZoom()
 	{
 		return viewZoom;
@@ -505,10 +515,7 @@ public  class Properties
 	{
 		this.trackStartDist = trackStartDist;
 	}
- 
-    /**
-     * @return Returns the imgOffset.
-     */
+
 	/** @return the height bands in the stepped elevation map (trackgen -H), 0 for trackgen's default */
 	public int getElevationHeightSteps()
 	{
@@ -875,6 +882,30 @@ public  class Properties
 		this.barrierWallLevelNear = barrierWallLevelNear > 0 ? barrierWallLevelNear : Double.NaN;
 	}
 
+	/** @return the barrier import's option: barriers in front of another in the border, the side on to the one behind; null when not set */
+	public Boolean getBarrierInner()
+	{
+		return barrierInner;
+	}
+
+	/** @param barrierInner the barrier import's option: barriers in front of another in the border; null for the dialog's default */
+	public void setBarrierInner(Boolean barrierInner)
+	{
+		this.barrierInner = barrierInner;
+	}
+
+	/** @return how far behind a barrier the next one out can be for it to be in front of that one, m; NaN when not set */
+	public double getBarrierInnerGap()
+	{
+		return barrierInnerGap;
+	}
+
+	/** @param barrierInnerGap how far behind a barrier the next one out can be for it to be in front of that one, m; NaN for the default */
+	public void setBarrierInnerGap(double barrierInnerGap)
+	{
+		this.barrierInnerGap = barrierInnerGap > 0 ? barrierInnerGap : Double.NaN;
+	}
+
 	/** @return how far the ground at a wall near the road may be off its level and still be put at it, m; NaN when not set */
 	public double getBarrierWallLevelOff()
 	{
@@ -1068,12 +1099,17 @@ public  class Properties
 		this.startBridge = startBridge;
 	}
 
+    /**
+     * @return where the background image's top left corner is, m from the start
+     *         of the first segment (Properties &gt; Image: Image Offset X and Y)
+     */
     public EditorPoint getImgOffset()
     {
         return imgOffset;
     }
     /**
-     * @param imgOffset The imgOffset to set.
+     * @param imgOffset where the background image's top left corner is, m from
+     *        the start of the first segment
      */
     public void setImgOffset(EditorPoint imgOffset)
     {

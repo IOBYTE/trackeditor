@@ -3,7 +3,7 @@ package utils.circuit;
 import java.awt.Color;
 import java.awt.geom.Point2D;
 
-public class ObjShapeObject extends Segment
+public final class ObjShapeObject extends Segment
 {
 	static public final double	defaultSize	= 10;
 

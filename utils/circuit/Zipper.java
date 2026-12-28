@@ -268,7 +268,7 @@ public final class Zipper
 				l.rail = Double.isNaN(rail) || rail > REACH ? Double.NaN : rail;
 				l.opening = l.end && opening(l, barriers);
 				l.onBarrier = l.end && onBarrier.get(hand).contains(Math.round(l.along * 1000));
-				
+
 			}
 			planned(trackContext, segments, plan, all, hand);
 			Edge edge = new Edge(all);
@@ -494,7 +494,6 @@ public final class Zipper
 
 	// ------------------------------------------------------------------ the lines
 
-	/** @return the lines at each step's start along the hand's side, the lap round, and the lap's end */
 	/**
 	 * A spiral (a curve whose radius changes) can only be split where its steps meet
 	 * without the road moving (SegmentSplitter), and the zipper needs segment ends
@@ -526,6 +525,7 @@ public final class Zipper
 		return any;
 	}
 
+	/** @return the lines at each step's start along the hand's side, the lap round, and the lap's end */
 	static List<ZLine> lines(SegmentVector segments, double[] alongStart, int hand)
 	{
 		List<ZLine> all = new ArrayList<ZLine>();
@@ -1825,7 +1825,6 @@ public final class Zipper
 	private static final double	ON_BARRIER	= 1.5;
 	/** what a line crossing a side's outer edge costs over two lines crossing: those come first */
 	private static final double	EDGE_LAST	= 1e6;
-	/** @return how far out a clipped line may go: out to its barrier's face, else as the plan has it */
 	/** @return whether a line at the seam with no barrier is a few lines (RUN_GAP) before or after the kth, that way (-1 or 1) */
 	private static boolean seamWithin(List<ZLine> run, int k, int way)
 	{
@@ -1840,6 +1839,11 @@ public final class Zipper
 		return false;
 	}
 
+	/**
+	 * @return how far out a clipped line may go: out to its barrier's face (limit), else
+	 *         as the plan has it, and with no barrier at the seam with another part of
+	 *         the track (an infield the track goes round) out to the seam
+	 */
 	private static double target(ZLine l)
 	{
 		if (!Double.isNaN(l.rail))

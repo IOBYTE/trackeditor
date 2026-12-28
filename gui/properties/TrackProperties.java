@@ -47,7 +47,7 @@ import utils.circuit.SegmentSide;
  * TODO To change the template for this generated type comment go to
  * Window - Preferences - Java - Code Style - Code Templates
  */
-public class TrackProperties extends PropertyPanel
+public final class TrackProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 
@@ -81,7 +81,7 @@ public class TrackProperties extends PropertyPanel
 
 	// "none" says what the game does without a value
 	private String[]			borderStyleItems			= {"none (plan)", "plan", "curb", "wall"};
-	
+
 	private String[]			borderSurfaceItems			=
 	{"curb-5cm-r", "curb-5cm-l", "curb-l", "tar-grass3-l",
 	 "tar-grass3-r", "tar-sand", "b-road1-grass6", "b-road1-grass6-l2", "b-road1-gravel-l2", "b-road1-sand3",
@@ -120,9 +120,6 @@ public class TrackProperties extends PropertyPanel
 	private Vector<String>		barrierSurfaceVector		= new Vector<String>(Arrays.asList(barrierSurfaceItems));
 
 	/**
-	 *
-	 */
-	/**
 	 * @return the barrier styles for the current game type. Only a Speed Dreams track
 	 * gets fence1/fence2, but a style already set (read from a Speed Dreams track) stays
 	 * listed so opening the dialog doesn't change it.
@@ -148,11 +145,7 @@ public class TrackProperties extends PropertyPanel
 		initialize();
 	}
 
-	/**
-	 * This method initializes this
-	 *
-	 * @return void
-	 */
+	/** Makes the panel's controls and lays them out */
 	private void initialize()
 	{
 		addDefaultSurfaces(roadSurfaceVector);
@@ -164,7 +157,7 @@ public class TrackProperties extends PropertyPanel
 		sideSurfaceVector.add(0, "none (grass)");
 		borderSurfaceVector.add(0, "none (grass)");
 		barrierSurfaceVector.add(0, "none (barrier)");
-		
+
 		this.setLayout(null);
 		this.setBorder(javax.swing.BorderFactory.createEtchedBorder(javax.swing.border.EtchedBorder.LOWERED));
 
@@ -340,7 +333,7 @@ public class TrackProperties extends PropertyPanel
 		if (surfaceComboBox == null)
 		{
 			String newSurface = getEditorFrame().getTrackData().getMainTrack().getSurface();
-			addSurface(roadSurfaceVector, newSurface);			
+			addSurface(roadSurfaceVector, newSurface);
 			surfaceComboBox = new SurfaceComboBox(getEditorFrame(), roadSurfaceVector);
 			surfaceComboBox.setBounds(150, 37, 200, 23);
 			selectItem(surfaceComboBox, newSurface);
@@ -448,7 +441,7 @@ public class TrackProperties extends PropertyPanel
 		private void initialize()
 		{
 			setLayout(null);
-			
+
 			// the Main Track has only one side width: segments have start and end widths
 			addLabel(this, 0, sideWidthLabel, "Side Width", 140);
 			addLabel(this, 1, sideSurfaceLabel, "Side Surface", 140);
@@ -461,7 +454,7 @@ public class TrackProperties extends PropertyPanel
 			addLabel(this, 8, barrierHeightLabel, "Barrier Height", 140);
 			addLabel(this, 9, barrierSurfaceLabel, "Barrier Surface", 140);
 			addLabel(this, 10, barrierStyleLabel, "Barrier Style", 140);
-			
+
 			addTextField(this, 0, sideWidthTextField, side.getMainTrackSideWidth(), 150, 125);
 			showFileText(sideWidthTextField, null, sideKeys("Side", "width"));
 
@@ -714,7 +707,7 @@ public class TrackProperties extends PropertyPanel
 					public void actionPerformed(ActionEvent e)
 					{
 						// the track changes on Ok (exit), so Cancel leaves it alone
-						
+
 						if (!initialized)
 							return;
 						borderHeightTextField.repaint();
@@ -819,7 +812,7 @@ public class TrackProperties extends PropertyPanel
 					public void actionPerformed(ActionEvent e)
 					{
 						// the track changes on Ok (exit), so Cancel leaves it alone
-						
+
 						if (!initialized)
 							return;
 						barrierWidthTextField.repaint();
@@ -861,7 +854,7 @@ public class TrackProperties extends PropertyPanel
 			return barrierStyleComboBox;
 		}
 	}
-	
+
 	/**
 	 *
 	 */
@@ -947,13 +940,13 @@ public class TrackProperties extends PropertyPanel
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBorderWidth(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getLeft().setBorderWidth(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
         if (isDifferent(numberText(left.borderHeightTextField),
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBorderHeight(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getLeft().setBorderHeight(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
 		if (isDifferent(chosenItem(left.borderSurfaceComboBox),
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBorderSurface(), stringResult))
@@ -971,13 +964,13 @@ public class TrackProperties extends PropertyPanel
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBarrierWidth(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getLeft().setBarrierWidth(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
         if (isDifferent(numberText(left.barrierHeightTextField),
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBarrierHeight(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getLeft().setBarrierHeight(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
 		if (isDifferent(chosenItem(left.barrierSurfaceComboBox),
             getEditorFrame().getTrackData().getMainTrack().getLeft().getBarrierSurface(), stringResult))
@@ -1018,13 +1011,13 @@ public class TrackProperties extends PropertyPanel
             getEditorFrame().getTrackData().getMainTrack().getRight().getBorderWidth(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getRight().setBorderWidth(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
         if (isDifferent(numberText(right.borderHeightTextField),
             getEditorFrame().getTrackData().getMainTrack().getRight().getBorderHeight(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getRight().setBorderHeight(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
 		if (isDifferent(chosenItem(right.borderSurfaceComboBox),
             getEditorFrame().getTrackData().getMainTrack().getRight().getBorderSurface(), stringResult))
@@ -1042,13 +1035,13 @@ public class TrackProperties extends PropertyPanel
             getEditorFrame().getTrackData().getMainTrack().getRight().getBarrierWidth(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getRight().setBarrierWidth(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
         if (isDifferent(numberText(right.barrierHeightTextField),
             getEditorFrame().getTrackData().getMainTrack().getRight().getBarrierHeight(), doubleResult))
         {
             getEditorFrame().getTrackData().getMainTrack().getRight().setBarrierHeight(doubleResult.getValue());
-            getEditorFrame().documentIsModified = true;        	
+            getEditorFrame().documentIsModified = true;
         }
 		if (isDifferent(chosenItem(right.barrierSurfaceComboBox),
             getEditorFrame().getTrackData().getMainTrack().getRight().getBarrierSurface(), stringResult))

@@ -134,7 +134,6 @@ public final class Raceways
 		throw new IOException("no Overpass server answered (" + failed + ")");
 	}
 
-	/** names of raceway ways that usually aren't the main circuit */
 	/**
 	 * names of raceway ways that usually aren't the main circuit: whole words, as
 	 * corners are named after places (Paddock Hill) and other layouts
@@ -159,6 +158,8 @@ public final class Raceways
 		public boolean			pitLane;
 		/** whether it's an area (area=yes, the older way to map a surface: see parseAreaOutlines), not a center line */
 		public boolean			area;
+		/** its tags, sorted by key */
+		public Map<String, String>	tags	= java.util.Collections.emptyMap();
 		/**
 		 * its width:start and width:end tags, m, NaN for none: a width that changes
 		 * linearly from its first point to its last (a taper), where they're the
@@ -226,6 +227,11 @@ public final class Raceways
 		public final double[]	lat, lon;
 		/** whether it's an area tagged highway=raceway and area=yes (parseAreaOutlines): only for where the area:highway=raceway outline gives no edge */
 		public final boolean	fallback;
+		/** OpenStreetMap's id of the way, or of the relation it's a member of (relation), and then the member way's id (member); 0 when not known */
+		public long				id, member;
+		public boolean			relation;
+		/** the way's or relation's tags, sorted by key */
+		public Map<String, String>	tags	= java.util.Collections.emptyMap();
 
 		Outline(double[] lat, double[] lon)
 		{
@@ -280,6 +286,38 @@ public final class Raceways
 	/** how far from the raceways' center lines the kerbs downloaded with them can be, m */
 	private static final int KERB_REACH = 30;
 
+	/**
+	 * @return the query's part (a member of a union, after the raceways are set in .rw)
+	 *         for the areas tagged only area=yes near the raceways: with no highway,
+	 *         building, landuse, natural, amenity or leisure tag (untaggedArea keeps those
+	 *         with only a name or notes, see parseOutlines)
+	 */
+	static String untaggedAreasQuery()
+	{
+		return "way[\"area\"=\"yes\"][!\"highway\"][!\"building\"][!\"landuse\"][!\"natural\"][!\"amenity\"][!\"leisure\"](around.rw:" + KERB_REACH + ");";
+	}
+
+	/** the keys an area tagged only area=yes may have besides (untaggedArea): its name, in any language or as mistyped, and notes */
+	private static final Pattern	UNTAGGED_KEYS	= Pattern.compile(
+		"area|((alt_|old_|official_|short_|loc_)?name|nombre|nome|nom|naam)(:.*)?|note(:.*)?|description(:.*)?|comment|fixme|source(:.*)?", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * @return whether the tags are area=yes and nothing else but a name or notes: an
+	 *         area mapped with nothing saying what it is, as Monza's track edges are
+	 *         (two rings, "Circuito di Monza F1 inner side" and "aro di fuora"), which
+	 *         near the raceways (untaggedAreasQuery) is taken as the track surface's
+	 *         outline
+	 */
+	static boolean untaggedArea(Map<String, Object> tags)
+	{
+		if (tags == null || !"yes".equals(Json.string(tags, "area")))
+			return false;
+		for (String key : tags.keySet())
+			if (!UNTAGGED_KEYS.matcher(key).matches())
+				return false;
+		return true;
+	}
+
 	/** @return the Overpass query for the raceways within radius meters */
 	public static String query(double latitude, double longitude, double radius)
 	{
@@ -292,8 +330,9 @@ public final class Raceways
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
 		// and the kerbs beside them (Barriers.parseKerbs), for where segments end
 		String kerbs = "^(kerb|curb)$\"](around.rw:" + KERB_REACH + ");";
+		// and the areas tagged only area=yes beside them (untaggedArea: Monza's edges)
 		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(.rw;way[\"area:highway\"=\"raceway\"]" + around
-			+ ";way[\"raceway\"~\"" + kerbs + "way[\"motorsport\"~\"" + kerbs + "way[\"barrier\"~\"" + kerbs + ");out meta geom;(node[\"raceway\"~\"^(start|finish|start[-_]finish)$\"]" + around + ";rel(bw.rw)[\"route\"=\"raceway\"];"
+			+ ";" + untaggedAreasQuery() + "way[\"raceway\"~\"" + kerbs + "way[\"motorsport\"~\"" + kerbs + "way[\"barrier\"~\"" + kerbs + ");out meta geom;(node[\"raceway\"~\"^(start|finish|start[-_]finish)$\"]" + around + ";rel(bw.rw)[\"route\"=\"raceway\"];"
 			+ "rel(bw.rw)[\"type\"=\"circuit\"];relation[\"area:highway\"=\"raceway\"]" + around + ";);out meta geom;";
 	}
 
@@ -505,6 +544,7 @@ public final class Raceways
 			way.id = (long) Json.number(element, "id");
 			way.pitLane = pitLane(tags);
 			way.area = "yes".equals(Json.string(tags, "area"));
+			way.tags = tagMap(tags);
 			ways.add(way);
 		}
 		return ways;
@@ -529,7 +569,22 @@ public final class Raceways
 			|| Json.string(tags, "name:en") != null && PIT_LANE_NAME.matcher(Json.string(tags, "name:en")).find();
 	}
 
-	/** @return the lines of the track surface's outlines in an Overpass answer (out geom): see Outline */
+	/**
+	 * the shortest an untagged area's ring (untaggedArea) is to be taken as the track's
+	 * outline, m: Monza's two run the whole lap (5.8 km round); Suzuka's are small
+	 * pieces (tire barriers mapped without the barrier tag, 451 m round at most) that
+	 * would put an edge far off the road
+	 */
+	static final double	UNTAGGED_RING_LENGTH	= 1000;
+
+	/**
+	 * @return the lines of the track surface's outlines in an Overpass answer (out geom):
+	 *         see Outline; and the closed ways tagged only area=yes (untaggedArea), downloaded
+	 *         only near the raceways, as Monza's edges are mapped, when they're
+	 *         UNTAGGED_RING_LENGTH round or more. An area:highway=raceway that's also a
+	 *         sports centre or stadium (leisure, Barriers.VENUE) is the venue mistagged
+	 *         (Suzuka's, about a square kilometre): not the track's surface.
+	 */
 	public static List<Outline> parseOutlines(String json) throws IOException
 	{
 		Object root = Json.parse(json);
@@ -537,16 +592,38 @@ public final class Raceways
 		for (Object element : Json.array(root, "elements"))
 		{
 			Map<String, Object> tags = Json.object(element, "tags");
-			if (tags == null || !"raceway".equals(Json.string(tags, "area:highway")))
-				continue;
 			String type = Json.string(element, "type");
+			if ("way".equals(type) && untaggedArea(tags))
+			{
+				// a closed ring only
+				List<Object> geometry = Json.array(element, "geometry");
+				if (geometry == null || geometry.size() < 4 || Json.number(geometry.get(0), "lat") != Json.number(geometry.get(geometry.size() - 1), "lat")
+					|| Json.number(geometry.get(0), "lon") != Json.number(geometry.get(geometry.size() - 1), "lon"))
+					continue;
+				if (length(geometry) < UNTAGGED_RING_LENGTH)
+					continue;
+				int from = lines.size();
+				addOutline(lines, geometry);
+				source(lines, from, element, tags, null);
+				continue;
+			}
+			if (tags == null || !"raceway".equals(Json.string(tags, "area:highway")) || venue(tags))
+				continue;
 			if ("way".equals(type))
+			{
+				int from = lines.size();
 				addOutline(lines, Json.array(element, "geometry"));
+				source(lines, from, element, tags, null);
+			}
 			else if ("relation".equals(type))
 			{
 				for (Object member : Json.array(element, "members"))
 					if ("way".equals(Json.string(member, "type")))
+					{
+						int from = lines.size();
 						addOutline(lines, Json.array(member, "geometry"));
+						source(lines, from, element, tags, member);
+					}
 			}
 		}
 		return lines;
@@ -570,15 +647,67 @@ public final class Raceways
 				continue;
 			String type = Json.string(element, "type");
 			if ("way".equals(type) && "yes".equals(Json.string(tags, "area")))
+			{
+				int from = lines.size();
 				addRing(lines, Json.array(element, "geometry"));
+				source(lines, from, element, tags, null);
+			}
 			else if ("relation".equals(type) && "multipolygon".equals(Json.string(tags, "type")))
 			{
 				for (Object member : Json.array(element, "members"))
 					if ("way".equals(Json.string(member, "type")) && "outer".equals(Json.string(member, "role")))
+					{
+						int from = lines.size();
 						addRing(lines, Json.array(member, "geometry"));
+						source(lines, from, element, tags, member);
+					}
 			}
 		}
 		return lines;
+	}
+
+	/** @return whether the tags say it's a venue (leisure=sports_centre or stadium, as Barriers.VENUE has it) */
+	static boolean venue(Map<String, Object> tags)
+	{
+		String leisure = Json.string(tags, "leisure");
+		return leisure != null && leisure.matches(Barriers.VENUE);
+	}
+
+	/** @return how long a line given as an Overpass geometry (latitude and longitude points) is, m */
+	static double length(List<Object> geometry)
+	{
+		double d = 0;
+		for (int i = 1; i < geometry.size(); i++)
+		{
+			double lat0 = Json.number(geometry.get(i - 1), "lat"), lon0 = Json.number(geometry.get(i - 1), "lon");
+			double lat1 = Json.number(geometry.get(i), "lat"), lon1 = Json.number(geometry.get(i), "lon");
+			double ky = RacewayFit.EARTH_RADIUS * Math.PI / 180, kx = ky * Math.cos(Math.toRadians((lat0 + lat1) / 2));
+			d += Math.hypot((lon1 - lon0) * kx, (lat1 - lat0) * ky);
+		}
+		return d;
+	}
+
+	/** notes where the outlines from the from'th on come from: the element (a way or a relation), its tags, and the relation's member way (or null) */
+	private static void source(List<Outline> lines, int from, Object element, Map<String, Object> tags, Object member)
+	{
+		for (int i = from; i < lines.size(); i++)
+		{
+			Outline o = lines.get(i);
+			o.relation = "relation".equals(Json.string(element, "type"));
+			o.id = (long) Json.number(element, "id");
+			o.member = member == null ? 0 : (long) Json.number(member, "ref");
+			o.tags = tagMap(tags);
+		}
+	}
+
+	/** @return the tags as text, sorted by key */
+	private static Map<String, String> tagMap(Map<String, Object> tags)
+	{
+		Map<String, String> map = new java.util.TreeMap<String, String>();
+		if (tags != null)
+			for (Map.Entry<String, Object> t : tags.entrySet())
+				map.put(t.getKey(), String.valueOf(t.getValue()));
+		return map;
 	}
 
 	/** adds the line as a fallback outline when it's a closed ring */

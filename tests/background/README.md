@@ -9,8 +9,15 @@ comment is taken out, and the corner carried over to another georeference's fram
 (none when that frame is turned another way). It makes its own small images in a
 temporary folder.
 
+    tests/background/run.sh path/to/trackeditor.jar
+
+or by hand, with the editor's classes:
+
     javac -d classes -cp path/to/editor-classes tests/background/BackgroundImageCheck.java
     java -cp classes:path/to/editor-classes utils.BackgroundImageCheck
+
+It exits 0 when every check passes and 1 when one fails; `build_release.sh` runs it
+on the jar it builds.
 
 The comment is a JPEG COM segment after the image's own headers:
 

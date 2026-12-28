@@ -22,7 +22,7 @@ import utils.SegmentVector;
  * in the list, to put it back. None is "none (required)" in gray, or a blank
  * line where none is allowed. Typing lists the segments with it in their name.
  */
-public class SegmentChooser extends javax.swing.JComboBox<String>
+public final class SegmentChooser extends javax.swing.JComboBox<String>
 {
 	private static final long serialVersionUID = 1L;
 

@@ -21,7 +21,7 @@ import utils.circuit.ObjShapeObject;
 import utils.circuit.ObjectData;
 import utils.circuit.TrackObject;
 
-public class TrackObjectDialog extends JDialog
+public final class TrackObjectDialog extends JDialog
 {
 	private static final long serialVersionUID = 1L;
 

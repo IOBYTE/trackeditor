@@ -200,18 +200,17 @@ public final class GfParmNumbers
 				return;
 
 			case "ci":
-				// Speed Dreams only
+				// Speed Dreams only: unknown to CSR
 				if (game == GameType.SPEED_DREAMS)
 				{
 					coeff = 0.0163871;
 					break;
 				}
-				// fall through: unknown to CSR
+				unknownUnit(unit, unknown);
+				return;
 
 			default:
-				// the game uses unknown units as they are
-				if (unknown != null && !unit.isEmpty() && !unknown.contains(unit))
-					unknown.add(unit);
+				unknownUnit(unit, unknown);
 				return;
 		}
 
@@ -219,6 +218,13 @@ public final class GfParmNumbers
 			dest[0] /= coeff;
 		else
 			dest[0] *= coeff;
+	}
+
+	/** the game uses unknown units as they are: notes the unit in unknown (when it's given) */
+	private static void unknownUnit(String unit, List<String> unknown)
+	{
+		if (unknown != null && !unit.isEmpty() && !unknown.contains(unit))
+			unknown.add(unit);
 	}
 
 	// TORCS's evalUnit: fewer units than the others, and lbf
@@ -250,9 +256,7 @@ public final class GfParmNumbers
 			case "mph": case "MPH":		coeff = 0.44704; break;
 
 			default:
-				// the game uses unknown units as they are
-				if (unknown != null && !unit.isEmpty() && !unknown.contains(unit))
-					unknown.add(unit);
+				unknownUnit(unit, unknown);
 				return;
 		}
 

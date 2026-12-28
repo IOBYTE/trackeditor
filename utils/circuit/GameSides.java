@@ -449,11 +449,6 @@ public final class GameSides
 	}
 
 	/**
-	 * @param previousSegment the segment before, null for the first one
-	 * @return the values the side has that the game ignores or reads differently,
-	 *         as Check and the segment dialog show them
-	 */
-	/**
 	 * On the inside of a curve, the side, its border and a wall barrier can reach
 	 * past the curve's center: the game then builds them with a negative radius,
 	 * so they cross over the center and fold over, the barrier inside out.
@@ -666,6 +661,11 @@ public final class GameSides
 		return String.format(java.util.Locale.US, "or set the %s to %.2f m or more", radius, reach);
 	}
 
+	/**
+	 * @param previousSegment the segment before, null for the first one
+	 * @return the values the side has that the game ignores or reads differently,
+	 *         as Check and the segment dialog show them
+	 */
 	public static java.util.List<Problem> problems(Segment segment, Segment previousSegment, boolean right, TrackContext trackContext)
 	{
 		java.util.List<Problem> problems = new ArrayList<Problem>();

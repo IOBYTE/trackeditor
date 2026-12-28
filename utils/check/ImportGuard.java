@@ -32,31 +32,35 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Keeps the track checker free of the editor's window code: it follows every
- * class TrackCheck can reach in the compiled classes (imports, fully qualified
- * names, and what those classes use in turn), and fails when any uses Swing,
- * AWT's windows, JOGL, the look and feel, the gui packages or TrackEditor. The
- * build runs it after making the jar; it can also be run from a class folder:
- * java -cp trackeditor.jar utils.check.ImportGuard
+ * Keeps the track checker and the import command free of the editor's window code:
+ * it follows every class TrackCheck, OsmTrackImport and RacewayImport (the import's
+ * steps, which the editor's dialog runs too) can reach in the compiled classes
+ * (imports, fully qualified names, and what those classes use in turn), and fails
+ * when any uses Swing, AWT's windows, JOGL, the look and feel, the gui packages or
+ * TrackEditor. The build runs it after making the jar; it can also be run from a
+ * class folder: java -cp trackeditor.jar utils.check.ImportGuard
  *
- * Exit codes: 0 none, 1 some (each listed with how TrackCheck reaches it), 2 it
- * couldn't run.
+ * Exit codes: 0 none, 1 some (each listed with how the checker or the import reaches
+ * it), 2 it couldn't run.
  */
 public final class ImportGuard
 {
 	// where the checker starts: everything it can reach must work without a window
-	private static final String[]	ROOTS		= { "utils/check/TrackCheck" };
+	private static final String[]	ROOTS		= { "utils/check/TrackCheck", "utils/OsmTrackImport", "utils/geo/RacewayImport" };
 
 	// what needs a window or is the editor's: by the start of the class's name
 	private static final String[]	FORBIDDEN	= { "javax/swing/", "java/awt/", "sun/awt/", "com/jogamp/", "javax/media/opengl/",
 		"com/jgoodies/", "gui/", "utils/TrackEditor" };
 
 	// AWT's classes that don't need a window: geometry, images, colors, drawing (the
-	// track's shapes draw themselves, also into images), and plain events
+	// track's shapes draw themselves, also into images; textures are made and copied in
+	// images: Image, what drawImage takes, and RenderingHints' keys; text written into
+	// an image: Font, FontMetrics, as the imagery's credit is), and plain events
 	private static final String[]	ALLOWED		= { "java/awt/geom/", "java/awt/image/", "java/awt/Point", "java/awt/Rectangle",
 		"java/awt/Dimension", "java/awt/Color", "java/awt/Shape", "java/awt/Polygon", "java/awt/Graphics", "java/awt/Graphics2D",
-		"java/awt/BasicStroke", "java/awt/Stroke", "java/awt/RenderingHints", "java/awt/event/ActionListener",
-		"java/awt/event/ActionEvent" };
+		"java/awt/BasicStroke", "java/awt/Stroke", "java/awt/RenderingHints", "java/awt/RenderingHints$Key", "java/awt/Image", "java/awt/Font",
+		"java/awt/FontMetrics",
+		"java/awt/event/ActionListener", "java/awt/event/ActionEvent" };
 
 	// a class's name in a descriptor or signature: Lname; or Lname<
 	private static final Pattern	DESCRIPTOR	= Pattern.compile("L([\\w/$]+)[;<]");
@@ -74,16 +78,16 @@ public final class ImportGuard
 				System.out.println(problem);
 			if (problems.isEmpty())
 			{
-				System.out.println("The track checker uses none of the editor's window code");
+				System.out.println("The track checker and the import use none of the editor's window code");
 				System.exit(0);
 			}
 			System.out.println(problems.size() + (problems.size() == 1 ? " use" : " uses")
-				+ " of the editor's window code by the track checker: it would need a display, or the editor's classes");
+				+ " of the editor's window code by the track checker or the import: it would need a display, or the editor's classes");
 			System.exit(1);
 		}
 		catch (IOException e)
 		{
-			System.err.println("Couldn't check the track checker's classes: " + e.getLocalizedMessage());
+			System.err.println("Couldn't check the track checker's and the import's classes: " + e.getLocalizedMessage());
 			System.exit(2);
 		}
 	}

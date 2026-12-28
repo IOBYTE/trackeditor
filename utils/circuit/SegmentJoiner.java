@@ -1,13 +1,10 @@
-package gui.view;
+package utils.circuit;
 
 import utils.check.TrackContext;
 
 import utils.SegmentVector;
-import utils.circuit.Curve;
-import utils.circuit.Segment;
-import utils.circuit.SegmentSide;
-import utils.circuit.Straight;
 import utils.undo.UndoDeleteSegment;
+import utils.undo.UndoInterface;
 
 /**
  * Joins a segment to the one after it, where they are two pieces of the same
@@ -55,12 +52,13 @@ public class SegmentJoiner
 
 	/**
 	 * Joins the segment to the one after it (see joinable): that one becomes both,
-	 * named name, and the first is taken out of the track.
+	 * named name, and the first is taken out of the track. The pit and camera
+	 * references to the first's name then name the joined one, when that's another name.
 	 *
 	 * @return the undo step for it (the caller adds it), or null if they can't be
 	 *         joined
 	 */
-	public static UndoDeleteSegment join(TrackContext editorFrame, Segment first, String name)
+	public static UndoInterface join(TrackContext editorFrame, Segment first, String name)
 	{
 		SegmentVector data = editorFrame.getTrackData().getSegments();
 		int pos = data.indexOf(first);
@@ -97,7 +95,29 @@ public class SegmentJoiner
 		second.setName(name);
 		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
 		undo.nextChanged();
-		return undo;
+		// the references to the first: they'd name a segment that's gone
+		final String firstName = first.getName();
+		if (firstName == null || firstName.equals(name))
+			return undo;
+		final utils.TrackData.SegmentReferences references = editorFrame.getTrackData().findSegmentReferences(firstName);
+		if (references.isEmpty())
+			return undo;
+		references.rename(name);
+		utils.undo.UndoGroup group = new utils.undo.UndoGroup();
+		group.add(undo);
+		group.add(new UndoInterface()
+		{
+			public void undo()
+			{
+				references.rename(firstName);
+			}
+
+			public void redo()
+			{
+				references.rename(name);
+			}
+		});
+		return group;
 	}
 
 	/** Gives the side the other's start values (where set; unset, it carries on as that one did) */

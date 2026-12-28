@@ -22,10 +22,10 @@ package utils.undo;
 
 
 /**
- * @author Charalampos Alexopoulos
+ * One undo step: an edit, which undo takes back and redo makes again. Undo keeps
+ * the steps (Undo.add).
  *
- * TODO To change the template for this generated type comment go to
- * Window - Preferences - Java - Code Style - Code Templates
+ * @author Charalampos Alexopoulos
  */
 public interface UndoInterface
 {

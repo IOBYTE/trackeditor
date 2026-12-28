@@ -13,7 +13,7 @@ import gui.EditorFrame;
 import utils.Properties;
 import utils.MutableString;
 
-public class Graphic3DProperties extends PropertyPanel
+public final class Graphic3DProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 

@@ -41,7 +41,7 @@ import utils.circuit.SideStrip;
  * edge, each with its start and end distances, its start and end widths and its
  * surface. A blank one of a pair is the other one all along.
  */
-public class SideStripsDialog extends JDialog
+public final class SideStripsDialog extends JDialog
 {
 	private static final long serialVersionUID	= 1L;
 	private final DefaultTableModel	model;

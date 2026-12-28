@@ -121,7 +121,7 @@ import utils.undo.UndoProperties;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class EditorFrame extends JFrame implements TrackContext
+public final class EditorFrame extends JFrame implements TrackContext
 {
 	private static final long serialVersionUID = 1L;
 
@@ -311,6 +311,8 @@ public class EditorFrame extends JFrame implements TrackContext
 	private final static String	CURSOR_COORDINATES					= "CursorCoordinates";
 	private boolean				cursorNames							= false;
 	private final static String	CURSOR_NAMES						= "CursorNames";
+	private boolean				colorLegend							= false;
+	private final static String	COLOR_LEGEND						= "ColorLegend";
 	private boolean				showCenterLine						= false;
 	private final static String	SHOW_CENTER_LINE					= "ShowCenterLine";
 	private boolean				showRoadEdges						= false;
@@ -357,6 +359,16 @@ public class EditorFrame extends JFrame implements TrackContext
 	private boolean				showOsmRoadEdges					= false;
 	private JCheckBoxMenuItem	showOsmRoadEdgesItem;
 	private final static String	SHOW_OSM_ROAD_EDGES					= "ShowOsmRoadEdges";
+	private boolean				showOsmVenue						= false;
+	private JCheckBoxMenuItem	showOsmVenueItem;
+	private final static String	SHOW_OSM_VENUE						= "ShowOsmVenue";
+	private boolean				showOsmSlopes						= false;
+	private JCheckBoxMenuItem	showOsmSlopesItem;
+	private final static String	SHOW_OSM_SLOPES						= "ShowOsmSlopes";
+	/** View > Show OpenStreetMap unknown areas: the areas tagged only area=yes (Barriers.UnknownArea) */
+	private boolean				showOsmUnknownAreas					= false;
+	private JCheckBoxMenuItem	showOsmUnknownAreasItem;
+	private final static String	SHOW_OSM_UNKNOWN_AREAS				= "ShowOsmUnknownAreas";
 	private boolean				checkDefaultObjects					= false;
 	private final static String	CHECK_DEFAULT_OBJECTS				= "CheckDefaultObjects";
 	// Speed Dreams: make acc files with accc like TORCS and CSR, not with trackgen -A
@@ -445,17 +457,20 @@ public class EditorFrame extends JFrame implements TrackContext
 		return view;
 	}
 
-	public class NewProjectInfo
+	/**
+	 * Draws the track again in the 2D view as its data is now, its shapes worked out
+	 * again: once an undo step has put its segments back (utils.undo.UndoPitGeneration).
+	 */
+	public void redrawCircuit()
 	{
-		public String	name;
-		public String	category;
-		public String	subcategory;
-		public int		version;
-		public String	path;
-		public String	author;
-		public String	email;
-		public String	copyright;
-		public String	description;
+		view.redrawCircuit();
+		view.invalidate();
+		view.repaint();
+	}
+
+	/** a new project's settings, as the New Project dialog sets them (utils.NewProject) */
+	public class NewProjectInfo extends utils.NewProject
+	{
 	}
 
 	public Rectangle2D.Double getBoundingRectangle()
@@ -540,10 +555,14 @@ public class EditorFrame extends JFrame implements TrackContext
 		interactiveFixes = preferences.getBoolean(INTERACTIVE_FIXES, false);
 		cursorCoordinates = preferences.getBoolean(CURSOR_COORDINATES, false);
 		cursorNames = preferences.getBoolean(CURSOR_NAMES, false);
+		colorLegend = preferences.getBoolean(COLOR_LEGEND, false);
 		showCenterLine = preferences.getBoolean(SHOW_CENTER_LINE, false);
 		showRoadEdges = preferences.getBoolean(SHOW_ROAD_EDGES, false);
 		showOsmCenterLine = preferences.getBoolean(SHOW_OSM_CENTER_LINE, false);
 		showOsmRoadEdges = preferences.getBoolean(SHOW_OSM_ROAD_EDGES, false);
+		showOsmVenue = preferences.getBoolean(SHOW_OSM_VENUE, false);
+		showOsmSlopes = preferences.getBoolean(SHOW_OSM_SLOPES, false);
+		showOsmUnknownAreas = preferences.getBoolean(SHOW_OSM_UNKNOWN_AREAS, false);
 		colorSegments = preferences.getBoolean(COLOR_SEGMENTS, false);
 		showMarshalPosts = preferences.getBoolean(SHOW_MARSHAL_POSTS, false);
 		showOsmKerbs = preferences.getBoolean(SHOW_OSM_KERBS, false);
@@ -557,6 +576,9 @@ public class EditorFrame extends JFrame implements TrackContext
 		tick(showRoadEdgesItem, showRoadEdges);
 		tick(showOsmCenterLineItem, showOsmCenterLine);
 		tick(showOsmRoadEdgesItem, showOsmRoadEdges);
+		tick(showOsmVenueItem, showOsmVenue);
+		tick(showOsmSlopesItem, showOsmSlopes);
+		tick(showOsmUnknownAreasItem, showOsmUnknownAreas);
 		tick(colorSegmentsItem, colorSegments);
 		tick(showMarshalPostsItem, showMarshalPosts);
 		tick(showOsmKerbsItem, showOsmKerbs);
@@ -732,7 +754,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	 *         tracks: the one set in Preferences, or the game's standard one when that
 	 *         exists; null for a game without one (see GameType.hasLocalTracks)
 	 */
-	/** @return the local directory of the game in use (see getLocalDirectory(GameType)) */
 	public String getLocalDirectory()
 	{
 		return getLocalDirectory(gameType);
@@ -1059,6 +1080,19 @@ public class EditorFrame extends JFrame implements TrackContext
 		preferences.putBoolean(CURSOR_NAMES, cursorNames);
 	}
 
+	/** @return whether the 2D view shows a legend of the colors of what it shows, in its top right corner */
+	public boolean getColorLegend()
+	{
+		return colorLegend;
+	}
+
+	public void setColorLegend(boolean value)
+	{
+		colorLegend = value;
+
+		preferences.putBoolean(COLOR_LEGEND, colorLegend);
+	}
+
 	/** @return whether the 2D view draws the track's center line */
 	public boolean getShowCenterLine()
 	{
@@ -1142,6 +1176,51 @@ public class EditorFrame extends JFrame implements TrackContext
 		showOsmRoadEdges = value;
 		tick(showOsmRoadEdgesItem, value);
 		preferences.putBoolean(SHOW_OSM_ROAD_EDGES, showOsmRoadEdges);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws the outline of OpenStreetMap's venue, the circuit's grounds (Import features' download) */
+	public boolean getShowOsmVenue()
+	{
+		return showOsmVenue;
+	}
+
+	public void setShowOsmVenue(boolean value)
+	{
+		showOsmVenue = value;
+		tick(showOsmVenueItem, value);
+		preferences.putBoolean(SHOW_OSM_VENUE, showOsmVenue);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws OpenStreetMap's embankments and cliffs (Import features' download) */
+	public boolean getShowOsmSlopes()
+	{
+		return showOsmSlopes;
+	}
+
+	public void setShowOsmSlopes(boolean value)
+	{
+		showOsmSlopes = value;
+		tick(showOsmSlopesItem, value);
+		preferences.putBoolean(SHOW_OSM_SLOPES, showOsmSlopes);
+		if (view != null)
+			view.repaint();
+	}
+
+	/** @return whether the 2D view draws the areas OpenStreetMap tags only area=yes (Import features' download) */
+	public boolean getShowOsmUnknownAreas()
+	{
+		return showOsmUnknownAreas;
+	}
+
+	public void setShowOsmUnknownAreas(boolean value)
+	{
+		showOsmUnknownAreas = value;
+		tick(showOsmUnknownAreasItem, value);
+		preferences.putBoolean(SHOW_OSM_UNKNOWN_AREAS, showOsmUnknownAreas);
 		if (view != null)
 			view.repaint();
 	}
@@ -1683,12 +1762,35 @@ public class EditorFrame extends JFrame implements TrackContext
 			JOptionPane.showMessageDialog(this, "File not found : " + trackFileName, "Project Open", JOptionPane.ERROR_MESSAGE);
 			return;
 		}
+		// last saved with another game, or CSR's experimental preference the other
+		// way: said before its track is read, as the game reads it, with an offer to
+		// change the preferences to the project's (put back if it can't be opened)
+		GameType oldGame = gameType;
+		boolean oldExperimental = variableBorderWidth;
+		String difference = projectSettingsDifference(gameType, variableBorderWidth, properties.getGameType(), properties.getVariableBorderWidth());
+		if (difference != null)
+		{
+			GameType projectGame = GameType.valueOf(properties.getGameType());
+			boolean projectExperimental = projectGame == GameType.CARS_SPORTS_RACING && properties.getVariableBorderWidth() != null
+				? properties.getVariableBorderWidth() : variableBorderWidth;
+			String[] options = { "Change Preferences", "Open As It Is", "Cancel" };
+			int choice = JOptionPane.showOptionDialog(this, difference + "\n\nChange the preferences to the project's ("
+				+ settingsName(projectGame, projectExperimental) + ")?", "Project Open", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+				options, options[0]);
+			if (choice != 0 && choice != 1)
+				return;
+			if (choice == 0)
+				useSettings(projectGame, projectExperimental);
+		}
 		Properties oldProperties = Properties.getInstance();
 		Properties.setInstance(properties);
 		if (!readFile(file))
 		{
-			// the current track is still open, so keep its project settings
+			// the current track is still open, so keep its project settings, and the
+			// preferences it was open with
 			Properties.setInstance(oldProperties);
+			if (gameType != oldGame || variableBorderWidth != oldExperimental)
+				useSettings(oldGame, oldExperimental);
 			return;
 		}
 		updateRecentFiles(projectFileName);
@@ -1696,6 +1798,91 @@ public class EditorFrame extends JFrame implements TrackContext
 		restoreView();
 
 		showTitle(projectFileName);
+	}
+
+	/**
+	 * How a project's game and CSR's experimental preference, as it was last saved
+	 * with them (storeGame), differ from the editor's, for openProject to say before
+	 * its track is read and offer to change the preferences to the project's. The
+	 * preference counts only for CSR, so for another game only the game is
+	 * compared. A project from before they were kept in it, or with a game this
+	 * editor doesn't know, differs in nothing.
+	 *
+	 * @param game the editor's game
+	 * @param experimental the editor's experimental CSR preference
+	 * @param projectGame the project's game (as GameType names it), null when it doesn't say
+	 * @param projectExperimental the project's experimental CSR preference, null when it doesn't say
+	 * @return what differs and what opening it as it is does, or null when nothing differs
+	 */
+	static String projectSettingsDifference(GameType game, boolean experimental, String projectGame, Boolean projectExperimental)
+	{
+		GameType saved;
+		try
+		{
+			saved = projectGame == null ? null : GameType.valueOf(projectGame);
+		}
+		catch (IllegalArgumentException e)
+		{
+			saved = null;
+		}
+		if (saved == null)
+			return null;
+		boolean csr = saved == GameType.CARS_SPORTS_RACING;
+		boolean savedExperimental = csr && projectExperimental != null ? projectExperimental : experimental;
+		boolean otherGame = saved != game, otherExperimental = csr && savedExperimental != experimental;
+		if (!otherGame && !otherExperimental)
+			return null;
+		StringBuilder b = new StringBuilder("This project was last saved for ").append(settingsName(saved, savedExperimental))
+			.append(", and the editor is set for ").append(settingsName(game, experimental)).append('.');
+		if (otherGame)
+			b.append("\nOpened as it is, its track is read the way ").append(game.getName()).append(" reads it, and saved for it.");
+		else if (savedExperimental)
+			b.append("\nOpened as it is, CSR's experimental parts aren't used while it's open: the track is built with the Main Track's width all round")
+				.append("\n(its file keeps its own widths), the experimental tools are hidden, and saving it keeps its Georeference in the project file.");
+		else
+			b.append("\nOpened as it is, CSR's experimental options and tools are on for a track made without them, and saving it keeps its")
+				.append("\nGeoreference in the track's file.");
+		return b.toString();
+	}
+
+	/**
+	 * A game and CSR's experimental preference as the editor says them, for the
+	 * warning when a project was saved with others (projectSettingsDifference).
+	 *
+	 * @param game a game
+	 * @param experimental CSR's experimental preference
+	 * @return the game's name, and for CSR whether the experimental preference is on
+	 */
+	private static String settingsName(GameType game, boolean experimental)
+	{
+		return game.getName() + (game == GameType.CARS_SPORTS_RACING ? (experimental ? " with the experimental preference on" : " with the experimental preference off")
+			: "");
+	}
+
+	/**
+	 * Sets the game and CSR's experimental preference, as Preferences does when they
+	 * change: the game's own directories, then its default surfaces and objects
+	 * (an open Default Surfaces or Default Objects window shows them). The open
+	 * track isn't read again: openProject reads its track next.
+	 *
+	 * @param game the game
+	 * @param experimental CSR's experimental preference
+	 */
+	private void useSettings(GameType game, boolean experimental)
+	{
+		String oldDataDirectory = getDataDirectory();
+		setGameType(game);
+		setVariableBorderWidthPreference(experimental);
+		readDefaultSurfaces();
+		readDefaultObjects();
+		String dataDirectory = getDataDirectory();
+		if (oldDataDirectory == null ? dataDirectory != null : !oldDataDirectory.equals(dataDirectory))
+		{
+			if (defaultSurfacesDialog != null)
+				defaultSurfacesDialog.refresh();
+			if (defaultObjectsDialog != null)
+				defaultObjectsDialog.refresh();
+		}
 	}
 
 	/**
@@ -1738,13 +1925,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	private void storeGame()
 	{
-		Properties.getInstance().setGameType(gameType.name());
-		Properties.getInstance().setVariableBorderWidth(variableBorderWidth);
-		if (trackData != null && trackData.getHeader() != null)
-			Properties.getInstance().setTrackVersion(trackData.getHeader().getVersion());
-		String built = utils.TrackEditor.jarCreated();
-		if (built != null)
-			Properties.getInstance().setEditorJarCreated(built);
+		ProjectFile.storeGame(Properties.getInstance(), gameType, variableBorderWidth, trackData);
 	}
 
 	/**
@@ -1754,10 +1935,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	private void storeGeoreference()
 	{
-		if (trackData == null)
-			return;
-		utils.circuit.Georeference g = trackData.getGeoreference();
-		Properties.getInstance().storeGeoreference(keepsGeoreference() || g == null || g.isEmpty() ? null : g);
+		ProjectFile.storeGeoreference(Properties.getInstance(), this);
 	}
 
 	/**
@@ -1944,9 +2122,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
-	 *
-	 */
-	/**
 	 * Saves the project file and the track xml.
 	 *
 	 * @return true only if both were written; on failure the user has been
@@ -1973,73 +2148,22 @@ public class EditorFrame extends JFrame implements TrackContext
 		// write a temporary file next to the project and only replace the
 		// project once it is complete, so a failure can't leave a broken one
 		Path target = Paths.get(filename).toAbsolutePath();
-		Path temp = target.resolveSibling(target.getFileName() + ".tmp");
 		boolean projectSaved = true;
-		try (FileOutputStream out = new FileOutputStream(temp.toFile()))
+		try
 		{
-			// XMLEncoder reports problems through this listener instead of throwing
-			final Exception[] encoderError = { null };
-			XMLEncoder encoder = new XMLEncoder(out);
-			encoder.setExceptionListener(new ExceptionListener()
-			{
-				public void exceptionThrown(Exception e)
-				{
-					if (encoderError[0] == null)
-						encoderError[0] = e;
-				}
+			ProjectFile.write(Properties.getInstance(), target, () -> {
+				storeView();
+				storePitGenerator();
+				storeGeoreference();
+				storeGame();
 			});
-			storeView();
-			storePitGenerator();
-			storeGeoreference();
-			storeGame();
-			encoder.writeObject(Properties.getInstance());
-			encoder.close();
-
-			if (encoderError[0] != null)
-				throw encoderError[0];
-		} catch (Exception e)
+		}
+		catch (Exception e)
 		{
 			projectSaved = false;
-			try
-			{
-				Files.deleteIfExists(temp);
-			}
-			catch (IOException e2)
-			{
-			}
 			JOptionPane.showMessageDialog(this,
 				"Couldn't write : " + filename + "\n\n" + e.getLocalizedMessage(),
 				"Save Project", JOptionPane.ERROR_MESSAGE);
-		}
-
-		if (projectSaved)
-		{
-			try
-			{
-				try
-				{
-					Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-				}
-				catch (IOException e)
-				{
-					// not every file system can replace atomically
-					Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-				}
-			}
-			catch (IOException e)
-			{
-				projectSaved = false;
-				try
-				{
-					Files.deleteIfExists(temp);
-				}
-				catch (IOException e2)
-				{
-				}
-				JOptionPane.showMessageDialog(this,
-					"Couldn't write : " + filename + "\n\n" + e.getLocalizedMessage(),
-					"Save Project", JOptionPane.ERROR_MESSAGE);
-			}
 		}
 
 		// a JPEG background keeps its scale and place in itself, for when it's chosen again
@@ -2066,9 +2190,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exit();
 		}
 	}
-	/**
-	 *
-	 */
+
 	/**
 	 * Imports a track from OpenStreetMap's raceway: the main circuit's center line
 	 * (its widths where OpenStreetMap has them), with the start where it's clicked,
@@ -2087,25 +2209,22 @@ public class EditorFrame extends JFrame implements TrackContext
 		createImported(dialog, imported, ", from OpenStreetMap", "Import Track from OpenStreetMap");
 	}
 
-	/** the track category an OpenStreetMap import starts in with the experimental CSR preference on */
-	private static final String	IMPORT_EXPERIMENTAL_CATEGORY	= "development";
-
 	/** the imported track as a new project, named after the track (with barriers when asked) */
 	private void createImported(OsmImportDialog dialog, utils.TrackFitter.Result imported, String from, String title)
 	{
 		NewProjectInfo newProjectInfo = new NewProjectInfo();
 		String name = dialog.getTrackName();
-		newProjectInfo.name = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
-		if (newProjectInfo.name.isEmpty())
-			newProjectInfo.name = "track";
+		newProjectInfo.name = utils.NewTrack.projectName(name);
 		newProjectInfo.description = name + from;
 		// with the experimental CSR preference on, it starts in CSR's development category
-		if (getCsrExperimental() && java.util.Arrays.asList(getGameType().getTrackCategories()).contains(IMPORT_EXPERIMENTAL_CATEGORY))
-			newProjectInfo.category = IMPORT_EXPERIMENTAL_CATEGORY;
+		if (getCsrExperimental() && java.util.Arrays.asList(getGameType().getTrackCategories()).contains(utils.NewTrack.IMPORT_EXPERIMENTAL_CATEGORY))
+			newProjectInfo.category = utils.NewTrack.IMPORT_EXPERIMENTAL_CATEGORY;
 		NewProjectDialog newProject = new NewProjectDialog(this, newProjectInfo);
 		newProject.setVisible(true);
 		if (!NewProjectDialog.APPROVE)
 			return;
+		// the project made, for the report's command file's section
+		dialog.setNewProject(newProjectInfo);
 
 		showTitle(null);
 		String kept = "";
@@ -2142,14 +2261,22 @@ public class EditorFrame extends JFrame implements TrackContext
 		refresh();
 		fitView();
 		String osmTime = dialog.osmTimestamp();
-		JOptionPane.showMessageDialog(this, "Imported " + name + ":\n" + imported.summary()
-			+ (osmTime != null ? "\nOpenStreetMap's data as of " + osmTime + "." : "") + kept, title, JOptionPane.INFORMATION_MESSAGE);
+		String message = "Imported " + name + ":\n" + imported.summary() + (osmTime != null ? "\nOpenStreetMap's data as of " + osmTime + "." : "") + kept;
+		// with Save report: the message, the downloads and what came of them, the elevation source, what Check finds now, how it was imported, and every
+		// value the import used as a command file's section (a command-line import can run it again), in the track's reports folder
+		String settings = dialog.importSettings(), parameters = dialog.importParameters(), downloads = dialog.downloadsReport();
+		String elevations = dialog.elevationReport();
+		ReportDialog.show(this, title, message, JOptionPane.INFORMATION_MESSAGE, Properties.getInstance().getPath(), "OSM track import", name,
+			() -> message + "\n\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nElevations\n" + elevations.replaceAll("(?m)^", "  ")
+				+ "\nCheck: " + utils.Reports.check(this)
+				+ (settings != null ? "\nHow it was imported\n" + settings.replaceAll("(?m)^", "  ") + "\n" : "")
+				+ (parameters != null ? "\nTo run it again (a command file's section)\n\n" + parameters : ""));
 		if (dialog.wantsBarriers())
 		{
 			// once the barriers are here, the track is imported again with segments
 			// ending where they end (rather than split afterwards), unless it's been
 			// changed since. The dialog waits for Download rather than starting it
-			final Imported built = new Imported(trackData, imported);
+			final utils.NewTrack.Imported built = new utils.NewTrack.Imported(trackData, imported);
 			built.settings = Properties.getInstance().getOsmImport();
 			importFeatures(false, (breaks, starts, zipped, corners, tolerance) -> rebuildImported(
 				(b, z) -> dialog.reimport(b, z, corners, tolerance), newProjectInfo, built, breaks, starts, zipped, corners, tolerance), null, true);
@@ -2197,115 +2324,28 @@ public class EditorFrame extends JFrame implements TrackContext
 		}).setVisible(true);
 	}
 
-	/** how far a barrier's end may move as the track is imported again and still be the same end, m */
-	private static final double	BREAK_MOVES	= 3;
-
-	/** an imported track, as it was built, and what the import made */
-	static final class Imported
-	{
-		utils.TrackData					track;
-		utils.TrackFitter.Result	result;
-		/** where it was asked to end segments, m along the data's center line */
-		final List<Double>				breaks	= new ArrayList<Double>();
-		/** where it was told the sides are zipped, from and to, m along the data's center line (TrackFitter.Options.zipped) */
-		final List<double[]>			zipped	= new ArrayList<double[]>();
-		/** how it was imported (Properties.getOsmImport), as first imported */
-		String							settings;
-
-		Imported(utils.TrackData track, utils.TrackFitter.Result result)
-		{
-			this.track = track;
-			this.result = result;
-		}
-	}
-
 	/**
 	 * Imports the track again, with segments that end at breaks, as the track
-	 * imported (built) was built, unless it's been changed since.
+	 * imported (built) was built, unless it's been changed since
+	 * (utils.NewTrack.again), as a new project's (createNewCircuit).
 	 *
 	 * @param reimport the import again, with breaks and where the sides are zipped,
 	 *            m along the data's center line
+	 * @param newProjectInfo the new project
 	 * @param built the track as imported, then as imported again
 	 * @param breaks where segments are to end, m along the track as it is
 	 * @param starts where its segments start along it, and the lap's length last, m
 	 * @param zipped where the sides are zipped (TrackFitter.Options.zipped), from and
 	 *            to, m along the track as it is: kept for the imports after
+	 * @param corners how the corners whose sides are zipped are fitted
+	 * @param tolerance how far their edges may be from the data's, m
 	 * @return whether it was imported again
 	 */
 	boolean rebuildImported(java.util.function.BiFunction<double[], double[], utils.TrackFitter.Result> reimport, NewProjectInfo newProjectInfo,
-		Imported built, double[] breaks, double[] starts, double[] zipped, utils.TrackFitter.Zipped corners, double tolerance)
+		utils.NewTrack.Imported built, double[] breaks, double[] starts, double[] zipped, utils.TrackFitter.Zipped corners, double tolerance)
 	{
-		utils.TrackFitter.Result first = built.result;
-		if (trackData != built.track || utils.undo.Undo.canUndo() || first.startsAlong == null
-			|| first.startsAlong.length != trackData.getSegments().size() + 1 || starts.length != first.startsAlong.length)
-			return false;
-		// where the ends are along the data's center line, segment by segment: the
-		// segments' lengths were nudged to close the track
-		// each moves the one asked for before it is near (the barrier's end moves a
-		// little with the segments), and the ones not found again stay
-		List<Double> asked = new ArrayList<Double>(built.breaks);
-		boolean[] moved = new boolean[asked.size()];
-		for (int b = 0; b < breaks.length; b++)
-		{
-			double d = first.dataAlong(starts, breaks[b]);
-			int near = -1;
-			for (int i = 0; i < built.breaks.size(); i++)
-				if (!moved[i] && Math.abs(built.breaks.get(i) - d) < BREAK_MOVES
-					&& (near < 0 || Math.abs(built.breaks.get(i) - d) < Math.abs(built.breaks.get(near) - d)))
-					near = i;
-			if (near >= 0)
-			{
-				asked.set(near, d);
-				moved[near] = true;
-			}
-			else
-				asked.add(d);
-		}
-		double[] onData = new double[asked.size()];
-		for (int i = 0; i < onData.length; i++)
-			onData[i] = asked.get(i);
-		// where the sides are zipped: where it was told before, and here
-		List<double[]> stretches = new ArrayList<double[]>(built.zipped);
-		for (int k = 0; zipped != null && k + 1 < zipped.length; k += 2)
-			stretches.add(new double[] { first.dataAlong(starts, zipped[k]), first.dataAlong(starts, zipped[k + 1]) });
-		double[] zippedOnData = new double[2 * stretches.size()];
-		for (int i = 0; i < stretches.size(); i++)
-		{
-			zippedOnData[2 * i] = stretches.get(i)[0];
-			zippedOnData[2 * i + 1] = stretches.get(i)[1];
-		}
-		utils.TrackFitter.Result again = reimport.apply(onData, zippedOnData.length == 0 ? null : zippedOnData);
-		if (again == null || again.segments.isEmpty())
-			return false;
-		// a new track's project settings, but its heights are still the import's, and
-		// it's still imported as it was, then again for the barriers
-		String elevationSource = Properties.getInstance().getElevationSource();
-		createNewCircuit(newProjectInfo, again);
-		Properties.getInstance().setElevationSource(elevationSource);
-		if (built.settings != null)
-			Properties.getInstance().setOsmImport(built.settings + "\nImported again for the barriers: segments ending at " + asked.size()
-				+ " barrier and kerb ends" + (stretches.isEmpty() ? "" : ", " + stretches.size() + " zipped stretches fitted as the zipped corners setting says")
-				+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")");
-		refresh();
-		built.track = trackData;
-		built.result = again;
-		built.breaks.clear();
-		built.breaks.addAll(asked);
-		built.zipped.clear();
-		built.zipped.addAll(stretches);
-		// what it was fitted to this time, for fitting it again later
-		utils.ImportRecord record = readImportRecord();
-		if (record != null)
-		{
-			record.breaks.clear();
-			record.breaks.addAll(asked);
-			record.zipped.clear();
-			record.zipped.addAll(stretches);
-			record.options.put("zippedCorners", corners.name());
-			record.options.put("zippedTolerance", tolerance);
-			keepImportRecord(record, again);
-		}
-		return true;
+		return utils.NewTrack.again(this, reimport, again -> createNewCircuit(newProjectInfo, again), this::refresh, built, breaks, starts, zipped, corners,
+			tolerance);
 	}
 
 	/** @return the import's record in the track's source folder (utils.ImportRecord), or null when there's none or it can't be read */
@@ -2330,24 +2370,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	 */
 	private boolean keepImportRecord(utils.ImportRecord record, utils.TrackFitter.Result result)
 	{
-		if (record == null || result == null || result.startsAlong == null || result.startsAlong.length != trackData.getSegments().size() + 1)
-			return false;
-		File file = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.ImportRecord.SAVED);
-		if (file == null)
-			return false;
-		record.setFit(utils.circuit.BarrierSides.segmentStarts(trackData.getSegments()), result.startsAlong);
-		try
-		{
-			File folder = file.getParentFile();
-			if (folder != null && !folder.isDirectory())
-				folder.mkdirs();
-			record.write(file);
-			return true;
-		}
-		catch (IOException e)
-		{
-			return false;
-		}
+		return utils.NewTrack.keepImportRecord(trackData, Properties.getInstance().getPath(), record, result);
 	}
 
 	/** how far the track as it is may be from the one the import record says was fitted (its lap, its segments' starts) and still be it, m */
@@ -2360,7 +2383,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	 *         center line's spline, utils.geo.RacewaySplines), in place, as one undo
 	 *         step; null when it can't be
 	 */
-	private OsmFeaturesDialog.Rebuild savedRefit(String[] why)
+	private utils.geo.FeaturesImport.Rebuild savedRefit(String[] why)
 	{
 		why[0] = null;
 		Properties p = Properties.getInstance();
@@ -2407,7 +2430,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				double d = saved.dataAlong(at);
 				int near = -1;
 				for (int i = 0; i < saved.breaks.size(); i++)
-					if (!moved[i] && Math.abs(saved.breaks.get(i) - d) < BREAK_MOVES
+					if (!moved[i] && Math.abs(saved.breaks.get(i) - d) < utils.NewTrack.BREAK_MOVES
 						&& (near < 0 || Math.abs(saved.breaks.get(i) - d) < Math.abs(saved.breaks.get(near) - d)))
 						near = i;
 				if (near >= 0)
@@ -2493,6 +2516,16 @@ public class EditorFrame extends JFrame implements TrackContext
 	{
 		final File file = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.ImportRecord.SAVED);
 		final RefitState was = new RefitState(this, before);
+		// the segments are all new: the pits named old ones (Properties > Pits), so the track has none now (a copy, the
+		// undo putting the old ones back)
+		utils.circuit.Pits pits = trackData.getMainTrack().getPits();
+		boolean pitsDeleted = pits != null && pits.getSide() != null;
+		if (pitsDeleted)
+		{
+			utils.circuit.Pits none = utils.undo.UndoPitGeneration.clonePits(pits);
+			PitLaneFit.clearPitsProperties(none);
+			trackData.getMainTrack().setPits(none);
+		}
 		SegmentVector track = new SegmentVector();
 		for (Segment segment : again.segments)
 			track.add(segment);
@@ -2505,7 +2538,9 @@ public class EditorFrame extends JFrame implements TrackContext
 			last.setHeightEnd(0);
 		}
 		trackData.getMainTrack().setWidth(again.typicalWidth);
-		trackData.setSegments(track);
+		// into the track's own list, not a new one in its place: the undo steps from
+		// before keep that list, and undoing this puts the old segments back in it
+		trackData.getSegments().replaceAll(track);
 		if (again.georeference != null)
 		{
 			trackData.setGeoreference(again.georeference);
@@ -2534,7 +2569,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		utils.TrackFitter.fitSidesToCurves(track, this);
 		String note = "\nFitted again from what the import kept, for Import features: segments ending at " + ends + " barrier and kerb ends"
 			+ (zippedCount == 0 ? "" : ", " + zippedCount + " zipped stretches fitted as " + corners.toString().toLowerCase(java.util.Locale.ROOT))
-			+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")";
+			+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")"
+			+ (pitsDeleted ? "; the pits deleted, their segments gone (make them again with " + OsmPitsDialog.TITLE + ")" : "");
 		Properties.getInstance().setOsmImport(was.osmImport + note);
 		refresh();
 		keepImportRecord(record, again);
@@ -2563,10 +2599,13 @@ public class EditorFrame extends JFrame implements TrackContext
 		final double						latitude, longitude, altitude;
 		final int							lanes;
 		final String						osmImport, record;
+		/** Properties > Pits as they were (the same object: fitting again sets a copy) */
+		final utils.circuit.Pits			pits;
 
 		RefitState(EditorFrame frame, String record)
 		{
 			TrackData data = frame.getTrackData();
+			pits = data.getMainTrack().getPits();
 			for (Segment s : data.getSegments())
 				segments.add(s);
 			width = data.getMainTrack().getWidth();
@@ -2582,16 +2621,16 @@ public class EditorFrame extends JFrame implements TrackContext
 		void restore(EditorFrame frame, File file)
 		{
 			TrackData data = frame.getTrackData();
-			SegmentVector copy = new SegmentVector();
-			for (Segment s : segments)
-				copy.add(s);
-			data.setSegments(copy);
+			// the same segments in the track's own list (the undo steps before and after
+			// fitting again keep it), linked one after another again
+			data.getSegments().replaceAll(segments);
 			data.getMainTrack().setWidth(width);
 			data.setGeoreference(georeference);
 			data.getLocalInfo().setLatitude(latitude);
 			data.getLocalInfo().setLongitude(longitude);
 			data.getLocalInfo().setAltitude(altitude);
 			data.getGraphic().getTerrainGeneration().setRoadLanes(lanes);
+			data.getMainTrack().setPits(pits);
 			Properties.getInstance().setOsmImport(osmImport);
 			if (file != null)
 				try
@@ -2617,7 +2656,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (!barriersShown())
 			return;
 		String[] why = new String[1];
-		OsmFeaturesDialog.Rebuild refit = trackData == null || trackData.getSegments().isEmpty() ? null : savedRefit(why);
+		utils.geo.FeaturesImport.Rebuild refit = trackData == null || trackData.getSegments().isEmpty() ? null : savedRefit(why);
 		importFeatures(now, refit, why[0], false);
 	}
 
@@ -2627,7 +2666,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	 * @param noRebuild why the track can't be fitted again, or null
 	 * @param afterImport just imported: fitted again once the barriers are in, without asking
 	 */
-	private void importFeatures(boolean now, OsmFeaturesDialog.Rebuild rebuild, String noRebuild, boolean afterImport)
+	private void importFeatures(boolean now, utils.geo.FeaturesImport.Rebuild rebuild, String noRebuild, boolean afterImport)
 	{
 		String problem = trackData == null || trackData.getSegments().isEmpty() ? "There's no track." : OsmFeaturesDialog.problem(this);
 		if (problem != null)
@@ -2704,25 +2743,14 @@ public class EditorFrame extends JFrame implements TrackContext
 		// image, saved view or pit generator settings, and its segment names start
 		// again at "straight 1" and "curve 1"
 		Properties.setInstance(new Properties());
-		SegmentVector track = new SegmentVector();
+		SegmentVector track;
 
 		if (imported != null)
-		{
-			// an imported track: its segments, with the surface and the sides the Main
-			// Track has (the later segments keep them)
-			for (Segment segment : imported.segments)
-				track.add(segment);
-			Segment first = track.get(0), last = track.get(track.size() - 1);
-			first.setSurface(MainTrack.DEFAULT_SURFACE);
-			// flat, unless the file has heights: then the segments set their edges' heights
-			if (!imported.hasHeights)
-			{
-				first.setHeightStart(0);
-				last.setHeightEnd(0);
-			}
-		}
+			// an imported track: its segments, with the surface and the sides the Main Track has
+			track = utils.NewTrack.importedSegments(imported);
 		else
 		{
+		track = new SegmentVector();
 
 		shape = new Straight();
 		shape.setLength(100);
@@ -2766,95 +2794,11 @@ public class EditorFrame extends JFrame implements TrackContext
 		Undo.clear();
 		closeTrackWindows();
 
-		trackData.getHeader().setName(newProjectInfo.name);
-		trackData.getHeader().setCategory(newProjectInfo.category);
-		trackData.getHeader().setSubcategory(newProjectInfo.subcategory);
-		trackData.getHeader().setVersion(newProjectInfo.version);
 		Properties.getInstance().setPath(newProjectInfo.path);
 		useTrackDataDirectory(TrackFolders.dataDirectoryOf(new File(newProjectInfo.path)));
-		trackData.getHeader().setAuthor(newProjectInfo.author);
-		trackData.getHeader().setEmail(newProjectInfo.email);
-		trackData.getHeader().setCopyright(newProjectInfo.copyright);
-		trackData.getHeader().setDescription(newProjectInfo.description);
-		// CSR, experimental: a track imported from OpenStreetMap is built in doubles, so
-		// the game's track ends where it starts as the import closed it (another track is
-		// left in floats, as an older one's 3D model was made from them)
-		// and its barrier walls are as thick as their widths where the sides taper (their
-		// widths square to the sides' edges, the walls mitred where they bend)
-		if (imported != null && getCsrExperimental())
-		{
-			trackData.getHeader().setLoaderPrecision(utils.circuit.Header.LOADER_PRECISION_DOUBLE);
-			trackData.getHeader().setWallWidth(utils.circuit.Header.WALL_WIDTH_EDGE);
-		}
-
-		trackData.getMainTrack().setProfilStepsLength(MainTrack.DEFAULT_PROFIL_STEPS_LENGTH);
-		// an imported track's segments set its width where it changes: this is its typical width
-		trackData.getMainTrack().setWidth(imported != null ? imported.typicalWidth : MainTrack.DEFAULT_WIDTH);
-		trackData.getMainTrack().setSurface(MainTrack.DEFAULT_SURFACE);
-		trackData.getMainTrack().getLeft().setNewTrackDefaults();
-		trackData.getMainTrack().getRight().setNewTrackDefaults();
-
-		// the game's surfaces and objects: the new track's surfaces are among them
-		trackData.setHasSurfacesEntity(true);
-		trackData.setHasSurfacesReference(true);
-		trackData.setHasObjectsEntity(true);
-		trackData.setHasObjectsReference(true);
-
-		trackData.setSegments(track);
-
-		// an imported track: no run-off folded over the center of a tight curve
-		if (imported != null)
-		{
-			// where it is on the earth, when the file says: the Georeference (TORCS
-			// reads it, CSR's file carries it), and Local Info's latitude and longitude
-			// for the sun (Speed Dreams and CSR)
-			if (imported.georeference != null)
-			{
-				trackData.setGeoreference(imported.georeference);
-				if (getGameType().hasSpeedDreamsExtensions())
-				{
-					trackData.getLocalInfo().setLatitude(imported.georeference.getLatitude());
-					trackData.getLocalInfo().setLongitude(imported.georeference.getLongitude());
-					if (!Double.isNaN(imported.georeference.getAltitude()))
-						trackData.getLocalInfo().setAltitude(Math.round(imported.georeference.getAltitude()));
-				}
-				// only TORCS's track file and CSR's experimental one have a Georeference
-				if (!keepsGeoreference())
-					imported.warnings.add(getGameType().getName() + "'s track file has no Georeference: the track's place on the earth is kept in the project file"
-						+ (getGameType().hasSpeedDreamsExtensions() ? ", and the start's latitude, longitude and altitude are set in Local Info." : "."));
-			}
-			// the half widths, only where they're used: with the experimental preference
-			// on, and a width that changes (else the Main Track's width is the track's)
-			boolean varies = imported.maxWidth > imported.minWidth;
-			if (imported.hasWidths && (!getVariableTrackWidth() || !varies))
-			{
-				for (Segment s : track)
-				{
-					s.setWidthStartLeft(Double.NaN);
-					s.setWidthStartRight(Double.NaN);
-					s.setWidthEndLeft(Double.NaN);
-					s.setWidthEndRight(Double.NaN);
-				}
-				// what the import said about them no longer applies
-				imported.warnings.removeIf(w -> w.contains("half width"));
-				// the heights were sampled at (or just inside) the data's edges: the banking
-				// is kept at the track's
-				imported.fitHeightsToWidth(trackData.getMainTrack().getWidth());
-				// (the experimental preference isn't advertised: only a version 4 track with it on
-				// already gets the widths it lacks)
-				if (varies)
-					imported.warnings.add(String.format(java.util.Locale.US, "The file's width varies from %s to %s m: the track is %s m wide all round "
-						+ "(the width most of it has)%s.", number(imported.minWidth), number(imported.maxWidth), number(trackData.getMainTrack().getWidth()),
-						getCsrExperimental() ? ", as variable widths need a version 4 track" : ""));
-			}
-			// CSR, experimental: a road whose width changes is built in lanes, so a line painted
-			// down its middle doesn't zigzag (Terrain Generation's road lanes)
-			if (imported.hasWidths && getCarsSportsRacing() && varies && getVariableTrackWidth())
-				trackData.getGraphic().getTerrainGeneration().setRoadLanes(utils.circuit.TerrainGeneration.suggestedRoadLanes(imported.maxWidth));
-			int narrowed = utils.TrackFitter.fitSidesToCurves(track, this);
-			if (narrowed > 0)
-				imported.warnings.add(narrowed + " curves have their inside side narrowed so it doesn't reach past the curve's center.");
-		}
+		// its header and Main Track, the segments, and for an import its place on the
+		// earth, its widths where they're used and its sides fitted to its curves
+		utils.NewTrack.make(this, newProjectInfo, track, imported);
 
 		documentIsModified = true;
    }
@@ -3040,6 +2984,24 @@ public class EditorFrame extends JFrame implements TrackContext
 			+ "from the OpenStreetMap import's " + utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED + " in the track's folder.</html>");
 		showOsmRoadEdgesItem.addActionListener(e -> setShowOsmRoadEdges(showOsmRoadEdgesItem.isSelected()));
 		viewMenu.add(showOsmRoadEdgesItem);
+		showOsmVenueItem = new JCheckBoxMenuItem("Show OpenStreetMap venue outline", showOsmVenue);
+		showOsmVenueItem.setToolTipText("<html>The outline of the circuit's grounds as OpenStreetMap maps them (leisure=sports_centre or leisure=stadium), a line:<br>"
+			+ "the one the track is inside, from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
+			+ " in the track's folder (a download from before has none: Download again).<br>Not every circuit has one mapped.</html>");
+		showOsmVenueItem.addActionListener(e -> setShowOsmVenue(showOsmVenueItem.isSelected()));
+		viewMenu.add(showOsmVenueItem);
+		showOsmSlopesItem = new JCheckBoxMenuItem("Show OpenStreetMap embankments and cliffs", showOsmSlopes);
+		showOsmSlopesItem.setToolTipText("<html>The steep slopes OpenStreetMap maps as lines (man_made=embankment, natural=cliff), brown, with ticks on the lower side<br>"
+			+ "(a cliff mapped as an area, its outline): from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
+			+ " in the track's folder (a download from before has none: Download again).</html>");
+		showOsmSlopesItem.addActionListener(e -> setShowOsmSlopes(showOsmSlopesItem.isSelected()));
+		viewMenu.add(showOsmSlopesItem);
+		showOsmUnknownAreasItem = new JCheckBoxMenuItem("Show OpenStreetMap unknown areas", showOsmUnknownAreas);
+		showOsmUnknownAreasItem.setToolTipText("<html>The areas OpenStreetMap tags with nothing saying what they are (area=yes, at most a name or notes), dashed blue:<br>"
+			+ "barriers missing their barrier tag (Suzuka's tire walls), grass, gravel, pads... Nothing is built from them. Right-click one for its size and tags.<br>"
+			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder (a download from before has none: Download again).</html>");
+		showOsmUnknownAreasItem.addActionListener(e -> setShowOsmUnknownAreas(showOsmUnknownAreasItem.isSelected()));
+		viewMenu.add(showOsmUnknownAreasItem);
 		showMarshalPostsItem = new JCheckBoxMenuItem("Show OpenStreetMap marshal posts", showMarshalPosts);
 		showMarshalPostsItem.setToolTipText("<html>The marshal posts OpenStreetMap has (motorsport=marshal_post), with their number or name:<br>"
 			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
@@ -3079,8 +3041,8 @@ public class EditorFrame extends JFrame implements TrackContext
 
 
 		showOsmSurfacesItem = new JCheckBoxMenuItem("Show OpenStreetMap surface areas", showOsmSurfaces);
-		showOsmSurfacesItem.setToolTipText("<html>The areas of ground with a surface OpenStreetMap has, filled in their surface's color between the road and the barriers<br>"
-			+ "(on the curbs and sides, where they give the sides their surfaces):<br>"
+		showOsmSurfacesItem.setToolTipText("<html>The areas of ground with a surface OpenStreetMap has, filled in their surface's color: strong between the road and the barriers<br>"
+			+ "(on the curbs and sides, where they give the sides their surfaces), faint elsewhere:<br>"
 			+ "grass green, sand yellow, gravel gray-brown, asphalt dark gray, concrete light gray, dirt brown<br>"
 			+ "(an area's surface tag, else landuse=grass, natural=sand and the like), as Import features gives the sides their surfaces from:<br>"
 			+ "from Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
@@ -3110,7 +3072,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		viewMenu.add(showOsmPitLanesItem);
 		showOsmServiceWaysItem = new JCheckBoxMenuItem("Show OpenStreetMap service roads and paths", showOsmServiceWays);
 		showOsmServiceWaysItem.setToolTipText("<html>The service roads (highway=service, track) in orange, and the paths (footway, path, cycleway...) dashed in brown,<br>"
-			+ "that OpenStreetMap has between the road and the barriers (on the curbs and sides): access roads, marshals' paths, sidewalks.<br>"
+			+ "that OpenStreetMap has: access roads, marshals' paths, sidewalks; strong between the road and the barriers (on the curbs and sides), faint elsewhere.<br>"
 			+ "They're only shown: they aren't part of the track.<br>"
 			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder (downloads from before need downloading again).</html>");
 		showOsmServiceWaysItem.addActionListener(e -> {
@@ -3136,7 +3098,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		});
 		viewMenu.add(showOsmMarkingsItem);
 		showOsmBarriersItem = new JCheckBoxMenuItem("Show OpenStreetMap barriers", false);
-		showOsmBarriersItem.setToolTipText("<html>OpenStreetMap's barriers as red lines; the same as the tool bar's barrier button.<br>"
+		showOsmBarriersItem.setToolTipText("<html>OpenStreetMap's barriers as red lines, those drawn as areas (their footprints, a tire wall's say) filled; the same as the tool bar's barrier button.<br>"
 			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED + " in the track's folder.</html>");
 		showOsmBarriersItem.addActionListener(e -> setOsmBarriersShown(showOsmBarriersItem.isSelected()));
 		viewMenu.add(showOsmBarriersItem);
@@ -3519,7 +3481,7 @@ public class EditorFrame extends JFrame implements TrackContext
 	/**
 	 * Segment &gt; Taper border ends (CSR, experimental): where a curb or a plan border
 	 * ends next to a side with no border, a short piece of that side tapers the border
-	 * to nothing, so there's no vertical gap where it ends (see BorderTapering).
+	 * to nothing, so there's no vertical gap where it ends (see utils.circuit.BorderTapering).
 	 */
 	private JMenuItem getTaperBorderEndsMenuItem()
 	{
@@ -3549,7 +3511,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			return;
 		}
 		utils.undo.UndoGroup undo = new utils.undo.UndoGroup();
-		int[] done = BorderTapering.apply(this, undo);
+		int[] done = utils.circuit.BorderTapering.apply(this, this::refresh, undo);
 		if (undo.isEmpty())
 		{
 			message(title, "Nothing to taper: no curb, plan border or wall ends with a width next to a side with no border.");
@@ -3699,7 +3661,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		return view3DButton;
 	}
 
-	public class View3DAction extends AbstractAction
+	public final class View3DAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -4058,6 +4020,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			setInteractiveFixes(preferencesDialog.getInteractiveFixes());
 			setCursorCoordinates(preferencesDialog.getCursorCoordinates());
 			setCursorNames(preferencesDialog.getCursorNames());
+			setColorLegend(preferencesDialog.getColorLegend());
 			setCheckDefaultObjects(preferencesDialog.getCheckDefaultObjects());
 			setSpeedDreamsAccWithAccc(preferencesDialog.getSpeedDreamsAccWithAccc());
 			// (redrawn below: the track's widths, the borders, and the segment dialog's
@@ -4263,11 +4226,6 @@ public class EditorFrame extends JFrame implements TrackContext
 		return exportAllMenuItem;
 	}
 	/**
-	 * This method initializes exportAllACCMenuItem
-	 *
-	 * @return javax.swing.JMenuItem
-	 */
-	/**
 	 * The acc exports are for every game: Speed Dreams trackgen makes acc files itself,
 	 * the others' accc makes them from trackgen's ac files.
 	 */
@@ -4282,7 +4240,11 @@ public class EditorFrame extends JFrame implements TrackContext
 		getExportACCWithRacelineMenuItem().setVisible(acc);
 		trackMapAction.update();
 	}
-
+	/**
+	 * This method initializes exportAllACCMenuItem
+	 *
+	 * @return javax.swing.JMenuItem
+	 */
 	private JMenuItem getExportAllACCMenuItem()
 	{
 		if (exportAllACCMenuItem == null)
@@ -4959,13 +4921,33 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	void buttonUndo_actionPerformed(ActionEvent e)
 	{
-		undoneOrRedone(Undo.undo());
+		String what = Undo.undoDescription();
+		try
+		{
+			undoneOrRedone(Undo.undo());
+		}
+		catch (RuntimeException ex)
+		{
+			ex.printStackTrace();
+			message("Undo", "Couldn't undo " + (what == null ? "the last change" : what) + ": " + ex
+				+ "\nIt's still the change to undo. The track may be partly changed: check it before saving.");
+		}
 		view.redrawCircuit();
 	}
 
 	void buttonRedo_actionPerformed(ActionEvent e)
 	{
-		undoneOrRedone(Undo.redo());
+		String what = Undo.redoDescription();
+		try
+		{
+			undoneOrRedone(Undo.redo());
+		}
+		catch (RuntimeException ex)
+		{
+			ex.printStackTrace();
+			message("Redo", "Couldn't redo " + (what == null ? "the last change undone" : what) + ": " + ex
+				+ "\nIt's still the change to redo. The track may be partly changed: check it before saving.");
+		}
 		view.redrawCircuit();
 	}
 
@@ -4991,8 +4973,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (step == null || trackData == null)
 			return;
 
-		// the invisible barriers are kept beside the track, not in it
-		if (!(step instanceof utils.undo.UndoInvisibleBarriers))
+		// the invisible barriers and your barrier types are kept beside the track, not in it
+		if (!(step instanceof utils.undo.UndoInvisibleBarriers) && !(step instanceof utils.undo.UndoSourceFile))
 			documentIsModified = true;
 		// the surfaces the segment dialog offers can have changed
 		if (step instanceof UndoProperties && view.segmentParamDialog != null)
@@ -5019,7 +5001,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		if (toggleButtonOsmBarriers == null)
 		{
 			toggleButtonOsmBarriers = new JToggleButton(osmBarriersIcon());
-			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines: the ones Features from OpenStreetMap<br>"
+			toggleButtonOsmBarriers.setToolTipText("<html>Show OpenStreetMap's barriers as red lines (those drawn as areas filled): the ones Features from OpenStreetMap<br>"
 				+ "downloaded for the track (File &gt; Import), where they are by its georeference</html>");
 			toggleButtonOsmBarriers.addActionListener(e -> setOsmBarriersShown(toggleButtonOsmBarriers.isSelected()));
 			updateExperimentalTools();
@@ -5069,14 +5051,17 @@ public class EditorFrame extends JFrame implements TrackContext
 			return false;
 		}
 		File invisibleFile = utils.SourceFolder.file(path, utils.geo.InvisibleBarriers.SAVED);
+		File typesFile = utils.SourceFolder.file(path, utils.geo.BarrierTypes.SAVED);
+		// (the invisible barriers' time last: saveInvisibleBarriers puts the new one there)
 		String key = file.getAbsolutePath() + "|" + file.lastModified() + "|" + geo.getLatitude() + "," + geo.getLongitude() + "," + geo.getHeading()
-			+ "|" + (invisibleFile == null ? 0 : invisibleFile.lastModified());
+			+ "|" + (typesFile == null ? 0 : typesFile.lastModified()) + "|" + (invisibleFile == null ? 0 : invisibleFile.lastModified());
 		if (key.equals(osmBarriersShown))
 			return true;
 		try
 		{
+			// (with your barrier types: Set barrier type)
 			List<utils.geo.Barriers.Barrier> barriers = utils.geo.Barriers.parse(new String(Files.readAllBytes(file.toPath()),
-				java.nio.charset.StandardCharsets.UTF_8));
+				java.nio.charset.StandardCharsets.UTF_8), utils.geo.BarrierTypes.read(typesFile));
 			utils.geo.Imagery.Frame frame = new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
 			List<double[][]> lines = new ArrayList<double[][]>();
 			for (utils.geo.Barriers.Barrier b : barriers)
@@ -5097,7 +5082,9 @@ public class EditorFrame extends JFrame implements TrackContext
 					List<double[]> points = new ArrayList<double[]>();
 					for (int i = 0; i < line.lat.length; i++)
 						points.add(frame.xy(line.lat[i], line.lon[i]));
-					invisible.add(new gui.view.CircuitView.Invisible(line.yours, points));
+					gui.view.CircuitView.Invisible shown = new gui.view.CircuitView.Invisible(line.yours, points);
+					shown.kind = line.kind;
+					invisible.add(shown);
 				}
 			}
 			catch (Exception ex)
@@ -5158,7 +5145,11 @@ public class EditorFrame extends JFrame implements TrackContext
 					lon[i] = ll[1];
 				}
 				if (lat.length >= 2)
-					kept.lines.add(new utils.geo.InvisibleBarriers.Line(line.yours, lat, lon));
+				{
+					utils.geo.InvisibleBarriers.Line l = new utils.geo.InvisibleBarriers.Line(line.yours, lat, lon);
+					l.kind = line.kind;
+					kept.lines.add(l);
+				}
 			}
 			for (double[][] ends : removed)
 			{
@@ -5184,6 +5175,15 @@ public class EditorFrame extends JFrame implements TrackContext
 
 	/** An invisible barriers edit undone or redone: the 2D view reads them again, where it's showing barriers. */
 	private void invisibleBarriersUndone()
+	{
+		osmBarriersShown = null;
+		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
+			showOsmBarriers(true);
+		view.repaint();
+	}
+
+	/** Your barrier types changed (Set barrier type): the 2D view reads the barriers again, where it's showing them. */
+	public void barrierTypesChanged()
 	{
 		osmBarriersShown = null;
 		if (toggleButtonOsmBarriers != null && toggleButtonOsmBarriers.isSelected())
@@ -5456,8 +5456,8 @@ public class EditorFrame extends JFrame implements TrackContext
 		return new ImageIcon(image);
 	}
 
-	/** @return the Show OpenStreetMap barriers button's picture: a red barrier line beside a road */
-	/**
+	/** @return the Show OpenStreetMap barriers button's picture: a red barrier line beside a road
+	 *
 	 * This method initializes drawInvisibleButton: draws an invisible barrier (the
 	 * tool bar's button after Move)
 	 */
@@ -6133,8 +6133,19 @@ public class EditorFrame extends JFrame implements TrackContext
 		importAction = new ImportAction("Track XML", null, "Track xml file", null);
 		exportAction = new ExportAction("Track XML", null, "Track xml file", null);
 
-		// undo and redo are greyed out when there is nothing to undo or redo
-		Undo.addListener(this::updateUndoActions);
+		// undo and redo are greyed out when there is nothing to undo or redo (on the
+		// event dispatch thread, wherever the step was added)
+		Undo.addListener(() -> {
+			if (SwingUtilities.isEventDispatchThread())
+				updateUndoActions();
+			else
+				SwingUtilities.invokeLater(this::updateUndoActions);
+		});
+		// the open segment dialog's step starts again after any other step
+		Undo.addStepListener(step -> {
+			if (view != null)
+				view.undoStepped(step);
+		});
 		Undo.setRecorder(this::recordEdit);
 		updateUndoActions();
 	}
@@ -6149,7 +6160,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		redoAction.putValue(javax.swing.Action.SHORT_DESCRIPTION, !Undo.canRedo() ? "Nothing to redo." : redo == null ? "Redo." : "Redo " + redo + ".");
 	}
 
-	public class UndoAction extends AbstractAction
+	public final class UndoAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6164,7 +6175,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			buttonUndo_actionPerformed(e);
 		}
 	}
-	public class RedoAction extends AbstractAction
+	public final class RedoAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6179,7 +6190,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			buttonRedo_actionPerformed(e);
 		}
 	}
-	public class DeleteAction extends AbstractAction
+	public final class DeleteAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6194,7 +6205,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonDelete_actionPerformed(e);
 		}
 	}
-	public class SubdivideAction extends AbstractAction
+	public final class SubdivideAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6210,7 +6221,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class DumpTextAction extends AbstractAction
+	public final class DumpTextAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6225,7 +6236,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			dumpText_actionPerformed(e);
 		}
 	}
-	public class DumpAC3DAction extends AbstractAction
+	public final class DumpAC3DAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6241,7 +6252,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class ZoomPlusAction extends AbstractAction
+	public final class ZoomPlusAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6256,7 +6267,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			buttonZoomPlus_actionPerformed(e);
 		}
 	}
-	public class ZoomOneAction extends AbstractAction
+	public final class ZoomOneAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6271,7 +6282,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			buttonZoomOne_actionPerformed(e);
 		}
 	}
-	public class ZoomMinusAction extends AbstractAction
+	public final class ZoomMinusAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6286,7 +6297,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			buttonZoomMinus_actionPerformed(e);
 		}
 	}
-	public class StraightAction extends AbstractAction
+	public final class StraightAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6301,7 +6312,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonCreateStraightSegment_actionPerformed(e);
 		}
 	}
-	public class RightAction extends AbstractAction
+	public final class RightAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6316,7 +6327,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonCreateRightSegment_actionPerformed(e);
 		}
 	}
-	public class LeftAction extends AbstractAction
+	public final class LeftAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6331,7 +6342,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonCreateLeftSegment_actionPerformed(e);
 		}
 	}
-	public class NewAction extends AbstractAction
+	public final class NewAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6346,7 +6357,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			newProjectDialog();
 		}
 	}
-	public class OpenAction extends AbstractAction
+	public final class OpenAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6361,7 +6372,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			openProject();
 		}
 	}
-	public class RecentAction extends AbstractAction
+	public final class RecentAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6376,7 +6387,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class SaveAction extends AbstractAction
+	public final class SaveAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6391,7 +6402,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			saveProject();
 		}
 	}
-	public class MoveAction extends AbstractAction
+	public final class MoveAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6406,7 +6417,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonMoveSegments_actionPerformed(e);
 		}
 	}
-	public class ShowArrowsAction extends AbstractAction
+	public final class ShowArrowsAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6421,7 +6432,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonShowArrow_actionPerformed(e);
 		}
 	}
-	public class ShowBackgroundAction extends AbstractAction
+	public final class ShowBackgroundAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6446,7 +6457,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonShowBackground_actionPerformed(e);
 		}
 	}
-	public class ShowObjectsAction extends AbstractAction
+	public final class ShowObjectsAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6469,7 +6480,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonShowObjects_actionPerformed(e);
 		}
 	}
-	public class ShowCamerasAction extends AbstractAction
+	public final class ShowCamerasAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6494,7 +6505,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			view.repaint();
 		}
 	}
-	public class ShowReliefsAction extends AbstractAction
+	public final class ShowReliefsAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6517,7 +6528,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			toggleButtonShowReliefs_actionPerformed(e);
 		}
 	}
-	public class HelpAction extends AbstractAction
+	public final class HelpAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6536,7 +6547,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			JOptionPane.showMessageDialog(null,msg,"About",type);
 		}
 	}
-	public class CheckAction extends AbstractAction
+	public final class CheckAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6581,7 +6592,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		return propertiesDialog != null && propertiesDialog.isVisible();
 	}
 
-	public class FinishLineAction extends AbstractAction
+	public final class FinishLineAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6627,14 +6638,6 @@ public class EditorFrame extends JFrame implements TrackContext
 	 * track can only be converted or not written, since TORCS can't load it.
 	 *
 	 * @return true to go on writing (in the version the track now has), false to abort
-	 */
-	/**
-	 * Asks before saving a track that has experimental values (variable track and
-	 * border widths, side heights...) without them: they're only written with CSR's
-	 * version 4 file and the experimental preference on (XmlWriter), so saving
-	 * otherwise drops them for good.
-	 *
-	 * @return whether to go on: nothing would be dropped, or the user said so
 	 */
 	private boolean confirmDropExperimental()
 	{
@@ -6892,7 +6895,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			return false;
 		}
 	}
-	public class ExportAllAction extends AbstractAction
+	public final class ExportAllAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6913,7 +6916,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				exportAc3d(null, false);
 		}
 	}
-	public class ExportAllACCAction extends AbstractAction
+	public final class ExportAllACCAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6934,7 +6937,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				exportAc3d(null, true);
 		}
 	}
-	public class ExportAllACCWithRacelineAction extends AbstractAction
+	public final class ExportAllACCWithRacelineAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6955,7 +6958,7 @@ public class EditorFrame extends JFrame implements TrackContext
 				exportAc3d(" -r", true);
 		}
 	}
-	public class ExportAC3Action extends AbstractAction
+	public final class ExportAC3Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6975,7 +6978,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(null, false);
 		}
 	}
-	public class ExportACCAction extends AbstractAction
+	public final class ExportACCAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -6995,7 +6998,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(null, true);
 		}
 	}
-	public class ExportACCWithRacelineAction extends AbstractAction
+	public final class ExportACCWithRacelineAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7016,7 +7019,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class ExportAC3E0Action extends AbstractAction
+	public final class ExportAC3E0Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7036,7 +7039,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(" -E 0", false);
 		}
 	}
-	public class ExportAC3E1Action extends AbstractAction
+	public final class ExportAC3E1Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7056,7 +7059,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(" -E 1", false);
 		}
 	}
-	public class ExportAC3E2Action extends AbstractAction
+	public final class ExportAC3E2Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7076,7 +7079,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(" -E 2", false);
 		}
 	}
-	public class ExportAC3E3Action extends AbstractAction
+	public final class ExportAC3E3Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7096,7 +7099,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(" -E 3", false);
 		}
 	}
-	public class ExportAC3E4Action extends AbstractAction
+	public final class ExportAC3E4Action extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7116,7 +7119,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			exportAc3d(" -E 4", false);
 		}
 	}
-	public class ExportAC3RacelineAction extends AbstractAction
+	public final class ExportAC3RacelineAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7219,7 +7222,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class PropertiesAction extends AbstractAction
+	public final class PropertiesAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7234,7 +7237,7 @@ public class EditorFrame extends JFrame implements TrackContext
 			propertiesDialog();
 		}
 	}
-	public class CalcDeltaAction extends AbstractAction
+	public final class CalcDeltaAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 
@@ -7250,7 +7253,7 @@ public class EditorFrame extends JFrame implements TrackContext
 		}
 	}
 
-	public class ImportAction extends AbstractAction
+	public final class ImportAction extends AbstractAction
 	{
 		private static final long serialVersionUID = 1L;
 

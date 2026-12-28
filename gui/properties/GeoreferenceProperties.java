@@ -12,7 +12,7 @@ import utils.circuit.Georeference;
  * first segment, and the heading there. Only TORCS's track file and CSR's
  * experimental one have it; for the other games it's kept in the project file.
  */
-public class GeoreferenceProperties extends PropertyPanel
+public final class GeoreferenceProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 

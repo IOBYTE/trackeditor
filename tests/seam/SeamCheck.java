@@ -248,7 +248,7 @@ public class SeamCheck
 			cuts.add(x);
 		}
 		Collections.reverse(cuts);
-		gui.view.SegmentSplitter splitter = new gui.view.SegmentSplitter(t);
+		utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(t);
 		int split = 0, lastS = -1;
 		double lastCut = 0;
 		for (double c : cuts)
@@ -269,7 +269,7 @@ public class SeamCheck
 		for (Segment next : after)
 		{
 			int at = sv.indexOf(next);
-			if (at >= 1 && gui.view.SegmentJoiner.join(t, sv.get(at - 1), next.getName()) != null)
+			if (at >= 1 && utils.circuit.SegmentJoiner.join(t, sv.get(at - 1), next.getName()) != null)
 				joined++;
 		}
 		return new int[] { split, joined };

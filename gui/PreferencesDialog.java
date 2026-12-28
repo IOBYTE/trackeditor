@@ -19,7 +19,7 @@ import javax.swing.WindowConstants;
 import utils.GameType;
 import utils.check.TrackFolders;
 
-public class PreferencesDialog extends JDialog
+public final class PreferencesDialog extends JDialog
 {
 	private static final long serialVersionUID = 1L;
 
@@ -43,6 +43,7 @@ public class PreferencesDialog extends JDialog
 	private JCheckBox			interactiveFixesCheckBox	= null;
 	private JCheckBox			cursorCoordinatesCheckBox	= null;
 	private JCheckBox			cursorNamesCheckBox			= null;
+	private JCheckBox			colorLegendCheckBox			= null;
 	private JCheckBox			checkDefaultObjectsCheckBox	= null;
 	private JCheckBox			speedDreamsAccCheckBox		= null;
 	private JCheckBox			variableBorderCheckBox		= null;
@@ -81,7 +82,7 @@ public class PreferencesDialog extends JDialog
 	{
 		this.setContentPane(getJPanel());
 		// the panel's width plus the dialog's borders
-		this.setSize(fieldX + FIELD_WIDTH + 5 + BUTTON_WIDTH + GAP + 16, 411);
+		this.setSize(fieldX + FIELD_WIDTH + 5 + BUTTON_WIDTH + GAP + 16, 433);
 		this.setModal(true);
 		this.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 		this.setResizable(false);
@@ -119,7 +120,7 @@ public class PreferencesDialog extends JDialog
 			recentFilesMaxLabel.setBounds(10, 142, 190, 23);
 			recentFilesMaxLabel.setText("Recent Files Maximum");
 			gameTypeLabel = new JLabel();
-			gameTypeLabel.setBounds(10, 260, 190, 23);
+			gameTypeLabel.setBounds(10, 282, 190, 23);
 			gameTypeLabel.setText("Game");
 			layOutLabels();
 			jPanel = new JPanel();
@@ -142,6 +143,7 @@ public class PreferencesDialog extends JDialog
 			jPanel.add(getInteractiveFixesCheckBox(), null);
 			jPanel.add(getCursorCoordinatesCheckBox(), null);
 			jPanel.add(getCursorNamesCheckBox(), null);
+			jPanel.add(getColorLegendCheckBox(), null);
 			jPanel.add(getCheckDefaultObjectsCheckBox(), null);
 			jPanel.add(getGameTypeComboBox(), null);
 			jPanel.add(getSpeedDreamsAccCheckBox(), null);
@@ -462,12 +464,26 @@ public class PreferencesDialog extends JDialog
 		return cursorNamesCheckBox;
 	}
 
+	private JCheckBox getColorLegendCheckBox()
+	{
+		if (colorLegendCheckBox == null)
+		{
+			colorLegendCheckBox = new JCheckBox();
+			colorLegendCheckBox.setBounds(fieldX, 238, 290, 23);
+			colorLegendCheckBox.setText("Color Legend");
+			colorLegendCheckBox.setToolTipText("In the 2D view's top right corner, what each color of what it shows is (the View menu's Show items, "
+				+ "the barriers, buildings, trees, cameras, objects and reliefs)");
+			colorLegendCheckBox.setSelected(editorFrame.getColorLegend());
+		}
+		return colorLegendCheckBox;
+	}
+
 	private JCheckBox getCheckDefaultObjectsCheckBox()
 	{
 		if (checkDefaultObjectsCheckBox == null)
 		{
 			checkDefaultObjectsCheckBox = new JCheckBox();
-			checkDefaultObjectsCheckBox.setBounds(fieldX, 238, 290, 23);
+			checkDefaultObjectsCheckBox.setBounds(fieldX, 260, 290, 23);
 			checkDefaultObjectsCheckBox.setText("Check Default Objects");
 			checkDefaultObjectsCheckBox.setSelected(editorFrame.getCheckDefaultObjects());
 		}
@@ -480,7 +496,7 @@ public class PreferencesDialog extends JDialog
 		if (speedDreamsAccCheckBox == null)
 		{
 			speedDreamsAccCheckBox = new JCheckBox();
-			speedDreamsAccCheckBox.setBounds(fieldX, 282, 290, 23);
+			speedDreamsAccCheckBox.setBounds(fieldX, 304, 290, 23);
 			speedDreamsAccCheckBox.setText("Speed Dreams: make .acc files with accc");
 			speedDreamsAccCheckBox.setToolTipText("Run trackgen and then sd2-accc with the track's ACC settings " +
 				"(Properties > Terrain > ACC), like TORCS and CSR, instead of trackgen -A");
@@ -495,7 +511,7 @@ public class PreferencesDialog extends JDialog
 		if (variableBorderCheckBox == null)
 		{
 			variableBorderCheckBox = new JCheckBox();
-			variableBorderCheckBox.setBounds(fieldX, 304, 400, 23);
+			variableBorderCheckBox.setBounds(fieldX, 326, 400, 23);
 			variableBorderCheckBox.setText("CSR: variable-width track and borders (experimental)");
 			variableBorderCheckBox.setToolTipText("<html>CSR's version 4 tracks: a segment's track can have a start and an end width "
 				+ "on each side of its center line<br>(width start left, width start right, width end left, width end right), "
@@ -512,7 +528,7 @@ public class PreferencesDialog extends JDialog
 		if (gameTypeComboBox == null)
 		{
 			gameTypeComboBox = new JComboBox<GameType>(GameType.values());
-			gameTypeComboBox.setBounds(fieldX, 260, 170, 23);
+			gameTypeComboBox.setBounds(fieldX, 282, 170, 23);
 			gameTypeComboBox.setSelectedItem(editorFrame.getGameType());
 			gameTypeComboBox.addItemListener(new java.awt.event.ItemListener()
 			{
@@ -548,7 +564,7 @@ public class PreferencesDialog extends JDialog
 			okButton = new JButton();
 			// Ok and Cancel centered under the fields
 			int middle = (fieldX + FIELD_WIDTH + 5 + BUTTON_WIDTH + GAP) / 2;
-			okButton.setBounds(middle - 78 - 40, 336, 78, 25);
+			okButton.setBounds(middle - 78 - 40, 358, 78, 25);
 			okButton.setText("Ok");
 			okButton.addActionListener(new ActionListener()
 			{
@@ -567,7 +583,7 @@ public class PreferencesDialog extends JDialog
 		{
 			cancelButton = new JButton();
 			int middle = (fieldX + FIELD_WIDTH + 5 + BUTTON_WIDTH + GAP) / 2;
-			cancelButton.setBounds(middle + 40, 336, 78, 25);
+			cancelButton.setBounds(middle + 40, 358, 78, 25);
 			cancelButton.setText("Cancel");
 			cancelButton.addActionListener(new ActionListener()
 			{
@@ -724,6 +740,11 @@ public class PreferencesDialog extends JDialog
 	public boolean getCursorNames()
 	{
 		return getCursorNamesCheckBox().isSelected();
+	}
+
+	public boolean getColorLegend()
+	{
+		return getColorLegendCheckBox().isSelected();
 	}
 
 	public boolean getCheckDefaultObjects()

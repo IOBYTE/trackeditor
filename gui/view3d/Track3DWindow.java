@@ -827,7 +827,7 @@ public class Track3DWindow extends JFrame
 		}
 		if (near == null)
 			return;
-		double ground = track.heightG(near, (float) x, (float) y);
+		double ground = track.shapeG(near, (float) x, (float) y);
 		if (Double.isNaN(ground) || Double.isInfinite(ground))
 			ground = (near.vertex[GameTrack.TR_SL][2] + near.vertex[GameTrack.TR_SR][2]) / 2;
 		double scale = renderer.getHeightScale();

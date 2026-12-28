@@ -26,10 +26,12 @@ import utils.circuit.Segment;
 
 
 /**
- * @author Charalampos Alexopoulos
+ * The undo step for adding a segment (the 2D view's new straight and curves): undo
+ * takes it out of the track, and puts the name counters back to what they were
+ * before it was named; redo puts it back where it was, and the counters as they
+ * were when it was undone.
  *
- * TODO To change the template for this generated type comment go to
- * Window - Preferences - Java - Code Style - Code Templates
+ * @author Charalampos Alexopoulos
  */
 public class UndoAddSegment implements UndoInterface
 {
@@ -66,7 +68,7 @@ public class UndoAddSegment implements UndoInterface
 	}
 
 	/* (non-Javadoc)
-	 * @see undo.UndoInterface#undo()
+	 * @see utils.undo.UndoInterface#undo()
 	 */
 	public void undo()
 	{
@@ -85,7 +87,7 @@ public class UndoAddSegment implements UndoInterface
 	}
 
 	/* (non-Javadoc)
-	 * @see undo.UndoInterface#redo()
+	 * @see utils.undo.UndoInterface#redo()
 	 */
 	public void redo()
 	{

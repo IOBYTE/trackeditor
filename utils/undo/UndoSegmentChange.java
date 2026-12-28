@@ -26,10 +26,14 @@ import utils.SegmentVector;
 import utils.circuit.Segment;
 
 /**
- * @author Charalampos Alexopoulos
+ * The undo step for a change to a segment's values in place (the segment dialog,
+ * Import features' barriers and borders, a piece SegmentCuts renames): undo puts
+ * back the values it had when the step was made, redo the ones it had when it was
+ * undone. The segment is found by its uid, so segments inserted or removed before
+ * it since don't lose it. When the change renames it, the pit and camera
+ * references to it follow (see renames).
  *
- * TODO To change the template for this generated type comment go to
- * Window - Preferences - Java - Code Style - Code Templates
+ * @author Charalampos Alexopoulos
  */
 public class UndoSegmentChange implements UndoInterface
 {
@@ -46,8 +50,9 @@ public class UndoSegmentChange implements UndoInterface
 	private Segment 		clone;
 	private int 			pos;
 	private long			uid;
-	// the renames in the segment dialog, in order; their references are the
-	// only ones undo and redo change
+	// the renames made with the step (startRename: the segment dialog, SegmentCuts),
+	// in order: undo and redo rename just their references. With none, they rename
+	// every pit and camera reference to the segment's name, when they change its name
 	private java.util.List<Rename>	renames	= new java.util.ArrayList<Rename>();
 
 	/** One rename: the references to the segment when it started, and its names. */
@@ -73,7 +78,10 @@ public class UndoSegmentChange implements UndoInterface
 	}
 
 	/**
-	 * 
+	 * Call before the change.
+	 *
+	 * @param editorFrame the track the segment is in
+	 * @param segment the segment about to be changed
 	 */
 	public UndoSegmentChange(TrackContext editorFrame, Segment segment)
 	{

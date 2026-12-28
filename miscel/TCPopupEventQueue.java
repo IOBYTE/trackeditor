@@ -89,7 +89,7 @@ public class TCPopupEventQueue extends EventQueue {
 		}
 		public abstract void actionPerformed(ActionEvent e);
 	}
-	public class CutAction extends BasicAction {
+	public final class CutAction extends BasicAction {
 		private static final long serialVersionUID = 1L;
 
 		public CutAction(String text, Icon icon) {
@@ -103,7 +103,7 @@ public class TCPopupEventQueue extends EventQueue {
 			return comp != null && comp.isEnabled() && comp.isEditable() && comp.getSelectedText() != null;
 		}
 	}
-	public class CopyAction extends BasicAction{
+	public final class CopyAction extends BasicAction{
 		private static final long serialVersionUID = 1L;
 
 		public CopyAction(String text, Icon icon){
@@ -117,7 +117,7 @@ public class TCPopupEventQueue extends EventQueue {
 			return comp != null && comp.getSelectedText() != null;
 		}
 	}
-	public class PasteAction extends BasicAction{
+	public final class PasteAction extends BasicAction{
 		private static final long serialVersionUID = 1L;
 
 		public PasteAction(String text, Icon icon){
@@ -143,7 +143,7 @@ public class TCPopupEventQueue extends EventQueue {
 			}
 		}
 	}
-	public class SelectAllAction extends BasicAction{
+	public final class SelectAllAction extends BasicAction{
 		private static final long serialVersionUID = 1L;
 
 		public SelectAllAction(String text, Icon icon){

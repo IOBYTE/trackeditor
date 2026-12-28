@@ -8,7 +8,10 @@ import java.util.List;
  */
 public class UndoGroup implements UndoInterface
 {
-	/** @return what undoing it undoes: its first step's, for the Undo and Redo buttons' tooltips */
+	/**
+	 * @return what undoing it undoes: the description of its first step that has one,
+	 *         for the Undo and Redo buttons' tooltips; null when none has
+	 */
 	@Override
 	public String getDescription()
 	{
@@ -31,17 +34,65 @@ public class UndoGroup implements UndoInterface
 		return steps.isEmpty();
 	}
 
+	/** @return how many steps it has */
+	public int size()
+	{
+		return steps.size();
+	}
+
+	/**
+	 * Undoes its steps, last first. When one fails, the ones after it that it undid
+	 * are done again, so the group is undone whole or not at all, and the failure is
+	 * passed on (the one that failed is as its own undo left it).
+	 */
 	@Override
 	public void undo()
 	{
 		for (int i = steps.size() - 1; i >= 0; i--)
-			steps.get(i).undo();
+		{
+			try
+			{
+				steps.get(i).undo();
+			}
+			catch (RuntimeException e)
+			{
+				for (int k = i + 1; k < steps.size(); k++)
+					try
+					{
+						steps.get(k).redo();
+					}
+					catch (RuntimeException again)
+					{
+						e.addSuppressed(again);
+					}
+				throw e;
+			}
+		}
 	}
 
+	/** Redoes its steps, first first: as undo, when one fails the ones before it are undone again. */
 	@Override
 	public void redo()
 	{
-		for (UndoInterface step : steps)
-			step.redo();
+		for (int i = 0; i < steps.size(); i++)
+		{
+			try
+			{
+				steps.get(i).redo();
+			}
+			catch (RuntimeException e)
+			{
+				for (int k = i - 1; k >= 0; k--)
+					try
+					{
+						steps.get(k).undo();
+					}
+					catch (RuntimeException again)
+					{
+						e.addSuppressed(again);
+					}
+				throw e;
+			}
+		}
 	}
 }

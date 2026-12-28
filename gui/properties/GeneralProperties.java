@@ -37,7 +37,7 @@ import utils.MutableString;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class GeneralProperties extends PropertyPanel
+public final class GeneralProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 
@@ -172,7 +172,8 @@ public class GeneralProperties extends PropertyPanel
 	{
 		if (categoryComboBox == null)
 		{
-			String[] items = getEditorFrame().getGameType().getTrackCategories();
+			// (CSR's experimental category too, with its experimental preference on)
+			String[] items = getEditorFrame().getGameType().getTrackCategories(getEditorFrame().getCsrExperimental());
 			categoryComboBox = new JComboBox<String>(items);
 			categoryComboBox.setBounds(130, 64, 125, 23);
 			selectItem(categoryComboBox, getEditorFrame().getTrackData().getHeader().getCategory());

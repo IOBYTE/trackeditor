@@ -326,9 +326,17 @@ public class TrackCrossing
 		return new PlanPoint(xy[0], xy[1]);
 	}
 
-	private double heightL(Seg segment, double toStart, double toRight)
+	/**
+	 * RtTrackHeightL as trackgen builds the track: without the surface's roughness.
+	 *
+	 * @param segment the segment the point is on
+	 * @param toStart how far along it
+	 * @param toRight how far from its right edge
+	 * @return the height (GameTrack.shapeL)
+	 */
+	private double shapeL(Seg segment, double toStart, double toRight)
 	{
-		return track.heightL(segment, (float) toStart, (float) toRight);
+		return track.shapeL(segment, (float) toStart, (float) toRight);
 	}
 
 	private PlanPoint getTrackCenterPoint(Seg segment, double toStart, double[] height)
@@ -336,7 +344,7 @@ public class TrackCrossing
 		float toRight = GameTrack.width(segment, (float) toStart) / 2.0f;
 		PlanPoint point = localToGlobal(segment, toStart, toRight);
 		if (height != null)
-			height[0] = heightL(segment, (float) toStart, toRight);
+			height[0] = shapeL(segment, (float) toStart, toRight);
 		return point;
 	}
 
@@ -739,7 +747,7 @@ public class TrackCrossing
 		PlanPoint xy = localToGlobal(segment, toStart, toRight);
 		point.x = xy.x;
 		point.y = xy.y;
-		point.z = heightL(segment, toStart, toRight);
+		point.z = shapeL(segment, toStart, toRight);
 		point.distance = 0.0;
 		point.minimumSurfaceZ = point.z;
 		point.maximumSurfaceZ = point.z;
@@ -779,7 +787,7 @@ public class TrackCrossing
 			PlanPoint xy = localToGlobal(outerSegment, toStart, edgeToRight);
 			point.x = xy.x;
 			point.y = xy.y;
-			point.z = heightL(outerSegment, toStart, edgeToRight);
+			point.z = shapeL(outerSegment, toStart, edgeToRight);
 		}
 		double[] minMax = { DBL_MAX, -DBL_MAX };
 		includeSegmentSurfaceHeights(mainSegment, toStart, minMax);

@@ -47,7 +47,7 @@ import bsh.Interpreter;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class SegmentSideProperties extends JPanel implements SliderListener
+public final class SegmentSideProperties extends JPanel implements SliderListener
 {
 	private static final long serialVersionUID = 1L;
 
@@ -194,24 +194,20 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	public SegmentSideProperties(SegmentEditorDlg parent, Segment segment, SegmentSide side)
 	{
 		this.parent = parent;
-		
+
 		// add new surfaces from Surfaces
 		addDefaultSurfaces(sideSurfaceVector, sideSurfaceItems);
 		addDefaultSurfaces(borderSurfaceVector, borderSurfaceItems);
 		addDefaultSurfaces(barrierSurfaceVector, barrierSurfaceItems);
 		addDefaultSurfaces(bStripSurfaceVector, borderSurfaceItems);
 		addDefaultSurfaces(bStripFenceSurfaceVector, barrierSurfaceItems);
-		
+
 		// the dialog shows the segment again once its panels exist, with the fixes
 		setSide(segment, side, false);
 		initialize();
 	}
 
-	/**
-	 * This method initializes this
-	 *
-	 * @return void
-	 */
+	/** Makes the panel's controls and lays them out */
 	private void initialize()
 	{
 		titleLabel = new JLabel();
@@ -614,11 +610,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return barrierSurfaceComboBox;
 	}
 	/**
-	 * This method initializes barrierStyleComboBox
-	 *
-	 * @return javax.swing.JComboBox
-	 */
-	/**
 	 * @return the barrier styles for the current game type. Only a Speed Dreams track
 	 * gets fence1/fence2 or no barrier, but a style already set (read from a Speed Dreams
 	 * track) stays listed so viewing the segment doesn't change it.
@@ -651,6 +642,11 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return basicBarrierStyleItems;
 	}
 
+	/**
+	 * This method initializes barrierStyleComboBox
+	 *
+	 * @return javax.swing.JComboBox
+	 */
 	private JComboBox<String> getBarrierStyleComboBox()
 	{
 		if (barrierStyleComboBox == null)
@@ -1591,11 +1587,6 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	}
 
 	/**
-	 * @return where the side's tangent sliders go: away from the track, past its
-	 *         height sliders on the left side, past its width sliders on the right
-	 *         (between the side's sliders and the barrier's)
-	 */
-	/**
 	 * CSR, experimental: the tabs over the side's column, one for the side itself and
 	 * one for each of its strips with surfaces of their own (SideStrip), and one to add
 	 * a strip. Only the tabs show: what each is about shows under them in the column.
@@ -1932,6 +1923,11 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		return stripRemoveButton;
 	}
 
+	/**
+	 * @return where the side's tangent sliders go: away from the track, past its
+	 *         height sliders on the left side, past its width sliders on the right
+	 *         (between the side's sliders and the barrier's)
+	 */
 	private int tangentX()
 	{
 		return side.isRight() ? 523 : 193;
@@ -2506,17 +2502,12 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 	{
 	}
 
-	/**
-	 * @return Returns the titleLabel.
-	 */
+	/** @return the side's title at the top ("Left" or "Right") */
 	public String getTitle()
 	{
 		return titleLabel.getText();
 	}
-	/**
-	 * @param titleLabel
-	 *            The titleLabel to set.
-	 */
+	/** @param title the side's title at the top ("Left" or "Right") */
 	public void setTitle(String title)
 	{
 		this.titleLabel.setText(title);
@@ -2712,7 +2703,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 		// update border
 		surface = this.side.getBorderSurface();
-		addSurface(borderSurfaceVector, surface);	
+		addSurface(borderSurfaceVector, surface);
 
 		if (surface != null && !surface.isEmpty())
 			this.getBorderSurfaceComboBox().setSelectedItem(surface);
@@ -2774,7 +2765,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			this.getBarrierSurfaceComboBox().setSelectedItem(surface);
 		else
 			this.getBarrierSurfaceComboBox().setSelectedIndex(-1);
-		
+
 		this.getBarrierHeightSlider().setValue(side.getBarrierHeight());
 		this.getBarrierWidthSlider().setValue(side.getBarrierWidth());
 
@@ -2973,7 +2964,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			break;
 		}
 	}
-	
+
 	private void checkBarrierWall(Segment segment, SegmentSide side)
 	{
 		// fix up bad value (width should not be 0)
@@ -3102,7 +3093,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return side.getBarrierHeight();
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBarrierHeight(parent.editorFrame) : segment.getValidLeftBarrierHeight(parent.editorFrame);
 	}
 
@@ -3112,7 +3103,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " height " + side.getBarrierHeight();
 		}
-		
+
 		return " inherited height " + getBarrierHeight(segment, side);
 	}
 
@@ -3122,7 +3113,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return side.getBarrierWidth();
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBarrierWidth(parent.editorFrame) : segment.getValidLeftBarrierWidth(parent.editorFrame);
 	}
 
@@ -3132,7 +3123,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " width " + side.getBarrierWidth();
 		}
-		
+
 		return " inherited width " + getBarrierWidth(segment, side);
 	}
 
@@ -3142,7 +3133,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return side.getBarrierSurface();
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBarrierSurface(parent.editorFrame) : segment.getValidLeftBarrierSurface(parent.editorFrame);
 	}
 
@@ -3152,7 +3143,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " surface \"" + side.getBarrierSurface() + "\"";
 		}
-		
+
 		return " inherited surface \"" + getBarrierSurface(segment, side) + "\"";
 	}
 
@@ -3188,7 +3179,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 			if (!Double.isNaN(height) && height != 0)
 				return height;
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBorderHeight(parent.editorFrame) : segment.getValidLeftBorderHeight(parent.editorFrame);
 	}
 
@@ -3202,7 +3193,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " start height " + side.getBorderStartHeight() + " end height " + side.getBorderEndHeight();
 		}
-		
+
 		return " inherited height " + getBorderHeight(segment, side);
 	}
 
@@ -3212,7 +3203,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return side.getBorderWidth();
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBorderWidth(parent.editorFrame) : segment.getValidLeftBorderWidth(parent.editorFrame);
 	}
 
@@ -3222,7 +3213,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " width " + side.getBorderWidth();
 		}
-		
+
 		return " inherited width " + getBorderWidth(segment, side);
 	}
 
@@ -3232,7 +3223,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return side.getBorderSurface();
 		}
-		
+
 		return side.isRight() ? segment.getValidRightBorderSurface(parent.editorFrame) : segment.getValidLeftBorderSurface(parent.editorFrame);
 	}
 
@@ -3242,7 +3233,7 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 		{
 			return " surface \"" + side.getBorderSurface() + "\"";
 		}
-		
+
 		return " inherited surface \"" + getBorderSurface(segment, side) + "\"";
 	}
 
@@ -3386,5 +3377,5 @@ public class SegmentSideProperties extends JPanel implements SliderListener
 
 	public void checkBoxChanged(SegmentSlider slider)
 	{
-	}	
+	}
 } //  @jve:decl-index=0:visual-constraint="42,-30"

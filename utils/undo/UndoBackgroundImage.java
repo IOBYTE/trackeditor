@@ -10,8 +10,11 @@ import utils.Properties;
 
 /**
  * Undoes getting or aligning a background image: the image the view shows, its
- * scale and where it is, and the picture file written for it as it was before
- * (the new one usually replaces the old one of the same name), in memory.
+ * scale and where it is, the picture file written for it as it was before (the new
+ * one usually replaces the old one of the same name), in memory, and the record of
+ * where the image came from (DataCredits.BACKGROUND_IMAGE, the track's file's data
+ * sources' background image line). When the picture or the record can't be written,
+ * undo and redo fail and change nothing: the step stays the one to undo or redo.
  */
 public class UndoBackgroundImage implements UndoInterface
 {
@@ -20,6 +23,9 @@ public class UndoBackgroundImage implements UndoInterface
 	/** the picture file written, and what it held before and after (null: none) */
 	private final File			file;
 	private byte[]				fileBefore, fileAfter;
+	/** the record of where the image came from, and what it held before and after (null: none) */
+	private final File			record;
+	private byte[]				recordBefore, recordAfter;
 	/** the image the view shows, its scale and offset, before and after */
 	private Object[]			before, after;
 
@@ -34,6 +40,8 @@ public class UndoBackgroundImage implements UndoInterface
 		this.description = description;
 		before = shown();
 		fileBefore = read(file);
+		record = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.geo.DataCredits.BACKGROUND_IMAGE);
+		recordBefore = read(record);
 	}
 
 	@Override
@@ -42,11 +50,15 @@ public class UndoBackgroundImage implements UndoInterface
 		return description;
 	}
 
-	/** @return this, with the image as it is now kept as after (call once the new image is shown) */
+	/**
+	 * @return this, with the image as it is now kept as after (call once the new image
+	 *         is shown and its record written)
+	 */
 	public UndoBackgroundImage finish()
 	{
 		after = shown();
 		fileAfter = read(file);
+		recordAfter = read(record);
 		return this;
 	}
 
@@ -69,21 +81,45 @@ public class UndoBackgroundImage implements UndoInterface
 		}
 	}
 
-	private void show(Object[] state, byte[] picture)
+	/**
+	 * Writes the record and the picture, then shows the image as the state has it.
+	 *
+	 * @throws java.io.UncheckedIOException when either can't be written: the record is
+	 *         put back as it was, and the image shown isn't changed
+	 */
+	private void show(Object[] state, byte[] picture, byte[] recorded)
 	{
-		if (file != null)
+		// the record as it is now, to put back when the picture can't be written
+		boolean hadRecord = record != null && record.isFile();
+		byte[] recordNow = read(record);
+		try
 		{
+			put(record, recorded);
 			try
 			{
-				if (picture == null)
-					Files.deleteIfExists(file.toPath());
-				else
-					Files.write(file.toPath(), picture);
+				put(file, picture);
 			}
 			catch (IOException e)
 			{
-				// the picture stays as it is; where it's shown is still put back
+				// (a record that couldn't be read is left as it is)
+				if (!hadRecord || recordNow != null)
+					try
+					{
+						put(record, recordNow);
+					}
+					catch (IOException again)
+					{
+						e.addSuppressed(again);
+					}
+				throw e;
 			}
+		}
+		catch (IOException e)
+		{
+			throw new java.io.UncheckedIOException("couldn't write the background image's files", e);
+		}
+		if (file != null)
+		{
 			// Java keeps images by name: forget the one shown
 			java.awt.Toolkit.getDefaultToolkit().getImage(file.getPath()).flush();
 		}
@@ -96,15 +132,29 @@ public class UndoBackgroundImage implements UndoInterface
 		editorFrame.documentIsModified = true;
 	}
 
+	/** Writes what the file is to hold: none when null, and nothing when there's no file */
+	private static void put(File file, byte[] content) throws IOException
+	{
+		if (file == null)
+			return;
+		if (content == null)
+			Files.deleteIfExists(file.toPath());
+		else
+		{
+			utils.SourceFolder.makeFolderOf(file);
+			Files.write(file.toPath(), content);
+		}
+	}
+
 	@Override
 	public void undo()
 	{
-		show(before, fileBefore);
+		show(before, fileBefore, recordBefore);
 	}
 
 	@Override
 	public void redo()
 	{
-		show(after, fileAfter);
+		show(after, fileAfter, recordAfter);
 	}
 }

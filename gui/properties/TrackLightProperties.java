@@ -46,7 +46,7 @@ import utils.circuit.TrackLight;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class TrackLightProperties extends PropertyPanel
+public final class TrackLightProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 

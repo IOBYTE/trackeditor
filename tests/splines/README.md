@@ -14,6 +14,10 @@ curve are measured on its cubics exactly, not on samples. The check fails when
 - across a long straight between two bends (no points along it), the curve swings
   more than 1.5 m off the line;
 - a 6 km loop takes 2 s or more;
+- where two areas meet across a road, each one's line across it through a point 2 cm
+  off the center line (as where both share a node with the road's way), an edge comes
+  within 4.5 m of the center line of a road 10 m wide (the line across taken for an
+  edge, as at Salzburgring's two seams);
 
 and, given a track's folder (its OpenStreetMap downloads, `source/osm_raceways.json`,
 imported as the import dialog does, without heights: without splines, with them, and

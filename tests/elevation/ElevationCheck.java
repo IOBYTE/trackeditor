@@ -234,6 +234,21 @@ public class ElevationCheck
 			String.format(Locale.US, "%d points filled, the data %s m apart before and %s m after, the span %s (without the data's spacings: %s)", under, before,
 				decked.resolution, span == null ? "none" : span[0] + " to " + span[1], plain == null ? "none" : plain[0] + " to " + plain[1]));
 
+		// each source found by a short id that doesn't change with its name (a command file's)
+		java.util.Set<String> ids = new java.util.HashSet<String>();
+		StringBuilder wrong = new StringBuilder();
+		for (ElevationSource source : ElevationSource.ALL)
+		{
+			boolean ok = source.id.matches("[a-z0-9]+(-[a-z0-9]+)*") && ids.add(source.id) && ElevationSource.find(source.id) == source
+				&& ElevationSource.find(source.id.toUpperCase(Locale.ROOT)) == source && ElevationSource.find(source.name) == source;
+			if (!ok)
+				wrong.append(wrong.length() == 0 ? "" : "; ").append(source.id).append(" (").append(source.name).append(")");
+		}
+		check(wrong.length() == 0 && ElevationSource.find("usgs-3dep") == ElevationSource.USGS && ElevationSource.find("none") == null
+			&& ElevationSource.find(null) == null && COARSE.id.equals("coarse") && HILL_OFF.id.equals("hill-25-m"),
+			"each source found by its own short id (lower case, hyphens) and by its name; a made-up one's id from its name",
+			wrong.length() == 0 ? ElevationSource.ALL.size() + " sources, ids " + String.join(", ", ids) : "wrong: " + wrong);
+
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}

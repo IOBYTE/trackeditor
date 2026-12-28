@@ -1,14 +1,10 @@
-package gui.view;
+package utils.circuit;
 
 import utils.check.TrackContext;
 
 import java.awt.geom.Point2D;
 
 import utils.SegmentVector;
-import utils.circuit.Curve;
-import utils.circuit.Segment;
-import utils.circuit.SegmentSide;
-import utils.circuit.Straight;
 import utils.undo.NameCounters;
 import utils.undo.Undo;
 import utils.undo.UndoSplitSegment;
@@ -53,7 +49,7 @@ public class SegmentSplitter
 	 *
 	 * @return null if the segment was split, otherwise why it wasn't
 	 */
-	String split(Segment shape, Point2D.Double point)
+	public String split(Segment shape, Point2D.Double point)
 	{
 		return split(shape, point, false);
 	}
@@ -62,7 +58,7 @@ public class SegmentSplitter
 	 * As split, but exact: true splits where asked even close to the segment's
 	 * ends. A spiral is always split on a step boundary.
 	 */
-	String split(Segment shape, Point2D.Double point, boolean exact)
+	public String split(Segment shape, Point2D.Double point, boolean exact)
 	{
 		SegmentVector data = editorFrame.getTrackData().getSegments();
 		int pos = data.indexOf(shape);

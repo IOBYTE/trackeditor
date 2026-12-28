@@ -66,23 +66,199 @@ public final class DataCredits
 		for (String name : OSM_FILES)
 			osm |= new File(folder, name).isFile();
 		if (osm)
-			lines.add(OSM + " (the track's layout, and what else was imported from it: borders, barriers, the pit lane).");
+			lines.add(OSM + " (the track's layout, and what else was imported from it: borders, barriers, the pit lane)" + osmDates(folder) + ".");
 
 		String edge = sourceIn(edgeLine);
 		if (edge != null)
-			lines.add("Track heights: " + edge + modified("sampled along the track's edges"));
+			lines.add("Track heights: " + edge + modified("sampled along the track's edges") + downloaded(edgeFile(edgeFiles)) + ".");
 
-		BarrierHeights barrier = BarrierHeights.read(new File(folder, BARRIER_HEIGHTS));
+		File barrierFile = new File(folder, BARRIER_HEIGHTS);
+		BarrierHeights barrier = BarrierHeights.read(barrierFile);
 		if (barrier != null && barrier.credit != null && !barrier.credit.isEmpty())
-			lines.add("Barrier side heights: " + barrier.credit + extra(barrier.credit) + modified("sampled along the barriers"));
+			lines.add("Barrier side heights: " + barrier.credit + extra(barrier.credit) + modified("sampled along the barriers") + downloaded(barrierFile) + ".");
 
 		if (elevationMap != null && !elevationMap.trim().isEmpty())
 		{
-			String map = readMapCredit(new File(trackPath, elevationMap.trim()));
+			File mapFile = new File(trackPath, elevationMap.trim());
+			String map = readMapCredit(mapFile);
 			if (map != null)
-				lines.add("Terrain elevation map (" + elevationMap.trim() + "): " + map + extra(map) + ".");
+				lines.add("Terrain elevation map (" + elevationMap.trim() + "): " + map + extra(map) + "; made " + date(mapFile.lastModified()) + ".");
 		}
+
+		String image = backgroundImage(trackPath, folder);
+		if (image != null)
+			lines.add(image);
 		return lines;
+	}
+
+	/**
+	 * the background image's record in the source folder (gui.BackgroundImageDialog
+	 * writes it when it gets one): lines "image: ", "source: ", "credit: " and
+	 * "downloaded: " (ISO 8601, UTC)
+	 */
+	public static final String	BACKGROUND_IMAGE	= "background_image.txt";
+	/** the background image's name when it's got without a record (the dialog's default) */
+	static final String			DEFAULT_IMAGE		= "background.jpg";
+
+	/**
+	 * Keeps where a background image came from and when, in the track's source
+	 * folder (BACKGROUND_IMAGE). Not kept when it can't be written: the track's
+	 * file then gives the image's date only.
+	 */
+	public static void keepBackgroundImage(String trackPath, String image, String source, String credit)
+	{
+		File file = utils.SourceFolder.file(trackPath, BACKGROUND_IMAGE);
+		if (file == null)
+			return;
+		StringBuilder s = new StringBuilder();
+		s.append("image: ").append(image).append('\n');
+		s.append("source: ").append(source == null ? "" : source.replace('\n', ' ')).append('\n');
+		s.append("credit: ").append(credit == null ? "" : credit.replace('\n', ' ')).append('\n');
+		s.append("downloaded: ").append(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)).append('\n');
+		try
+		{
+			utils.SourceFolder.makeFolderOf(file);
+			Files.write(file.toPath(), s.toString().getBytes(StandardCharsets.UTF_8));
+		}
+		catch (IOException | RuntimeException e)
+		{
+			// the image's date only
+		}
+	}
+
+	/**
+	 * @return the background image's line: its source and when it was downloaded, as
+	 *         its record has them; else, for the dialog's default image there without
+	 *         one, the file's date; null for none. It's the editor's 2D view's, not the
+	 *         game's: listed for when it was taken against the other data's dates.
+	 */
+	static String backgroundImage(String trackPath, File folder)
+	{
+		java.util.Map<String, String> record = new java.util.HashMap<String, String>();
+		File recordFile = new File(folder, BACKGROUND_IMAGE);
+		if (recordFile.isFile())
+			try
+			{
+				for (String line : Files.readAllLines(recordFile.toPath(), StandardCharsets.UTF_8))
+				{
+					int colon = line.indexOf(": ");
+					if (colon > 0)
+						record.put(line.substring(0, colon), line.substring(colon + 2).trim());
+				}
+			}
+			catch (IOException | RuntimeException e)
+			{
+				record.clear();
+			}
+		String name = record.containsKey("image") ? record.get("image") : DEFAULT_IMAGE;
+		File image = new File(trackPath, name);
+		if (!image.isFile())
+			return null;
+		String source = record.get("source"), credit = record.get("credit"), when = record.get("downloaded");
+		StringBuilder s = new StringBuilder("Background image (" + name + ", the editor's 2D view's, not the game's): ");
+		if (source == null || source.isEmpty())
+			s.append("its source not recorded; the file is dated ").append(date(image.lastModified()));
+		else
+		{
+			s.append(source);
+			if (credit != null && !credit.isEmpty() && !credit.equals(source))
+				s.append(" (").append(credit).append(')');
+			s.append("; downloaded ").append(when == null || when.length() < 10 ? date(image.lastModified()) : when.substring(0, 10));
+		}
+		return s.append("; when the photos were taken isn't given.").toString();
+	}
+
+	/** @return the edge heights' file the first comment was read from: the first that's there */
+	private static File edgeFile(List<File> files)
+	{
+		for (File f : files)
+			if (firstComment(f) != null)
+				return f;
+		return null;
+	}
+
+	/** @return "; downloaded" and the file's date (when it was written: when its heights were got); empty when it isn't there */
+	private static String downloaded(File file)
+	{
+		return file == null || !file.isFile() ? "" : "; downloaded " + date(file.lastModified());
+	}
+
+	/** @return a time (ms since 1970) as its date, UTC (2026-12-24) */
+	static String date(long ms)
+	{
+		return java.time.Instant.ofEpochMilli(ms).toString().substring(0, 10);
+	}
+
+	/** what was read from an OpenStreetMap download, by its path, and the file's size and date it was read at */
+	private static final java.util.Map<String, Object[]>	OSM_READ	= new java.util.HashMap<String, Object[]>();
+
+	/**
+	 * @return when the OpenStreetMap downloads' data is from: each download's "data as
+	 *         of" (Overpass's timestamp_osm_base), and the range of dates its ways were
+	 *         last edited (the raceways' for the raceways); empty when none says
+	 */
+	static String osmDates(File folder)
+	{
+		StringBuilder s = new StringBuilder();
+		String[] what = { "raceways", "roads", "barriers and the rest" };
+		for (int k = 0; k < OSM_FILES.length; k++)
+		{
+			String[] dates = osmFileDates(new File(folder, OSM_FILES[k]), k == 0);
+			if (dates == null)
+				continue;
+			s.append(s.length() == 0 ? "; OpenStreetMap's data: " : "; ").append(what[k]);
+			if (dates[0] != null)
+				s.append(" as of ").append(dates[0]);
+			if (dates[1] != null)
+				s.append(dates[0] != null ? "," : "").append(dates[1].equals(dates[2]) ? " last edited " + dates[1]
+					: " last edited from " + dates[1] + " to " + dates[2]);
+		}
+		return s.toString();
+	}
+
+	/**
+	 * @param raceways whether only the raceways' ways (highway=raceway, area:highway=raceway) count for the edits
+	 * @return a download's data as of, and its ways' first and last edit dates (each null when it doesn't say); null when it isn't there
+	 */
+	static synchronized String[] osmFileDates(File file, boolean raceways)
+	{
+		if (!file.isFile())
+			return null;
+		Object[] kept = OSM_READ.get(file.getPath());
+		if (kept != null && (Long) kept[0] == file.length() && (Long) kept[1] == file.lastModified())
+			return (String[]) kept[2];
+		String[] dates = { null, null, null };
+		try
+		{
+			Object root = Json.parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+			String base = Json.string(Json.object(root, "osm3s"), "timestamp_osm_base");
+			if (base != null && base.length() >= 10)
+				dates[0] = base.substring(0, 10);
+			List<Object> elements = Json.array(root, "elements");
+			if (elements != null)
+				for (Object e : elements)
+				{
+					if (!"way".equals(Json.string(e, "type")))
+						continue;
+					java.util.Map<String, Object> tags = Json.object(e, "tags");
+					if (raceways && (tags == null || !"raceway".equals(Json.string(tags, "highway")) && !"raceway".equals(Json.string(tags, "area:highway"))))
+						continue;
+					String t = Json.string(e, "timestamp");
+					if (t == null || t.length() < 10)
+						continue;
+					t = t.substring(0, 10);
+					if (dates[1] == null || t.compareTo(dates[1]) < 0)
+						dates[1] = t;
+					if (dates[2] == null || t.compareTo(dates[2]) > 0)
+						dates[2] = t;
+				}
+		}
+		catch (IOException | RuntimeException e)
+		{
+			// says nothing
+		}
+		OSM_READ.put(file.getPath(), new Object[] { file.length(), file.lastModified(), dates });
+		return dates;
 	}
 
 	/**
@@ -177,7 +353,7 @@ public final class DataCredits
 
 	private static String modified(String how)
 	{
-		return "; modified: " + how + ".";
+		return "; modified: " + how;
 	}
 
 	/** @return a file's first line when it's a comment (#), without the #; null otherwise */

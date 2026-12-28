@@ -8,13 +8,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import gui.view.SegmentSplitter;
 import utils.check.LoadedTrack;
 import utils.check.TrackLoader;
 import utils.circuit.Curve;
 import utils.circuit.GameTrack;
 import utils.circuit.MainTrack;
 import utils.circuit.Segment;
+import utils.circuit.SegmentSplitter;
 
 /**
  * Checks the import's spirals (TrackFitter.Options.spirals) on a track: its road,
@@ -26,7 +26,11 @@ import utils.circuit.Segment;
  * tolerance; their heights too, but for the height tolerance;</li>
  * <li>a spiral split where each of its steps ends (as the hairpin zippers have it)
  * becomes arcs, and the road doesn't move; split anywhere, it doesn't move
- * either.</li>
+ * either;</li>
+ * <li>no spiral is built in one step, and a fitted piece written as a curve
+ * (TrackFitter.curve) and built as the game builds it turns and ends as the fitter
+ * walked it: a spiral too short for two steps too (the game turns a one-step
+ * spiral by its length over its start radius, not by its arc).</li>
  * </ul>
  * Arguments: the track's file, and the tolerance (m, 0.5 if left out).
  */
@@ -39,6 +43,7 @@ public class SpiralCheck
 		File file = new File(args[0]);
 		double tolerance = args.length > 1 ? Double.parseDouble(args[1]) : 0.5;
 		LoadedTrack track = load(file);
+		writtenAsWalked(track);
 		double[][] data = data(track);
 
 		TrackFitter.Options options = new TrackFitter.Options();
@@ -55,6 +60,11 @@ public class SpiralCheck
 
 		track = load(file);
 		double[] spiralsOff = offsets(track, spirals, data);
+		int oneStep = 0;
+		for (Segment segment : track.getTrackData().getSegments())
+			if (segment instanceof Curve && ((Curve) segment).getValidRadiusEnd() != ((Curve) segment).getRadiusStart() && segment.nbSteps < 2)
+				oneStep++;
+		check(oneStep == 0, "no spiral built in one step", oneStep + " of " + spirals.spirals);
 		System.out.println(String.format(Locale.US, "edges from the data: arcs %.3f m at most (99%% %.3f), spirals %.3f m (99%% %.3f);"
 			+ " heights: arcs %.3f m, spirals %.3f m", arcsOff[0], arcsOff[1], spiralsOff[0], spiralsOff[1], arcsOff[2], spiralsOff[2]));
 		GameTrack built = GameTrack.build(track);
@@ -114,6 +124,58 @@ public class SpiralCheck
 
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
+	}
+
+	/**
+	 * Fitted pieces written as curves (TrackFitter.curve), each built alone as the
+	 * game builds it (Curve.calcShape, GameTrack.build): each turns by its turn and
+	 * ends where the fitter walked it (TrackFitter.Spiral.walk). Among them spirals
+	 * too short for two steps, written as arcs: Interlagos's that, as a spiral, the
+	 * game turned 0.44 degrees less than fitted, and one that widens. Leaves the
+	 * track's segments as they were.
+	 *
+	 * @param track the track the pieces are built in (its settings), one at a time
+	 * @throws Exception when a piece can't be built
+	 */
+	private static void writtenAsWalked(LoadedTrack track) throws Exception
+	{
+		// start radius, end radius (m), turn (degrees, to the left positive)
+		double[][] pieces = { { 32.124, 24.190, -3.5667 }, { 32.497, 37.582, 3.5202 }, { 60, 30, 25 }, { 25, 70, -40 }, { 40, 40, -10 } };
+		SegmentVector kept = track.getTrackData().getSegments();
+		double turnOff = 0, endOff = 0, gameOff = 0;
+		int spirals = 0, arcs = 0, oneStep = 0;
+		for (double[] p : pieces)
+		{
+			double rs = p[0], re = p[1], arc = Math.toRadians(p[2]);
+			double length = TrackFitter.Spiral.length(rs, re, arc, TrackFitter.STEP_LENGTH);
+			if (TrackFitter.Spiral.steps(rs, re, arc, TrackFitter.STEP_LENGTH) == 1 && re != rs)
+				oneStep++;
+			Curve curve = TrackFitter.curve(length, arc, re == rs ? Double.NaN : re / rs, null);
+			if (curve.getRadiusEnd() == curve.getRadiusStart())
+				arcs++;
+			else
+				spirals++;
+			curve.setSurface(MainTrack.DEFAULT_SURFACE);
+			SegmentVector one = new SegmentVector();
+			one.add(curve);
+			track.getTrackData().setSegments(one);
+			refresh(track);
+			double[] end = TrackFitter.Spiral.walk(rs, re, arc, TrackFitter.STEP_LENGTH, 0, 0, 0, new double[0])[0];
+			double turned = curve.endTrackAlpha - curve.startTrackAlpha;
+			turned = Math.atan2(Math.sin(turned), Math.cos(turned));
+			turnOff = Math.max(turnOff, Math.abs(turned - arc));
+			endOff = Math.max(endOff, Math.hypot(curve.endTrackCenter.x - end[0], curve.endTrackCenter.y - end[1]));
+			// the game's road: its last step's end, halfway across
+			List<GameTrack.Seg> built = GameTrack.build(track).segs;
+			float[][] v = built.get(built.size() - 1).vertex;
+			gameOff = Math.max(gameOff, Math.hypot((v[2][0] + v[3][0]) / 2 - end[0], (v[2][1] + v[3][1]) / 2 - end[1]));
+		}
+		track.getTrackData().setSegments(kept);
+		refresh(track);
+		check(oneStep == 2 && arcs == 3 && spirals == 2, "spirals too short for two steps written as arcs", String.format(Locale.US,
+			"%d pieces: %d one-step spirals; written as %d spirals and %d arcs", pieces.length, oneStep, spirals, arcs));
+		check(turnOff < 1e-6 && endOff < 0.001 && gameOff < 0.001, "each built as the game builds it turns and ends as the fitter walked it",
+			String.format(Locale.US, "turn off by %.5f degrees, end by %.4f m (the game's road %.4f m)", Math.toDegrees(turnOff), endOff, gameOff));
 	}
 
 	private static void check(boolean ok, String what, String detail)

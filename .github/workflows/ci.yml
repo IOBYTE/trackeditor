@@ -27,3 +27,9 @@ jobs:
         with:
           name: checker-output-${{ matrix.os }}-java${{ matrix.java }}
           path: tests/check/cases/*/actual.txt
+      # the undo tests and the others build_release.sh runs: the fitter's, the
+      # imports' (the import dialog's under a virtual screen on Linux), the web's
+      # with stand-in servers
+      - name: Other tests
+        shell: bash
+        run: bash tests/run_tests.sh trackeditor.jar

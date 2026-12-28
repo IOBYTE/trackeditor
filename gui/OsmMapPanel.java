@@ -36,7 +36,7 @@ import javax.swing.SwingUtilities;
  * shown with OpenStreetMap's attribution. It draws the raceways found and the
  * track fitted to them over the map.
  */
-public class OsmMapPanel extends JPanel
+public final class OsmMapPanel extends JPanel
 {
 	private static final long serialVersionUID = 1L;
 

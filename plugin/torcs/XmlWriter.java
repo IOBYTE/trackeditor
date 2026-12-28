@@ -144,8 +144,9 @@ public class XmlWriter
 	}
 
 	/**
-	 * @param segments
-	 * @return
+	 * Puts the track file's XML in doc: the credit, licence and data sources comments,
+	 * the DOCTYPE with the default surfaces and objects, and its params element named
+	 * trackName
 	 */
 	private synchronized void getXml(Document doc, String trackName)
 	{
@@ -346,9 +347,7 @@ public class XmlWriter
 		return pits;
 	}
 
-	/**
-	 * @return
-	 */
+	/** Adds the pits to the Main Track section the way the version 3 loaders read them */
 	private synchronized void getPitsV3(Element pits)
 	{
 		if (trackContext.getPits().getStyle() == 0)
@@ -411,10 +410,6 @@ public class XmlWriter
 		return trackSegs;
 	}
 
-	/**
-	 * @param shape
-	 * @return
-	 */
 	/** (also RoundTrip: a segment as saving writes it) */
 	synchronized Element getSegment(Segment shape)
 	{
@@ -518,15 +513,6 @@ public class XmlWriter
 	}
 
 	/**
-	 * @param left
-	 * @param string
-	 * @return
-	 */
-	/**
-	 * A border's width or height: the value, or CSR's start and end values when they
-	 * differ (the same at both ends is the value)
-	 */
-	/**
 	 * @return a height worked out from others, to a micrometer, so the file shows
 	 *         e.g. 0.025 rather than 0.025000000000000001. A tenth of a millimeter
 	 *         was too coarse for a curb a few centimeters high: saving moved its
@@ -538,6 +524,9 @@ public class XmlWriter
 	}
 
 	/**
+	 * Writes a border's width or height: the value, or CSR's start and end values when
+	 * it has no value (the same at both ends is written as the value, unless keepEnds).
+	 *
 	 * @param keepEnds whether start and end values that are the same are still
 	 *        written as start and end values: CSR reads a curb's "height" as one
 	 *        that tapers with its width when its widths differ, so a curb of one
@@ -636,9 +625,8 @@ public class XmlWriter
 	}
 
 	/**
-	 * @param left
-	 * @param string
-	 * @return
+	 * @param sPart "Left" or "Right"
+	 * @return the side's barrier section (the Main Track's or a segment's)
 	 */
 	private synchronized Element getBarrier(SegmentSide part, String sPart)
 	{
@@ -653,10 +641,6 @@ public class XmlWriter
 		return side;
 	}
 
-	/**
-	 * @param left
-	 * @return
-	 */
 	/**
 	 * Writes a side the way the version 3 loaders read it: the Main Track has only
 	 * "side width", and segments have only "side start width" and "side end width".
@@ -693,8 +677,9 @@ public class XmlWriter
 	}
 
 	/**
-	 * @param left
-	 * @return
+	 * @param sPart "Left" or "Right"
+	 * @param mainTrack whether it's the Main Track's side, else a segment's
+	 * @return the side's section
 	 */
 	private synchronized Element getSide(SegmentSide part, String sPart, boolean mainTrack)
 	{

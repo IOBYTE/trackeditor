@@ -48,7 +48,7 @@ import utils.Properties;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class TrackgenPanel extends JDialog implements Runnable
+public final class TrackgenPanel extends JDialog implements Runnable
 {
 	private static final long serialVersionUID = 1L;
 

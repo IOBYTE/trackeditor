@@ -5,7 +5,6 @@ import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 
@@ -14,26 +13,29 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
 import utils.Properties;
-import utils.circuit.GameTrack;
-import utils.circuit.Georeference;
 import utils.geo.ElevationMap;
+import utils.geo.ElevationMapJob;
 import utils.geo.ElevationSource;
-import utils.geo.Imagery;
 
 /**
  * Makes the terrain's elevation map from the ground's real heights (see
  * ElevationMap): a PNG in the track's folder, which trackgen reads for the heights
  * of the terrain it adds, and the minimum and maximum altitude it is drawn
- * between. Needs the track's Georeference to know where the ground is.
+ * between. Needs the track's Georeference to know where the ground is. What
+ * Generate does is utils.geo.ElevationMapJob's, which the import command uses
+ * too (then elevation map); Report shows what the last Generate did.
  */
-public class ElevationMapDialog extends JDialog
+public final class ElevationMapDialog extends JDialog
 {
+	/** (a dialog's: serializable) */
 	private static final long 	serialVersionUID	= 1L;
+	/** the dialog's title */
 	private static final String	TITLE				= "Generate Elevation Map";
 
 	/**
@@ -43,23 +45,46 @@ public class ElevationMapDialog extends JDialog
 	 */
 	public interface Done
 	{
+		/**
+		 * The map is saved.
+		 *
+		 * @param fileName its file, in the track's folder
+		 * @param minimum its black's height, m: Terrain Generation's minimum altitude
+		 * @param maximum its white's: the maximum altitude
+		 * @param buildingLines the relief lines along the buildings, none without
+		 */
 		void saved(String fileName, double minimum, double maximum, java.util.List<utils.circuit.ObjShapeRelief> buildingLines);
 	}
 
+	/** the editor, whose track it's for */
 	private final EditorFrame							editorFrame;
+	/** the border margin trackgen puts around the track, m */
 	private final double								margin;
-	private final Done									done;
+	/** told when the map is saved */
+	private final transient Done						done;
+	/** where the heights come from: the sources there are for the track's place */
 	private final JComboBox<ElevationSource>			sourceCombo	= new JComboBox<ElevationSource>();
+	/** the map's size, and how many heights the source is asked for */
 	private final JLabel								areaLabel	= new JLabel(" ");
+	/** what Generate is doing, or what came of it */
 	private final JLabel								status		= new JLabel(" ");
+	/** makes the map */
 	private final JButton								generateButton	= new JButton("Generate");
 	/** whether the ground is flat under the buildings, with relief lines around them */
 	private final javax.swing.JCheckBox					buildingsBox	= new javax.swing.JCheckBox(
 		"Flat ground under the buildings, sloped around them, and relief lines along them");
 	/** the barrier import's buildings (osm_barriers.json), or null when there are none */
 	private final java.io.File							buildingsFile;
+	/** what Generate does: the map's area, its sources, making it, its report */
+	private final transient ElevationMapJob				job;
+	/** the last Generate, for its report; null before the first */
+	private transient ElevationMapJob.Run				last;
+	/** closes the dialog, or stops Generate while it's going on */
 	private final JButton								closeButton	= new JButton("Close");
-	private SwingWorker<ElevationMap.Result, Void>		worker;
+	/** shows what the last Generate did (showReport) */
+	private final JButton								reportButton	= new JButton("Report");
+	/** Generate's, while it's going on; null otherwise */
+	private transient SwingWorker<ElevationMap.Result, Void>	worker;
 	/** what the download is doing, shown with the seconds it's taken (see ticks) */
 	private volatile String								doing;
 	/** when the download started, ms */
@@ -67,12 +92,13 @@ public class ElevationMapDialog extends JDialog
 	/** shows the seconds the download has taken, and the wait for a busy service, every second */
 	private final javax.swing.Timer						ticks			= new javax.swing.Timer(1000, e -> showDoing());
 
-	private final Imagery.Frame							frame;
-	private final GameTrack								track;
-	private final ElevationMap.Area						area;
-
 	/**
+	 * The dialog for the editor's track, as it is now.
+	 *
+	 * @param owner the window it's over
+	 * @param editorFrame the editor
 	 * @param margin the border margin trackgen puts around the track, m (Terrain Generation's)
+	 * @param done told when the map is saved
 	 */
 	public ElevationMapDialog(java.awt.Window owner, EditorFrame editorFrame, double margin, Done done)
 	{
@@ -82,20 +108,9 @@ public class ElevationMapDialog extends JDialog
 		this.done = done;
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
-		Georeference geo = editorFrame.getTrackData().getGeoreference();
-		String problem = geo == null || Double.isNaN(geo.getLatitude()) || Double.isNaN(geo.getLongitude())
-			? "The track has no Georeference (Properties, Georeference tab): the editor needs it to know where the ground is."
-			: null;
-		frame = problem == null ? new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), Double.isNaN(geo.getHeading()) ? 0 : geo.getHeading()) : null;
-		track = problem == null ? GameTrack.build(editorFrame) : null;
-		if (problem == null && track == null)
-			problem = "The track has no segments.";
-		String path = Properties.getInstance().getPath();
-		if (problem == null && (path == null || !new File(path).isDirectory()))
-			problem = "The track has no folder yet: save it first.";
-		area = track == null ? null : ElevationMap.area(track, margin);
-		java.io.File saved = path == null ? null : utils.SourceFolder.file(path, OsmFeaturesDialog.SAVED);
-		buildingsFile = saved != null && saved.isFile() ? saved : null;
+		job = new ElevationMapJob(editorFrame, margin);
+		String problem = job.problem;
+		buildingsFile = job.buildingsFile;
 		buildingsBox.setSelected(buildingsFile != null);
 		buildingsBox.setEnabled(buildingsFile != null);
 		buildingsBox.setToolTipText(buildingsFile != null
@@ -133,23 +148,19 @@ public class ElevationMapDialog extends JDialog
 
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
 		buttons.add(generateButton);
+		buttons.add(reportButton);
 		buttons.add(closeButton);
+		reportButton.setEnabled(false);
+		reportButton.setToolTipText("<html>What the last Generate did: what it downloaded and what came of it, the map, what Check finds,<br>"
+			+ "how it was asked for and every value it used, with Save report to keep it in the track's " + utils.Reports.NAME + " folder</html>");
 		content.add(buttons, BorderLayout.SOUTH);
 		setContentPane(content);
 
 		if (problem == null)
 		{
-			ElevationSource chosen = null;
-			for (ElevationSource s : ElevationSource.ALL)
-				if (s.covers(geo.getLatitude(), geo.getLongitude()))
-				{
-					sourceCombo.addItem(s);
-					if (s.name.equals(Properties.getInstance().getElevationSource()))
-						chosen = s;
-				}
-			if (sourceCombo.getItemCount() == 0)
-				sourceCombo.addItem(ElevationSource.best(geo.getLatitude(), geo.getLongitude()));
-			sourceCombo.setSelectedItem(chosen != null ? chosen : ElevationSource.best(geo.getLatitude(), geo.getLongitude()));
+			for (ElevationSource s : job.sources())
+				sourceCombo.addItem(s);
+			sourceCombo.setSelectedItem(job.chosen());
 			sourceCombo.addActionListener(e -> showArea());
 			showArea();
 		}
@@ -161,6 +172,7 @@ public class ElevationMapDialog extends JDialog
 		}
 
 		generateButton.addActionListener(e -> generate());
+		reportButton.addActionListener(e -> showReport());
 		closeButton.addActionListener(e -> {
 			if (worker != null)
 				worker.cancel(true);
@@ -182,34 +194,24 @@ public class ElevationMapDialog extends JDialog
 	/** Shows the map's size, and how many heights the source is asked for. */
 	private void showArea()
 	{
-		ElevationSource source = (ElevationSource) sourceCombo.getSelectedItem();
-		if (source.sendsAreas())
-		{
-			areaLabel.setText(String.format(Locale.US, "%.0f by %.0f m (the track and %.0f m around it): from a GeoTIFF, into a map of %.2g m pixels",
-				area.width(), area.height(), margin, ElevationMap.pixelSize(area, source)));
-			return;
-		}
-		double spacing = ElevationMap.spacing(area, source);
-		areaLabel.setText(String.format(Locale.US, "%.0f by %.0f m (the track and %.0f m around it): about %d heights, %.0f m apart",
-			area.width(), area.height(), margin, Math.min(ElevationMap.MAX_SAMPLES,
-				(long) Math.ceil(area.width() / spacing + 1) * (long) Math.ceil(area.height() / spacing + 1)), spacing));
+		areaLabel.setText(job.areaText((ElevationSource) sourceCombo.getSelectedItem()));
 	}
 
-	/** @return the map's file: the track's name and -elevation.png, in its folder */
-	private static File mapFile()
-	{
-		File folder = new File(Properties.getInstance().getPath());
-		return new File(folder, folder.getName() + "-elevation.png");
-	}
-
+	/**
+	 * Makes the map (ElevationMapJob.Run.make) on a worker, as the source and the
+	 * buildings box say, then tells done, says what it made and keeps it for the
+	 * report (Report).
+	 */
 	private void generate()
 	{
 		final ElevationSource source = (ElevationSource) sourceCombo.getSelectedItem();
-		final ElevationMap.Road road = ElevationMap.road(track);
-		final File file = mapFile();
 		final boolean flatten = buildingsBox.isSelected() && buildingsFile != null;
 		final java.awt.geom.Rectangle2D border = editorFrame.getCircuitView() == null ? null : editorFrame.getCircuitView().terrainBorder();
-		final utils.circuit.BuildingReliefs.Result[] lines = { null };
+		// what it's asked for and every value it uses, for its report, as they are now
+		final ElevationMapJob.Run run = job.new Run(source, flatten);
+		run.parameters = parameters(run);
+		last = run;
+		reportButton.setEnabled(false);
 		generateButton.setEnabled(false);
 		sourceCombo.setEnabled(false);
 		buildingsBox.setEnabled(false);
@@ -223,26 +225,13 @@ public class ElevationMapDialog extends JDialog
 			@Override
 			protected ElevationMap.Result doInBackground() throws Exception
 			{
-				java.util.List<utils.geo.BuildingPads.Pad> pads = null;
-				if (flatten)
-				{
-					java.util.List<utils.geo.Barriers.Building> buildings = utils.geo.Barriers.parseBuildings(
-						new String(java.nio.file.Files.readAllBytes(buildingsFile.toPath()), java.nio.charset.StandardCharsets.UTF_8));
-					pads = utils.geo.BuildingPads.pads(buildings, frame, border);
-				}
-				ElevationMap.Result result = ElevationMap.make(area, road, frame, source, (count, of) -> {
+				return run.make(border, (count, of) -> {
 					doing = String.format(Locale.US, "Getting the ground's heights from %s... %d of %d", source.name, count, of);
 					SwingUtilities.invokeLater(() -> {
 						showDoing();
 					});
 					return !isCancelled();
-				}, pads);
-				if (pads != null)
-					lines[0] = utils.circuit.BuildingReliefs.make(pads, track, area);
-				// for TORCS, a format its trackgen reads (it turns gray down)
-				result.image = ElevationMap.forGame(result.image, editorFrame.getGameType());
-				ElevationMap.write(result.image, file, ElevationMap.creditOf(source));
-				return result;
+				});
 			}
 
 			@Override
@@ -250,48 +239,105 @@ public class ElevationMapDialog extends JDialog
 			{
 				worker = null;
 				ticks.stop();
-				long took = (System.currentTimeMillis() - started + 500) / 1000;
 				generateButton.setEnabled(true);
 				sourceCombo.setEnabled(true);
 				buildingsBox.setEnabled(buildingsFile != null);
 				closeButton.setText("Close");
+				reportButton.setEnabled(true);
 				if (isCancelled())
 				{
 					status.setText("Cancelled.");
+					run.stop("Cancelled.", true);
 					return;
 				}
 				try
 				{
 					ElevationMap.Result r = get();
-					utils.circuit.BuildingReliefs.Result b = lines[0];
-					done.saved(file.getName(), r.minimum, r.maximum, b == null ? new java.util.ArrayList<utils.circuit.ObjShapeRelief>() : b.lines);
-					String pads = b == null ? "" : String.format(Locale.US, "; flat ground under %d building%s, relief lines along %d", r.pads,
-						r.pads == 1 ? "" : "s", b.buildings)
-						+ (b.nearTrack + b.nearEdge + b.crowded + b.small == 0 ? "" : String.format(Locale.US,
-							" (none along %d too near the track, %d near the terrain's edge, %d near another building, %d too small)", b.nearTrack,
-							b.nearEdge, b.crowded, b.small));
-					String moved = r.roadPoints == 0 ? "not moved to the track's heights (no heights where the road is)"
-						: String.format(Locale.US, "moved %+.2f m to the track's heights (%d road points)", r.offset, r.roadPoints);
-					String missing = r.missing == 0 ? "" : String.format(Locale.US, "; %d of %d heights missing, filled from around them", r.missing, r.samples);
-					String from = r.fromArea ? "from a GeoTIFF of the area"
-						: String.format(Locale.US, "from %d heights %.0f m apart", r.samples, r.spacing)
-							+ (r.fallback == null ? "" : " (" + source.name + " couldn't send it as a GeoTIFF: " + r.fallback + ")");
+					done.saved(run.file.getName(), r.minimum, r.maximum, run.buildingLines());
+					run.outcome = run.saved();
 					// green: the map is made (in red, an error)
-					status.setText(String.format(Locale.US, "<html><body style='width:420px'><span style='color:#3b6d11'>Saved %s in %d s, %d by %d pixels of %.2g m, %.1f to %.1f m, %s, %s%s%s.</span></body></html>",
-						file.getName(), took, r.image.getWidth(), r.image.getHeight(), r.pixel, r.minimum, r.maximum, from, moved, missing, pads));
+					status.setText("<html><body style='width:420px'><span style='color:#3b6d11'>" + run.outcome + "</span></body></html>");
+					// made: another goes over it
+					generateButton.setText("Generate Again");
 					pack();
 				}
 				catch (InterruptedException | ExecutionException e)
 				{
 					Throwable t = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
 					if (utils.geo.Web.isCancelled(e))
+					{
 						status.setText("Cancelled.");
+						run.stop("Cancelled.", true);
+					}
 					else
-						error("Can't make the elevation map: " + (t.getMessage() == null ? t.toString() : t.getMessage()));
+					{
+						String why = "Can't make the elevation map: " + (t.getMessage() == null ? t.toString() : t.getMessage());
+						run.stop(why, false);
+						error(why);
+					}
 				}
 			}
 		};
 		worker.execute();
+	}
+
+	/**
+	 * Shows the last Generate's report, with Save report next to OK (ReportDialog):
+	 * what came of it, then what Check finds on the track now (its count; Save report
+	 * lists them); the report kept in the track's reports folder (utils.Reports) adds
+	 * what was downloaded and read and what came of each, the map made, Check's
+	 * messages, how it was asked for and every value it used as a command file's
+	 * section (ElevationMapJob.Run.report).
+	 */
+	private void showReport()
+	{
+		final ElevationMapJob.Run run = last;
+		if (run == null)
+			return;
+		final ElevationMapJob.Report report = run.report(utils.Reports.messages(editorFrame));
+		ReportDialog.show(this, getTitle(), report.shown, run.failed ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE,
+			Properties.getInstance().getPath(), ElevationMapJob.SECTION, job.reportName(), () -> report.text);
+	}
+
+	/**
+	 * Every value Generate uses, as a command file's section (ElevationMapJob.section,
+	 * CommandSection): a control the section leaves out is named in a comment at the
+	 * end, so it's not missed.
+	 *
+	 * @param run the Generate
+	 * @return the section, each line ending with a line break
+	 */
+	private String parameters(ElevationMapJob.Run run)
+	{
+		CommandSection section = new CommandSection(this, ElevationMapJob.SECTION);
+		job.section(new utils.CommandFile.Section()
+		{
+			@Override
+			public void line(String name, Object value)
+			{
+				section.line(name, value);
+			}
+
+			@Override
+			public void comment(String comment)
+			{
+				section.comment(comment);
+			}
+
+			@Override
+			public void control(String name, String control, Object value)
+			{
+				section.covered(control);
+				section.line(name, value);
+			}
+
+			@Override
+			public void hidden(String... controls)
+			{
+				section.covered(controls);
+			}
+		}, run.source, run.flatten);
+		return section.finish();
 	}
 
 	/** Shows what the download is doing, the seconds it's taken, and how long it's waiting for a busy service. */
@@ -307,6 +353,11 @@ public class ElevationMapDialog extends JDialog
 				+ (utils.geo.Web.lastBusy().isEmpty() ? "" : " (" + utils.geo.Web.lastBusy() + ")") : ""));
 	}
 
+	/**
+	 * Says what's wrong, in red.
+	 *
+	 * @param text what's wrong
+	 */
 	private void error(String text)
 	{
 		status.setText("<html><body style='width:420px'><span style='color:#a32d2d'>" + text + "</span></body></html>");

@@ -793,7 +793,6 @@ public abstract class TrackScene
 		setPoint(u, v, vertex[0], vertex[1], vertex[2] + zAdd);
 	}
 
-	/** CHECKDISPLIST: the surface's texture and mapping, with a new strip when the texture changes. */
 	/**
 	 * CSR: where pit 1 starts, from the start line, m, and the pits' length; 0 when
 	 * it has none. A pit box surface's texture (see pitBox) is drawn one tile a pit
@@ -813,6 +812,10 @@ public abstract class TrackScene
 		return surfaceName != null && surfaceName.endsWith("-pits");
 	}
 
+	/**
+	 * CHECKDISPLIST: the surface's texture and mapping, with a new strip when the
+	 * texture changes or has to start again (a pit box's at pit 1).
+	 */
 	protected void checkDispList(String surfaceName, String name, int id, float off)
 	{
 		Surface surface = surfaceName == null ? null : RoadTexture.findSurface(trackContext, surfaceName);
@@ -1034,7 +1037,7 @@ public abstract class TrackScene
 				}
 				float[] xy = GameTrack.local2Global(mseg, toStart, toRight);
 				float x = xy[0], y = xy[1];
-				float z = tmVSpace + track.heightL(mseg, toStart, toRight);
+				float z = tmVSpace + track.shapeL(mseg, toStart, toRight);
 				float[] n;
 				if (seg.type == GameTrack.TR_LFT)
 				{
@@ -1220,7 +1223,7 @@ public abstract class TrackScene
 		checkDispList3("concrete2" + ext, "P" + uid++ + "ts", pit.seg.id);
 		float[] xy = pits.global(pit, pit.toStart, pit.toRight);
 		float[] n = GameTrack.sideNormal(pit.seg, xy[0], xy[1], pits.side);
-		float z2 = track.heightG(pit.seg, xy[0], xy[1]);
+		float z2 = track.shapeG(pit.seg, xy[0], xy[1]);
 		// Speed Dreams and CSR wind the caps the same way at both ends, TORCS by the side
 		if (torcs && right)
 			pitCapCW(xy[0], xy[1], z2, n);
@@ -1237,7 +1240,7 @@ public abstract class TrackScene
 			xy = pits.global(pit, pit.toStart, pit.toRight);
 			float x2 = xy[0], y2 = xy[1];
 			n = GameTrack.sideNormal(pit.seg, x2, y2, pits.side);
-			z2 = track.heightG(pit.seg, x2, y2);
+			z2 = track.shapeG(pit.seg, x2, y2);
 			float x3, y3;
 			if (right)
 			{
@@ -1249,7 +1252,7 @@ public abstract class TrackScene
 				x3 = x2 - pits.len * n[1];
 				y3 = y2 + pits.len * n[0];
 			}
-			float z3 = track.heightG(pit.seg, x3, y3);
+			float z3 = track.shapeG(pit.seg, x3, y3);
 			float tx = PIT_TOP * n[0], ty = PIT_TOP * n[1];
 			float dx = -PIT_DEEP * n[0], dy = -PIT_DEEP * n[1];
 			float[][] points = {
@@ -1274,7 +1277,7 @@ public abstract class TrackScene
 		n = GameTrack.sideNormal(pit.seg, xy[0], xy[1], pits.side);
 		float x = right ? xy[0] + pits.len * n[1] : xy[0] - pits.len * n[1];
 		float y = right ? xy[1] - pits.len * n[0] : xy[1] + pits.len * n[0];
-		z2 = track.heightG(pit.seg, x, y);
+		z2 = track.shapeG(pit.seg, x, y);
 		if (torcs && right)
 			pitCapCCW(x, y, z2, n);
 		else
@@ -1323,12 +1326,12 @@ public abstract class TrackScene
 				newDispList(true, name, p.seg.id);
 			float x2 = xy[0] - width / 2 * n[0] + half * n[1];
 			float y2 = xy[1] - width / 2 * n[1] - half * n[0];
-			float z2 = track.heightG(p.seg, x2, y2);
+			float z2 = track.shapeG(p.seg, x2, y2);
 			setPoint(u0, v0, x2, y2, z2);
 			setPoint(u0, v1, x2, y2, z2 + 4.8f);
 			x2 = xy[0] - width / 2 * n[0] - half * n[1];
 			y2 = xy[1] - width / 2 * n[1] + half * n[0];
-			z2 = track.heightG(p.seg, x2, y2);
+			z2 = track.shapeG(p.seg, x2, y2);
 			setPoint(u1, v0, x2, y2, z2);
 			setPoint(u1, v1, x2, y2, z2 + 4.8f);
 		}
@@ -1381,7 +1384,7 @@ public abstract class TrackScene
 			{
 				float x = x0 - width / 2 * n[0] + along[k] * n[1];
 				float y = y0 - width / 2 * n[1] - along[k] * n[0];
-				q[k] = new float[] { x, y, track.heightG(p.seg, x, y) };
+				q[k] = new float[] { x, y, track.shapeG(p.seg, x, y) };
 			}
 			int id = p.seg.id;
 			lowWallPart(wall, "PW" + uid + "a", id, q[0], q[1], 0.25f);
@@ -2157,7 +2160,7 @@ public abstract class TrackScene
 	protected float[] point(GameTrack.Seg seg, float toStart, float toRight)
 	{
 		float[] xy = GameTrack.local2Global(seg, toStart, toRight);
-		return new float[] { xy[0], xy[1], track.heightL(seg, toStart, toRight) };
+		return new float[] { xy[0], xy[1], track.shapeL(seg, toStart, toRight) };
 	}
 
 	private static String text(String value, String otherwise)

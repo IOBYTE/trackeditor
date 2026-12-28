@@ -4,10 +4,14 @@ import java.beans.PropertyDescriptor;
 import java.beans.IntrospectionException;
 import java.beans.Introspector;
 import java.beans.XMLDecoder;
+import java.beans.XMLEncoder;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
@@ -26,6 +30,7 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.helpers.DefaultHandler;
 
+import utils.check.TrackContext;
 import utils.circuit.Pits;
 
 /**
@@ -34,8 +39,10 @@ import utils.circuit.Pits;
  * sent could run any code. The file is checked first and only decoded if all
  * it does is set the properties of the classes a project is saved with.
  *
- * Properties the editor no longer has are still allowed: XMLDecoder reports
- * them and goes on, which is how old projects open.
+ * <p>
+ * Properties the editor no longer has are still allowed, which is how old
+ * projects open: XMLDecoder can't set them and goes on, and read leaves out
+ * those of Properties quietly.
  */
 public class ProjectFile
 {
@@ -47,11 +54,15 @@ public class ProjectFile
 	private static final Set<String>	VALUES	= new HashSet<String>(Arrays.asList(
 		"string", "boolean", "byte", "short", "int", "long", "float", "double", "char", "null"));
 
+	/** Not made: everything in it is static */
 	private ProjectFile()
 	{
 	}
 
 	/**
+	 * Reads a project file, once it's been checked that all it does is set the
+	 * properties of the project classes.
+	 *
 	 * @param file the project file
 	 * @return the properties the file holds
 	 * @throws IOException if the file can't be read, isn't a project file or
@@ -88,6 +99,10 @@ public class ProjectFile
 	}
 
 	/**
+	 * Checks that a project file does nothing but set the properties of the
+	 * project classes.
+	 *
+	 * @param content the project file's bytes
 	 * @throws IOException if the content isn't a project file or does more
 	 *         than set properties
 	 */
@@ -126,16 +141,30 @@ public class ProjectFile
 	 */
 	private static class Checker extends DefaultHandler
 	{
-		/** For each open element, the class of the object it works on, or null for a value */
+		/** The open elements, innermost first */
 		private final Deque<Element>	open	= new ArrayDeque<Element>();
 		/** The class of the object each id names, or null for a value */
 		private final Map<String, Class<?>>	ids	= new HashMap<String, Class<?>>();
 
+		/** A checker for one file, with nothing read yet */
+		Checker()
+		{
+		}
+
+		/** An open element */
 		private static class Element
 		{
+			/** Its name */
 			final String	name;
+			/** The class of the object it works on, or null for a value */
 			final Class<?>	type;
 
+			/**
+			 * Opens an element.
+			 *
+			 * @param name its name
+			 * @param type the class of the object it works on, or null for a value
+			 */
 			Element(String name, Class<?> type)
 			{
 				this.name = name;
@@ -246,7 +275,14 @@ public class ProjectFile
 			open.pop();
 		}
 
-		/** @throws SAXException if the element has an attribute that isn't one of these */
+		/**
+		 * Checks an element's attributes.
+		 *
+		 * @param element the element's name
+		 * @param attributes its attributes
+		 * @param names the attributes it may have
+		 * @throws SAXException if the element has an attribute that isn't one of these
+		 */
 		private static void allow(String element, Attributes attributes, String... names) throws SAXException
 		{
 			for (int i = 0; i < attributes.getLength(); i++)
@@ -256,7 +292,13 @@ public class ProjectFile
 			}
 		}
 
-		/** @return the class an id names, null for a value */
+		/**
+		 * Looks up an id given earlier in the file.
+		 *
+		 * @param idref the id
+		 * @return the class an id names, null for a value
+		 * @throws SAXException if no element before had this id
+		 */
 		private Class<?> reference(String idref) throws SAXException
 		{
 			if (!ids.containsKey(idref))
@@ -264,7 +306,12 @@ public class ProjectFile
 			return ids.get(idref);
 		}
 
-		/** @return the project class with this name, null for any other */
+		/**
+		 * Looks up a project class.
+		 *
+		 * @param className the class's name
+		 * @return the project class with this name, null for any other
+		 */
 		private static Class<?> projectClass(String className)
 		{
 			for (Class<?> c : CLASSES)
@@ -276,11 +323,12 @@ public class ProjectFile
 		}
 
 		/**
-		 * @return the class of a property when it is one of the project
-		 *         classes, null otherwise: its value can be set but nothing
-		 *         can be done with it
+		 * Looks up a project setting's getter.
+		 *
+		 * @param type the project class the getter is on
+		 * @param method the getter's name
+		 * @return the type a project setting's getter of this name returns, null if it isn't one
 		 */
-		/** @return the type a project setting's getter of this name returns, null if it isn't one */
 		private static Class<?> getterClass(Class<?> type, String method)
 		{
 			try
@@ -303,6 +351,15 @@ public class ProjectFile
 			return null;
 		}
 
+		/**
+		 * Looks up what a property holds, for the elements inside it.
+		 *
+		 * @param type the project class the property is on
+		 * @param property the property's name
+		 * @return the class of the property when it is one of the project classes,
+		 *         null otherwise (a value, or a property the editor no longer has):
+		 *         it can be given a value, but nothing in it can be set
+		 */
 		private static Class<?> propertyClass(Class<?> type, String property)
 		{
 			try
@@ -318,5 +375,99 @@ public class ProjectFile
 			}
 			return null;
 		}
+	}
+
+	/**
+	 * Writes a project's settings: a temporary file next to the project first, the
+	 * project replaced only once it's complete, so a failure can't leave a broken one
+	 * (the temporary file goes then).
+	 *
+	 * @param properties the project's settings
+	 * @param target the project file (name.prj.xml)
+	 * @param before run once the temporary file is open, before the settings are
+	 *            written (the editor keeps its view and the rest in them then), or null
+	 * @throws Exception when it can't be written: what XMLEncoder reported, or why the
+	 *             file couldn't be written or moved
+	 */
+	public static void write(Properties properties, Path target, Runnable before) throws Exception
+	{
+		Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+		try
+		{
+			try (FileOutputStream out = new FileOutputStream(temp.toFile()))
+			{
+				// XMLEncoder reports problems through this listener instead of throwing
+				final Exception[] encoderError = { null };
+				XMLEncoder encoder = new XMLEncoder(out);
+				encoder.setExceptionListener(e -> {
+					if (encoderError[0] == null)
+						encoderError[0] = e;
+				});
+				if (before != null)
+					before.run();
+				encoder.writeObject(properties);
+				encoder.close();
+				if (encoderError[0] != null)
+					throw encoderError[0];
+			}
+			try
+			{
+				Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			}
+			catch (IOException e)
+			{
+				// not every file system can replace atomically
+				Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+		}
+		catch (Exception e)
+		{
+			try
+			{
+				Files.deleteIfExists(temp);
+			}
+			catch (IOException e2)
+			{
+				// (left: the project is as it was)
+			}
+			throw e;
+		}
+	}
+
+	/**
+	 * Keeps the game, CSR's experimental preference, the track file's version and the
+	 * editor's build (its jar's creation date) in a project, as the track is saved with
+	 * them, so it's known how it was made (opening it doesn't change the preferences).
+	 *
+	 * @param properties the project's settings
+	 * @param game the game
+	 * @param variableBorderWidth CSR's experimental preference
+	 * @param trackData the track, or null
+	 */
+	public static void storeGame(Properties properties, GameType game, boolean variableBorderWidth, TrackData trackData)
+	{
+		properties.setGameType(game.name());
+		properties.setVariableBorderWidth(variableBorderWidth);
+		if (trackData != null && trackData.getHeader() != null)
+			properties.setTrackVersion(trackData.getHeader().getVersion());
+		String built = EditorJar.created();
+		if (built != null)
+			properties.setEditorJarCreated(built);
+	}
+
+	/**
+	 * Keeps the track's Georeference in a project where the track's file doesn't keep
+	 * it (Speed Dreams, CSR without the experimental preference), and none there where
+	 * the file does, so the two can't differ.
+	 *
+	 * @param properties the project's settings
+	 * @param context where the track is
+	 */
+	public static void storeGeoreference(Properties properties, TrackContext context)
+	{
+		if (context.getTrackData() == null)
+			return;
+		utils.circuit.Georeference g = context.getTrackData().getGeoreference();
+		properties.storeGeoreference(context.keepsGeoreference() || g == null || g.isEmpty() ? null : g);
 	}
 }

@@ -54,11 +54,11 @@ import javax.swing.JTextField;
 
 /**
  * @author Charalampos Alexopoulos
- * 
+ *
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class DeltaPanel extends JDialog
+public final class DeltaPanel extends JDialog
 {
 	private static final long serialVersionUID = 1L;
 
@@ -134,7 +134,7 @@ public class DeltaPanel extends JDialog
 	private JButton adjustButton = null;
 	private JButton lengthButton = null;
 	private JTextField jTextField = null;
-	
+
 	// results of the last trackgen run, only used by the worker thread
 	private double length = Double.NaN;
 	private double dX = Double.NaN;
@@ -160,7 +160,7 @@ public class DeltaPanel extends JDialog
 		}
 	}
     /**
-     *  
+     *
      */
     public DeltaPanel(EditorFrame editorFrame, String title, boolean modal)
     {
@@ -172,7 +172,7 @@ public class DeltaPanel extends JDialog
 
     /**
      * This method initializes this
-     * 
+     *
      * @return void
      */
     private void initialize()
@@ -599,7 +599,7 @@ public class DeltaPanel extends JDialog
 
     /**
      * This method initializes jPanel
-     * 
+     *
      * @return javax.swing.JPanel
      */
     private JPanel getJPanel()
@@ -630,7 +630,7 @@ public class DeltaPanel extends JDialog
 
     /**
      * This method initializes jPanel1
-     * 
+     *
      * @return javax.swing.JPanel
      */
     private JPanel getJPanel1()
@@ -698,7 +698,7 @@ public class DeltaPanel extends JDialog
 
     /**
      * This method initializes calcButton
-     * 
+     *
      * @return javax.swing.JButton
      */
     private JButton getCalcButton()
@@ -721,19 +721,19 @@ public class DeltaPanel extends JDialog
     }
 
 	/**
-	 * This method initializes adjustButton	
-	 * 	
-	 * @return javax.swing.JButton	
-	 */    
+	 * This method initializes adjustButton
+	 *
+	 * @return javax.swing.JButton
+	 */
 	private JButton getAdjustButton() {
 		if (adjustButton == null) {
 			adjustButton = new JButton();
 			adjustButton.setBounds(82, 345, 65, 25);
 			adjustButton.setText("Auto");
 			adjustButton.setToolTipText("Closes the track by changing a curve's arc and two straights' lengths, and the last segment's end height");
-			adjustButton.addActionListener(new java.awt.event.ActionListener() { 
-				public void actionPerformed(java.awt.event.ActionEvent e) 
-				{  
+			adjustButton.addActionListener(new java.awt.event.ActionListener() {
+				public void actionPerformed(java.awt.event.ActionEvent e)
+				{
 				    int options = JOptionPane.OK_CANCEL_OPTION;
 				    String msg = "This option will change your track.\n"
 				        +"The result is written to the track's xml file (Undo takes it back).\n\n"
@@ -751,19 +751,19 @@ public class DeltaPanel extends JDialog
 		return adjustButton;
 	}
 	/**
-	 * This method initializes lengthButton	
-	 * 	
-	 * @return javax.swing.JButton	
-	 */    
+	 * This method initializes lengthButton
+	 *
+	 * @return javax.swing.JButton
+	 */
 	private JButton getLengthButton() {
 		if (lengthButton == null) {
 			lengthButton = new JButton();
 			lengthButton.setBounds(169, 345, 85, 25);
 			lengthButton.setText("Length");
 			lengthButton.setToolTipText("Adjusts the track's length to match the value in the box on the right");
-			lengthButton.addActionListener(new java.awt.event.ActionListener() { 
-				public void actionPerformed(java.awt.event.ActionEvent e) 
-				{    
+			lengthButton.addActionListener(new java.awt.event.ActionListener() {
+				public void actionPerformed(java.awt.event.ActionEvent e)
+				{
 				    double parsed;
 				    try
 				    {
@@ -797,12 +797,12 @@ public class DeltaPanel extends JDialog
 		}
 		return lengthButton;
 	}
-	
+
 	/**
-	 * This method initializes jTextField	
-	 * 	
-	 * @return javax.swing.JTextField	
-	 */    
+	 * This method initializes jTextField
+	 *
+	 * @return javax.swing.JTextField
+	 */
 	private JTextField getJTextField() {
 		if (jTextField == null) {
 			jTextField = new JTextField();
@@ -811,7 +811,7 @@ public class DeltaPanel extends JDialog
 		}
 		return jTextField;
 	}
-	
+
 	/**
 	 * Scales the track to the new length. Called on the worker thread.
 	 */
@@ -855,7 +855,7 @@ public class DeltaPanel extends JDialog
 		runTrackgen();
 		onEdt(() -> editorFrame.refresh());
 	}
-	
+
 	/**
 	 * Runs an adjustment as one undo step. Called on the worker thread.
 	 *
@@ -869,7 +869,7 @@ public class DeltaPanel extends JDialog
 		changed = false;
 		// UndoPitGeneration keeps every segment's values (and the pits, cameras and
 		// name counters, which an adjustment doesn't change)
-		onEdt(() -> undo[0] = new UndoPitGeneration(editorFrame));
+		onEdt(() -> undo[0] = new UndoPitGeneration(editorFrame, editorFrame::redrawCircuit));
 		final boolean[] finished = new boolean[1];
 		try
 		{

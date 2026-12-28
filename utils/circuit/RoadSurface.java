@@ -322,7 +322,7 @@ public final class RoadSurface
 	 * @param kerbOutline the outline's lines in the editor's frame (null or empty for none)
 	 * @param kerbs the kerbs in the editor's frame (null or empty for none)
 	 */
-	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, 
+	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline,
 			List<Kerb> kerbs, List<Runoff> runoffs)
 	{
 		return plan(trackContext, kerbOutline, kerbs, runoffs, new ArrayList<Wall>());
@@ -352,7 +352,7 @@ public final class RoadSurface
 	 * As plan, with the barriers a run-off border stops at: no further out at a
 	 * segment's end than the nearest one's face (see Wall)
 	 */
-	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline, 
+	public static Plan plan(TrackContext trackContext, List<double[][]> kerbOutline,
 			List<Kerb> kerbs, List<Runoff> runoffs, List<Wall> walls)
 	{
 		return plan(trackContext, kerbOutline, null, kerbs, runoffs, walls);
@@ -732,7 +732,7 @@ public final class RoadSurface
 	 * along a short piece split off for it (twice as long as it narrows, at least
 	 * TAPER_MIN, at most half the way to the next run-off), the curb inside it: the
 	 * side's inner edge moves in along it, with no step.
-	 * 
+	 *
 	 * @param at the stretch's first sample (start) or last (else)
 	 * @param edge where the stretch starts or ends, along the track
 	 * @param tapers gets where the end is (on the lap), how long the taper is, and 1 when it's before the stretch's start, 0 after its end
@@ -1116,7 +1116,7 @@ public final class RoadSurface
 	private static final double	RUNOFF_NEAR	= 15;
 
 	/**
-	 * @param nearest gets the nearest run-off's gap beyond the edge (or the kerb's
+	 * @param nearest2 gets the nearest run-off's gap beyond the edge (or the kerb's
 	 *        outer edge) and its width beyond the kerb, m (NaN for none); null for none
 	 */
 	private static double narrowRunoff(double ex, double ey, double ux, double uy, List<Runoff> runoffs, String[] surface, double kerb,
@@ -1762,18 +1762,16 @@ public final class RoadSurface
 	}
 
 	/**
-	 * @return how wide a kerb is out from the road's edge at (ex, ey), the way out (ux,
-	 *         uy); 0 for none. Only the kerb nearest the road, the one touching it: one
-	 *         beyond it (a second kerb against its outer edge, like a sausage kerb at an
-	 *         apex) isn't the road's.
-	 */
-	/**
 	 * @param chosen gets the index in kerbs of the kerb whose width it is, -1 for none (null: not wanted)
 	 * @param fixed the track is one width all round (variable widths being
 	 *            experimental): its edge is off the real road's, so a kerb can start
 	 *            further out (KERB_REACH_FIXED), and the width is the kerb's own, from
 	 *            where it starts, not from the track's edge (that would take in the road
 	 *            between them)
+	 * @return how wide a kerb is out from the road's edge at (ex, ey), the way out (ux,
+	 *         uy); 0 for none. Only the kerb nearest the road, the one touching it: one
+	 *         beyond it (a second kerb against its outer edge, like a sausage kerb at an
+	 *         apex) isn't the road's.
 	 */
 	private static double width(double ex, double ey, double ux, double uy, List<Kerb> kerbs, int[] chosen, boolean fixed)
 	{
@@ -2687,11 +2685,20 @@ public final class RoadSurface
 		final String		surface;
 		final List<double[][]>	ways;
 		final double		minX, minY, maxX, maxY;
+		/** whether it's over any other ground where they overlap (the pit lane's own asphalt), not the smaller one */
+		final boolean		over;
 
 		public Ground(String surface, List<double[][]> ways)
 		{
+			this(surface, ways, false);
+		}
+
+		/** @param over whether it's over any other ground where they overlap, not the smaller one */
+		public Ground(String surface, List<double[][]> ways, boolean over)
+		{
 			this.surface = surface;
 			this.ways = ways;
+			this.over = over;
 			double x0 = Double.POSITIVE_INFINITY, y0 = x0, x1 = Double.NEGATIVE_INFINITY, y1 = x1;
 			for (double[][] way : ways)
 				for (double[] p : way)
@@ -2929,8 +2936,9 @@ public final class RoadSurface
 		{
 			double t = (i + 0.5) / n, x = inner.x + (outer.x - inner.x) * t, y = inner.y + (outer.y - inner.y) * t;
 			Ground ground = null;
+			// (the smallest there, one that's over the others first)
 			for (Ground g : grounds)
-				if ((ground == null || g.size() < ground.size()) && g.contains(x, y))
+				if ((ground == null || g.over && !ground.over || g.over == ground.over && g.size() < ground.size()) && g.contains(x, y))
 					ground = g;
 			String surface = ground == null ? null : rename == null ? ground.surface : rename.apply(ground.surface);
 			if (surface != null)

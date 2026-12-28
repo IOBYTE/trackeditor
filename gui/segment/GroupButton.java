@@ -33,7 +33,7 @@ import javax.swing.JRadioButton;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class GroupButton extends JPanel
+public final class GroupButton extends JPanel
 {
 	private static final long serialVersionUID = 1L;
 

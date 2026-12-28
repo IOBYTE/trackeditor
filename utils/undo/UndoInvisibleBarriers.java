@@ -10,10 +10,12 @@ import utils.geo.InvisibleBarriers;
 
 /**
  * An edit to the invisible barriers in the 2D view (drawn, moved, a point added or
- * deleted, one deleted), kept in the track's source folder (InvisibleBarriers.SAVED)
- * rather than in the track. Undoing it takes back just what the edit changed, the
- * lines and the removed list, from the file as it is then: the barrier import may
- * have added or dropped the editor's lines since, and those are kept.
+ * deleted, one deleted, given a kind of barrier), kept in the track's source folder
+ * (InvisibleBarriers.SAVED) rather than in the track. Undoing it takes back just what
+ * the edit changed, the lines (their points and kinds) and the removed list, from the
+ * file as it is then: the barrier import may have added or dropped the editor's lines
+ * since, and those are kept. When the file can't be read or written, undo and redo
+ * fail, and the step stays the one to undo or redo.
  */
 public class UndoInvisibleBarriers implements UndoInterface
 {
@@ -57,7 +59,12 @@ public class UndoInvisibleBarriers implements UndoInterface
 		return description;
 	}
 
-	/** the file as it is now, less what's in from but not to, with what's in to but not from */
+	/**
+	 * Writes the file as it is now, less what's in from but not to, with what's in to
+	 * but not from.
+	 *
+	 * @throws java.io.UncheckedIOException when the file can't be read or written
+	 */
 	private void change(InvisibleBarriers from, InvisibleBarriers to)
 	{
 		try
@@ -93,18 +100,20 @@ public class UndoInvisibleBarriers implements UndoInterface
 		}
 		catch (IOException ex)
 		{
-			ex.printStackTrace();
+			throw new java.io.UncheckedIOException("couldn't change " + file, ex);
 		}
 		if (refresh != null)
 			refresh.run();
 	}
 
+	/** @return where the line is in the list, the same points and kind (Set barrier type changes only that), or -1 */
 	private static int indexOf(List<InvisibleBarriers.Line> lines, InvisibleBarriers.Line line)
 	{
 		for (int k = 0; k < lines.size(); k++)
 		{
 			InvisibleBarriers.Line l = lines.get(k);
-			if (l.yours == line.yours && Arrays.equals(l.lat, line.lat) && Arrays.equals(l.lon, line.lon))
+			if (l.yours == line.yours && Arrays.equals(l.lat, line.lat) && Arrays.equals(l.lon, line.lon)
+				&& (l.kind == null ? line.kind == null : l.kind.equals(line.kind)))
 				return k;
 		}
 		return -1;

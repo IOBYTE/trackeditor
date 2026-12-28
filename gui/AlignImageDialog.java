@@ -61,7 +61,7 @@ import utils.geo.Imagery;
  * fit (scale, turn and shift) turns and scales the picture to the editor's frame,
  * and it's saved as the 2D view's background, like Get Background Image's.
  */
-public class AlignImageDialog extends JDialog
+public final class AlignImageDialog extends JDialog
 {
 	private static final long	serialVersionUID	= 1L;
 	private static final Color	PAIR				= new Color(0xD8, 0x5A, 0x30);

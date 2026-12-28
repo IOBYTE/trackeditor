@@ -1,0 +1,2103 @@
+/*
+ *   OsmTrackImport.java
+ *
+ *    This program is free software; you can redistribute it and/or modify
+ *    it under the terms of the GNU General Public License as published by
+ *    the Free Software Foundation; either version 2 of the License, or
+ *    (at your option) any later version.
+ */
+package utils;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import plugin.torcs.XmlWriter;
+import utils.check.LoadedTrack;
+import utils.check.TrackFolders;
+import utils.check.TrackLoader;
+import utils.circuit.BarrierSides;
+import utils.circuit.ObjShapeRelief;
+import utils.circuit.TerrainGeneration;
+import utils.geo.BackgroundImageJob;
+import utils.geo.BarrierHeights;
+import utils.geo.EdgeHeights;
+import utils.geo.ElevationMapJob;
+import utils.geo.ElevationSource;
+import utils.geo.FeaturesImport;
+import utils.geo.Imagery;
+import utils.geo.RacewayImport;
+import utils.geo.RacewayLoop;
+import utils.geo.Raceways;
+import utils.geo.SmoothingSpline;
+
+/**
+ * The import command (java -jar trackeditor.jar import file): imports a track from
+ * OpenStreetMap without opening the editor, also on a computer without a display, as
+ * the file's [osm track import] section says. That's the section the OpenStreetMap
+ * import's saved report ends with, under "To run it again".
+ * It reads the section (CommandFile), each name one it knows and there once, each
+ * value as its name says (Settings), then imports the track the way the dialog does
+ * (utils.geo.RacewayImport) and makes the new project as the editor does
+ * (NewTrack): its track and project files, and the downloads in its source folder.
+ * With then barriers it adds the barriers and the features around the track after
+ * it, as the editor's Import does (utils.geo.FeaturesImport), with the options the
+ * file's [osm features import] section has (FeaturesSettings: the section the
+ * barriers' saved report ends with), the ones it leaves out as the dialog has them
+ * at first. With then background image it then gets the 2D view's background
+ * image, as the editor's Import does after them (utils.geo.BackgroundImageJob), with
+ * the options the file's [background image] section has (ImageSettings: the section
+ * the image's saved report ends with); and with then elevation map it then makes
+ * the terrain's elevation map (utils.geo.ElevationMapJob), with the options the
+ * file's [elevation map] section has (MapSettings). The ones a section leaves out
+ * are as the dialog has them at first.
+ */
+public final class OsmTrackImport
+{
+	/** the exit code when the track is imported */
+	public static final int		OK		= 0;
+	/** the exit code when the track is imported, with something to say: its fit's warnings, what isn't done */
+	public static final int		MESSAGES	= 1;
+	/**
+	 * the exit code when it isn't: a mistake in the arguments, a file that can't be
+	 * read, or a bug (2, as the checker's, leaving 1 for an import with messages)
+	 */
+	public static final int		FAILED	= 2;
+
+	/** how it's run on its own, for --help */
+	private static final String	COMMAND	= "java -cp trackeditor.jar utils.OsmTrackImport";
+	/** the largest border margin, m: the elevation map's heights over 10 km round the track would be a long download */
+	static final double			MAX_BORDER_MARGIN	= 10000;
+	/** the file's section the import uses: the OpenStreetMap import's (gui.OsmImportDialog.importParameters) */
+	private static final String	SECTION	= "osm track import";
+	/**
+	 * the names the section's values may have: those the OpenStreetMap import's
+	 * section has (gui.OsmImportDialog.importParameters), in its order
+	 */
+	static final List<String>	NAMES	= Arrays.asList(
+		"game", "csr experimental",
+		"track name", "project name", "project category", "project subcategory", "project version", "project folder", "project author", "project email", "project copyright", "project description",
+		"raceways", "center", "radius", "leave out", "layout", "start", "straights",
+		"elevation source", "elevation spacing", "banking",
+		"width", "straighten", "width blend", "round tight corners", "spline tolerance", "kerb segment ends", "sample spacing",
+		"track step", "width smoothing", "heights within", "heading tolerance", "width tolerance", "spirals", "spiral tolerance",
+		"border margin", "then barriers", "then background image", "then elevation map",
+		"fit smoothing", "fit height smoothing", "fit height tolerance", "fit fold offset", "fit straight radius", "fit default half width", "fit turn freedom", "fit snap distance", "fit zipped corners", "fit zipped tolerance", "fit height inset");
+
+	/** None are made: the command is run and main. */
+	private OsmTrackImport()
+	{
+	}
+
+	/**
+	 * The command on its own (java -cp trackeditor.jar utils.OsmTrackImport file).
+	 *
+	 * @param args the options and the file
+	 */
+	public static void main(String[] args)
+	{
+		// no window, ever: also on a computer without a display
+		System.setProperty("java.awt.headless", "true");
+		System.exit(run(COMMAND, args, System.out, System.err));
+	}
+
+	/**
+	 * Imports the track the file given says.
+	 *
+	 * @param command how it was run, as --help shows it, like java -jar trackeditor.jar
+	 *            import
+	 * @param args the arguments after the command: the options and the file
+	 * @param out where --help and --version go
+	 * @param err where problems go
+	 * @return the exit code: OK or FAILED
+	 */
+	public static int run(String command, String[] args, PrintStream out, PrintStream err)
+	{
+		try
+		{
+			String file = null;
+			boolean options = true;
+			for (String arg : args)
+			{
+				if (options && arg.startsWith("-"))
+				{
+					switch (arg)
+					{
+					case "--":
+						options = false;
+						continue;
+					case "-h":
+					case "--help":
+						out.print(help(command));
+						return OK;
+					case "--version":
+						out.println("Track editor " + Properties.getInstance().version);
+						return OK;
+					default:
+						return usage(command, err, "Unknown option: " + arg);
+					}
+				}
+				if (file != null)
+					return usage(command, err, "One file only: " + file + " and " + arg + " were given.");
+				file = arg;
+			}
+			if (file == null)
+				return usage(command, err, "No file given.");
+			File f = new File(file);
+			if (!f.exists())
+			{
+				err.println("No such file: " + file);
+				return FAILED;
+			}
+			if (!f.isFile())
+			{
+				err.println("Not a file: " + file);
+				return FAILED;
+			}
+			if (!f.canRead())
+			{
+				err.println("Can't read " + file);
+				return FAILED;
+			}
+			List<CommandFile.Value> values;
+			try
+			{
+				values = CommandFile.read(f, SECTION);
+			}
+			catch (CommandFile.FormatException e)
+			{
+				err.println(file + ":" + e.line + ": " + e.getMessage());
+				return FAILED;
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			if (values == null)
+			{
+				err.println(file + ": no [" + SECTION + "] section");
+				return FAILED;
+			}
+			List<String> problems = names(values, NAMES);
+			if (!problems.isEmpty())
+			{
+				for (String problem : problems)
+					err.println(file + ":" + problem);
+				return FAILED;
+			}
+			Settings settings = new Settings(file, values);
+			if (!settings.problems.isEmpty())
+			{
+				for (String problem : settings.problems)
+					err.println(problem);
+				return FAILED;
+			}
+			// the barriers' options: the features' section, else as the dialog has them at first
+			List<CommandFile.Value> featureValues;
+			try
+			{
+				featureValues = CommandFile.read(f, FeaturesImport.SECTION);
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			FeaturesSettings features = null;
+			if (settings.barriers)
+			{
+				problems = names(featureValues != null ? featureValues : new ArrayList<CommandFile.Value>(), FeaturesImport.NAMES);
+				if (!problems.isEmpty())
+				{
+					for (String problem : problems)
+						err.println(file + ":" + problem);
+					return FAILED;
+				}
+				features = new FeaturesSettings(file, featureValues != null ? featureValues : new ArrayList<CommandFile.Value>(), settings);
+				if (!features.problems.isEmpty())
+				{
+					for (String problem : features.problems)
+						err.println(problem);
+					return FAILED;
+				}
+			}
+			else if (featureValues != null)
+				settings.notes.add(file + ": the [" + FeaturesImport.SECTION + "] section is left out: then barriers = no");
+			// the elevation map's options: its section, else as the dialog has them at first
+			List<CommandFile.Value> mapValues;
+			try
+			{
+				mapValues = CommandFile.read(f, ElevationMapJob.SECTION);
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			MapSettings map = null;
+			if (settings.elevationMap)
+			{
+				problems = names(mapValues != null ? mapValues : new ArrayList<CommandFile.Value>(), ElevationMapJob.NAMES);
+				if (!problems.isEmpty())
+				{
+					for (String problem : problems)
+						err.println(file + ":" + problem);
+					return FAILED;
+				}
+				map = new MapSettings(file, mapValues != null ? mapValues : new ArrayList<CommandFile.Value>());
+				if (!map.problems.isEmpty())
+				{
+					for (String problem : map.problems)
+						err.println(problem);
+					return FAILED;
+				}
+			}
+			else if (mapValues != null)
+				settings.notes.add(file + ": the [" + ElevationMapJob.SECTION + "] section is left out: then elevation map = no");
+			// the background image's options: its section, else as the dialog has them at first
+			List<CommandFile.Value> imageValues;
+			try
+			{
+				imageValues = CommandFile.read(f, BackgroundImageJob.SECTION);
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			ImageSettings image = null;
+			if (settings.backgroundImage)
+			{
+				problems = names(imageValues != null ? imageValues : new ArrayList<CommandFile.Value>(), BackgroundImageJob.NAMES);
+				if (!problems.isEmpty())
+				{
+					for (String problem : problems)
+						err.println(file + ":" + problem);
+					return FAILED;
+				}
+				image = new ImageSettings(file, imageValues != null ? imageValues : new ArrayList<CommandFile.Value>());
+				if (!image.problems.isEmpty())
+				{
+					for (String problem : image.problems)
+						err.println(problem);
+					return FAILED;
+				}
+			}
+			else if (imageValues != null)
+				settings.notes.add(file + ": the [" + BackgroundImageJob.SECTION + "] section is left out: then background image = no");
+			return importTrack(settings, features, image, map, out, err);
+		}
+		catch (RuntimeException | Error e)
+		{
+			// a bug: say so, with where
+			StackTraceElement[] trace = e.getStackTrace();
+			err.println("The import failed: " + e + (trace.length == 0 ? "" : " at " + trace[0]) + " (a bug in the import: please report it)");
+			e.printStackTrace(err);
+			return FAILED;
+		}
+	}
+
+	/**
+	 * A section's values by name, and the mistakes found in them, each with its line
+	 * (Settings, FeaturesSettings).
+	 */
+	static class Values
+	{
+		/** the file, for the mistakes */
+		final String						file;
+		/** the values, by name */
+		final Map<String, CommandFile.Value>	given	= new HashMap<String, CommandFile.Value>();
+		/** the mistakes found: file:line: what's wrong */
+		final List<String>					problems	= new ArrayList<String>();
+		/** the things said about the file that aren't mistakes (a category its folder doesn't have) */
+		final List<String>					notes		= new ArrayList<String>();
+
+		/**
+		 * The values by name.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 */
+		Values(String file, List<CommandFile.Value> values)
+		{
+			this.file = file;
+			for (CommandFile.Value v : values)
+				given.put(v.name, v);
+		}
+
+		/** Puts the mistakes in the file's order: those of values not given first. */
+		void sortProblems()
+		{
+			problems.sort((a, b) -> Integer.compare(line(a), line(b)));
+		}
+
+		/**
+		 * The line a mistake is on.
+		 *
+		 * @param problem a mistake, as problem has it (file:line: ...)
+		 * @return its line, 0 for none (a value that isn't given)
+		 */
+		int line(String problem)
+		{
+			String rest = problem.substring(file.length() + 1);
+			int colon = rest.indexOf(':');
+			try
+			{
+				return colon > 0 ? Integer.parseInt(rest.substring(0, colon)) : 0;
+			}
+			catch (NumberFormatException e)
+			{
+				return 0;
+			}
+		}
+
+		/**
+		 * A mistake in a value.
+		 *
+		 * @param name the value's name
+		 * @param what what's wrong with it
+		 */
+		void problem(String name, String what)
+		{
+			CommandFile.Value v = given.get(name);
+			problems.add(file + ":" + (v != null ? v.line + ":" : "") + " " + name + ": " + what);
+		}
+
+		/**
+		 * A value's text.
+		 *
+		 * @param name a value's name
+		 * @param otherwise what it is when it isn't given
+		 * @return its text as given, or otherwise
+		 */
+		String text(String name, String otherwise)
+		{
+			CommandFile.Value v = given.get(name);
+			return v != null ? v.value : otherwise;
+		}
+
+		/**
+		 * A yes or no value: anything else is a mistake.
+		 *
+		 * @param name a value's name
+		 * @param otherwise what it is when it isn't given (or isn't yes or no)
+		 * @return whether it's yes
+		 */
+		boolean yes(String name, boolean otherwise)
+		{
+			String v = text(name, null);
+			if (v == null)
+				return otherwise;
+			if (v.equals("yes") || v.equals("no"))
+				return v.equals("yes");
+			problem(name, "not yes or no: " + v);
+			return otherwise;
+		}
+
+		/**
+		 * A number: one out of range, or not a number, is a mistake.
+		 *
+		 * @param name a value's name
+		 * @param otherwise what it is when it isn't given (or isn't a number in range)
+		 * @param min the smallest it may be
+		 * @param max the largest
+		 * @return the number
+		 */
+		double number(String name, double otherwise, double min, double max)
+		{
+			String v = text(name, null);
+			if (v == null)
+				return otherwise;
+			try
+			{
+				double d = Double.parseDouble(v);
+				if (d >= min && d <= max)
+					return d;
+				problem(name, (d < min ? "less than " + plain(min) : "more than " + plain(max)) + ": " + v);
+			}
+			catch (NumberFormatException e)
+			{
+				problem(name, "not a number: " + v);
+			}
+			return otherwise;
+		}
+
+	}
+
+	/**
+	 * The section's values, as the import uses them: each checked as its name says
+	 * (yes or no, a number in its range, a latitude and longitude, one of a set), the
+	 * ones not given as the dialog has them at first, or worked out from the data later
+	 * (null or NaN here). The mistakes found are in problems, each with its line.
+	 */
+	static final class Settings extends Values
+	{
+		/** the game */
+		GameType							game;
+		/** CSR's experimental preference: the track's widths as they change along it */
+		boolean								csrExperimental;
+		/** the new project; its track name null to take the circuit's */
+		final NewProject					project		= new NewProject();
+		/** the track's name, or null for the circuit's */
+		String								trackName;
+		/** where the raceways are kept in the project's folder, to read them from there when they are */
+		String								raceways;
+		/** where to search for the raceways, or null (the saved raceways then) */
+		double[]							center;
+		/** how far, m */
+		double								radius;
+		/** the raceways that aren't the main circuit (a regular expression) */
+		String								leaveOut;
+		/** the layout's relation, 0 for the raceways' main circuit, -1 for the first OpenStreetMap has */
+		long								layout;
+		/** where the track starts, or null to find it */
+		double[]							start;
+		/** the straights marked: their ends' latitude, longitude, latitude, longitude */
+		final List<double[]>				straights	= new ArrayList<double[]>();
+		/** the elevation source, null for none (flat); best for the place when not given */
+		ElevationSource						source;
+		/** whether the source was given */
+		boolean								sourceGiven;
+		/** how far apart the heights are sampled along each edge, m; NaN for the source's own spacing */
+		double								spacing;
+		/** whether the heights bank the track; null as the data says (banked unless it's too coarse) */
+		Boolean								banking;
+		/** the width where OpenStreetMap has none, the straightening, the width changes' blending and the splines' tolerance, m */
+		double								width, straighten, widthBlend, spline;
+		/** whether to round the line where it turns tighter than the road is wide */
+		boolean								round;
+		/** whether segments end where kerbs end */
+		boolean								kerbEnds;
+		/** how close the heights' spline keeps to the data, m; NaN for what the data suggests */
+		double								heightsWithin;
+		/** the fit's options as given (the ones the data sets are set later) */
+		final TrackFitter.Options			options		= new TrackFitter.Options();
+		/**
+		 * the terrain's border margin, m: how far round the track trackgen builds terrain
+		 * (and the elevation map goes), set after the barriers; NaN for none (trackgen's
+		 * default)
+		 */
+		double								borderMargin;
+		/** what's to be done after the import: barriers, a background image, an elevation map */
+		boolean								barriers, backgroundImage, elevationMap;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 */
+		Settings(String file, List<CommandFile.Value> values)
+		{
+			super(file, values);
+			String g = text("game", null);
+			if (g == null)
+				problems.add(file + ": game isn't given: torcs, sd or csr");
+			else
+			{
+				for (GameType t : GameType.values())
+					if (gameName(t).equals(g))
+						game = t;
+				if (game == null)
+					problem("game", "not torcs, sd or csr: " + g);
+			}
+			csrExperimental = yes("csr experimental", false);
+			if (csrExperimental && game != null && game != GameType.CARS_SPORTS_RACING)
+				problem("csr experimental", "yes is for csr only");
+			boolean variable = csrExperimental && game == GameType.CARS_SPORTS_RACING;
+			// the new project
+			project.path = text("project folder", null);
+			if (project.path == null || project.path.isEmpty())
+				problems.add(file + ": project folder isn't given: the new track's folder");
+			File folder = project.path == null ? null : new File(project.path).getAbsoluteFile();
+			if (folder != null)
+				project.path = folder.getPath();
+			project.name = text("project name", folder != null ? folder.getName() : null);
+			project.category = text("project category", folder != null && folder.getParentFile() != null ? folder.getParentFile().getName() : null);
+			String sub = text("project subcategory", "none");
+			project.subcategory = sub.equals("none") || sub.isEmpty() ? null : sub;
+			double version = number("project version", 4, 1, 99);
+			if (version != Math.rint(version))
+				problem("project version", "not a whole number: " + text("project version", ""));
+			project.version = (int) version;
+			project.author = text("project author", "");
+			project.email = text("project email", "");
+			project.copyright = text("project copyright", "");
+			project.description = text("project description", null);
+			trackName = text("track name", null);
+			if (folder != null && project.name != null && !project.name.equals(folder.getName()))
+				notes.add(file + ": project name is " + project.name + ", but the folder is " + folder.getName() + ": the files are named after the folder");
+			if (folder != null && project.category != null && folder.getParentFile() != null && !project.category.equals(folder.getParentFile().getName()))
+				notes.add(file + ": project category is " + project.category + ", but the folder is in " + folder.getParentFile().getName());
+			// the circuit
+			raceways = text("raceways", SourceFolder.NAME + "/" + RacewayImport.RACEWAYS_SAVED);
+			center = latLon("center");
+			radius = number("radius", 3, 1e-9, 20) * 1000;
+			leaveOut = text("leave out", Raceways.DEFAULT_EXCLUDE);
+			try
+			{
+				java.util.regex.Pattern.compile(leaveOut);
+			}
+			catch (java.util.regex.PatternSyntaxException e)
+			{
+				problem("leave out", "not a regular expression: " + e.getDescription());
+			}
+			String l = text("layout", null);
+			layout = -1;
+			if (l != null && l.equals("main circuit"))
+				layout = 0;
+			else if (l != null)
+			{
+				try
+				{
+					layout = Long.parseLong(l);
+				}
+				catch (NumberFormatException e)
+				{
+					problem("layout", "not a relation's number or main circuit: " + l);
+				}
+			}
+			start = latLon("start");
+			String s = text("straights", "none");
+			if (!s.equals("none"))
+				for (String one : s.split(";"))
+				{
+					double[] ends = numbers("straights", one, 4);
+					if (ends == null)
+						break;
+					if (!latitude(ends[0]) || !latitude(ends[2]) || !longitude(ends[1]) || !longitude(ends[3]))
+					{
+						problem("straights", "a latitude or longitude out of range: " + one.trim());
+						break;
+					}
+					straights.add(ends);
+				}
+			// the heights
+			String source = text("elevation source", null);
+			sourceGiven = source != null;
+			if (source != null && !source.equals("none"))
+			{
+				this.source = ElevationSource.find(source);
+				if (this.source == null)
+					problem("elevation source", "no such elevation source: " + source);
+			}
+			spacing = number("elevation spacing", Double.NaN, 0, 1e9);
+			banking = given.containsKey("banking") ? yes("banking", true) : null;
+			// the loop
+			width = number("width", 12, 3, 60);
+			straighten = number("straighten", RacewayLoop.STRAIGHTEN, 0, 10);
+			widthBlend = variable ? number("width blend", RacewayLoop.WIDTH_BLEND, 0, 200) : 0;
+			round = yes("round tight corners", true);
+			spline = number("spline tolerance", SmoothingSpline.TOLERANCE, 0.01, 5);
+			kerbEnds = yes("kerb segment ends", true);
+			// the fit, as the dialog's Import sets it
+			options.sampleSpacing = number("sample spacing", options.sampleSpacing, 0.1, 1e9);
+			options.trackStep = number("track step", options.trackStep, 0.1, 1e9);
+			options.widthSmoothing = variable ? number("width smoothing", 0, 0, 1e9) : 0;
+			heightsWithin = number("heights within", Double.NaN, 0, 1e9);
+			options.headingTolerance = number("heading tolerance", options.headingTolerance, 0.0001, 1e9);
+			options.widthTolerance = variable ? number("width tolerance", options.widthTolerance, 0.001, 1e9) : 1e9;
+			// (on unless the section says no, as the dialog's check box is)
+			options.spirals = yes("spirals", true);
+			options.spiralTolerance = number("spiral tolerance", options.spiralTolerance, 0.01, 1e9);
+			borderMargin = number("border margin", Double.NaN, 0, MAX_BORDER_MARGIN);
+			barriers = yes("then barriers", true);
+			backgroundImage = yes("then background image", true);
+			elevationMap = yes("then elevation map", true);
+			// and the fit's options the dialog doesn't set
+			options.smoothing = number("fit smoothing", options.smoothing, 0, 1e9);
+			options.foldOffset = yes("fit fold offset", options.foldOffset);
+			options.straightRadius = number("fit straight radius", options.straightRadius, 1e-9, 1e12);
+			options.defaultHalfWidth = number("fit default half width", options.defaultHalfWidth, 1e-9, 1e9);
+			options.turnFreedom = number("fit turn freedom", options.turnFreedom, 0, 1e9);
+			options.snapDistance = number("fit snap distance", options.snapDistance, 0, 1e9);
+			if (variable)
+			{
+				String z = text("fit zipped corners", null);
+				if (z != null)
+				{
+					TrackFitter.Zipped found = null;
+					for (TrackFitter.Zipped k : TrackFitter.Zipped.values())
+						if (k.name().toLowerCase(Locale.ROOT).replace('_', ' ').equals(z))
+							found = k;
+					if (found == null)
+						problem("fit zipped corners", "not one of the zipped corners' fits: " + z);
+					else
+						options.zippedCorners = found;
+				}
+				options.zippedTolerance = number("fit zipped tolerance", options.zippedTolerance, 0, 1e9);
+			}
+			// the experimental options without the experimental preference
+			for (String name : new String[] { "width blend", "width smoothing", "width tolerance", "fit zipped corners", "fit zipped tolerance" })
+				if (!variable && given.containsKey(name))
+					problem(name, "only for csr with csr experimental = yes");
+			// (fit height smoothing, fit height tolerance and fit height inset are worked
+			// out as the dialog does: from heights within, and whether there are heights)
+			sortProblems();
+		}
+
+		/**
+		 * A latitude and longitude in degrees, separated by a comma.
+		 *
+		 * @param name a value's name
+		 * @return its latitude and longitude, or null when it isn't given (or isn't a
+		 *         latitude and a longitude)
+		 */
+		private double[] latLon(String name)
+		{
+			String v = text(name, null);
+			if (v == null || v.isEmpty())
+				return null;
+			double[] at = numbers(name, v, 2);
+			if (at == null)
+				return null;
+			if (!latitude(at[0]) || !longitude(at[1]))
+			{
+				problem(name, "not a latitude and a longitude in degrees: " + v);
+				return null;
+			}
+			return at;
+		}
+
+		/**
+		 * Numbers separated by commas: too many or too few, or not numbers, is a mistake.
+		 *
+		 * @param name the value's name, for a mistake
+		 * @param text numbers separated by commas
+		 * @param count how many there are to be
+		 * @return them, or null when they aren't
+		 */
+		private double[] numbers(String name, String text, int count)
+		{
+			String[] parts = text.trim().split("\\s*,\\s*");
+			if (parts.length == count)
+			{
+				try
+				{
+					double[] d = new double[count];
+					for (int i = 0; i < count; i++)
+						d[i] = Double.parseDouble(parts[i]);
+					return d;
+				}
+				catch (NumberFormatException e)
+				{
+					// below
+				}
+			}
+			problem(name, "not " + count + " numbers separated by commas: " + text.trim());
+			return null;
+		}
+
+		/**
+		 * Whether a number is a latitude in degrees.
+		 *
+		 * @param v the number
+		 * @return whether it's within 90 of 0
+		 */
+		private static boolean latitude(double v)
+		{
+			return Math.abs(v) <= 90;
+		}
+
+		/**
+		 * Whether a number is a longitude in degrees.
+		 *
+		 * @param v the number
+		 * @return whether it's within 180 of 0
+		 */
+		private static boolean longitude(double v)
+		{
+			return Math.abs(v) <= 180;
+		}
+	}
+
+	/**
+	 * The features section's values ([osm features import], the section the barriers'
+	 * saved report ends with: utils.geo.FeaturesImport.section), as the barriers'
+	 * import uses them after the track's (then barriers): the options, each checked as
+	 * its name says, the ones not given as the dialog has them at first for a new
+	 * project's track (FeaturesImport.Settings); where the download and the ground's
+	 * heights are read from; the side heights' source; the answer about the plan
+	 * borders with no run-off beside them; and whether the track is fitted again. An
+	 * option the dialog doesn't show for the track (CSR's experimental ones without
+	 * the experimental preference and a version 4 file, marshal posts without
+	 * objects), and a game or preference other than the import's, are mistakes.
+	 */
+	static final class FeaturesSettings extends Values
+	{
+		/** the options */
+		final FeaturesImport.Settings	options;
+		/** where the download is read from in the project's folder, when it's there (else it's downloaded) */
+		final String					barriers;
+		/** where the ground's heights along the barriers are read from in the project's folder, when they're there; null for nowhere */
+		final String					groundHeights;
+		/** the side heights' source, or null to choose it as the dialog does (FeaturesImport.elevationSource) */
+		ElevationSource					heightsSource;
+		/** whether the plan borders with no run-off beside them are cleared (the dialog asks) */
+		final boolean					clearStaleRunoffs;
+		/** whether the track is fitted again just after its import, its segments ending where the barriers end */
+		final boolean					fitAgain;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 *            (none when there's no section)
+		 * @param track the track's import's settings, without mistakes
+		 */
+		FeaturesSettings(String file, List<CommandFile.Value> values, Settings track)
+		{
+			super(file, values);
+			// the track as the import makes it: its game, CSR's experimental preference and its file's version
+			LoadedTrack context = new LoadedTrack(track.game, null, null);
+			context.setVariableBorderWidthPreference(track.csrExperimental);
+			context.setTrackData(new TrackData());
+			context.getTrackData().getHeader().setVersion(track.project.version);
+			boolean variable = context.getVariableBorderWidth();
+			options = new FeaturesImport.Settings(context);
+			String g = text("game", null);
+			if (g != null && !g.equals(gameName(track.game)))
+				problem("game", "not the track's game, " + gameName(track.game) + ": " + g);
+			if (given.containsKey("csr experimental") && yes("csr experimental", track.csrExperimental) != track.csrExperimental)
+				problem("csr experimental", "not as the track's import has it: " + text("csr experimental", ""));
+			barriers = text("barriers", SourceFolder.NAME + "/" + FeaturesImport.SAVED);
+			if (barriers.isEmpty())
+				problem("barriers", "no file given");
+			options.distance = number("barriers within", Double.NaN, 1, 500);
+			options.walls = yes("walls", options.walls);
+			options.guardRailFence = yes("guard rail fences", options.guardRailFence);
+			options.combine = yes("in front of another", options.combine);
+			options.innerGap = number("in front within", options.innerGap, 0.01, 1e9);
+			options.wallLevel = yes("walls at the road's level", options.wallLevel);
+			options.wallNear = number("road's level within", options.wallNear, 0.01, 1e9);
+			options.wallOff = number("road's level off", options.wallOff, 0.01, 1e9);
+			options.fences = yes("fences", options.fences);
+			options.gaps = yes("gaps", options.gaps);
+			options.positions = yes("side widths", options.positions);
+			options.ends = yes("segment ends at barriers", options.ends);
+			options.heights = yes("side heights", options.heights);
+			String source = text("side heights source", "none");
+			if (!source.equals("none"))
+			{
+				heightsSource = ElevationSource.find(source);
+				if (heightsSource == null)
+					problem("side heights source", "not an elevation source's id: " + source);
+			}
+			// (not given: the ones kept in the track's folder, as the dialog reads them)
+			String ground = text("ground heights", SourceFolder.NAME + "/" + BarrierHeights.SAVED);
+			groundHeights = ground.equals("none") || ground.isEmpty() ? null : ground;
+			options.fit = yes("split off the ground", options.fit);
+			options.off = number("off the ground", options.off, 0.01, 1e9);
+			options.widths = yes("track widths", options.widths);
+			options.curbs = yes("curbs", options.curbs);
+			options.surfaces = yes("side surfaces", options.surfaces);
+			options.runoffs = yes("run-offs", options.runoffs);
+			clearStaleRunoffs = yes("clear stale run-off borders", true);
+			options.marshal = yes("marshal posts", options.marshal);
+			options.buildings = yes("buildings", options.buildings);
+			options.trees = yes("trees", options.trees);
+			options.forestSpacing = number("tree spacing", options.forestSpacing, Properties.CLOSEST_FOREST_SPACING, 1e9);
+			String z = text("zipped corners", null);
+			if (z != null)
+			{
+				TrackFitter.Zipped found = null;
+				for (TrackFitter.Zipped k : TrackFitter.Zipped.values())
+					if (k.name().toLowerCase(Locale.ROOT).replace('_', ' ').equals(z))
+						found = k;
+				if (found == null)
+					problem("zipped corners", "not one of the zipped corners' fits: " + z);
+				else
+					options.zippedCorners = found;
+			}
+			options.zippedTolerance = number("zipped tolerance", options.zippedTolerance, 0.001, 1e9);
+			fitAgain = yes("fit again", true);
+			options.deletePits = yes("delete pits", options.deletePits);
+			// the options the dialog doesn't show for the track: the import doesn't use them
+			for (String name : new String[] { "walls at the road's level", "road's level within", "road's level off", "side heights", "side heights source",
+				"ground heights", "split off the ground", "off the ground", "track widths", "zipped corners", "zipped tolerance" })
+				if (!variable && given.containsKey(name))
+					problem(name, "only for csr with csr experimental = yes and project version = 4");
+			for (String name : new String[] { "run-offs", "clear stale run-off borders" })
+				if (!context.getCsrExperimental() && given.containsKey(name))
+					problem(name, "only for csr with csr experimental = yes");
+			if (!context.hasGraphicObjects() && given.containsKey("marshal posts"))
+				problem("marshal posts", "only for a game with objects: sd, or csr with csr experimental = yes");
+			if (options.gaps && BarrierSides.gapStyle(context) == null)
+				problem("gaps", "yes isn't for torcs: it builds every barrier style but a fence as a wall, and a fence is a barrier too");
+			sortProblems();
+		}
+	}
+
+	/**
+	 * The background image's section's values ([background image], the section the
+	 * image's saved report ends with: utils.geo.BackgroundImageJob.section), as the
+	 * image is got after the barriers (then background image): its source, an image
+	 * source's name as the dialog lists it, or own image with the image's file and
+	 * its coordinates (one of BackgroundImageJob.PROJECTIONS); the margin round the
+	 * track and the pixels, m; the file it's saved as. The ones not given are as the
+	 * dialog has them at first (null or NaN here): the best source there, the
+	 * terrain's border margin, the source's finest pixels unless the image would be
+	 * too large, background.jpg (background-sentinel2.jpg for the world's source).
+	 */
+	static final class ImageSettings extends Values
+	{
+		/** the source, or null for the user's own image or the best there (own) */
+		Imagery.Source	source;
+		/** whether it's the user's own image */
+		boolean			own;
+		/** the user's own image, as given (the section's own image), or null */
+		String			ownImage;
+		/** its coordinates' place in BackgroundImageJob.PROJECTIONS (0, from its .prj, when not given) */
+		int				coordinates;
+		/** how far round the track it goes, m; NaN for the terrain's border margin */
+		final double	margin;
+		/** its pixels, m; NaN for the source's finest, unless the image would be too large */
+		final double	pixels;
+		/** the file it's saved as in the track's folder, or null for the dialog's first */
+		final String	saveAs;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 *            (none when there's no section)
+		 */
+		ImageSettings(String file, List<CommandFile.Value> values)
+		{
+			super(file, values);
+			String s = text("source", null);
+			own = BackgroundImageJob.OWN.equals(s);
+			if (s != null && !own)
+			{
+				source = BackgroundImageJob.source(s);
+				if (source == null)
+					problem("source", "not an image source's name, or " + BackgroundImageJob.OWN + ": " + s);
+			}
+			ownImage = text("own image", null);
+			String c = text("own image coordinates", null);
+			if (own)
+			{
+				if (ownImage == null || ownImage.isEmpty())
+					problems.add(file + ": own image isn't given: the image's file, for source = " + BackgroundImageJob.OWN);
+				else if (!new File(ownImage).isFile())
+					problem("own image", "no such file: " + ownImage);
+				if (c != null)
+				{
+					coordinates = BackgroundImageJob.PROJECTIONS.indexOf(c);
+					if (coordinates < 0)
+						problem("own image coordinates", "not one of " + String.join(", ", BackgroundImageJob.PROJECTIONS) + ": " + c);
+				}
+			}
+			else
+			{
+				if (ownImage != null)
+					problem("own image", "only for source = " + BackgroundImageJob.OWN);
+				if (c != null)
+					problem("own image coordinates", "only for source = " + BackgroundImageJob.OWN);
+			}
+			margin = number("margin", Double.NaN, 0, MAX_BORDER_MARGIN);
+			pixels = number("pixels", Double.NaN, 0.001, 10000);
+			saveAs = text("save as", null);
+			sortProblems();
+		}
+	}
+
+	/**
+	 * The elevation map's section's values ([elevation map], the section the map's
+	 * saved report ends with: utils.geo.ElevationMapJob.section), as the map is made
+	 * after the barriers (then elevation map): its source, an elevation source's id
+	 * (or name), and whether the ground is flat under the buildings, yes or no; the
+	 * ones not given as the dialog has them at first (null here).
+	 */
+	static final class MapSettings extends Values
+	{
+		/** where the heights come from, or null for the dialog's first (ElevationMapJob.chosen) */
+		ElevationSource	source;
+		/** whether the ground is flat under the buildings, or null for the dialog's first: when there are some */
+		Boolean			buildings;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 *            (none when there's no section)
+		 */
+		MapSettings(String file, List<CommandFile.Value> values)
+		{
+			super(file, values);
+			String s = text("source", null);
+			if (s != null)
+			{
+				source = ElevationSource.find(s);
+				if (source == null)
+					problem("source", "not an elevation source's id: " + s);
+			}
+			if (given.containsKey("buildings"))
+				buildings = yes("buildings", false);
+			sortProblems();
+		}
+	}
+
+	/**
+	 * A game's name as the file has it (and the import dialog's section, and check's
+	 * --game).
+	 *
+	 * @param game the game
+	 * @return torcs, sd or csr
+	 */
+	static String gameName(GameType game)
+	{
+		return game == GameType.SPEED_DREAMS ? "sd" : game.getShortName().toLowerCase(Locale.ROOT);
+	}
+
+	/**
+	 * A number as the messages have it.
+	 *
+	 * @param v the number
+	 * @return it with at most four decimals, none after its last digit
+	 */
+	static String plain(double v)
+	{
+		String s = String.format(Locale.US, "%.4f", v).replaceFirst("0+$", "");
+		return s.endsWith(".") ? s.substring(0, s.length() - 1) : s;
+	}
+
+	/** A step that can't be done: the import stops, with why. */
+	private static final class Stop extends Exception
+	{
+		/** (an exception's: serializable) */
+		private static final long	serialVersionUID	= 1L;
+
+		/**
+		 * Why it stops.
+		 *
+		 * @param why what can't be done
+		 */
+		Stop(String why)
+		{
+			super(why);
+		}
+	}
+
+	/**
+	 * Imports the track as the settings say, the way the dialog's steps go: the
+	 * raceways (read from the project's folder when they're kept there, else
+	 * downloaded), the roads joining them when they need it, the circuit and its loop,
+	 * the start and the straights, the bridges and tunnels, the heights, the fit; then
+	 * the new project, its report (the track as imported), the barriers when they're
+	 * asked for (importFeatures), the background image (importBackgroundImage) and
+	 * the elevation map (importElevationMap) when they're asked for, and its track and
+	 * project files, and what was downloaded in its source folder.
+	 *
+	 * @param s the settings
+	 * @param features the barriers' settings, or null without barriers
+	 * @param image the background image's settings, or null without a background image
+	 * @param map the elevation map's settings, or null without an elevation map
+	 * @param out where what's done is said
+	 * @param err where problems go
+	 * @return the exit code: OK, MESSAGES (imported, with something to say) or FAILED
+	 */
+	private static int importTrack(Settings s, FeaturesSettings features, ImageSettings image, MapSettings map, PrintStream out, PrintStream err)
+	{
+		List<String> messages = new ArrayList<String>(s.notes);
+		try
+		{
+			boolean variable = s.csrExperimental && s.game == GameType.CARS_SPORTS_RACING;
+			RacewayImport imp = new RacewayImport(variable);
+			// the raceways: the ones kept in the folder, else downloaded
+			File saved = new File(s.project.path, s.raceways);
+			String json;
+			if (saved.isFile())
+			{
+				long started = System.currentTimeMillis();
+				json = new String(java.nio.file.Files.readAllBytes(saved.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+				out.println("Raceways: read from " + saved);
+				imp.logDownload("Raceways and kerbs, read from " + saved, started, json.length(), 0, "read, not downloaded");
+			}
+			else
+			{
+				if (s.center == null)
+					throw new Stop("center isn't given, and the folder has no " + s.raceways + " to read the raceways from");
+				out.println(String.format(Locale.US, "Raceways: downloading from OpenStreetMap, within %s km of %.5f, %.5f...", plain(s.radius / 1000),
+					s.center[0], s.center[1]));
+				String what = String.format(Locale.US, "Raceways and kerbs (OpenStreetMap's Overpass), within %s km of %.5f, %.5f", plain(s.radius / 1000),
+					s.center[0], s.center[1]);
+				long started = System.currentTimeMillis();
+				final int[] attempt = { 0 };
+				try
+				{
+					json = Raceways.download(s.center[0], s.center[1], s.radius, (bytes, tried) -> attempt[0] = tried);
+				}
+				catch (IOException e)
+				{
+					imp.logDownload(what, started, -1, attempt[0] + 1, "failed: " + e.getMessage());
+					throw new Stop("can't download the raceways: " + e.getMessage());
+				}
+				imp.logDownload(what, started, json.length(), attempt[0] + 1, "downloaded");
+				out.println(String.format(Locale.US, "  %,d KB", (json.length() + 1023) / 1024));
+			}
+			try
+			{
+				imp.setRaceways(json, 0);
+			}
+			catch (IOException e)
+			{
+				throw new Stop("can't read the raceways: " + e.getMessage());
+			}
+			if (imp.allWays.isEmpty())
+				throw new Stop("no raceways there: check center and radius");
+			// the layout: the one asked for, else the first OpenStreetMap has, else the main circuit
+			Raceways.Layout layout = null;
+			if (s.layout > 0)
+			{
+				for (Raceways.Layout l : imp.layouts)
+					if (l.id == s.layout)
+						layout = l;
+				if (layout == null)
+				{
+					StringBuilder there = new StringBuilder();
+					for (Raceways.Layout l : imp.layouts)
+						there.append(there.length() == 0 ? "" : ", ").append(l.id).append(" (").append(l).append(")");
+					throw new Stop("layout " + s.layout + " isn't one OpenStreetMap maps here" + (there.length() == 0 ? " (it maps none)" : ": " + there));
+				}
+			}
+			else if (s.layout < 0 && !imp.layouts.isEmpty())
+				layout = imp.layouts.get(0);
+			out.println("Circuit: " + (layout != null ? layout + " (relation " + layout.id + ")" : "the main circuit of the raceways"));
+			imp.chooseMainCircuit(layout, s.leaveOut);
+			imp.marks.addAll(s.straights);
+			boolean built = imp.buildLoop(layout, s.width, s.straighten, s.widthBlend, s.spline, s.round);
+			// the raceways don't make a lap on their own: the public roads that may join them
+			if (!built && !imp.mainWays.isEmpty() && layout == null)
+			{
+				String query = imp.roadsQuery(s.leaveOut);
+				if (query != null)
+				{
+					out.println("Roads: the raceways don't join up into one lap: downloading the public roads between them...");
+					String what = "Public roads between the raceways (OpenStreetMap's Overpass)";
+					long started = System.currentTimeMillis();
+					try
+					{
+						String roads = Raceways.overpass(query, null);
+						imp.setRoads(roads);
+						imp.logDownload(what, started, roads.length(), 0, imp.roads.isEmpty() ? "no roads" : "roads found");
+					}
+					catch (IOException e)
+					{
+						imp.logDownload(what, started, -1, 0, "failed: " + e.getMessage());
+						throw new Stop("the raceways don't join up into one loop, and the roads between them can't be downloaded: " + e.getMessage());
+					}
+					imp.chooseMainCircuit(layout, s.leaveOut);
+					built = imp.buildLoop(layout, s.width, s.straighten, s.widthBlend, s.spline, s.round);
+				}
+			}
+			if (!built)
+				throw new Stop(imp.mainWays.isEmpty() ? imp.allWays.size() + " raceway ways, none joined into a circuit: check leave out"
+					: "the circuit's ways don't join up into one loop: check leave out");
+			if (s.start != null && !imp.setStart(s.start[0], s.start[1]))
+				throw new Stop(String.format(Locale.US, "start is more than %s m from the track", plain(RacewayImport.START_REACH)));
+			double[] at = imp.loop.latLon(imp.loop.x[imp.loopStart], imp.loop.y[imp.loopStart]);
+			out.println(String.format(Locale.US, "Loop: %.3f km, start %.7f, %.7f (%s)", imp.loop.length() / 1000, at[0], at[1],
+				imp.startClicked ? "as given" : imp.startFromLayout ? "the layout's" : imp.startFromTag ? "marked on the raceway" : "the middle of the longest straight"));
+			if (imp.marks.size() > 0)
+				out.println(String.format(Locale.US, "Straights: %d marked, %.0f m in all", imp.marks.size(), imp.marked));
+			out.println("Tight corners: " + imp.tightReport());
+			if (imp.tightLeft > 0)
+				messages.add(imp.tightLeft + (imp.tightLeft == 1 ? " place where" : " places where") + " OpenStreetMap's line still turns tighter than the road is wide");
+			// the bridges and tunnels: for the heights across them
+			String crossings = imp.crossingsQuery();
+			if (crossings != null)
+			{
+				String what = "Bridges and tunnels the track crosses (OpenStreetMap's Overpass)";
+				long started = System.currentTimeMillis();
+				try
+				{
+					RacewayImport.Crossings found = RacewayImport.findCrossings(crossings);
+					imp.setCrossings(found);
+					String said = String.format(Locale.US, "%d crossing%s, from %d ways", found.found.size(), found.found.size() == 1 ? "" : "s", found.ways());
+					out.println("Bridges and tunnels: " + said);
+					imp.logDownload(what, started, found.length(), 0, said);
+				}
+				catch (IOException e)
+				{
+					imp.logDownload(what, started, -1, 0, "failed: " + e.getMessage());
+					imp.crossingsFailed(e.getMessage(), e.getMessage());
+					messages.add("the bridges and tunnels can't be downloaded from OpenStreetMap (" + e.getMessage() + "), so the heights aren't straightened across them");
+				}
+			}
+			// the heights: the source given, else the finest there
+			double[] first = imp.loop.latLon(imp.loop.x[0], imp.loop.y[0]);
+			ElevationSource best = ElevationSource.best(first[0], first[1]);
+			ElevationSource source = s.sourceGiven ? s.source : best;
+			double suggested = RacewayImport.heightSpline(best != null ? best.resolution : 1);
+			if (source != null)
+			{
+				if (!imp.coversStart(source))
+					throw new Stop(source.name + " doesn't cover this track: choose another elevation source");
+				suggested = RacewayImport.heightSpline(source.resolution);
+				double spacing = Double.isNaN(s.spacing) ? source.spacing : s.spacing;
+				out.println("Heights: downloading from " + source.name + ", every " + plain(spacing) + " m along each edge...");
+				RacewayImport.HeightsJob job = imp.heightsJob(source, spacing);
+				EdgeHeights got;
+				String what = String.format(Locale.US, "Elevations along the edges (%s), every %s m", source.name, plain(spacing));
+				long started = System.currentTimeMillis();
+				try
+				{
+					got = job.download((count, of) -> true);
+				}
+				catch (IOException e)
+				{
+					imp.logDownload(what, started, -1, 0, "failed: " + e.getMessage());
+					throw new Stop("can't download the heights: " + e.getMessage());
+				}
+				int sampled = got.sampled;
+				RacewayImport.Bridged bridged = imp.setHeights(job, got);
+				out.println(String.format(Locale.US, "  %,d heights%s%s, from %s", sampled, got.missing > 0 ? String.format(Locale.US, ", %,d missing", got.missing) : "",
+					got.putRight > 0 ? String.format(Locale.US, ", %,d edge heights put right", got.putRight) : "", imp.heightsSource));
+				if (bridged.text != null)
+					out.println("  " + bridged.text);
+				if (bridged.unknown > 0)
+					messages.add(bridged.unknown + (bridged.unknown == 1 ? " crossing" : " crossings")
+						+ " with the track had no bridge, tunnel or layer tags in OpenStreetMap: check the profile for dips there");
+				if (!Double.isNaN(got.resolution))
+					suggested = RacewayImport.heightSpline(got.resolution);
+				// banking: as the file says, unless the data is too coarse for it
+				RacewayImport.Banking rule = RacewayImport.banking(got.resolution);
+				if (rule == RacewayImport.Banking.LEVEL)
+				{
+					imp.bankingLevel = true;
+					if (Boolean.TRUE.equals(s.banking))
+						messages.add("the elevation data is " + plain(got.resolution) + " m apart: too coarse for banking, so the track is level across");
+				}
+				else if (s.banking != null)
+					imp.bankingLevel = !s.banking;
+				else
+				{
+					imp.bankingLevel = false;
+					if (rule == RacewayImport.Banking.ASK)
+						messages.add("the elevation data is at the limit for banking (" + plain(got.resolution) + " m apart) and banking isn't given: the heights bank the track");
+				}
+				out.println("  banking: " + (imp.bankingLevel ? "none (level across at the center line's heights)" : "from the heights"));
+				String heights = String.format(Locale.US, "%,d heights downloaded in %d s", sampled, (System.currentTimeMillis() - started + 500) / 1000)
+					+ (got.missing > 0 ? String.format(Locale.US, ", %,d missing (filled from their neighbors)", got.missing) : "")
+					+ (got.putRight > 0 ? String.format(Locale.US, ", %,d edge heights put right from the other edge and the middle", got.putRight) : "")
+					+ (imp.heightsSource.equals(source.name) ? "" : " (from " + imp.heightsSource + ": finer data where " + source.name + " has only coarser)")
+					+ ".\n" + RacewayImport.heightRange(got.left, got.right) + (bridged.text != null ? "\n" + bridged.text : "")
+					+ (imp.crossingsJson == null ? "\nThe bridges and tunnels weren't downloaded from OpenStreetMap, so the heights aren't straightened across them." : "")
+					+ (imp.bankingLevel ? "\nLevel across (no banking), at the center line's heights." : "");
+				imp.logDownload(what, started, -1, 0, heights);
+			}
+			else
+				out.println("Heights: none (the track is flat)");
+			// the fit, as the dialog's Import sets it
+			TrackFitter.Options options = s.options;
+			options.heightSmoothing = 0;
+			options.heightSpline = Double.isNaN(s.heightsWithin) ? suggested : s.heightsWithin;
+			if (options.heightSpline > 0)
+				options.heightTolerance = Math.min(options.heightTolerance, Math.max(0.05, options.heightSpline));
+			TrackFitter.Result result;
+			try
+			{
+				result = imp.fit(options, s.kerbEnds);
+			}
+			catch (RuntimeException e)
+			{
+				throw new Stop("can't fit the track: " + e);
+			}
+			String name = s.trackName != null ? s.trackName : imp.circuitName(layout) != null ? imp.circuitName(layout) : "OpenStreetMap track";
+			out.println("Fit: " + result.summary().split("\\R")[0]);
+			// the new project
+			NewProject project = s.project;
+			if (project.description == null)
+				project.description = name + ", from OpenStreetMap";
+			File folder = new File(project.path);
+			if (!folder.isDirectory() && !folder.mkdirs())
+				throw new Stop("can't make the folder " + folder);
+			Properties.setInstance(new Properties());
+			Properties.getInstance().setPath(project.path);
+			LoadedTrack track = new LoadedTrack(s.game, TrackFolders.dataDirectoryOf(folder), null);
+			track.setVariableBorderWidthPreference(s.csrExperimental);
+			TrackLoader.readDefaults(track, (title, message, error) -> {
+				if (error)
+					messages.add(title + ": " + message);
+			});
+			track.setTrackData(new TrackData());
+			NewTrack.make(track, project, NewTrack.importedSegments(result), result);
+			Properties.getInstance().setElevationSource(imp.heights != null ? imp.heightsSource : null);
+			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.backgroundImage ? "a background image" : "no background image") + ", "
+				+ (s.elevationMap ? "an elevation map" : "no elevation map");
+			Properties.getInstance().setOsmImport(imp.describe(options, layout, s.leaveOut, s.kerbEnds, then, EditorJar.created(), result));
+			List<String> kept = new ArrayList<String>(imp.saveDownloads(SourceFolder.of(project.path), project.name));
+			NewTrack.shapes(track);
+			if (NewTrack.keepImportRecord(track.getTrackData(), project.path, imp.importRecord(), result))
+				kept.add(ImportRecord.SAVED);
+			// (the messages so far, for the report)
+			List<String> said = new ArrayList<String>(messages);
+			ElevationSource sectionSource = source;
+			double sectionSpacing = source != null ? (Double.isNaN(s.spacing) ? source.spacing : s.spacing)
+				: !Double.isNaN(s.spacing) ? s.spacing : best != null ? best.spacing : 4;
+			// (the fit's warnings are in its summary, above)
+			boolean warned = !result.warnings.isEmpty();
+			// the import's report, as the editor's Save report writes it, in the track's
+			// reports folder: the track as imported, before the barriers (the editor shows
+			// it then)
+			String osm = imp.osmTimestamp();
+			String downloads = imp.downloadsReport();
+			String report = "Imported " + name + ":\n" + result.summary() + (osm != null ? "\nOpenStreetMap's data as of " + osm + "." : "")
+				+ (kept.isEmpty() ? "" : "\n\nKept in the track's " + SourceFolder.NAME + " folder: " + String.join(", ", kept) + ".")
+				+ (said.isEmpty() ? "" : "\n\nMessages\n" + String.join("\n", said).replaceAll("(?m)^", "  "))
+				+ "\n\nDownloads\n" + (downloads != null ? downloads : "none").replaceAll("(?m)^(?! )", "  ")
+				+ "\n\nElevations\n" + imp.elevationReport(sectionSource, plain(sectionSpacing)).replaceAll("(?m)^", "  ")
+				+ "\nCheck: " + Reports.check(track)
+				+ "\nHow it was imported\n" + Properties.getInstance().getOsmImport().replaceAll("(?m)^", "  ") + "\n"
+				+ "\nTo run it again (a command file's section)\n\n"
+				+ section(s, imp, layout, options, sectionSource, sectionSpacing, name);
+			try
+			{
+				out.println("Report: " + Reports.save(project.path, "OSM track import", name, report));
+			}
+			catch (IOException e)
+			{
+				messages.add("the report can't be saved: " + e.getMessage());
+			}
+			// the barriers, as the editor's Import adds them after the track's: fitted
+			// again first, so the segments end where the barriers end
+			TrackFitter.Result fitted = result;
+			if (s.barriers)
+			{
+				File barriersKept = SourceFolder.file(project.path, FeaturesImport.SAVED);
+				File heightsKept = SourceFolder.file(project.path, BarrierHeights.SAVED);
+				boolean hadBarriers = barriersKept != null && barriersKept.isFile(), hadHeights = heightsKept != null && heightsKept.isFile();
+				fitted = importFeatures(s, features, track, imp, result, out, messages);
+				warned |= fitted != result && !fitted.warnings.isEmpty();
+				if (!hadBarriers && barriersKept != null && barriersKept.isFile())
+					kept.add(FeaturesImport.SAVED);
+				if (!hadHeights && heightsKept != null && heightsKept.isFile())
+					kept.add(BarrierHeights.SAVED);
+			}
+			// the terrain's border margin, as Properties > Terrain sets it: after the
+			// barriers (adding them builds the track again, with new terrain settings),
+			// before the background image and the elevation map, which go round the
+			// track by it
+			if (!Double.isNaN(s.borderMargin))
+				track.getTerrainGeneration().setBorderMargin(s.borderMargin);
+			// the background image, then the terrain's elevation map, as the editor's
+			// Import gets them after the barriers
+			boolean imaged = s.backgroundImage && importBackgroundImage(image, track, out, messages);
+			if (s.elevationMap)
+				importElevationMap(map, track, out, messages);
+			// the files are named after the folder, as the editor names them
+			String file = folder.getName();
+			ProjectFile.storeGeoreference(Properties.getInstance(), track);
+			ProjectFile.storeGame(Properties.getInstance(), s.game, s.csrExperimental, track.getTrackData());
+			File projectFile = new File(folder, file + ".prj.xml"), trackFile = new File(folder, file + ".xml");
+			try
+			{
+				ProjectFile.write(Properties.getInstance(), projectFile.toPath(), null);
+			}
+			catch (Exception e)
+			{
+				throw new Stop("can't write " + projectFile + ": " + e.getMessage());
+			}
+			// a JPEG background keeps its scale and place in itself, as the editor's save does
+			String notKept = imaged ? BackgroundImageJob.storeInImage(track) : null;
+			if (notKept != null)
+				messages.add(notKept);
+			try
+			{
+				new XmlWriter(track).writeXml(trackFile.getPath(), file);
+			}
+			catch (XmlWriter.ReferencedFileException e)
+			{
+				messages.add("wrote " + trackFile + " but not the files it refers to: " + e.getMessage());
+			}
+			catch (IOException e)
+			{
+				throw new Stop("can't write " + trackFile + ": " + e.getMessage());
+			}
+			out.println("Imported " + name + ": " + trackFile + ", " + projectFile.getName());
+			for (String line : fitted.summary().split("\\R"))
+				out.println("  " + line);
+			if (!kept.isEmpty())
+				out.println("Kept in its " + SourceFolder.NAME + " folder: " + String.join(", ", kept));
+			for (String m : messages)
+				err.println(m);
+			return messages.isEmpty() && !warned ? OK : MESSAGES;
+		}
+		catch (Stop e)
+		{
+			for (String m : messages)
+				err.println(m);
+			err.println("Not imported: " + e.getMessage());
+			return FAILED;
+		}
+		catch (Exception e)
+		{
+			// a segment's shape, or the track's data: say what, as for a bug
+			for (String m : messages)
+				err.println(m);
+			err.println("Not imported: " + e);
+			return FAILED;
+		}
+	}
+
+	/**
+	 * Gets the 2D view's background image, as the editor's Import does after the
+	 * barriers (gui.BackgroundImageDialog, utils.geo.BackgroundImageJob): from the
+	 * section's source (else the best there), the sources after it filling in where
+	 * it has no image, or the user's own image with its world file; round the track
+	 * by the section's margin (else the terrain's border margin) at its pixels (else
+	 * the source's finest, unless the image would be too large); saved in the
+	 * track's folder as the section says (else background.jpg). It's made the
+	 * background (Properties > Image) with its record (the track's file's data
+	 * sources), and its report, as the dialog's Save report writes it, is kept in
+	 * the track's reports folder. What can't be done is said (messages), the track
+	 * left as it is then.
+	 *
+	 * @param settings the image's settings
+	 * @param track the track, as imported (and with its barriers)
+	 * @param out where what's done is said
+	 * @param messages where what can't be done goes
+	 * @return whether the image was got and made the background
+	 */
+	private static boolean importBackgroundImage(ImageSettings settings, LoadedTrack track, PrintStream out, List<String> messages)
+	{
+		String problem = BackgroundImageJob.problem(track);
+		if (problem != null)
+		{
+			messages.add("the background image isn't got: " + problem.replace('\n', ' '));
+			return false;
+		}
+		BackgroundImageJob job = new BackgroundImageJob(track);
+		Imagery.Source source = settings.own ? null : settings.source != null ? settings.source : Imagery.best(job.lat0, job.lon0);
+		if (source != null && !source.covers(job.lat0, job.lon0))
+		{
+			messages.add("the background image isn't got: " + source.name + " doesn't cover this track (choose another source)");
+			return false;
+		}
+		double margin = !Double.isNaN(settings.margin) ? settings.margin : BackgroundImageJob.terrainMargin(track);
+		double res = !Double.isNaN(settings.pixels) ? settings.pixels : job.resolution(source, margin);
+		String fileName = BackgroundImageJob.saveAs(settings.saveAs != null ? settings.saveAs : BackgroundImageJob.fileName(source));
+		File ownFile = settings.own ? new File(settings.ownImage) : null;
+		Imagery.Projection projection = null;
+		if (ownFile != null)
+		{
+			if (Imagery.worldFileFor(ownFile) == null)
+			{
+				messages.add("the background image isn't got: " + ownFile.getName()
+					+ " has no world file (name.pgw, name.jgw or name.wld) to say where it is (the editor's Get image can place it by matching points)");
+				return false;
+			}
+			projection = job.projection(settings.coordinates, ownFile);
+			if (projection == null)
+			{
+				messages.add("the background image isn't got: " + ownFile.getName() + "'s .prj isn't one the editor knows: give its own image coordinates");
+				return false;
+			}
+		}
+		String coordinates = BackgroundImageJob.PROJECTIONS.get(settings.coordinates);
+		BackgroundImageJob.Run run = job.new Run(source, ownFile, projection, coordinates, margin, res, fileName);
+		if (run.width > 2 * BackgroundImageJob.MAX_PIXELS || run.height > 2 * BackgroundImageJob.MAX_PIXELS)
+		{
+			messages.add(String.format(Locale.US, "the background image isn't got: %d by %d pixels is too large: make the pixels larger", run.width, run.height));
+			return false;
+		}
+		CommandFile.Text section = new CommandFile.Text(BackgroundImageJob.SECTION);
+		job.section(section, source, settings.ownImage, coordinates, margin, res, fileName);
+		run.parameters = section.toString();
+		out.println(String.format(Locale.US, "Background image: %s, %d by %d pixels of %s m (the track and %s m around it)...",
+			source == null ? "your image " + ownFile.getName() : "asking " + source.name, run.width, run.height, plain(res), plain(margin)));
+		boolean got = false;
+		try
+		{
+			run.make(new BackgroundImageJob.Watch()
+			{
+				@Override
+				public void stage(String stage)
+				{
+				}
+
+				@Override
+				public void source(String from)
+				{
+					out.println("  asking " + from + "...");
+				}
+
+				@Override
+				public void done(int count, int of)
+				{
+				}
+
+				@Override
+				public void received(long bytes, int attempt, String from)
+				{
+				}
+
+				@Override
+				public boolean stopped()
+				{
+					return false;
+				}
+			});
+			BackgroundImageJob.apply(track, fileName, run.left, run.top, res);
+			run.keepRecord();
+			run.result = run.saved();
+			run.image = run.imageReport();
+			out.println("  " + run.result);
+			got = true;
+		}
+		catch (IOException e)
+		{
+			String why = e.getMessage() == null ? e.toString() : e.getMessage();
+			run.result = "Can't get the image: " + why;
+			run.failed = true;
+			messages.add("the background image can't be got: " + why);
+		}
+		try
+		{
+			out.println("Report: " + Reports.save(Properties.getInstance().getPath(), BackgroundImageJob.SECTION, job.reportName(),
+				run.report(Reports.messages(track)).text));
+		}
+		catch (IOException e)
+		{
+			messages.add("the background image's report can't be saved: " + e.getMessage());
+		}
+		return got;
+	}
+
+	/**
+	 * Makes the terrain's elevation map, as the editor's Import does after the
+	 * barriers (gui.ElevationMapDialog, utils.geo.ElevationMapJob): over the track and
+	 * the terrain's border margin, from the section's source (else the project's
+	 * elevation source, else the best there), the ground flat under the buildings as
+	 * the section says (else when there are some); the map's file, minimum and
+	 * maximum altitude set on the track, with the lines along the buildings (as the
+	 * editor sets them); then the map's report, as the dialog's Save report writes
+	 * it, in the track's reports folder. What can't be done is said (messages), the
+	 * track left as it is then.
+	 *
+	 * @param settings the map's settings
+	 * @param track the track, as imported (and with its barriers)
+	 * @param out where what's done is said
+	 * @param messages where what can't be done goes
+	 */
+	private static void importElevationMap(MapSettings settings, LoadedTrack track, PrintStream out, List<String> messages)
+	{
+		TerrainGeneration terrain = track.getTerrainGeneration();
+		ElevationMapJob job = new ElevationMapJob(track, ElevationMapJob.margin(terrain));
+		if (job.problem != null)
+		{
+			messages.add("the elevation map isn't made: " + job.problem);
+			return;
+		}
+		ElevationSource source = settings.source != null ? settings.source : job.chosen();
+		if (!job.covers(source))
+		{
+			messages.add("the elevation map isn't made: " + source.name + " doesn't cover this track (choose another source)");
+			return;
+		}
+		boolean flatten = settings.buildings != null ? settings.buildings : job.buildingsFile != null;
+		if (flatten && job.buildingsFile == null)
+			messages.add("buildings = yes, but there are none downloaded (" + FeaturesImport.SAVED + "): the elevation map's ground isn't flat under any");
+		ElevationMapJob.Run run = job.new Run(source, flatten);
+		CommandFile.Text section = new CommandFile.Text(ElevationMapJob.SECTION);
+		job.section(section, run.source, run.flatten);
+		run.parameters = section.toString();
+		out.println("Elevation map: getting the ground's heights from " + source.name + ", " + job.areaText(source) + "...");
+		try
+		{
+			run.make(ElevationMapJob.terrainBorder(track), (count, of) -> true);
+			terrain.setElevationMap(run.file.getName());
+			terrain.setMinimumAltitude(run.result.minimum);
+			terrain.setMaximumAltitude(run.result.maximum);
+			// the lines along the buildings go with the map that's flat under them
+			List<ObjShapeRelief> lines = run.buildingLines();
+			if (!lines.isEmpty() || !track.getReliefs().getBuildingReliefs().isEmpty())
+				track.getReliefs().setBuildingReliefs(lines);
+			run.outcome = run.saved();
+			out.println("  " + run.outcome);
+		}
+		catch (IOException e)
+		{
+			String why = e.getMessage() == null ? e.toString() : e.getMessage();
+			run.stop("Can't make the elevation map: " + why, false);
+			messages.add("the elevation map can't be made: " + why);
+		}
+		try
+		{
+			out.println("Report: " + Reports.save(Properties.getInstance().getPath(), ElevationMapJob.SECTION, job.reportName(),
+				run.report(Reports.messages(track)).text));
+		}
+		catch (IOException e)
+		{
+			messages.add("the elevation map's report can't be saved: " + e.getMessage());
+		}
+	}
+
+	/**
+	 * Adds the barriers and the features around the track, as the editor's Import
+	 * does after the track's (gui.OsmFeaturesDialog, utils.geo.FeaturesImport): the
+	 * download kept in the project's folder (the section's barriers), else downloaded;
+	 * the track fitted again with its segments ending where the barriers, kerbs and
+	 * run-offs end (unless fit again = no); the ground's heights along the barriers
+	 * (side heights) and Apply; then the options kept in the project, and the
+	 * features' report, as the dialog's Save report writes it, in the track's reports
+	 * folder. What can't be done is said (messages), the track left as it is then.
+	 *
+	 * @param s the import's settings
+	 * @param fs the features' settings
+	 * @param track the track, as just imported
+	 * @param imp the import, for fitting the track again
+	 * @param result the import's fit
+	 * @param out where what's done goes
+	 * @param messages gets what can't be done
+	 * @return the fit the track is built from now: the one fitted again, or result
+	 */
+	private static TrackFitter.Result importFeatures(Settings s, FeaturesSettings fs, LoadedTrack track, RacewayImport imp, TrackFitter.Result result,
+		PrintStream out, List<String> messages)
+	{
+		NewProject project = s.project;
+		// (a new track's project: nothing to undo, as the editor's createNewCircuit leaves it)
+		utils.undo.Undo.clear();
+		CommandHost host = new CommandHost(track, fs.clearStaleRunoffs);
+		FeaturesImport features = new FeaturesImport(track, host, fs.options);
+		features.sourceAsked = fs.heightsSource;
+		// the options as the dialog shows them for the track: its pits as they are now (none)
+		FeaturesImport.View view = features.new Shown();
+		// the ground's heights along the barriers, when the folder has them (the dialog reads the ones kept)
+		if (fs.groundHeights != null)
+			features.readKeptHeights(new File(project.path, fs.groundHeights), track.getVariableBorderWidth());
+		// the barriers and the features around the track: the ones kept, else downloaded
+		File saved = new File(project.path, fs.barriers);
+		String read = features.readKept(saved);
+		if (read != null)
+		{
+			out.println("Barriers: " + read.replaceFirst("\\.$", "") + " (" + saved + ")");
+			// kept as the track's own, so the editor finds them
+			File keep = features.keptFile();
+			if (keep != null && !keep.getAbsoluteFile().equals(saved.getAbsoluteFile()))
+			{
+				try
+				{
+					SourceFolder.makeFolderOf(keep);
+					java.nio.file.Files.copy(saved.toPath(), keep.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				}
+				catch (IOException e)
+				{
+					messages.add("the barriers read from " + saved + " can't be kept in the track's " + SourceFolder.NAME + " folder: " + e.getMessage());
+				}
+			}
+		}
+		else
+		{
+			FeaturesImport.Download download = features.download(fs.options.buildings(), fs.options.trees());
+			out.println(String.format(Locale.US, "Barriers: downloading from OpenStreetMap, within %.0f m of %.5f, %.5f...", download.area[2],
+				download.area[0], download.area[1]));
+			final int[] attempt = { 0 };
+			try
+			{
+				String json = download.get((bytes, tried) -> attempt[0] = tried);
+				out.println("  " + features.downloaded(download, json, attempt[0] + 1));
+			}
+			catch (IOException e)
+			{
+				features.notDownloaded(download, attempt[0] + 1, "failed: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
+				messages.add("the barriers can't be downloaded: " + (e.getMessage() == null ? e.toString() : e.getMessage())
+					+ "; the track is as imported, without them");
+				return result;
+			}
+		}
+		// just imported: fitted again once the barriers are in, so its segments end where they end
+		NewTrack.Imported built = new NewTrack.Imported(track.getTrackData(), result);
+		built.settings = Properties.getInstance().getOsmImport();
+		FeaturesImport.Rebuild rebuild = (breaks, starts, zipped, corners, tolerance) -> NewTrack.again(track,
+			(b, z) -> imp.reimport(b, z, corners, tolerance), again -> {
+				// a new track's project, as the editor makes it (createNewCircuit)
+				Properties.setInstance(new Properties());
+				Properties.getInstance().setPath(project.path);
+				utils.undo.Undo.clear();
+				track.setTrackData(new TrackData());
+				NewTrack.make(track, project, NewTrack.importedSegments(again), again);
+			}, host::refresh, built, breaks, starts, zipped, corners, tolerance);
+		features.refit = rebuild;
+		features.rebuild = fs.fitAgain ? rebuild : null;
+		features.match();
+		for (String fit : features.fits)
+			out.println("Fitted again: " + fit);
+		if (!features.canApply())
+		{
+			messages.add("the barriers have nothing to change: no side has a barrier beside it for most of a segment"
+				+ " (Apply is greyed out then); the track is as imported");
+			features.keepOptions();
+			return built.result;
+		}
+		// Apply: the plan borders with no run-off beside them as the section says, then
+		// with side heights the ground's heights along the barriers first
+		features.askStaleRunoffs();
+		boolean withHeights = fs.options.heights();
+		if (withHeights)
+		{
+			FeaturesImport.HeightsJob job = features.heightsJob();
+			if (!job.covered)
+			{
+				out.println("Side heights: downloading the ground's heights along " + job.near.size() + " barriers from " + job.source.name + "...");
+				try
+				{
+					out.println("  " + features.heightsDownloaded(job, job.download((count, of) -> true)));
+				}
+				catch (IOException e)
+				{
+					String why = e.getMessage() == null ? e.toString() : e.getMessage();
+					features.heightsNotDownloaded(job, "failed: " + why);
+					messages.add("the ground's heights along the barriers can't be downloaded: " + why + "; the barriers aren't added (the track is as imported)");
+					features.keepOptions();
+					return built.result;
+				}
+			}
+		}
+		features.checkBefore();
+		features.apply(withHeights);
+		if (host.failed != null)
+			messages.add(host.failed.replace('\n', ' '));
+		// the options kept in the project, as the dialog keeps them when it closes
+		features.keepOptions();
+		if (host.applied != null)
+		{
+			// (what it did, a line each: - for the report's bullet, which a console may not show)
+			for (String line : host.applied.split("\\R"))
+				if (!line.isEmpty())
+					out.println("  " + line.replaceFirst("^\u2022 ", "- "));
+			CommandFile.Text section = new CommandFile.Text(FeaturesImport.SECTION);
+			features.section(section, view, host.withHeights);
+			FeaturesImport.Report report = features.report(host.applied, host.withHeights, features.settings(view), section.toString(), view);
+			try
+			{
+				out.println("Report: " + Reports.save(project.path, "OSM features import", features.reportName(), report.text));
+			}
+			catch (IOException e)
+			{
+				messages.add("the barriers' report can't be saved: " + e.getMessage());
+			}
+		}
+		return built.result;
+	}
+
+	/** What the barriers' import needs from where it runs, without a window (importFeatures). */
+	private static final class CommandHost implements FeaturesImport.Host
+	{
+		/** the track */
+		private final LoadedTrack	track;
+		/** whether the plan borders with no run-off beside them are cleared (the section's answer) */
+		private final boolean		clearStaleRunoffs;
+		/** what Apply did, or null before it's done */
+		String						applied;
+		/** whether the sides' heights are the ground's at the barriers */
+		boolean						withHeights;
+		/** why Apply failed, or null */
+		String						failed;
+
+		/**
+		 * Where the import runs: nowhere it shows anything.
+		 *
+		 * @param track the track
+		 * @param clearStaleRunoffs whether the plan borders with no run-off beside them are cleared
+		 */
+		CommandHost(LoadedTrack track, boolean clearStaleRunoffs)
+		{
+			this.track = track;
+			this.clearStaleRunoffs = clearStaleRunoffs;
+		}
+
+		@Override
+		public void refresh()
+		{
+			try
+			{
+				NewTrack.shapes(track);
+			}
+			catch (Exception e)
+			{
+				throw new IllegalStateException("a segment's shape can't be worked out: " + e, e);
+			}
+		}
+
+		@Override
+		public void progress(String text)
+		{
+			// (no status line)
+		}
+
+		@Override
+		public <T> T during(String text, java.util.function.Supplier<T> work)
+		{
+			return work.get();
+		}
+
+		@Override
+		public void modified()
+		{
+			// (the project is written after)
+		}
+
+		@Override
+		public void invisibleMatched()
+		{
+			// (no view)
+		}
+
+		@Override
+		public void busy(boolean busy)
+		{
+			// (no cursor)
+		}
+
+		@Override
+		public Boolean clearStaleRunoffs(List<String> names)
+		{
+			return clearStaleRunoffs;
+		}
+
+		@Override
+		public utils.undo.UndoInterface deletePits()
+		{
+			// a track just imported has no pits
+			return null;
+		}
+
+		@Override
+		public void report(String message, boolean withHeights)
+		{
+			applied = message;
+			this.withHeights = withHeights;
+		}
+
+		@Override
+		public void failed(String message)
+		{
+			failed = message;
+		}
+	}
+
+	/**
+	 * The section the import used, as the dialog's report has it (its names in the
+	 * dialog's order, OsmImportDialog.importParameters): every value as it was used,
+	 * the ones not given as they were worked out (the start found, the source chosen,
+	 * the heights' tolerance the data suggests), so the report's section imports the
+	 * track again, the same way.
+	 *
+	 * @param s the settings
+	 * @param imp the import, done
+	 * @param layout the layout the lap is made of, null for the main circuit
+	 * @param options the fit's options, as used
+	 * @param source the elevation source, null for none
+	 * @param spacing how far apart the heights were sampled along each edge, m
+	 * @param name the track's name
+	 * @return the section, each line ending with a line break
+	 */
+	private static String section(Settings s, RacewayImport imp, Raceways.Layout layout, TrackFitter.Options options, ElevationSource source, double spacing,
+		String name)
+	{
+		boolean variable = s.csrExperimental && s.game == GameType.CARS_SPORTS_RACING;
+		StringBuilder b = new StringBuilder("[" + SECTION + "]\n");
+		java.util.function.BiConsumer<String, Object> line = (k, v) -> b.append(k).append(" = ").append(v).append('\n');
+		java.util.function.Consumer<String> comment = c -> b.append("# ").append(c).append('\n');
+		comment.accept("the values this import used: a command-line import runs it again with them");
+		line.accept("game", gameName(s.game));
+		line.accept("csr experimental", yesNo(s.csrExperimental));
+		comment.accept("the new project (the folder: its tracks folder's category folder and its own name)");
+		line.accept("track name", oneLine(name));
+		line.accept("project name", oneLine(s.project.name));
+		line.accept("project category", oneLine(s.project.category));
+		line.accept("project subcategory", s.project.subcategory != null ? oneLine(s.project.subcategory) : "none");
+		line.accept("project version", s.project.version);
+		line.accept("project folder", oneLine(s.project.path));
+		line.accept("project author", oneLine(s.project.author));
+		line.accept("project email", oneLine(s.project.email));
+		line.accept("project copyright", oneLine(s.project.copyright));
+		line.accept("project description", oneLine(s.project.description));
+		line.accept("raceways", s.raceways);
+		String osm = imp.osmTimestamp();
+		if (osm != null)
+			comment.accept("OpenStreetMap's data as of " + osm);
+		line.accept("center", s.center == null ? "" : exact(s.center[0]) + ", " + exact(s.center[1]));
+		line.accept("radius", exact(s.radius / 1000));
+		comment.accept("km");
+		line.accept("leave out", s.leaveOut);
+		line.accept("layout", layout != null ? layout.id + "" : "main circuit");
+		if (layout != null)
+			comment.accept(layout + " (relation " + layout.id + ")");
+		double[] at = imp.loop.latLon(imp.loop.x[imp.loopStart], imp.loop.y[imp.loopStart]);
+		line.accept("start", String.format(Locale.US, "%.7f, %.7f", at[0], at[1]));
+		StringBuilder straights = new StringBuilder();
+		for (double[] m : imp.marks)
+			straights.append(straights.length() == 0 ? "" : "; ").append(exact(m[0]) + ", " + exact(m[1]) + ", " + exact(m[2]) + ", " + exact(m[3]));
+		line.accept("straights", straights.length() == 0 ? "none" : straights.toString());
+		comment.accept("each marked straight's ends: latitude, longitude, latitude, longitude; \"; \" between straights");
+		line.accept("elevation source", source == null ? "none" : source.id);
+		if (source != null)
+			comment.accept(source.name + (imp.heightsSource == null || source.name.equals(imp.heightsSource) ? "" : "; the heights came from " + imp.heightsSource));
+		line.accept("elevation spacing", exact(spacing));
+		comment.accept("m along each edge");
+		line.accept("banking", yesNo(imp.heights != null && !imp.bankingLevel));
+		line.accept("width", exact(s.width));
+		line.accept("straighten", exact(s.straighten));
+		if (variable)
+			line.accept("width blend", exact(s.widthBlend));
+		line.accept("round tight corners", yesNo(s.round));
+		line.accept("spline tolerance", exact(s.spline));
+		line.accept("kerb segment ends", yesNo(s.kerbEnds));
+		line.accept("sample spacing", exact(options.sampleSpacing));
+		line.accept("track step", exact(options.trackStep));
+		if (variable)
+			line.accept("width smoothing", exact(options.widthSmoothing));
+		line.accept("heights within", exact(options.heightSpline));
+		line.accept("heading tolerance", exact(options.headingTolerance));
+		if (variable)
+			line.accept("width tolerance", exact(options.widthTolerance));
+		line.accept("spirals", yesNo(options.spirals));
+		line.accept("spiral tolerance", exact(options.spiralTolerance));
+		line.accept("border margin", exact(Double.isNaN(s.borderMargin) ? TerrainGeneration.DEFAULT_BORDER_MARGIN : s.borderMargin));
+		comment.accept(BORDER_MARGIN_COMMENT);
+		line.accept("then barriers", yesNo(s.barriers));
+		line.accept("then background image", yesNo(s.backgroundImage));
+		line.accept("then elevation map", yesNo(s.elevationMap));
+		comment.accept("lengths in m, the heading tolerance in rad");
+		line.accept("fit smoothing", exact(options.smoothing));
+		line.accept("fit height smoothing", exact(options.heightSmoothing));
+		line.accept("fit height tolerance", exact(options.heightTolerance));
+		line.accept("fit fold offset", yesNo(options.foldOffset));
+		line.accept("fit straight radius", exact(options.straightRadius));
+		line.accept("fit default half width", exact(options.defaultHalfWidth));
+		line.accept("fit turn freedom", exact(options.turnFreedom));
+		line.accept("fit snap distance", exact(options.snapDistance));
+		if (variable)
+		{
+			line.accept("fit zipped corners", options.zippedCorners.name().toLowerCase(Locale.ROOT).replace('_', ' '));
+			line.accept("fit zipped tolerance", exact(options.zippedTolerance));
+		}
+		line.accept("fit height inset", exact(options.heightInset));
+		return b.toString();
+	}
+
+	/** what the sections' border margin line is, in a comment (section, gui.OsmImportDialog.importParameters) */
+	public static final String	BORDER_MARGIN_COMMENT	= "m around the track: the terrain's Border Margin (Properties > Terrain), trackgen's default when the track has none";
+
+	/**
+	 * A yes or no value, as the file has it.
+	 *
+	 * @param v the value
+	 * @return yes or no
+	 */
+	private static String yesNo(boolean v)
+	{
+		return v ? "yes" : "no";
+	}
+
+	/**
+	 * A number as the section has it: all of it, so it's read back the same.
+	 *
+	 * @param v the number
+	 * @return its shortest decimal, without a trailing .0
+	 */
+	private static String exact(double v)
+	{
+		return java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
+	}
+
+	/**
+	 * Text on one line, as a value has it.
+	 *
+	 * @param text the text, maybe null
+	 * @return it with its line breaks made spaces and its ends trimmed; empty for null
+	 */
+	private static String oneLine(String text)
+	{
+		return text == null ? "" : text.replaceAll("\\R+", " ").trim();
+	}
+
+	/**
+	 * What's wrong with the values' names: each that isn't one of the names known,
+	 * and each that's there again.
+	 *
+	 * @param values the section's values
+	 * @param known the names the section's values may have
+	 * @return a line each, its line in the file first ("12: ..."), in the file's
+	 *         order; none when they're all right
+	 */
+	static List<String> names(List<CommandFile.Value> values, List<String> known)
+	{
+		List<String> problems = new ArrayList<String>();
+		Map<String, Integer> first = new HashMap<String, Integer>();
+		for (CommandFile.Value v : values)
+		{
+			if (!known.contains(v.name))
+				problems.add(v.line + ": unknown name: " + v.name);
+			else if (first.containsKey(v.name))
+				problems.add(v.line + ": " + v.name + " is there already, on line " + first.get(v.name));
+			else
+				first.put(v.name, v.line);
+		}
+		return problems;
+	}
+
+	/**
+	 * A list as --help has it: comma separated, two spaces in, its lines at most 80
+	 * characters.
+	 *
+	 * @param items the list's items
+	 * @param n the line separator
+	 * @return the list's lines, each ending with n
+	 */
+	private static String wrapped(List<String> items, String n)
+	{
+		StringBuilder b = new StringBuilder(), line = new StringBuilder("  ");
+		for (int i = 0; i < items.size(); i++)
+		{
+			String item = items.get(i) + (i + 1 < items.size() ? "," : "");
+			if (line.length() > 2 && line.length() + 1 + item.length() > 80)
+			{
+				b.append(line).append(n);
+				line.setLength(2);
+			}
+			line.append(line.length() > 2 ? " " : "").append(item);
+		}
+		return b.append(line).append(n).toString();
+	}
+
+	/**
+	 * Says what's wrong with the arguments, and where --help is.
+	 *
+	 * @param command how it was run
+	 * @param err where it goes
+	 * @param problem what's wrong
+	 * @return FAILED
+	 */
+	private static int usage(String command, PrintStream err, String problem)
+	{
+		err.println(problem);
+		err.println("Try " + command + " --help for the options.");
+		return FAILED;
+	}
+
+	/**
+	 * The help, as --help shows it.
+	 *
+	 * @param command how it was run
+	 * @return the --help text
+	 */
+	private static String help(String command)
+	{
+		String n = System.lineSeparator();
+		return "Usage: " + command + " [options] file" + n
+			+ n
+			+ "Imports a track from OpenStreetMap without opening the editor, as the file's" + n
+			+ "[osm track import] section says: the section the OpenStreetMap import's saved" + n
+			+ "report ends with, under \"To run it again\"." + n
+			+ n
+			+ "It makes the new project the way the editor's Import does: the track file and" + n
+			+ "the project file in the project folder, what was downloaded in its source" + n
+			+ "folder, and the import's report (as Save report writes it, with the section it" + n
+			+ "used) in its reports folder. The raceways are read from the folder when it has" + n
+			+ "them (raceways, as the section says), else downloaded." + n
+			+ n
+			+ "With then barriers = yes (as the section has it unless it says no) it then adds" + n
+			+ "the barriers and the features around the track as the editor's Import does: the" + n
+			+ "track fitted again so its segments end where the barriers end, then the sides'" + n
+			+ "widths, barriers, heights, curbs and surfaces, with its own report in the" + n
+			+ "reports folder. Its options are the file's [osm features import] section's: the" + n
+			+ "section the barriers' saved report ends with, under \"To run it again\"; the ones" + n
+			+ "it leaves out (or all, with no such section) are as the dialog has them at first." + n
+			+ "The barriers are read from the folder when it has them (barriers, as that" + n
+			+ "section says), else downloaded." + n
+			+ n
+			+ "With then background image = yes (as the section has it unless it says no) it" + n
+			+ "then gets the 2D view's background image as the editor's Import does, saved in" + n
+			+ "the project folder and set as the track's (Properties > Image), with its own" + n
+			+ "report in the reports folder. Its options are the file's [background image]" + n
+			+ "section's: the section the image's saved report ends with, under \"To run it" + n
+			+ "again\"; the ones it leaves out (or all, with no such section) are as the" + n
+			+ "dialog has them at first." + n
+			+ n
+			+ "With then elevation map = yes (as the section has it unless it says no) it then" + n
+			+ "makes the terrain's elevation map as the editor's Import does: over the track" + n
+			+ "and the terrain's border margin, saved in the project folder and set as the" + n
+			+ "track's, with its own report in the reports folder. Its options are the file's" + n
+			+ "[elevation map] section's: the section the map's saved report ends with, under" + n
+			+ "\"To run it again\"; the ones it leaves out (or all, with no such section) are as" + n
+			+ "the dialog has them at first." + n
+			+ n
+			+ "The file (UTF-8, with or without a byte order mark; CRLF or LF line ends):" + n
+			+ "  [osm track import]   starts the section the import uses, up to the next" + n
+			+ "                       [section]; the values in other sections, and before the" + n
+			+ "                       first, are left out" + n
+			+ "  [osm features import]" + n
+			+ "                       starts the barriers' section, the same way" + n
+			+ "  [background image]   starts the background image's section, the same way" + n
+			+ "  [elevation map]      starts the elevation map's section, the same way" + n
+			+ "  name = value         a value: the name is everything before the first =, the" + n
+			+ "                       value everything after it (it may be empty, and may have =" + n
+			+ "                       and # in it), each trimmed" + n
+			+ "  # comment            a comment: # first on the line, but for spaces" + n
+			+ "Blank lines are left out too. Any other line is a mistake." + n
+			+ n
+			+ "The names, as the OpenStreetMap import's report has them (each once at most):" + n
+			+ wrapped(NAMES, n)
+			+ "game (torcs, sd or csr) and project folder are needed, and center when the" + n
+			+ "folder has no raceways; the rest are as the import dialog has them at first," + n
+			+ "or as the data suggests. fit height smoothing, fit height tolerance and fit" + n
+			+ "height inset are worked out, as the dialog does. border margin is the" + n
+			+ "terrain's Border Margin (Properties > Terrain), 0 to 10000 m: how far round the" + n
+			+ "track trackgen builds terrain, and the elevation map goes; none (trackgen's" + n
+			+ "default, 100 m) when it isn't given." + n
+			+ n
+			+ "The barriers' names, as their report has them (each once at most; game and csr" + n
+			+ "experimental as the track's, when they're there):" + n
+			+ wrapped(FeaturesImport.NAMES, n)
+			+ "CSR's experimental options (walls at the road's level, side heights, track" + n
+			+ "widths, zipped corners, run-offs and the ones that go with them) are only for csr" + n
+			+ "with csr experimental = yes (the side heights' and track widths' also with" + n
+			+ "project version = 4), and marshal posts only for a game with objects." + n
+			+ n
+			+ "The background image's names, as its report has them (each once at most):" + n
+			+ wrapped(BackgroundImageJob.NAMES, n)
+			+ "source is an image source's name, as the dialog lists it, or own image (then" + n
+			+ "own image is its file, with its world file next to it, and own image" + n
+			+ "coordinates one of " + String.join(", ", BackgroundImageJob.PROJECTIONS.subList(0, 2)) + "," + n
+			+ "  " + String.join(", ", BackgroundImageJob.PROJECTIONS.subList(2, BackgroundImageJob.PROJECTIONS.size())) + ";" + n
+			+ "from its .prj file when not given); margin and pixels are in m (margin 0 to" + n
+			+ "10000); save as is the file in the project folder. Those not given are as the" + n
+			+ "dialog has them at first: the best source there, the terrain's border margin," + n
+			+ "the source's finest pixels unless the image would be too large, background.jpg." + n
+			+ n
+			+ "The elevation map's names, as its report has them (each once at most):" + n
+			+ wrapped(ElevationMapJob.NAMES, n)
+			+ "source is an elevation source's id (or its name): the project's elevation" + n
+			+ "source, else the best there, when it isn't given; buildings is yes or no (flat" + n
+			+ "ground under the barriers' buildings), yes when there are some if not given." + n
+			+ n
+			+ "Options:" + n
+			+ "  --                   what follows is the file, even if it starts with -" + n
+			+ "  -h, --help           show this help" + n
+			+ "  --version            show the editor's version" + n
+			+ n
+			+ "Exit codes:" + n
+			+ "  0  the track is imported" + n
+			+ "  1  it is, with something to say: the fit's warnings, what isn't done here (the" + n
+			+ "     barriers that can't be downloaded, or have nothing to change; a background" + n
+			+ "     image or an elevation map that can't be downloaded)" + n
+			+ "  2  it isn't: a bad option, no file or more than one, a file that can't be read," + n
+			+ "     a line that's none of the above, no [osm track import] section, a name in" + n
+			+ "     any section that's unknown or there twice, a value that isn't what its" + n
+			+ "     name needs, or a step that can't be done (a download, no lap, the files)" + n;
+	}
+}

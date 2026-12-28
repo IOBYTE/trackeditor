@@ -8,8 +8,8 @@ internet is needed and no real service is asked. It uses the editor as Eclipse b
     tests/web/run.sh
     tests/web/run.sh C:/Users/Bob/trackeditor/trackeditor.jar
 
-It takes about a minute and a half. Web's own pauses between tries (2 and 4 s) and a
-busy server's waits (1 s each) are part of what's checked, so they can't be skipped.
+It takes about two and a half minutes. Web's own pauses between tries (2 and 4 s) and
+a busy server's waits (1 s each) are part of what's checked, so they can't be skipped.
 
 Exit codes: 0 all ok, 1 a check failed, 2 it couldn't run (no editor classes, or it
 couldn't start a server on this computer).
@@ -73,6 +73,34 @@ couldn't start a server on this computer).
 
 The downloads the elevation sources keep go to a home folder of the check's own,
 deleted after, not `~/.trackeditor`.
+
+## ImageryPiecesCheck: a background image from an image server
+
+An image server's background image (`Imagery.Export`) asked for piece by piece and
+turned to the track as each piece comes in (`Imagery.Warp`), from a server whose
+pixels' colors are a function of where they are, in COTA's frame (turned 128 degrees from
+north):
+
+- At 0.6 m the image is the same as the whole box round the area turned at the end
+  (the way it was), to a color step: the server's box is written to a millimeter, so
+  a pixel's center on a step of its colors may round either way. Also from a server
+  too slow for pieces over 700 pixels, which are asked for in quarters, each with
+  its border.
+- At 0.22 m the whole box is too many pixels (over 100 million), but the area's own
+  image is made: no gray left, only the pieces the area needs asked for (progress
+  counts them), and the server's colors where it has them.
+- Progress saying stop stops it.
+- A server with a placeholder where it has no image (a checker of black and white
+  squares, as TxGIO's StratMap sends), and in a strip beside that when asked for
+  coarser than its full resolution: at 0.3 m its pieces with the placeholder are
+  asked for again at that and made smaller (the strip comes, and only those pieces
+  are asked for again); at 0.22 m none are. Where it has no image the image has holes
+  (gray), filled from the next source (`Imagery.fillHoles`), and the rest is the
+  first source's.
+- One picture turned to the track (the user's own, or a tile source's) is the same as
+  going through every pixel, in Web Mercator and UTM.
+
+It takes about a minute and a few hundred MB.
 
 `tests/overpass` (Overpass's retries) and `tests/elevation` (the elevation sources'
 heights, with made-up sources) are offline too, and also use Web.

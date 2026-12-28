@@ -980,7 +980,7 @@ public class SceneCsrSd extends TrackScene
 				for (float ts : steps(seg, mseg))
 				{
 					float[] xy = GameTrack.local2Global(seg, ts, 0);
-					float curHeight = track.heightL(seg, ts, 0);
+					float curHeight = track.shapeL(seg, ts, 0);
 					texStep = (float) Math.sqrt((xy[1] - yprev) * (xy[1] - yprev) + (xy[0] - xprev) * (xy[0] - xprev)) / curTexSize;
 					texLen += texStep;
 					xprev = xy[0];
@@ -1154,7 +1154,7 @@ public class SceneCsrSd extends TrackScene
 				{
 					float tr = GameTrack.width(seg, ts);
 					float[] xy = GameTrack.local2Global(seg, ts, tr);
-					float curHeight = track.heightL(seg, ts, tr);
+					float curHeight = track.shapeL(seg, ts, tr);
 					texStep = (float) Math.sqrt((xy[1] - yprev) * (xy[1] - yprev) + (xy[0] - xprev) * (xy[0] - xprev)) / curTexSize;
 					texLen += texStep;
 					xprev = xy[0];

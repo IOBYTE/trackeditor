@@ -7,10 +7,9 @@ import gui.EditorFrame;
 import utils.circuit.Segment;
 
 /**
- * An edit of many segments' widths at once (Fix Folded Sides, fitting the sides
- * to the barriers): undo puts back every segment's half widths and side widths as
- * they were before it, finding the segments by their identity; redo puts back what
- * the edit made.
+ * An edit of many segments' widths at once (Fix Folded Sides): undo puts back
+ * every segment's half widths and side widths as they were before it, finding the
+ * segments by their uid; redo puts back what the edit made.
  */
 public class UndoSideWidths implements UndoInterface
 {

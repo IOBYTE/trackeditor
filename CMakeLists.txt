@@ -15,8 +15,8 @@ set(_JAVA_SRC
       gui/OsmFeaturesDialog.java
       gui/OsmPitsDialog.java
       gui/PitLaneFit.java
-      gui/BorderTapering.java
       gui/CheckDialog.java
+      gui/CommandSection.java
       gui/DefaultObjectsDialog.java
       gui/DefaultSurfacesDialog.java
       gui/DeltaPanel.java
@@ -28,6 +28,7 @@ set(_JAVA_SRC
       gui/OsmImportDialog.java
       gui/OsmMapPanel.java
       gui/PreferencesDialog.java
+      gui/ReportDialog.java
       gui/TrackgenPanel.java
       gui/TrackMapImage.java
       gui/TrackObjectDialog.java
@@ -68,9 +69,7 @@ set(_JAVA_SRC
       gui/view/CircuitView.java
       gui/view/CircuitViewSelectionEvent.java
       gui/view/CircuitViewSelectionListener.java
-      gui/view/SegmentCuts.java
-      gui/view/SegmentJoiner.java
-      gui/view/SegmentSplitter.java
+      gui/view/SegmentDeleter.java
       gui/view3d/Grandstands3D.java
       gui/view3d/Buildings3D.java
       gui/view3d/Trees3D.java
@@ -94,6 +93,8 @@ set(_JAVA_SRC
       utils/AppName.java
       utils/AtomicFile.java
       utils/BackgroundImageInfo.java
+      utils/CommandFile.java
+      utils/EditorJar.java
       utils/FileProblem.java
       utils/CustomFileFilter.java
       utils/DoubleValue.java
@@ -103,11 +104,15 @@ set(_JAVA_SRC
       utils/MutableDouble.java
       utils/MutableInteger.java
       utils/MutableString.java
+      utils/NewProject.java
+      utils/NewTrack.java
+      utils/OsmTrackImport.java
       utils/Project.java
       utils/ImportRecord.java
       utils/SavedLogin.java
       utils/ProjectFile.java
       utils/Properties.java
+      utils/Reports.java
       utils/SegmentSliderLayout.java
       utils/SegmentVector.java
       utils/SgiReader.java
@@ -130,8 +135,10 @@ set(_JAVA_SRC
       utils/check/TrackgenOutput.java
       utils/TrackEditor.java
       utils/TrackFitter.java
+      utils/geo/BackgroundImageJob.java
       utils/geo/BarrierHeights.java
       utils/geo/Barriers.java
+      utils/geo/BarrierTypes.java
       utils/geo/Trees.java
       utils/geo/Poles.java
       utils/geo/BuildingPads.java
@@ -139,7 +146,11 @@ set(_JAVA_SRC
       utils/geo/EdgeHeights.java
       utils/geo/Dgt.java
       utils/geo/ElevationMap.java
+      utils/geo/ElevationMapJob.java
       utils/geo/ElevationSource.java
+      utils/geo/FeaturesImport.java
+      utils/geo/GaussBoaga.java
+      utils/geo/OverStructures.java
       utils/geo/GeoTiff.java
       utils/geo/InvisibleBarriers.java
       utils/geo/Imagery.java
@@ -147,12 +158,17 @@ set(_JAVA_SRC
       utils/geo/OsmPits.java
       utils/geo/RacewayCrossings.java
       utils/geo/RacewayFit.java
+      utils/geo/RacewayImport.java
       utils/geo/RacewayLoop.java
       utils/geo/SmoothingSpline.java
       utils/geo/RacewaySplines.java
       utils/geo/Places.java
       utils/geo/Projections.java
       utils/geo/BritishGrid.java
+      utils/geo/CloudTerrain.java
+      utils/geo/CopcFile.java
+      utils/geo/EptCloud.java
+      utils/geo/TileIndex.java
       utils/geo/RdNew.java
       utils/geo/RemoteTiff.java
       utils/geo/Raceways.java
@@ -167,6 +183,7 @@ set(_JAVA_SRC
       utils/ac3d/Ac3dSurface.java
       utils/circuit/BarrierLock.java
       utils/circuit/BarrierSides.java
+      utils/circuit/BorderTapering.java
       utils/circuit/Camera.java
       utils/circuit/Curve.java
       utils/circuit/EnvironmentMapping.java
@@ -174,6 +191,7 @@ set(_JAVA_SRC
       utils/circuit/Forests.java
       utils/circuit/BuildingReliefs.java
       utils/circuit/GameTrack.java
+      utils/circuit/GeneratedSurfaces.java
       utils/circuit/Georeference.java
       utils/circuit/Graphic.java
       utils/circuit/GraphicObject.java
@@ -194,8 +212,11 @@ set(_JAVA_SRC
       utils/circuit/RoadTouch.java
       utils/circuit/Sector.java
       utils/circuit/Segment.java
+      utils/circuit/SegmentCuts.java
+      utils/circuit/SegmentJoiner.java
       utils/circuit/SegmentListener.java
       utils/circuit/SegmentSide.java
+      utils/circuit/SegmentSplitter.java
       utils/circuit/BorderStrip.java
       utils/circuit/SideStrip.java
       utils/circuit/SegmentSideListener.java
@@ -205,6 +226,7 @@ set(_JAVA_SRC
       utils/circuit/Surface.java
       utils/circuit/TerrainGeneration.java
       utils/circuit/TrackCrossing.java
+      utils/circuit/TyreWalls.java
       utils/circuit/TrackLight.java
       utils/circuit/TrackObject.java
       utils/circuit/TurnMarks.java
@@ -243,6 +265,7 @@ set(_JAVA_SRC
       utils/undo/UndoInvisibleBarriers.java
       utils/undo/UndoGroup.java
       utils/undo/UndoSideWidths.java
+      utils/undo/UndoSourceFile.java
       utils/undo/UndoSplitSegment.java
       utils/undo/UndoTrackWidths.java)
 
@@ -280,7 +303,8 @@ set(_JAVA_JARS bsh-2.0b4.jar
                jgoodies-looks-2.7.0.jar
                jgoodies-common-1.8.1.jar
                gluegen-rt.jar
-               jogl-all.jar)
+               jogl-all.jar
+               laszip4j-0.21.jar)
 
 # JOGL's native libraries (3D view): JOGL loads them from these jars, so the
 # ones present go into trackeditor.jar; a platform without them has no 3D view
@@ -318,12 +342,12 @@ add_jar(trackeditor-classes
         OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 get_target_property(_CLASSES_JAR trackeditor-classes JAR_FILE)
 
-# The track checker (java -jar trackeditor.jar check) runs without a window: fail
-# the build when what it uses reaches the editor's window code (see
-# utils/check/ImportGuard.java)
+# The track checker (java -jar trackeditor.jar check) and the import (import) run
+# without a window: fail the build when what they use reaches the editor's window
+# code (see utils/check/ImportGuard.java)
 add_custom_command(TARGET trackeditor-classes POST_BUILD
                    COMMAND ${Java_JAVA_EXECUTABLE} -cp "${_CLASSES_JAR}" utils.check.ImportGuard
-                   COMMENT "Checking the track checker uses none of the editor's window code"
+                   COMMENT "Checking the track checker and the import use none of the editor's window code"
                    VERBATIM)
 
 # ========= trackeditor.jar: the editor's classes and all the jars it uses
@@ -426,3 +450,4 @@ add_custom_target(trackeditor-src SOURCES ${_JAVA_SRC} ${_PNGS} ${_ICONS})
 # http://www.java2s.com/Code/JarDownload/jgoodies/jgoodies-common-1.8.1.jar.zip
 # https://repo1.maven.org/maven2/com/jgoodies/jgoodies-looks/2.7.0/jgoodies-looks-2.7.0.jar
 # https://jogamp.org/deployment/v2.6.0/jar/ (gluegen-rt, jogl-all and their -natives- jars)
+# https://repo1.maven.org/maven2/com/github/mreutegg/laszip4j/0.21/laszip4j-0.21.jar (LAZ point clouds, LGPL 2.1: https://github.com/mreutegg/laszip4j)

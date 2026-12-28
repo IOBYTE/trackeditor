@@ -16,6 +16,8 @@ public final class RacewayLoop
 {
 	/** how far apart the loop's points are, m */
 	public static final double	SPACING		= 2;
+	/** how far each side of a change in OpenStreetMap's width it blends by default (setWidthBlend), m */
+	public static final double	WIDTH_BLEND	= 20;
 	/** how near two ways' ends must be to join, m: OpenStreetMap's ways share their end nodes */
 	public static final double	JOIN		= 0.5;
 	/**
@@ -70,6 +72,8 @@ public final class RacewayLoop
 	/** the outline and its splines' tolerance setOutlines last had (roundTight measures again to them), or null */
 	private List<Raceways.Outline>		outlineLines;
 	private double						outlineSpline;
+	/** how far each side of a change in OpenStreetMap's width the width blends from one to the other, m (setWidthBlend), 0 for a step */
+	private double						widthBlend;
 
 	/** the outline's grid cells' size, m */
 	private static final double	CELL			= 25;
@@ -680,9 +684,30 @@ public final class RacewayLoop
 		return new double[][] { x, y, { 0 } };
 	}
 
-	/** @return whether the piece from (ax, ay) to (bx, by) crosses the loop's center line */
+	/**
+	 * how far past a piece's ends the loop's center line may be for the piece still to
+	 * be across the track (crossesLoop), m: a line where two areas meet, drawn through a
+	 * point on the center line, is two pieces that end there, and the test for the
+	 * crossing can miss it at both
+	 */
+	private static final double	SEAM_REACH	= 0.5;
+
+	/**
+	 * @return whether the piece from (ax, ay) to (bx, by) crosses the loop's center
+	 *         line, or would if it went on SEAM_REACH past either end (no road's edge
+	 *         is that near its middle)
+	 */
 	private boolean crossesLoop(double ax, double ay, double bx, double by)
 	{
+		double length = Math.hypot(bx - ax, by - ay);
+		if (length > 0)
+		{
+			double ux = (bx - ax) / length * SEAM_REACH, uy = (by - ay) / length * SEAM_REACH;
+			ax -= ux;
+			ay -= uy;
+			bx += ux;
+			by += uy;
+		}
 		int n = x.length;
 		loopGrid();
 		for (long cx = cell(Math.min(ax, bx)); cx <= cell(Math.max(ax, bx)); cx++)
@@ -700,7 +725,9 @@ public final class RacewayLoop
 						continue;
 					double qx = x[i] - ax, qy = y[i] - ay;
 					double t = (qx * ey - qy * ex) / denom, u = (qx * dy - qy * dx) / denom;
-					if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+					// (u a hair past either end of the loop's piece: a line through one of
+					// the loop's points exactly can be rounded off both pieces that meet there)
+					if (t >= 0 && t <= 1 && u >= -1e-9 && u <= 1 + 1e-9)
 						return true;
 				}
 			}
@@ -910,15 +937,78 @@ public final class RacewayLoop
 					outlined++;
 					outlinedAt[i] = true;
 				}
+		double[] w = blendedWidths();
 		for (int i = 0; i < n; i++)
 		{
 			if (Double.isNaN(right[i]))
-				right[i] = width[i] / 2;
+				right[i] = w[i] / 2;
 			if (Double.isNaN(left[i]))
-				left[i] = width[i] / 2;
+				left[i] = w[i] / 2;
 		}
 		halves = new double[][] { right, left };
 		return halves;
+	}
+
+	/**
+	 * Blends OpenStreetMap's widths (its ways' width tags, the default where a way has
+	 * none) from one to the next over this far each side of where they change, rather
+	 * than in a step where one way meets the next. Only where the outline gives no edge:
+	 * its edges are the surface's own.
+	 *
+	 * @param blend m each side, 0 for a step
+	 */
+	public void setWidthBlend(double blend)
+	{
+		widthBlend = Math.max(0, blend);
+		halves = null;
+	}
+
+	/** @return how far each side of a change in OpenStreetMap's width it blends, m (setWidthBlend) */
+	public double widthBlend()
+	{
+		return widthBlend;
+	}
+
+	/**
+	 * @return each point's width from OpenStreetMap (width), blended over widthBlend m
+	 *         each side of where it changes: the mean of the widths within that far
+	 *         along the loop either way, each by the length it covers. A step becomes a
+	 *         straight ramp twice widthBlend long, centred on it; a taper stays one; a
+	 *         way shorter than the ramps gets a width between its neighbours'.
+	 */
+	double[] blendedWidths()
+	{
+		int n = width.length;
+		if (widthBlend <= 0 || n < 3)
+			return width;
+		// how far round each point is, and the length each covers (half to each neighbour)
+		double[] s = new double[n + 1], cover = new double[n];
+		for (int i = 0; i < n; i++)
+			s[i + 1] = s[i] + Math.hypot(x[(i + 1) % n] - x[i], y[(i + 1) % n] - y[i]);
+		double total = s[n];
+		if (total <= 0 || 2 * widthBlend >= total)
+			return width;
+		for (int i = 0; i < n; i++)
+			cover[i] = (s[i + 1] - s[i] + s[i == 0 ? n : i] - s[i == 0 ? n - 1 : i - 1]) / 2;
+		double[] out = new double[n];
+		for (int k = 0; k < n; k++)
+		{
+			double acc = width[k] * cover[k], sum = cover[k];
+			for (int dir = -1; dir <= 1; dir += 2)
+				for (int i = 1; i < n; i++)
+				{
+					int j = ((k + dir * i) % n + n) % n;
+					double d = dir * (s[j] - s[k]);
+					if (d < 0)
+						d += total;
+					if (d > widthBlend)
+						break;
+					acc += width[j] * cover[j];
+					sum += cover[j];
+				}
+			out[k] = acc / sum;
+		}
+		return out;
 	}
 
 	/**
@@ -1138,23 +1228,23 @@ public final class RacewayLoop
 			for (int i = 0; i < w.lat.length; i++)
 				p[k][i] = new double[] { (w.lon[i] - lon0) * kx, (w.lat[i] - lat0) * ky };
 		}
-		int longest = longest(p);
-		RacewayLoop first = chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, longest, java.util.Collections.<Integer, Integer> emptyMap());
+		int begin = startPiece(p);
+		RacewayLoop first = chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, begin, java.util.Collections.<Integer, Integer> emptyMap());
 		if (starts == null || starts.isEmpty() || first != null && passes(first, starts))
 			return first;
 		// it misses the start-finish line: it went the wrong way at a fork (into a pit
 		// lane, a penalty loop, another layout), or began on a piece that isn't the
-		// lap's. From the longest piece, then from the piece at the start line, try
+		// lap's. From the piece it began on, then from the piece at the start line, try
 		// the other ways at one fork, then at two (the straightest first). Of the laps
 		// through the line with the fewest changes, the longest: a short cut across
 		// can go through it too
-		int[] from = { longest, nearest(p, starts, lat0, lon0) };
+		int[] from = { begin, nearest(p, starts, lat0, lon0) };
 		int tries = 0;
 		RacewayLoop best = null;
 		for (int changes = 0; changes <= 2 && best == null; changes++)
 			for (int s = 0; s < from.length; s++)
 			{
-				if (from[s] < 0 || s > 0 && from[s] == longest)
+				if (from[s] < 0 || s > 0 && from[s] == begin)
 					continue;
 				RacewayLoop plain = s == 0 ? first
 					: chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, from[s], java.util.Collections.<Integer, Integer> emptyMap());
@@ -1545,14 +1635,89 @@ public final class RacewayLoop
 		return true;
 	}
 
-	/** @return the way with the most points, to start from */
-	private static int longest(double[][][] p)
+	/**
+	 * The piece to start the lap from: the one with the most points, of the pieces
+	 * that join up with the most length between them. Pieces join where their ends
+	 * are within JOIN of each other, as chain joins them. A side track that joins
+	 * none of the circuit's ways isn't started from, however many points it has:
+	 * Portland's motocross loop has 163 points, the circuit's ways 37 and 52, but
+	 * it is 1 km long and the circuit's ways 3.3 km between them.
+	 *
+	 * @param p the pieces' points, m
+	 * @return the piece; of pieces with as many points, or groups as long, the first
+	 */
+	private static int startPiece(double[][][] p)
 	{
-		int best = 0;
-		for (int k = 1; k < p.length; k++)
-			if (p[k].length > p[best].length)
+		int m = p.length;
+		// the groups of pieces that join up, each by its first piece
+		int[] group = new int[m];
+		for (int k = 0; k < m; k++)
+			group[k] = k;
+		for (int a = 0; a < m; a++)
+			for (int b = a + 1; b < m; b++)
+				if (joined(p[a], p[b]))
+				{
+					int ga = group(group, a), gb = group(group, b);
+					group[Math.max(ga, gb)] = Math.min(ga, gb);
+				}
+		double[] total = new double[m];
+		for (int k = 0; k < m; k++)
+			total[group(group, k)] += length(p[k]);
+		int longest = 0;
+		for (int k = 1; k < m; k++)
+			if (group(group, k) == k && total[k] > total[longest])
+				longest = k;
+		int best = -1;
+		for (int k = 0; k < m; k++)
+			if (group(group, k) == longest && (best < 0 || p[k].length > p[best].length))
 				best = k;
 		return best;
+	}
+
+	/**
+	 * The group a piece is in, by its first piece.
+	 *
+	 * @param group for each piece, a piece of its group nearer the group's first
+	 *            (itself for the first)
+	 * @param k the piece
+	 * @return the first piece of the pieces it joins up with
+	 */
+	private static int group(int[] group, int k)
+	{
+		while (group[k] != k)
+			k = group[k];
+		return k;
+	}
+
+	/**
+	 * Whether two pieces join, as chain joins them.
+	 *
+	 * @param a one piece's points, m
+	 * @param b the other's
+	 * @return whether an end of one is within JOIN of an end of the other
+	 */
+	private static boolean joined(double[][] a, double[][] b)
+	{
+		double[][] ends = { a[0], a[a.length - 1] }, others = { b[0], b[b.length - 1] };
+		for (double[] e : ends)
+			for (double[] o : others)
+				if (distance(e, o) <= JOIN)
+					return true;
+		return false;
+	}
+
+	/**
+	 * How long a piece is.
+	 *
+	 * @param points its points, m
+	 * @return how long the line through them is, end to end, m
+	 */
+	private static double length(double[][] points)
+	{
+		double l = 0;
+		for (int i = 1; i < points.length; i++)
+			l += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+		return l;
 	}
 
 	/** the loop from the chained points: resampled, in the direction cars go when the ways say, with widths */

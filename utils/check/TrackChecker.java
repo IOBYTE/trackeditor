@@ -636,10 +636,10 @@ public class TrackChecker
 	 * than on real tracks (it rolls cars over sharply), and on tracks other than
 	 * dirt tracks (which jump on purpose) a crest that throws cars into the air
 	 * or a dip that bottoms them out, as tight as real tracks never are. The
-	 * road's middle and edges are sampled every meter as the game builds them
-	 * (see GameTrack.heightL); each segment gets one message of each kind, at its
-	 * worst. Not a segment whose heights don't agree, or next to one: those
-	 * messages come first.
+	 * road's middle and edges are sampled every meter as the game's physics has
+	 * them (see GameTrack.heightL); each segment gets one message of each kind,
+	 * at its worst. Not a segment whose heights don't agree, or next to one:
+	 * those messages come first.
 	 */
 	private void checkProfile()
 	{

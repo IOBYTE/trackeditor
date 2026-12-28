@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# Builds the jar from scratch, then runs on it the checker's test cases, the undo
+# tests and the other tests that need nothing outside the repository (each folder's
+# README.md says what it checks; overpass and web start stand-in servers on this
+# computer and take a minute or two). Stops at the first step that fails; Ctrl+C
+# stops it all (see tests/check/run.sh).
+set -e
+cd "$(dirname "$0")"
+trap 'echo; echo "stopped"; exit 130' INT TERM HUP
 
 rm -rf build
 mkdir build
@@ -7,3 +15,5 @@ cmake ..
 cmake --build .
 cd ..
 bash tests/check/run.sh trackeditor.jar
+# the undo tests and the others (the list is in tests/run_tests.sh, which CI runs too)
+bash tests/run_tests.sh trackeditor.jar

@@ -26,10 +26,12 @@ import utils.SegmentVector;
 import utils.circuit.Segment;
 
 /**
- * @author Charalampos Alexopoulos
+ * The undo step for taking a segment out of the track: deleting it in the 2D view,
+ * or joining it to the one after (SegmentJoiner). Undo puts it back where it was,
+ * and the segment after it as it was before (a delete changes that one so it keeps
+ * its look, Segment.keep; a join so it covers both); redo takes it out again.
  *
- * TODO To change the template for this generated type comment go to
- * Window - Preferences - Java - Code Style - Code Templates
+ * @author Charalampos Alexopoulos
  */
 public class UndoDeleteSegment implements UndoInterface
 {
@@ -40,21 +42,28 @@ public class UndoDeleteSegment implements UndoInterface
 		return "deleting " + (undo != null ? undo : redo).getName();
 	}
 
+	/** the track's segments */
 	private SegmentVector	data;
-	private Segment 		undo;
-	private Segment 		redo;
-	private int 			pos;
-	// the segment after, which the delete changed so it keeps its look (see Segment.keep)
+	/** the segment while it's out of the track: what undo puts back; null once undone */
+	private Segment			undo;
+	/** the segment once undone: what redo takes out again; null while it's out */
+	private Segment			redo;
+	/** where it is in the track's segments */
+	private int				pos;
+	/** the segment after, which the delete or join changes, or null */
 	private Segment			next;
+	/** a copy of the segment after as it was before: what undo puts back */
 	private Segment			nextBefore;
+	/** a copy of the segment after as the delete or join left it (nextChanged): what redo puts back */
 	private Segment			nextAfter;
 
 	/**
+	 * Call before the segment is taken out.
 	 *
-	 */
-	/**
-	 * @param next the segment after, which the delete changes so it keeps its look,
-	 *        or null; call nextChanged once it has
+	 * @param editorFrame the track it's in
+	 * @param segment the segment taken out
+	 * @param next the segment after, which the delete changes so it keeps its look
+	 *        (a join, so it covers both), or null; call nextChanged once it has
 	 */
 	public UndoDeleteSegment(TrackContext editorFrame, Segment segment, Segment next)
 	{
@@ -74,7 +83,8 @@ public class UndoDeleteSegment implements UndoInterface
 	}
 
 	/**
-	 * Records the segment after as the delete left it, for redo.
+	 * Records the segment after as the delete or join left it, for redo (without it,
+	 * redo leaves that segment as it is).
 	 */
 	public void nextChanged()
 	{
@@ -82,9 +92,8 @@ public class UndoDeleteSegment implements UndoInterface
 			nextAfter = (Segment) next.clone();
 	}
 
-	/* (non-Javadoc)
-	 * @see utils.undo.UndoInterface#undo()
-	 */
+	/** Puts the segment back where it was, and the segment after it as it was before. */
+	@Override
 	public void undo()
 	{
 		// deleting doesn't change the "curve N" / "straight N" counters (the
@@ -102,9 +111,8 @@ public class UndoDeleteSegment implements UndoInterface
 		}
 	}
 
-	/* (non-Javadoc)
-	 * @see utils.undo.UndoInterface#redo()
-	 */
+	/** Takes the segment out again, and the segment after it as the delete or join left it. */
+	@Override
 	public void redo()
 	{
 		pos = data.indexOf(redo);

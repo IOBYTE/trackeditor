@@ -12,6 +12,7 @@
 	<classpathentry kind="lib" path="jdom-2.0.6.1.jar" sourcepath="jdom-2.0.6.1-sources.jar"/>
 	<classpathentry kind="lib" path="gluegen-rt.jar"/>
 	<classpathentry kind="lib" path="jogl-all.jar"/>
+	<classpathentry kind="lib" path="laszip4j-0.21.jar"/>
 	<classpathentry kind="lib" path="gluegen-rt-natives-windows-amd64.jar"/>
 	<classpathentry kind="lib" path="jogl-all-natives-windows-amd64.jar"/>
 	<classpathentry kind="lib" path="gluegen-rt-natives-linux-amd64.jar"/>

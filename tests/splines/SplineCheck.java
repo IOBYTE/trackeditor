@@ -29,6 +29,9 @@ import utils.geo.SmoothingSpline;
  * <li>two bends with a long straight between them: the curve near the line all along
  * (the guide points: no swinging off across the gap);</li>
  * <li>a 6 km loop: worked out in a second or two;</li>
+ * <li>two areas meeting across a road, each one's line across it through a point a
+ * little off the center line: the edges the road's sides only, none going in to the
+ * center line (RacewayLoop.edgeSplines leaves the lines across out);</li>
  * <li>the splines kept for Import features (RacewaySplines): written and read again
  * the same curves, the same in a track's frame, and Import features' widths from
  * them nearer the imported track's than from the outline's lines;</li>
@@ -115,6 +118,44 @@ public class SplineCheck
 		SmoothingSpline.fit(x, y, true, tolerance);
 		double seconds = (System.nanoTime() - start) / 1e9;
 		check(seconds < 2, "a 6 km loop: quick", String.format(Locale.US, "%.2f s", seconds));
+
+		// two areas meeting across a road 10 m wide round a 100 m circle, each one's
+		// line across it through a point 2 cm off the center line, one each side (as
+		// where both share a node with the road's way, which isn't quite on its spline):
+		// their edges are the road's sides only, none going in to the center line along
+		// a line across
+		n = 360;
+		double[] cx = new double[n], cy = new double[n];
+		for (int i = 0; i < n; i++)
+		{
+			double[] p = polar(100, i, n);
+			cx[i] = p[0];
+			cy[i] = p[1];
+		}
+		List<double[][]> areas = new ArrayList<double[][]>();
+		for (int half = 0; half < 2; half++)
+		{
+			List<double[]> ring = new ArrayList<double[]>();
+			int from = half * n / 2, to = from + n / 2;
+			for (int i = from; i <= to; i++)
+				ring.add(polar(105, i, n));
+			ring.add(polar(half == 0 ? 99.98 : 100.02, to, n));
+			for (int i = to; i >= from; i--)
+				ring.add(polar(95, i, n));
+			ring.add(polar(half == 0 ? 100.02 : 99.98, from, n));
+			ring.add(polar(105, from, n));
+			areas.add(ring.toArray(new double[0][]));
+		}
+		List<SmoothingSpline.Curve> sides = RacewayLoop.edgeSplines(areas, cx, cy, tolerance);
+		double nearCentre = Double.POSITIVE_INFINITY;
+		for (SmoothingSpline.Curve side : sides)
+			for (double a = 0; a <= side.length(); a += 0.25)
+			{
+				double[] p = side.at(a);
+				nearCentre = Math.min(nearCentre, Math.abs(Math.hypot(p[0], p[1]) - 100));
+			}
+		check(nearCentre > 4.5, "two areas meeting across the road through a point 2 cm off its center line: no edge in to the center line",
+			String.format(Locale.US, "%d edges, the nearest %.2f m from it", sides.size(), nearCentre));
 
 		if (args.length > 1)
 			track(new File(args[1]), tolerance);
@@ -417,6 +458,13 @@ public class SplineCheck
 	}
 
 	/** @return how far (px, py) is from the curve, exactly (on its cubics, not its samples) */
+	/** @return the point r from the origin, i of n round */
+	private static double[] polar(double r, int i, int n)
+	{
+		double t = 2 * Math.PI * i / n;
+		return new double[] { r * Math.cos(t), r * Math.sin(t) };
+	}
+
 	private static double nearest(SmoothingSpline.Curve c, double px, double py)
 	{
 		return c.distance(px, py);

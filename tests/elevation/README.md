@@ -21,6 +21,135 @@ data is and what it's used for:
   are straightened across them they aren't counted: the data's spacing is the fine
   data's again.
 
+- each source has its own short id that doesn't change with its name (lower case,
+  words joined with hyphens: `usgs-3dep`), and `ElevationSource.find` finds it by
+  that id (in any case) and by its name; a command file's section names a source by
+  its id.
+
+`BwDgm1Check` checks Baden-Wuerttemberg's DGM1 against a made-up Open GeoData
+portal on this computer (its 2 km zips with 1 km squares of XYZ text, as the LGL's
+are), with a home folder of its own for what's kept:
+
+- the heights between the meters' middles, to the centimeter (the LGL's coverage
+  service rounds them to whole meters), across squares and zips; none where the
+  portal hasn't the zip, or the zip hasn't the square;
+- only the squares wanted are read out of a zip (its directory from its end, then
+  each square's file), each zip's directory once, each square once a session, and
+  each kept as the zip has it;
+- a server that doesn't send parts of files: the zip whole, kept, and the zips whole
+  from then on;
+- what's kept (a square's file out of its zip, a zip downloaded by hand) is read with
+  no downloads;
+- an elevation map's area has the same heights;
+- XYZ text: a line that isn't a point is passed over, no data (0) is none.
+
+`WalesCheck` checks the Welsh Government's LiDAR terrain model against a made-up
+cloud-optimised GeoTIFF laid out as the real one is (a BigTIFF on the National Grid,
+Float32 tiles compressed with Deflate, -9999 for no data, an overview, a list of
+where its tiles are too long to read whole with the header) on a server on this
+computer:
+
+- it covers Wales (Anglesey Circuit, Pembrey) and is the best source there, but not
+  England near the border (Oulton Park, Chester);
+- the heights between the pixels' middles on the National Grid; none where the
+  model has no data, or outside Wales;
+- only the entries of the list of where the tiles are that the tiles read need,
+  not the whole list (the real one's is 8 MB);
+- asked again in a session, nothing is downloaded;
+- an elevation map's area, at the overview as fine as asked for, has the same
+  heights.
+
+`Gem15Check` checks Google's GEM-15 terrain model against a made-up bucket on this
+computer with one square of it, laid out as the real ones are (a BigTIFF on the
+square's UTM zone, Float32 tiles compressed with Deflate, NaN for no data, an
+overview):
+
+- a place's square: its ten-degree folder and one-degree square, named by their
+  south-west corners as the bucket names them (`m30_m50/wm47sm24` for Interlagos,
+  `p40_p0/w8s49` for Hockenheim);
+- it's the best source where no national one is (Kyalami), not where one is
+  (Hockenheim, Silverstone), and is found by its id;
+- the heights between the pixels' middles on the square's UTM zone; none where the
+  model has no data, or where there's no square (the sea);
+- asked again in a session, nothing is downloaded, and a square that isn't there
+  isn't asked for again;
+- the model's coordinate system (its EPSG code) and no data ("nan") are read from
+  its header;
+- an elevation map's area, at the overview as fine as asked for, has the same
+  heights, and none in a square that isn't there.
+
+`SaoPauloCheck` checks Sao Paulo's LiDAR point cloud (read with laszip4j) against a
+made-up Entwine Point Tiles cloud on this computer laid out as the real one is
+(`ept.json`, a hierarchy whose first file sends on to another for part of the tree,
+a LAS file a node, SIRGAS 2000 / UTM zone 23 south), its points on a sloping plane:
+the ground (class 2) and paving (20), with low objects (19) and buildings (6) above
+it, which aren't the terrain:
+
+- it covers Interlagos and is the best source there, not outside Sao Paulo, and is
+  found by its id;
+- the heights are the plane's (the low objects and buildings left out); none where
+  the cloud has no terrain near;
+- only the nodes near the places asked about are downloaded, down the tree as deep
+  as the points want, and the hierarchy's other file once;
+- asked again in a session, nothing is downloaded; in another session nothing
+  either (the files are kept);
+- an elevation map's area doesn't go as deep (as for 2 m pixels, however fine
+  they're asked for), and has the same heights.
+
+`SpainLidarCheck` checks Spain's PNOA-LiDAR (cloud optimized point clouds, read in
+parts) against a made-up copy of the Open LiDAR Data collection on this computer
+laid out as the real one is: a survey's folder of 2 km tiles (`copc/`, their points
+not compressed here) with an index of them (`shp/`: the tiles' outlines and a record
+for each with its file name), an older survey too, and the other zones' surveys with
+no tiles near. The points are on a sloping plane: the ground (class 2), with trees
+(5) and buildings (6) above it:
+
+- it covers the Circuit de Barcelona-Catalunya and is the best source there, not
+  outside Spain, and is found by its id;
+- the heights are the ground's plane, across two tiles, from the newest survey that
+  has the place, the older one where only it has; none off every tile;
+- only the tiles near the places asked about are read (their records in the index,
+  not the others'), and only their nodes near the places; a page of the hierarchy of
+  its own is read;
+- asked again in a session, nothing is downloaded; in another session nothing either
+  (the parts read are kept);
+- an elevation map's area has the same heights.
+
+`CloudFitCheck` checks the height a point cloud's terrain gives a place (the plane
+fitted to the nearest ground points) on made-up ground: a sloping plane, its points at
+random places as dense as the surveys' ground points are (PNOA-LiDAR's half a point a
+square meter to Sao Paulo's few), their heights with a survey's noise (3 cm), and a
+band 6 m wide with no points (a wall or a building's edge beside a track):
+
+- how widely points are spread across their narrowest direction: none for points in a
+  line, the side's half for a square's corners;
+- with no noise, the heights are the plane's;
+- with the noise, no height is more than 0.25 m off the plane, on open ground, or
+  beside the band and up to 1.5 m into it: a plane isn't fitted to a few points
+  nearly in a line, or all to one side of the place (it tilts with their noise, and
+  was up to 9 m off where it reached out).
+
+`EdgeRepairCheck` checks how an edge's heights are put right where only it is off
+(`EdgeHeights.putRight`: the import samples the center line too, and an edge whose
+height from it is off its usual where the other edge's isn't takes the middle's height
+plus its usual), and how each edge's heights are then taken from the middle's with its
+crossfall smoothed (`EdgeHeights.smoothCrossfall`: the middle's height plus the edge's
+height from it, its median over 20 m each way, then the mean of those over 10 m), on a
+made-up lap: 4 km sampled every 2 m, over a hill, the middle
+0.1 m above the edges, banked in one corner (one edge up, the other down), with a
+centimeter of noise:
+
+- nothing changes where nothing's off: the crown, the banking and the hill are kept;
+- an edge off where the other edge and the middle aren't (a 2 m spike, 10 m on a kerb,
+  20 m low, across the lap's start) is put right: within 3 cm of the road, 6 cm where
+  the road starts or stops banking; nothing else changes;
+- left as they are: an edge off for longer than its usual height is taken over (80 m),
+  both edges off together, the middle off, and the samples with no height;
+- each edge from the middle, its crossfall smoothed: as smooth as the middle where one
+  side is rough (5 cm, and 200 m on a kerb wobbling 8 cm), and off the road by at most
+  3 cm more than the middle (the crown, banking and hill kept); where the middle has no
+  height the edge's own is kept, and an edge with none has none.
+
 The check fails when any of these doesn't hold.
 
     tests/elevation/run.sh path/to/trackeditor.jar

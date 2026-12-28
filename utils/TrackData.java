@@ -532,6 +532,15 @@ public final class TrackData
 			return getCameras();
 		}
 
+		/** @return whether there are none */
+		public boolean isEmpty()
+		{
+			for (boolean pit : pits)
+				if (pit)
+					return false;
+			return cameras.isEmpty();
+		}
+
 		/** Makes these references refer to the name. */
 		public void rename(String name)
 		{

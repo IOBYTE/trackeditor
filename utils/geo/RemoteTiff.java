@@ -20,7 +20,10 @@ import java.util.TreeSet;
 /**
  * A cloud-optimised GeoTIFF on a web server, read a part at a time with HTTP
  * range requests (Web.getRange): its header and image file directories, then
- * only the tiles a place needs, at full resolution or one of its overviews. Like
+ * only the tiles a place needs, at full resolution or one of its overviews; a
+ * large file's list of where its tiles are, too, only the entries for the tiles
+ * read (Index), so opening a national model of tens of gigabytes reads a few
+ * kilobytes, not the megabytes of the whole list. Like
  * GeoTiff: one band of heights, tiled, uncompressed, LZW, Deflate or PackBits,
  * with or without a predictor, TIFF or BigTIFF; north up, placed by its tie point
  * and pixel scale; GDAL's no-data value.
@@ -32,12 +35,13 @@ public final class RemoteTiff
 	{
 		public final int	width, height;
 		final int			blockW, blockH, compression, predictor, format, bytesPer;
-		final long[]		offsets, counts;
+		/** where each tile starts in the file, and how long it is (0 for none) */
+		final Index			offsets, counts;
 		/** the tiles read, by index (null for one that's empty) */
 		final Map<Integer, float[]>	blocks	= new HashMap<Integer, float[]>();
 
-		Level(int width, int height, int blockW, int blockH, int compression, int predictor, int format, int bytesPer, long[] offsets,
-			long[] counts)
+		Level(int width, int height, int blockW, int blockH, int compression, int predictor, int format, int bytesPer, Index offsets,
+			Index counts)
 		{
 			this.width = width;
 			this.height = height;
@@ -57,6 +61,58 @@ public final class RemoteTiff
 		}
 	}
 
+	/**
+	 * A level's tile offsets or byte counts: all of them, read with the directory, or,
+	 * when the list is long and past the header (a large file's), only the entries
+	 * asked for (RemoteTiff.read), as tiles are wanted.
+	 */
+	static final class Index
+	{
+		/** how many entries */
+		final int						length;
+		/** all of them, or null: read as asked for */
+		private final long[]			all;
+		/** where the list is in the file, and its entries' type (TIFF's: 3 short, 4 long, 16 long8) and size, bytes */
+		final long						at;
+		final int						type, size;
+		/** the entries read, by index */
+		private final Map<Integer, Long>	read	= new HashMap<Integer, Long>();
+
+		Index(long[] all)
+		{
+			this.all = all;
+			length = all.length;
+			at = 0;
+			type = 0;
+			size = 0;
+		}
+
+		Index(long at, int type, long length)
+		{
+			this.all = null;
+			this.length = (int) length;
+			this.at = at;
+			this.type = type;
+			this.size = GeoTiff.typeSize(type);
+		}
+
+		synchronized boolean has(int i)
+		{
+			return all != null || read.containsKey(i);
+		}
+
+		/** @return entry i, read already (see has) */
+		synchronized long get(int i)
+		{
+			return all != null ? all[i] : read.get(i);
+		}
+
+		synchronized void put(int i, long value)
+		{
+			read.put(i, value);
+		}
+	}
+
 	public final String			url;
 	private final ByteOrder		order;
 	/** the full resolution first, then the overviews, finer to coarser */
@@ -65,9 +121,15 @@ public final class RemoteTiff
 	public final double			left, top, pixelX, pixelY;
 	/** no data: NaN, or the file's value */
 	public final double			noData;
+	/** its coordinate system's EPSG code (GeoTIFF's projected, else geographic, type key), 0 for none said */
+	public final int			epsg;
 
 	/** how much of the file's start is read for its header and directories, bytes (GDAL's COGs keep them there) */
 	private static final int	HEAD		= 1 << 16;
+	/** a list of where the tiles are this long, bytes, and past the header, is read only for the tiles read (Index) */
+	static final long			LONG_LIST	= 1 << 16;
+	/** entries of such a list this close are read in one request, bytes */
+	private static final long	LIST_GAP	= 1 << 12;
 	/** tiles this close in the file are fetched in one request, bytes */
 	private static final long	GAP			= 1 << 16;
 	/** the most one request asks for, bytes */
@@ -76,7 +138,7 @@ public final class RemoteTiff
 	private final byte[]		head;
 
 	private RemoteTiff(String url, ByteOrder order, byte[] head, List<Level> levels, double left, double top, double pixelX, double pixelY,
-		double noData)
+		double noData, int epsg)
 	{
 		this.url = url;
 		this.order = order;
@@ -87,6 +149,7 @@ public final class RemoteTiff
 		this.pixelX = pixelX;
 		this.pixelY = pixelY;
 		this.noData = noData;
+		this.epsg = epsg;
 	}
 
 	/** @return the image's right and bottom edges (map units) */
@@ -167,7 +230,7 @@ public final class RemoteTiff
 			if (compression != 1 && compression != 5 && compression != 8 && compression != 32946 && compression != 32773)
 				throw new IOException("TIFF: compression " + compression + " can't be read (only none, LZW, Deflate or PackBits): " + url);
 			Level level = new Level(width, height, (int) d.one(322, 0), (int) d.one(323, 0), compression, (int) d.one(317, 1),
-				(int) d.one(339, 1), bits / 8, d.tags.get(324), d.tags.get(325));
+				(int) d.one(339, 1), bits / 8, d.index(324), d.index(325));
 			if (level.offsets == null || level.counts == null || level.blockW <= 0 || level.blockH <= 0)
 				throw new IOException("TIFF: no tiles: " + url);
 			if (levels.isEmpty())
@@ -184,13 +247,22 @@ public final class RemoteTiff
 		if (scale == null || tie == null || tie.length < 6)
 			throw new IOException("TIFF: not georeferenced (no pixel scale or tie point): " + url);
 		double left = tie[3] - tie[0] * scale[0], top = tie[4] + tie[1] * scale[1];
+		int projected = 0, geographic = 0;
 		if (geoKeys != null)
 			for (int i = 4; i + 3 < geoKeys.length; i += 4)
+			{
+				// (a key's value in place: no other tag holds it)
+				boolean inPlace = geoKeys[i + 1] == 0;
 				if (geoKeys[i] == 1025 && geoKeys[i + 3] == 2)
 				{
 					left -= scale[0] / 2;
 					top += scale[1] / 2;
 				}
+				else if (geoKeys[i] == 3072 && inPlace)
+					projected = (int) geoKeys[i + 3];
+				else if (geoKeys[i] == 2048 && inPlace)
+					geographic = (int) geoKeys[i + 3];
+			}
 		double noData = Double.NaN;
 		if (noDataText != null)
 			try
@@ -203,7 +275,7 @@ public final class RemoteTiff
 			}
 		// coarser levels last
 		levels.sort((p, q) -> Integer.compare(q.width, p.width));
-		return new RemoteTiff(url, order, head, levels, left, top, scale[0], scale[1], noData);
+		return new RemoteTiff(url, order, head, levels, left, top, scale[0], scale[1], noData, projected != 0 ? projected : geographic);
 	}
 
 	/**
@@ -260,26 +332,29 @@ public final class RemoteTiff
 				if (index < l.offsets.length && !l.blocks.containsKey(index))
 					needed.add(index);
 		}
+		// where they are in the file (a large file's list read only for them)
+		read(l.offsets, needed);
+		read(l.counts, needed);
 		// in the file's order, so the ones next to each other go in one request
-		needed.sort((a, b) -> Long.compare(l.offsets[a], l.offsets[b]));
+		needed.sort((a, b) -> Long.compare(l.offsets.get(a), l.offsets.get(b)));
 		int done = 0;
 		Web.check(progress == null || progress.done(0, needed.size()));
 		int i = 0;
 		while (i < needed.size())
 		{
 			int first = i;
-			long start = l.offsets[needed.get(i)], end = start + l.counts[needed.get(i)];
+			long start = l.offsets.get(needed.get(i)), end = start + l.counts.get(needed.get(i));
 			while (i + 1 < needed.size())
 			{
 				int next = needed.get(i + 1);
-				if (l.counts[next] == 0)
+				if (l.counts.get(next) == 0)
 				{
 					i++;
 					continue;
 				}
-				if (l.offsets[next] - end > GAP || l.offsets[next] + l.counts[next] - start > MOST)
+				if (l.offsets.get(next) - end > GAP || l.offsets.get(next) + l.counts.get(next) - start > MOST)
 					break;
-				end = Math.max(end, l.offsets[next] + l.counts[next]);
+				end = Math.max(end, l.offsets.get(next) + l.counts.get(next));
 				i++;
 			}
 			byte[] bytes = end > start ? Web.getRange(url, start, end - 1) : new byte[0];
@@ -287,12 +362,12 @@ public final class RemoteTiff
 			{
 				int index = needed.get(k);
 				float[] block = null;
-				if (l.counts[index] > 0)
+				if (l.counts.get(index) > 0)
 				{
-					int from = (int) (l.offsets[index] - start);
-					if (from < 0 || from + l.counts[index] > bytes.length)
+					int from = (int) (l.offsets.get(index) - start);
+					if (from < 0 || from + l.counts.get(index) > bytes.length)
 						throw new IOException("TIFF: a tile came short: " + url);
-					byte[] raw = java.util.Arrays.copyOfRange(bytes, from, from + (int) l.counts[index]);
+					byte[] raw = java.util.Arrays.copyOfRange(bytes, from, from + (int) l.counts.get(index));
 					block = decode(l, raw);
 				}
 				synchronized (l.blocks)
@@ -303,6 +378,49 @@ public final class RemoteTiff
 			}
 			i++;
 			Web.check(progress == null || progress.done(done, needed.size()));
+		}
+	}
+
+	/**
+	 * Reads the entries of a list (Index) that aren't read yet for tiles wanted: those
+	 * close together in the file in one request.
+	 */
+	private void read(Index index, List<Integer> wanted) throws IOException
+	{
+		List<Integer> missing = new ArrayList<Integer>();
+		for (int i : wanted)
+			if (!index.has(i))
+			{
+				// in the header read already: no need to ask
+				long at = index.at + (long) i * index.size;
+				if (at + index.size <= head.length)
+				{
+					ByteBuffer b = ByteBuffer.wrap(head, (int) at, index.size).slice().order(order);
+					index.put(i, index.type == 3 ? b.getShort(0) & 0xffff : index.type == 4 ? b.getInt(0) & 0xffffffffL : b.getLong(0));
+				}
+				else
+					missing.add(i);
+			}
+		if (missing.isEmpty())
+			return;
+		java.util.Collections.sort(missing);
+		int k = 0;
+		while (k < missing.size())
+		{
+			int first = k;
+			while (k + 1 < missing.size() && (long) (missing.get(k + 1) - missing.get(k)) * index.size <= LIST_GAP
+				&& (long) (missing.get(k + 1) - missing.get(first) + 1) * index.size <= MOST)
+				k++;
+			int from = missing.get(first), to = missing.get(k);
+			ByteBuffer b = ByteBuffer.wrap(Web.getRange(url, index.at + (long) from * index.size, index.at + (long) (to + 1) * index.size - 1)).order(order);
+			if (b.capacity() < (to - from + 1) * index.size)
+				throw new IOException("TIFF: the list of its tiles came short: " + url);
+			for (int j = first; j <= k; j++)
+			{
+				int q = (missing.get(j) - from) * index.size;
+				index.put(missing.get(j), index.type == 3 ? b.getShort(q) & 0xffff : index.type == 4 ? b.getInt(q) & 0xffffffffL : b.getLong(q));
+			}
+			k++;
 		}
 	}
 
@@ -369,7 +487,16 @@ public final class RemoteTiff
 		final Map<Integer, long[]>		tags	= new HashMap<Integer, long[]>();
 		final Map<Integer, double[]>	doubles	= new HashMap<Integer, double[]>();
 		final Map<Integer, String>		texts	= new HashMap<Integer, String>();
+		/** the tile offsets and byte counts not read with the directory (a long list past the header): where, its type and length */
+		final Map<Integer, long[]>		later	= new HashMap<Integer, long[]>();
 		long							next;
+
+		/** @return a tag's list of tile offsets or byte counts: read, or to read as tiles are wanted; null for none */
+		Index index(int tag)
+		{
+			long[] all = tags.get(tag), where = later.get(tag);
+			return all != null ? new Index(all) : where != null ? new Index(where[0], (int) where[1], where[2]) : null;
+		}
 
 		long one(int tag, long otherwise)
 		{
@@ -417,6 +544,13 @@ public final class RemoteTiff
 				int size = GeoTiff.typeSize(type);
 				long length = n * size;
 				ByteBuffer v;
+				long elsewhere = big ? e.getLong(p + 12) : e.getInt(p + 8) & 0xffffffffL;
+				// a long list of where the tiles are, past the header: only the entries for the tiles read, later
+				if ((tag == 324 || tag == 325) && (type == 3 || type == 4 || type == 16) && length > LONG_LIST && elsewhere + length > head.length)
+				{
+					d.later.put(tag, new long[] { elsewhere, type, n });
+					continue;
+				}
 				if (length <= (big ? 8 : 4))
 				{
 					byte[] inline = new byte[(int) length];
@@ -425,7 +559,7 @@ public final class RemoteTiff
 					v = ByteBuffer.wrap(inline).order(order);
 				}
 				else
-					v = bytes(big ? e.getLong(p + 12) : e.getInt(p + 8) & 0xffffffffL, length);
+					v = bytes(elsewhere, length);
 				if (type == 2)
 				{
 					byte[] s = new byte[(int) n];

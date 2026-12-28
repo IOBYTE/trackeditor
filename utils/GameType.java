@@ -277,6 +277,28 @@ public enum GameType
 		return this != TORCS;
 	}
 
+	/** the track category CSR's experimental preference adds (TORCS has it too) */
+	public static final String	EXPERIMENTAL_CATEGORY	= "experimental";
+
+	/**
+	 * The track categories, with CSR's experimental one when its experimental
+	 * preference is on.
+	 *
+	 * @param csrExperimental whether CSR's experimental preference is on
+	 * @return the categories: the directories the game's tracks are in, in order;
+	 *         CSR's with experimental among them when its preference is on
+	 */
+	public String[] getTrackCategories(boolean csrExperimental)
+	{
+		String[] categories = getTrackCategories();
+		if (this != CARS_SPORTS_RACING || !csrExperimental || java.util.Arrays.asList(categories).contains(EXPERIMENTAL_CATEGORY))
+			return categories;
+		String[] with = java.util.Arrays.copyOf(categories, categories.length + 1);
+		with[categories.length] = EXPERIMENTAL_CATEGORY;
+		java.util.Arrays.sort(with);
+		return with;
+	}
+
 	/** @return the track categories: the directories the game's tracks are in */
 	public String[] getTrackCategories()
 	{

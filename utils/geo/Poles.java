@@ -288,10 +288,6 @@ public final class Poles
 		return lines;
 	}
 
-	/**
-	 * @return the towers and poles where they stand in the track's frame, and the
-	 *         power lines hanging from them (or at the usual height where none is mapped)
-	 */
 	/** @return the towers, poles, power lines, advertising and gantries in an Overpass answer (out geom), in the track's frame */
 	public static Found read(String json, Imagery.Frame frame) throws IOException
 	{
@@ -300,6 +296,11 @@ public final class Poles
 		return found;
 	}
 
+	/**
+	 * @return the towers and poles where they stand in the track's frame, and the
+	 *         power lines hanging from them (at a line's usual height where no pylon
+	 *         or pole is mapped at its point)
+	 */
 	public static Found place(List<Pole> poles, List<Line> lines, Imagery.Frame frame)
 	{
 		Found found = new Found();

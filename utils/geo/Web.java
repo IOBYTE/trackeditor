@@ -361,6 +361,24 @@ public final class Web
 	 */
 	public static byte[] getRange(String url, long first, long last) throws IOException
 	{
+		return ranged(url, first + "-" + last, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, last - first + 1)));
+	}
+
+	/**
+	 * Downloads a file's last bytes, however long the file (an HTTP Range request for
+	 * its end: a zip's directory, say): up to 3 tries. A file shorter than that comes
+	 * whole.
+	 *
+	 * @throws IOException as getRange
+	 */
+	public static byte[] getTail(String url, long bytes) throws IOException
+	{
+		return ranged(url, "-" + bytes, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, bytes)));
+	}
+
+	/** a Range request for the bytes spec says (as the header has it, after "bytes="), up to 3 tries */
+	private static byte[] ranged(String url, String spec, int expectedSize) throws IOException
+	{
 		LAST_WAS_BUSY.set(false);
 		long startEpoch = CANCEL_EPOCH.get();
 		IOException failed = null;
@@ -369,7 +387,7 @@ public final class Web
 			checkCancelled(startEpoch, null);
 			try
 			{
-				return range(url, first, last, startEpoch);
+				return range(url, spec, expectedSize, startEpoch);
 			}
 			catch (IOException e)
 			{
@@ -747,7 +765,7 @@ public final class Web
 		HOST_LIMITS.remove(normalizeHost(urlOrHost));
 	}
 
-	private static byte[] range(String url, long first, long last, long startEpoch) throws IOException
+	private static byte[] range(String url, String spec, int expectedSize, long startEpoch) throws IOException
 	{
 		URL target = new URL(url);
 		ActiveRequest active = register();
@@ -761,7 +779,7 @@ public final class Web
 			active.connection = c;
 			checkCancelled(startEpoch, active);
 
-			c.setRequestProperty("Range", "bytes=" + first + "-" + last);
+			c.setRequestProperty("Range", "bytes=" + spec);
 			connect(c, target, startEpoch, active);
 			int code = c.getResponseCode();
 			if (code != 206)
@@ -771,7 +789,6 @@ public final class Web
 				String said = errorText(c);
 				throw new HttpError(code, target.getHost(), said);
 			}
-			int expectedSize = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, last - first + 1));
 			try (InputStream in = decodeResponseStream(c, c.getInputStream()))
 			{
 				ByteArrayOutputStream bytes = new ByteArrayOutputStream(expectedSize);

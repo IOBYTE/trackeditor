@@ -47,8 +47,10 @@ import utils.check.TrackCheck;
 public class TrackEditor
 {
 
-	// the first argument that checks tracks instead of opening the editor
+	/** the first argument that checks tracks instead of opening the editor */
 	private static final String	CHECK	= "check";
+	/** the first argument that imports a track from OpenStreetMap instead of opening the editor */
+	private static final String	IMPORT	= "import";
 
 	/**
 	 * @return the editor's name (see AppName)
@@ -115,26 +117,7 @@ public class TrackEditor
 	 */
 	private static File codeSource()
 	{
-		String classPath = System.getProperty("java.class.path", "");
-		File given = new File(classPath);
-		if (!classPath.isEmpty() && !classPath.contains(File.pathSeparator) && given.isFile())
-			return given;
-		java.net.URL location = TrackEditor.class.getProtectionDomain().getCodeSource().getLocation();
-		try
-		{
-			return new File(location.toURI());
-		}
-		catch (Exception e)
-		{
-			try
-			{
-				return new File(java.net.URLDecoder.decode(location.getPath(), "UTF-8"));
-			}
-			catch (Exception e2)
-			{
-				return new File(location.getPath());
-			}
-		}
+		return EditorJar.file();
 	}
 
 	/**
@@ -144,19 +127,7 @@ public class TrackEditor
 	 */
 	public static String jarCreated()
 	{
-		try
-		{
-			File jar = codeSource();
-			if (!jar.isFile())
-				return null;
-			java.nio.file.attribute.BasicFileAttributes a = java.nio.file.Files.readAttributes(jar.toPath(),
-				java.nio.file.attribute.BasicFileAttributes.class);
-			return java.time.format.DateTimeFormatter.ISO_INSTANT.format(a.creationTime().toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
-		}
-		catch (Exception e)
-		{
-			return null;
-		}
+		return EditorJar.created();
 	}
 
 	/** @return whether file names are in UTF-8, or don't need to be (Windows, macOS) */
@@ -212,9 +183,11 @@ public class TrackEditor
 	public static void main(String[] args)
 	{
 		// java -jar trackeditor.jar check ...: check tracks without a window (see
-		// TrackCheck), also on a computer without a display
+		// TrackCheck), also on a computer without a display; import ...: import a
+		// track from OpenStreetMap the same way (see OsmTrackImport)
 		boolean check = args.length > 0 && args[0].equals(CHECK);
-		if (check)
+		boolean importing = args.length > 0 && args[0].equals(IMPORT);
+		if (check || importing)
 			System.setProperty("java.awt.headless", "true");
 
 		File jarFile = codeSource();
@@ -226,11 +199,15 @@ public class TrackEditor
 		String jar = jarFile.isFile() ? jarFile.getName() : "trackeditor.jar";
 		if (check)
 			System.exit(TrackCheck.run("java -jar " + jar + " " + CHECK, Arrays.copyOfRange(args, 1, args.length), System.out, System.err));
+		if (importing)
+			System.exit(OsmTrackImport.run("java -jar " + jar + " " + IMPORT, Arrays.copyOfRange(args, 1, args.length), System.out, System.err));
 		if (args.length > 0 && (args[0].equals("-h") || args[0].equals("--help")))
 		{
 			System.out.println("Usage: java -jar " + jar + "            opens the track editor");
 			System.out.println("       java -jar " + jar + " " + CHECK + " ...  checks tracks without opening it: "
 				+ "java -jar " + jar + " " + CHECK + " --help shows how");
+			System.out.println("       java -jar " + jar + " " + IMPORT + " ... imports a track from OpenStreetMap without opening it: "
+				+ "java -jar " + jar + " " + IMPORT + " --help shows how");
 			return;
 		}
 		if (args.length > 0 && args[0].equals("--version"))

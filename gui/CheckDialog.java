@@ -40,7 +40,7 @@ import utils.check.Subject;
 import utils.check.TrackChecker;
 import utils.circuit.Segment;
 
-public class CheckDialog extends JDialog
+public final class CheckDialog extends JDialog
 {
 	private static final long serialVersionUID = 1L;
 

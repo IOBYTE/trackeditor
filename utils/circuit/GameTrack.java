@@ -853,7 +853,6 @@ public class GameTrack
 		return (int) (negative ? -value : value);
 	}
 
-	/** @return the track's length: its main segments' */
 	/**
 	 * Where the game's origin is here: the loader moves the track so its
 	 * smallest x, y and z are 0, so a point the game reads in its own
@@ -968,6 +967,7 @@ public class GameTrack
 		max[1] = (float) Math.max(max[1], y);
 	}
 
+	/** @return the track's length: its main segments' */
 	public float length()
 	{
 		float length = 0;
@@ -1117,10 +1117,10 @@ public class GameTrack
 		return heightL(p.seg, p.toStart, p.toRight);
 	}
 
-	/** Where trackgen puts the pit buildings: the pits' side and length, and each pit's place. */
 	/** the most pits the editor places and shows (see PitLayout.fits): far more than any track has */
 	public static final int	MAX_PITS	= 500;
 
+	/** Where trackgen puts the pit buildings: the pits' side and length, and each pit's place. */
 	public static final class PitLayout
 	{
 		/** TR_RGT or TR_LFT */
@@ -1362,7 +1362,7 @@ public class GameTrack
 		Seg curMainSeg = first.prev;
 		boolean changeSeg = true;
 		float toStart = 0, offset = 0;
-		Seg curPitSeg = null;
+		Seg curPitSeg = null, borderSeg = null;
 		int i = 0;
 		for (int guard = 0; i < count && guard < 1000000; guard++)
 		{
@@ -1370,6 +1370,7 @@ public class GameTrack
 			{
 				changeSeg = false;
 				offset = 0;
+				borderSeg = null;
 				curMainSeg = curMainSeg.next;
 				curPitSeg = layout.side == TR_RGT ? curMainSeg.rside : curMainSeg.lside;
 				if (curPitSeg == null)
@@ -1378,6 +1379,7 @@ public class GameTrack
 				if (outer != null)
 				{
 					offset = curPitSeg.width;
+					borderSeg = curPitSeg;
 					curPitSeg = outer;
 				}
 				if (toStart >= curMainSeg.length)
@@ -1390,7 +1392,12 @@ public class GameTrack
 			LocalPos pos = new LocalPos();
 			pos.seg = curMainSeg;
 			pos.toStart = toStart;
-			float out = -offset - width(curPitSeg, toStart);
+			// CSR: the pit side's and border's widths where the pit starts, by an angle in a curve (their widths change
+			// per radian there); TORCS and Speed Dreams: the side's at the length as an angle, the border's narrowest
+			float along = layout.angles && curMainSeg.type != TR_STR && curMainSeg.radius > 0 ? toStart / curMainSeg.radius : toStart;
+			if (layout.angles && borderSeg != null)
+				offset = width(borderSeg, along);
+			float out = -offset - width(curPitSeg, along);
 			// to the right of the right side, or as far left of the left one
 			pos.toRight = layout.side == TR_RGT ? out : curMainSeg.width - out;
 			layout.pits.add(pos);
@@ -1577,10 +1584,56 @@ public class GameTrack
 	}
 
 	/**
-	 * RtTrackHeightL: the height of the road or side, with the surface's roughness and a
-	 * curb's height. CSR's uses a border's width where the point is (it can taper).
+	 * RtTrackHeightL: the height of the road or side as the physics has it, with the
+	 * surface's roughness and a curb's height. CSR's uses a border's width where the
+	 * point is (it can taper).
 	 */
 	public float heightL(Seg seg, float toStart, float toRight)
+	{
+		return heightL(seg, toStart, toRight, true);
+	}
+
+	/**
+	 * The height of the road or side as trackgen builds it: heightL with a curb's
+	 * height but without the surface's roughness. The roughness is a ripple the
+	 * physics adds for the cars, not part of the shape: an edge between two points is
+	 * straight, so it could only move the points, and by different amounts where two
+	 * steps meet, as each step starts the ripple again.
+	 *
+	 * @param seg the segment the point is on, or the main segment it's next to
+	 * @param toStart how far along the segment: m on a straight, rad in a turn
+	 * @param toRight how far from the segment's right edge, m
+	 * @return the height, m
+	 */
+	public float shapeL(Seg seg, float toStart, float toRight)
+	{
+		return heightL(seg, toStart, toRight, false);
+	}
+
+	/**
+	 * The height of the road or side at (x, y) as trackgen builds it (see shapeL).
+	 *
+	 * @param seg the main segment to look for the point from
+	 * @param x where the point is
+	 * @param y where the point is
+	 * @return the height, m
+	 */
+	public float shapeG(Seg seg, float x, float y)
+	{
+		LocalPos p = global2Local(seg, x, y);
+		return shapeL(p.seg, p.toStart, p.toRight);
+	}
+
+	/**
+	 * The height of the road or side, with the surface's roughness or without.
+	 *
+	 * @param seg the segment the point is on, or the main segment it's next to
+	 * @param toStart how far along the segment: m on a straight, rad in a turn
+	 * @param toRight how far from the segment's right edge, m
+	 * @param rough with the surface's roughness (heightL) or without (shapeL)
+	 * @return the height, m
+	 */
+	private float heightL(Seg seg, float toStart, float toRight, boolean rough)
 	{
 		boolean csr = game == GameType.CARS_SPORTS_RACING;
 		float tr = toRight;
@@ -1608,16 +1661,18 @@ public class GameTrack
 		float lg = seg.type == TR_STR ? toStart : toStart * seg.radius;
 		float base = seg.vertex[TR_SR][2] + toStart * seg.Kzl;
 		float angle = seg.angleXS + toStart * seg.Kzw;
+		// how high the roughness ripples: not at all in the shape
+		float ripple = rough ? seg.kRoughness : 0;
 		if (game == GameType.TORCS)
 		{
 			float height = base + tr * (float) Math.tan(angle);
 			if (seg.style == TR_CURB)
 			{
 				float alpha = seg.type2 == TR_RBORDER ? seg.width - tr : tr;
-				float roughness = seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg);
+				float roughness = ripple * (float) Math.sin(seg.kRoughWaveLen * lg);
 				return height + alpha * (seg.height + roughness) / seg.width;
 			}
-			return height + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
+			return height + ripple * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
 		}
 		// CSR, experimental: a border with strips, its own slice next to the road and
 		// its strips out to its edge: on a curb strip the curb's top, rising from the
@@ -1634,9 +1689,9 @@ public class GameTrack
 			{
 				if (seg.style != TR_CURB || own < 0.001)
 					return ground;
-				// a curb border's profile over its own slice, and its ripple
+				// a curb border's profile over its own slice, and for the physics its ripple
 				float h = height(seg, toStart);
-				return ground + (float) (in * Math.atan2(h, own)) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg) * (float) (in / own);
+				return ground + (float) (in * Math.atan2(h, own)) + ripple * (float) Math.sin(seg.kRoughWaveLen * lg) * (float) (in / own);
 			}
 			for (int k = 0; k < at.length; k++)
 			{
@@ -1660,12 +1715,12 @@ public class GameTrack
 			if (seg.type2 == TR_RBORDER)
 			{
 				float alpha = w - tr;
-				float noise = seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg) * alpha / w;
+				float noise = ripple * (float) Math.sin(seg.kRoughWaveLen * lg) * alpha / w;
 				return base + tr * (float) Math.tan(angle) + alpha * slope + noise;
 			}
-			return base + tr * ((float) Math.tan(angle) + slope) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * lg) * tr / w;
+			return base + tr * ((float) Math.tan(angle) + slope) + ripple * (float) Math.sin(seg.kRoughWaveLen * lg) * tr / w;
 		}
-		return base + tr * (float) Math.tan(angle) + seg.kRoughness * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
+		return base + tr * (float) Math.tan(angle) + ripple * (float) Math.sin(seg.kRoughWaveLen * tr) * (float) Math.sin(seg.kRoughWaveLen * lg);
 	}
 
 	/** @return how far along its step a point is, toStart of its end, 0 to 1 */

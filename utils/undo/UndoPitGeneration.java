@@ -2,9 +2,9 @@ package utils.undo;
 
 import java.util.Vector;
 
-import gui.EditorFrame;
 import utils.Properties;
 import utils.SegmentVector;
+import utils.check.TrackContext;
 import utils.circuit.Camera;
 import utils.circuit.Pits;
 import utils.circuit.Segment;
@@ -27,7 +27,9 @@ public class UndoPitGeneration implements UndoInterface
 		return "generating the pits";
 	}
 
-	private final EditorFrame editorFrame;
+	private final TrackContext editorFrame;
+	/** draws the track again once undo or redo has put it back (the editor's 2D view), or null */
+	private final Runnable redraw;
 
 	// state before generation: the segments and their values
 	private final Vector<Segment> instancesBefore;
@@ -47,10 +49,15 @@ public class UndoPitGeneration implements UndoInterface
 
 	/**
 	 * Call before generation to snapshot the current state.
+	 *
+	 * @param editorFrame the track
+	 * @param redraw draws the track again once undo or redo has put it back (the
+	 *            editor's 2D view), or null
 	 */
-	public UndoPitGeneration(EditorFrame editorFrame)
+	public UndoPitGeneration(TrackContext editorFrame, Runnable redraw)
 	{
 		this.editorFrame = editorFrame;
+		this.redraw = redraw;
 		this.instancesBefore = new Vector<Segment>(editorFrame.getTrackData().getSegments());
 		this.segmentsBefore = cloneSegments(editorFrame.getTrackData().getSegments());
 		this.pitsBefore = clonePits(editorFrame.getPits());
@@ -91,9 +98,8 @@ public class UndoPitGeneration implements UndoInterface
 		list.addAll(cloneCameras(cameras));
 		Properties.getInstance().setStraightNameCount(straightCount);
 		Properties.getInstance().setCurveNameCount(curveCount);
-		editorFrame.getCircuitView().redrawCircuit();
-		editorFrame.getCircuitView().invalidate();
-		editorFrame.getCircuitView().repaint();
+		if (redraw != null)
+			redraw.run();
 	}
 
 	/**
@@ -132,7 +138,7 @@ public class UndoPitGeneration implements UndoInterface
 		return clones;
 	}
 
-	private static Pits clonePits(Pits original)
+	public static Pits clonePits(Pits original)
 	{
 		Pits copy = new Pits();
 		copy.setSide(original.getSide());

@@ -58,7 +58,12 @@ public class LoadedTrack implements TrackContext
 		return trackData;
 	}
 
-	void setTrackData(TrackData trackData)
+	/**
+	 * Gives it its track: the one read (TrackLoader), or a new one (the import command).
+	 *
+	 * @param trackData the track
+	 */
+	public void setTrackData(TrackData trackData)
 	{
 		this.trackData = trackData;
 	}

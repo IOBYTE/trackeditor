@@ -7,7 +7,7 @@ import javax.swing.JDialog;
 
 import gui.properties.SurfaceProperties;
 
-public class DefaultSurfacesDialog extends JDialog
+public final class DefaultSurfacesDialog extends JDialog
 {
 	private static final long serialVersionUID = 1L;
 

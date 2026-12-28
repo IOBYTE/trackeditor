@@ -13,8 +13,11 @@ import java.util.Map;
  */
 public final class Barriers
 {
-	/** the barrier values asked for: walls and the like, and fences */
-	static final String	VALUES	= "wall|fence|guard_rail|jersey_barrier|retaining_wall|cable_barrier|tyres|tires|crash_barrier|block";
+	/**
+	 * the barrier values asked for: walls and the like, and fences; barrier=yes (a barrier not
+	 * saying what kind: a wall), and gates drawn as ways (in fences, mostly: a fence's piece)
+	 */
+	static final String	VALUES	= "wall|fence|guard_rail|jersey_barrier|retaining_wall|cable_barrier|tyres|tires|crash_barrier|block|yes|gate";
 
 	public static final String	WALL	= "wall";
 	public static final String	FENCE	= "fence";
@@ -30,9 +33,17 @@ public final class Barriers
 		public final String		kind;
 		/** m, NaN when OpenStreetMap doesn't say */
 		public final double		height;
-		/** m, NaN when OpenStreetMap doesn't say (its width tag) */
+		/** m, NaN when OpenStreetMap doesn't say (its width tag; a tire wall drawn as an area: its footprint's average width) */
 		public final double		width;
 		public final double[]	lat, lon;
+		/**
+		 * whether its way is its footprint's outline (a closed way drawn as an area,
+		 * area=yes, or a tire wall drawn as a ring): its line is the barrier's face, not
+		 * its middle, so the barrier is built out from it, not centered on it
+		 */
+		public boolean			footprint;
+		/** whether its kind is yours (BarrierTypes), not what OpenStreetMap's tags say */
+		public boolean			yours;
 		/** OpenStreetMap's tags on it, by name; empty when not known */
 		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
 
@@ -81,6 +92,13 @@ public final class Barriers
 			return new Profile(WALL, "barrier", 0.3, 0.75);
 		case "tyre wall":
 			return new Profile(WALL, "tire-wall", 1.0, 1.0);
+		// (the soft barriers: their surfaces made by the editor, see utils.circuit.GeneratedSurfaces)
+		case TECPRO:
+			return new Profile(WALL, "tecpro-barrier", 1.2, 1.0);
+		case SAFER:
+			return new Profile(WALL, "safer-barrier", 0.6, 1.2);
+		case PLASTIC:
+			return new Profile(WALL, "plastic-barrier", 0.6, 0.8);
 		case "concrete barrier":
 			return new Profile(WALL, "wall", 0.6, 0.8);
 		case "retaining wall":
@@ -94,6 +112,8 @@ public final class Barriers
 			return new Profile(FENCE, "barrier-grille", 0, 2);
 		case "low fence":
 			return new Profile(FENCE, "barrier-grille", 0, 1.2);
+		case "gate":
+			return new Profile(FENCE, "barrier-grille", 0, 2);
 		case "railing":
 			return new Profile(FENCE, "barrier-grille", 0, 1.1);
 		case "solid fence":
@@ -319,7 +339,10 @@ public final class Barriers
 		String around = String.format(Locale.US, "(around:%.0f,%.7f,%.7f)", radius, latitude, longitude);
 		return "[out:json][timeout:90];way[\"highway\"=\"raceway\"]" + around + "->.rw;(way[\"barrier\"~\"^(" + VALUES + ")$\"]" + around + ";way[\"barrier\"~\"^(kerb|curb)$\"]" + around
 			+ ";way[\"raceway\"~\"^(kerb|curb)$\"]" + around + ";way[\"motorsport\"~\"^(kerb|curb)$\"]" + around + ";way[\"area:highway\"=\"raceway\"]" + around
-			+ ";way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
+			// the areas tagged only area=yes beside the raceways: the track surface's outline where mapped so (Monza's edges, see
+			// Raceways.parseOutlines)
+			+ ";" + Raceways.untaggedAreasQuery()
+			+ "way[\"landuse\"~\"^(" + LANDUSE + ")$\"]" + around + ";way[\"natural\"~\"^(" + NATURAL + ")$\"]" + around
 			+ ";way[\"landcover\"~\"^(" + LANDCOVER + ")$\"]" + around + ";way[\"area:highway\"][\"surface\"]" + around
 			+ ";way[\"area\"=\"yes\"][\"surface\"]" + around
 			+ ";way[\"motorsport\"=\"run-off\"]" + around + ";way[\"raceway\"=\"run-off\"]" + around
@@ -334,11 +357,18 @@ public final class Barriers
 			+ ";way[\"stroke\"=\"chequered\"]" + around
 			// the lines painted on the ground, with a colour or not (the 2D view shows them)
 			+ ";way[\"motorsport\"=\"marking\"]" + around
+			// the venue's outline, the circuit's grounds (see parseVenues)
+			+ ";way[\"leisure\"~\"^(" + VENUE + ")$\"]" + around
+			// the steep slopes: embankments and cliffs (see parseSlopes; the 2D view shows them)
+			+ ";way[\"man_made\"=\"embankment\"]" + around + ";way[\"natural\"=\"cliff\"]" + around
 			// the areas round the pits near the raceways, kept (nothing reads them yet): the ground between the pit lane
 			// and the garages (area:highway=*, with a surface or not: service, footway...), car parks, and everything with
 			// a motorsport or raceway tag (pit boxes, garages, the paddock, as mappers tag them)
 			+ ";way[\"area:highway\"](around.rw:" + SERVICE_REACH + ");way[\"amenity\"=\"parking\"](around.rw:" + SERVICE_REACH + ")"
 			+ ";way[\"motorsport\"](around.rw:" + SERVICE_REACH + ");way[\"raceway\"](around.rw:" + SERVICE_REACH + ")"
+			// the tunnels and bridges near the raceways: the barriers over them get the structure's heights, not the
+			// ground's under it (see parseStructures, OverStructures)
+			+ ";way[\"tunnel\"][\"tunnel\"!=\"no\"](around.rw:" + STRUCTURE_REACH + ");way[\"bridge\"][\"bridge\"!=\"no\"](around.rw:" + STRUCTURE_REACH + ")"
 			// the buildings, when asked for
 			+ (buildings ? ";way[\"building\"]" + around + ";way[\"building:part\"]" + around
 				// open grandstands, and bridges near the raceways: made as buildings (see parseBuildings)
@@ -362,6 +392,7 @@ public final class Barriers
 			+ ";relation[\"motorsport\"=\"run-off\"]" + around + ";relation[\"raceway\"=\"run-off\"]" + around
 			+ ";relation[\"raceway\"~\"^(" + PIT_LANE + ")$\"]" + around + ";relation[\"motorsport\"~\"^(" + PIT_LANE + ")$\"]" + around
 			+ ";relation[\"motorsport\"][\"colour\"]" + around + ";relation[\"stroke\"=\"chequered\"]" + around
+			+ ";relation[\"type\"=\"multipolygon\"][\"leisure\"~\"^(" + VENUE + ")$\"]" + around
 			+ (buildings ? ";relation[\"building\"]" + around + ";relation[\"building:part\"]" + around
 				+ ";relation[\"leisure\"=\"bleachers\"]" + around
 				// which parts make up which building (Simple 3D Buildings): its outline and parts as members
@@ -1128,6 +1159,18 @@ public final class Barriers
 	/** @return the barriers in an Overpass answer (out geom) */
 	public static List<Barrier> parse(String json) throws IOException
 	{
+		return parse(json, null);
+	}
+
+	/**
+	 * @param types your barrier types (BarrierTypes): a way you've given a kind is that
+	 *        kind, an area tagged with nothing saying what it is (UnknownArea) you've
+	 *        given one a barrier drawn as an area, and one you've said isn't a barrier
+	 *        left out; null for none
+	 * @return the barriers in an Overpass answer (out geom)
+	 */
+	public static List<Barrier> parse(String json, BarrierTypes types) throws IOException
+	{
 		Object root = Json.parse(json);
 		List<Barrier> barriers = new ArrayList<Barrier>();
 		for (Object element : Json.array(root, "elements"))
@@ -1137,8 +1180,14 @@ public final class Barriers
 			Map<String, Object> tags = Json.object(element, "tags");
 			if (tags == null)
 				continue;
+			long id = (long) Json.number(element, "id");
+			String yours = types == null ? null : types.kind(id);
+			if (BarrierTypes.NONE.equals(yours))
+				continue;
 			String value = Json.string(tags, "barrier");
-			if (value == null || !value.matches(VALUES))
+			// (an unknown area you've given a kind: that barrier, drawn as an area)
+			boolean unknown = yours != null && value == null && Raceways.untaggedArea(tags);
+			if (!unknown && (value == null || !value.matches(VALUES)))
 				continue;
 			List<Object> geometry = Json.array(element, "geometry");
 			if (geometry.size() < 2)
@@ -1149,15 +1198,282 @@ public final class Barriers
 				lat[i] = Json.number(geometry.get(i), "lat");
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
-			String kind = kind(value, Json.string(tags, "wall"), Json.string(tags, "material"), Json.string(tags, "fence_type"));
-			Barrier barrier = new Barrier((long) Json.number(element, "id"), profile(kind).style, kind, height(Json.string(tags, "height")),
-				height(Json.string(tags, "width")), lat, lon);
+			String kind = unknown ? yours : kind(value, Json.string(tags, "wall"), Json.string(tags, "material"), Json.string(tags, "fence_type"));
+			if (!unknown && tyreNamed(value, kind, tags))
+				kind = TYRE_WALL;
+			String soft = unknown ? null : softKind(value, kind, tags);
+			if (soft != null)
+				kind = soft;
+			if (yours != null)
+				kind = yours;
+			double width = height(Json.string(tags, "width"));
+			// a tire wall drawn as an area with no width given: as wide as its footprint is on average
+			if (TYRE_WALL.equals(kind) && Double.isNaN(width) && lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1])
+				width = meanWidth(lat, lon);
+			Barrier barrier = new Barrier(id, profile(kind).style, kind, height(Json.string(tags, "height")), width, lat, lon);
+			barrier.footprint = lat.length >= 4 && lat[0] == lat[lat.length - 1] && lon[0] == lon[lon.length - 1]
+				&& ("yes".equals(Json.string(tags, "area")) || TYRE_WALL.equals(kind));
+			barrier.yours = yours != null;
 			for (Map.Entry<String, Object> tag : tags.entrySet())
 				if (tag.getValue() != null)
 					barrier.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
 			barriers.add(barrier);
 		}
 		return barriers;
+	}
+
+	/** the leisure values of a venue's outline: the circuit's grounds */
+	static final String	VENUE	= "sports_centre|stadium";
+
+	/** a venue's outline (leisure=sports_centre, leisure=stadium): its rings, and what OpenStreetMap has on it */
+	public static final class Venue
+	{
+		public final String				type;
+		public final long				id;
+		/** [ring][point][0 lat, 1 lon], closed: a way's one ring, a multipolygon's outer rings and then its inner ones */
+		public final List<double[][]>	rings	= new ArrayList<double[][]>();
+		/** whether each ring is a multipolygon's inner one (a hole) */
+		public final List<Boolean>		inner	= new ArrayList<Boolean>();
+		public final Map<String, String>	tags	= new java.util.LinkedHashMap<String, String>();
+
+		Venue(String type, long id)
+		{
+			this.type = type;
+			this.id = id;
+		}
+
+		/** @return its name, else null */
+		public String name()
+		{
+			return tags.get("name");
+		}
+
+		/** @return whether it's tagged a motor sport's (sport=motor, or one of several with motor) */
+		public boolean motor()
+		{
+			String sport = tags.get("sport");
+			return sport != null && java.util.Arrays.asList(sport.split("\\s*;\\s*")).contains("motor");
+		}
+	}
+
+	/**
+	 * @return the venues' outlines in an Overpass answer (out geom): leisure=sports_centre
+	 *         and leisure=stadium, ways and multipolygons (their ways joined into rings);
+	 *         every one the download has (the circuit's, and any others nearby)
+	 */
+	public static List<Venue> parseVenues(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Venue> venues = new ArrayList<Venue>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			String type = Json.string(element, "type");
+			Map<String, Object> tags = Json.object(element, "tags");
+			String leisure = tags == null ? null : Json.string(tags, "leisure");
+			if (leisure == null || !leisure.matches(VENUE) || !("way".equals(type) || "relation".equals(type)))
+				continue;
+			Venue venue = new Venue(type, (long) Json.number(element, "id"));
+			copyTags(venue.tags, tags);
+			if ("way".equals(type))
+			{
+				List<double[][]> line = new ArrayList<double[][]>();
+				if (addLine(line, Json.array(element, "geometry")) && closed(line.get(0)))
+				{
+					venue.rings.add(line.get(0));
+					venue.inner.add(false);
+				}
+			}
+			else
+			{
+				List<double[][]> outer = new ArrayList<double[][]>(), inside = new ArrayList<double[][]>();
+				for (Object member : Json.array(element, "members"))
+					if ("way".equals(Json.string(member, "type")))
+						addLine("inner".equals(Json.string(member, "role")) ? inside : outer, Json.array(member, "geometry"));
+				for (int k = 0; k < 2; k++)
+					for (double[][] ring : joinRings(k == 0 ? outer : inside))
+						if (closed(ring))
+						{
+							venue.rings.add(ring);
+							venue.inner.add(k == 1);
+						}
+			}
+			if (!venue.rings.isEmpty())
+				venues.add(venue);
+		}
+		return venues;
+	}
+
+	/**
+	 * A steep slope OpenStreetMap maps as a line: an embankment (man_made=embankment, an
+	 * artificial one) or a cliff (natural=cliff), its lower side on the right of the way's
+	 * direction; or a cliff mapped as an area (its rock face: a closed way with area=yes)
+	 */
+	public static final class Slope
+	{
+		/** OpenStreetMap's way id */
+		public final long			id;
+		/** "embankment" or "cliff" */
+		public final String			kind;
+		/** whether it's a cliff's area (area=yes, closed), with no lower side */
+		public final boolean		area;
+		/** its points, latitude and longitude in degrees: [point][0 lat, 1 lon] */
+		public final double[][]		points;
+		/** m, NaN when OpenStreetMap doesn't say (its height tag) */
+		public final double			height;
+		/** what OpenStreetMap has on it */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
+
+		Slope(long id, String kind, boolean area, double[][] points, double height)
+		{
+			this.id = id;
+			this.kind = kind;
+			this.area = area;
+			this.points = points;
+			this.height = height;
+		}
+	}
+
+	/**
+	 * a tunnel or a bridge near the raceways: any way with tunnel=* or bridge=* (not
+	 * "no"), a road, a path, a railway or a stream. The barriers over a tunnel or along
+	 * a bridge get the structure's heights, not the ground's under it (OverStructures)
+	 */
+	public static final class Structure
+	{
+		/** OpenStreetMap's way id */
+		public final long			id;
+		/** whether it's a tunnel; else a bridge */
+		public final boolean		tunnel;
+		/** whether it's mapped as an area (area=yes, a closed way): its outline, not its line */
+		public final boolean		area;
+		/** its points, latitude and longitude in degrees: [point][0 lat, 1 lon] */
+		public final double[][]		points;
+		/** what OpenStreetMap has on it */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
+
+		Structure(long id, boolean tunnel, boolean area, double[][] points)
+		{
+			this.id = id;
+			this.tunnel = tunnel;
+			this.area = area;
+			this.points = points;
+		}
+	}
+
+	/** @return the tunnels and bridges in an Overpass answer (out geom): see Structure */
+	public static List<Structure> parseStructures(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Structure> structures = new ArrayList<Structure>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !"way".equals(Json.string(element, "type")))
+				continue;
+			String tunnel = Json.string(tags, "tunnel"), bridge = Json.string(tags, "bridge");
+			boolean isTunnel = tunnel != null && !"no".equals(tunnel), isBridge = bridge != null && !"no".equals(bridge);
+			if (!isTunnel && !isBridge)
+				continue;
+			List<double[][]> line = new ArrayList<double[][]>();
+			List<Object> geometry = Json.array(element, "geometry");
+			if (geometry == null || !addLine(line, geometry))
+				continue;
+			boolean area = "yes".equals(Json.string(tags, "area")) && closed(line.get(0));
+			Structure structure = new Structure((long) Json.number(element, "id"), isTunnel, area, line.get(0));
+			copyTags(structure.tags, tags);
+			structures.add(structure);
+		}
+		return structures;
+	}
+
+	/**
+	 * An area tagged with nothing saying what it is (area=yes and at most a name or
+	 * notes, Raceways.untaggedArea), downloaded near the raceways: a barrier missing its
+	 * barrier tag (Suzuka's tire walls), or grass, gravel, a pad... Shown only (the
+	 * 2D view's Show unknown areas).
+	 */
+	public static final class UnknownArea
+	{
+		public final long					id;
+		/** its outline, closed: [point][0 lat, 1 lon] */
+		public final double[][]				points;
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
+		/** whether you've said it isn't a barrier (BarrierTypes.NONE): shown faint */
+		public boolean						notBarrier;
+
+		UnknownArea(long id, double[][] points)
+		{
+			this.id = id;
+			this.points = points;
+		}
+	}
+
+	/** @return the areas in an Overpass answer (out geom) tagged with nothing saying what they are: see UnknownArea */
+	public static List<UnknownArea> parseUnknownAreas(String json) throws IOException
+	{
+		return parseUnknownAreas(json, null);
+	}
+
+	/**
+	 * @param types your barrier types: an area you've given a barrier's kind is that
+	 *        barrier (parse), not one of these; one you've said isn't a barrier is, noted
+	 *        so (notBarrier); null for none
+	 * @return the areas in an Overpass answer (out geom) tagged with nothing saying what they are: see UnknownArea
+	 */
+	public static List<UnknownArea> parseUnknownAreas(String json, BarrierTypes types) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<UnknownArea> areas = new ArrayList<UnknownArea>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (!"way".equals(Json.string(element, "type")) || !Raceways.untaggedArea(tags))
+				continue;
+			List<Object> geometry = Json.array(element, "geometry");
+			if (geometry == null || geometry.size() < 4)
+				continue;
+			double[][] points = new double[geometry.size()][];
+			for (int i = 0; i < points.length; i++)
+				points[i] = new double[] { Json.number(geometry.get(i), "lat"), Json.number(geometry.get(i), "lon") };
+			if (!closed(points))
+				continue;
+			long id = (long) Json.number(element, "id");
+			String yours = types == null ? null : types.kind(id);
+			if (yours != null && !BarrierTypes.NONE.equals(yours))
+				continue;
+			UnknownArea area = new UnknownArea(id, points);
+			area.notBarrier = yours != null;
+			for (Map.Entry<String, Object> tag : tags.entrySet())
+				if (tag.getValue() != null)
+					area.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
+			areas.add(area);
+		}
+		return areas;
+	}
+
+	/** @return the embankments and cliffs in an Overpass answer (out geom): see Slope */
+	public static List<Slope> parseSlopes(String json) throws IOException
+	{
+		Object root = Json.parse(json);
+		List<Slope> slopes = new ArrayList<Slope>();
+		for (Object element : Json.array(root, "elements"))
+		{
+			Map<String, Object> tags = Json.object(element, "tags");
+			if (tags == null || !"way".equals(Json.string(element, "type")))
+				continue;
+			String kind = "embankment".equals(Json.string(tags, "man_made")) ? "embankment" : "cliff".equals(Json.string(tags, "natural")) ? "cliff" : null;
+			if (kind == null)
+				continue;
+			List<double[][]> line = new ArrayList<double[][]>();
+			List<Object> geometry = Json.array(element, "geometry");
+			if (geometry == null || !addLine(line, geometry))
+				continue;
+			boolean area = "cliff".equals(kind) && "yes".equals(Json.string(tags, "area")) && closed(line.get(0));
+			Slope slope = new Slope((long) Json.number(element, "id"), kind, area, line.get(0), height(Json.string(tags, "height")));
+			copyTags(slope.tags, tags);
+			slopes.add(slope);
+		}
+		return slopes;
 	}
 
 	/** a marshal post: where it is (an outline's middle), and its number or name, null for neither */
@@ -1221,7 +1537,7 @@ public final class Barriers
 
 	/** the landuse, natural and landcover values whose areas give the ground's surface (surface) */
 	static final String	LANDUSE		= "grass|meadow|village_green|recreation_ground";
-	static final String	NATURAL		= "grassland|sand|beach|scree|bare_rock";
+	static final String	NATURAL		= "grassland|sand|beach|scree|bare_rock|shingle|scrub";
 	static final String	LANDCOVER	= "grass|gravel|sand";
 
 	/**
@@ -1310,8 +1626,11 @@ public final class Barriers
 			return "grass";
 		if ("sand".equals(value) || "beach".equals(value))
 			return "sand";
-		if ("scree".equals(value) || "bare_rock".equals(value))
+		if ("scree".equals(value) || "bare_rock".equals(value) || "shingle".equals(value))
 			return "gravel";
+		// (bushes: the game has no surface for them, grass the nearest)
+		if ("scrub".equals(value))
+			return "grass";
 		value = Json.string(tags, "landcover");
 		if (value != null && value.matches(LANDCOVER))
 			return value;
@@ -1329,6 +1648,10 @@ public final class Barriers
 		{
 			Map<String, Object> tags = Json.object(element, "tags");
 			if (tags == null || tags.containsKey("barrier") || tags.containsKey("raceway") || tags.containsKey("motorsport"))
+				continue;
+			// a venue's outline (parseVenues) is the grounds, not a surface
+			String leisure = Json.string(tags, "leisure");
+			if (leisure != null && leisure.matches(VENUE))
 				continue;
 			// a road or path (a service road, a footway: downloaded to be shown) is a
 			// line, closed or not, unless it's said to be an area
@@ -1372,15 +1695,17 @@ public final class Barriers
 		return areas;
 	}
 
-	
-	
-	
+
+
+
 
 
 	/** the highway= values of the service roads and paths downloaded (shown between the road and the barriers) */
 	static final String	SERVICE_WAYS	= "service|track|footway|path|cycleway|bridleway|pedestrian|steps";
 	/** how far from the raceways' center lines they're downloaded, m */
 	static final int	SERVICE_REACH	= 200;
+	/** how far from the raceways the tunnels and bridges are downloaded, m (see parseStructures) */
+	static final int	STRUCTURE_REACH	= 60;
 	/** the kinds of advertising downloaded with the buildings (see Poles) */
 	static final String	ADVERTISING		= "billboard|board|column|poster_box|screen";
 
@@ -1392,6 +1717,8 @@ public final class Barriers
 		/** its highway= value: service, footway, path... */
 		public final String		highway;
 		public final double[]	lat, lon;
+		/** what OpenStreetMap has on it */
+		public final Map<String, String>	tags	= new java.util.LinkedHashMap<String, String>();
 
 		ServiceWay(long id, String highway, double[] lat, double[] lon)
 		{
@@ -1430,7 +1757,9 @@ public final class Barriers
 				lat[i] = Json.number(geometry.get(i), "lat");
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
-			ways.add(new ServiceWay((long) Json.number(element, "id"), highway, lat, lon));
+			ServiceWay way = new ServiceWay((long) Json.number(element, "id"), highway, lat, lon);
+			copyTags(way.tags, tags);
+			ways.add(way);
 		}
 		return ways;
 	}
@@ -1672,8 +2001,6 @@ public final class Barriers
 		lane.lon.add(lon);
 	}
 
-	/** @return paved run-off outlines in an Overpass answer; never returns kerbs */
-	/** Keeps a run-off's tags as OpenStreetMap has them. */
 	/**
 	 * the paints the games' painted asphalt comes in: asphalt-red, asphalt-white
 	 * and so on (data/tracks/surfaces.xml)
@@ -1738,6 +2065,7 @@ public final class Barriers
 				to.put(tag.getKey(), String.valueOf(tag.getValue()));
 	}
 
+	/** Keeps a run-off's tags as OpenStreetMap has them. */
 	private static void runoffTags(Runoff runoff, Map<String, Object> tags)
 	{
 		for (Map.Entry<String, Object> tag : tags.entrySet())
@@ -1745,6 +2073,7 @@ public final class Barriers
 				runoff.tags.put(tag.getKey(), String.valueOf(tag.getValue()));
 	}
 
+	/** @return paved run-off outlines in an Overpass answer; never returns kerbs */
 	public static List<Runoff> parseRunoffs(String json) throws IOException
 	{
 		Object root = Json.parse(json);
@@ -1813,7 +2142,7 @@ public final class Barriers
 		}
 		return runoffs;
 	}
-	
+
 	private static void addWay(SurfaceArea area, List<Object> geometry)
 	{
 		if (geometry == null || geometry.size() < 2)
@@ -1877,18 +2206,112 @@ public final class Barriers
 	/** wall types of stone or brick */
 	private static final String	STONE	= "dry_stone|stone|brick|flint|gabion|castle_wall";
 
+	/** @return a closed ring's average width (2 x its area / its perimeter), m, to 0.1 m: a footprint's, say */
+	static double meanWidth(double[] lat, double[] lon)
+	{
+		double ky = 6371000 * Math.PI / 180, kx = ky * Math.cos(Math.toRadians(lat[0]));
+		double area = 0, perimeter = 0;
+		for (int i = 1; i < lat.length; i++)
+		{
+			double x0 = (lon[i - 1] - lon[0]) * kx, y0 = (lat[i - 1] - lat[0]) * ky, x1 = (lon[i] - lon[0]) * kx, y1 = (lat[i] - lat[0]) * ky;
+			area += x0 * y1 - x1 * y0;
+			perimeter += Math.hypot(x1 - x0, y1 - y0);
+		}
+		return perimeter > 0 ? Math.round(Math.abs(area) / perimeter * 10) / 10.0 : Double.NaN;
+	}
+
+	/** a name that says it's a tire wall (English, Japanese, German, French, Portuguese, Italian, Spanish) */
+	static final String	TYRE_NAME	= "(?i).*(tire|tyre|\u30bf\u30a4\u30e4|reifen|pneu|gomme|neum[a\u00e1]tico).*";
+
+	/** a tire wall's kind (see kind) */
+	public static final String	TYRE_WALL	= "tyre wall";
+
 	/**
-	 * @return what the barrier is, in words, from its barrier, wall, material and
-	 *         fence_type tags: a fence of concrete or stone is a solid fence (built as
-	 *         a wall), one of railings, wire or rails on posts a railing or a low fence,
-	 *         one of panels or bars a panel fence; a wall of stone or brick a stone wall,
-	 *         a noise barrier or jersey barrier as one
+	 * the soft barriers' kinds (softKind): Tecpro (interlocking polyethylene blocks
+	 * filled with foam, as in Formula 1 and karting), SAFER (steel tubes backed by foam
+	 * on a concrete wall, the ovals' "soft walls"), and plastic barriers (hollow plastic
+	 * segments filled with water, pinned together: temporary circuits')
+	 */
+	public static final String	TECPRO		= "tecpro barrier", SAFER = "safer barrier", PLASTIC = "plastic barrier";
+
+	/** what a name, description, note or wall=* says a Tecpro, SAFER or plastic barrier is */
+	static final java.util.regex.Pattern	TECPRO_TEXT		= java.util.regex.Pattern.compile("(?i).*tec[ -]?pro.*"),
+		SAFER_TEXT = java.util.regex.Pattern.compile("(?i).*(\\bsafer\\b|soft[ _-]?wall|steel and foam).*"),
+		PLASTIC_TEXT = java.util.regex.Pattern.compile("(?i).*(water[ _-]?filled|water[ _-]?barrier|wasser|plastic[ _-]?barrier|prolink|yodock).*");
+
+	/**
+	 * @return the soft barrier a barrier is (TECPRO, SAFER, PLASTIC), or null: what its
+	 *         name, description, note or wall=* says (OpenStreetMap has no tags of their
+	 *         own); or a Jersey barrier, wall or block of plastic (material=plastic): a
+	 *         plastic barrier. Not a fence, a gate or a guard rail (NOT_BY_NAME), nor one
+	 *         its tags make a tire wall.
+	 */
+	static String softKind(String barrier, String kind, Map<String, Object> tags)
+	{
+		if (barrier == null || barrier.matches(NOT_BY_NAME) || TYRE_WALL.equals(kind))
+			return null;
+		StringBuilder text = new StringBuilder();
+		for (Map.Entry<String, Object> tag : tags.entrySet())
+		{
+			String key = tag.getKey();
+			if (tag.getValue() != null && (key.equals("name") || key.startsWith("name:") || key.startsWith("description") || key.startsWith("note")
+				|| key.equals("wall") || key.equals("barrier:type") || key.equals("crash_barrier")))
+				text.append(tag.getValue()).append(' ');
+		}
+		String t = text.toString();
+		if (TECPRO_TEXT.matcher(t).matches())
+			return TECPRO;
+		if (SAFER_TEXT.matcher(t).matches())
+			return SAFER;
+		if (PLASTIC_TEXT.matcher(t).matches())
+			return PLASTIC;
+		if ("plastic".equals(Json.string(tags, "material")) && barrier.matches("jersey_barrier|wall|block|yes"))
+			return PLASTIC;
+		return null;
+	}
+
+	/**
+	 * the barriers a name can't make a tire wall: fences and gates, and guard rails
+	 * (tires in a ring of guard rail are built as its guard rails, see kind)
+	 */
+	static final String	NOT_BY_NAME	= "fence|gate|guard_rail|crash_barrier|cable_barrier";
+
+	/**
+	 * @return whether a barrier whose tags don't make it a tire wall has a name saying
+	 *         it is one (Suzuka's walls drawn as areas are named
+	 *         \u30bf\u30a4\u30e4\u30d0\u30ea\u30a2, tire barrier, with no material): a tire
+	 *         wall then, drawn as a line or an area. Not a fence, a gate or a guard rail
+	 *         (NOT_BY_NAME). Any name tag counts (name, name:en, ...).
+	 */
+	static boolean tyreNamed(String barrier, String kind, Map<String, Object> tags)
+	{
+		if (barrier == null || barrier.matches(NOT_BY_NAME) || TYRE_WALL.equals(kind))
+			return false;
+		for (Map.Entry<String, Object> tag : tags.entrySet())
+			if ((tag.getKey().equals("name") || tag.getKey().startsWith("name:")) && tag.getValue() != null
+				&& String.valueOf(tag.getValue()).matches(TYRE_NAME))
+				return true;
+		return false;
+	}
+
+	/**
+	 * @return the kind of barrier it is, in words, from its barrier, wall, material and
+	 *         fence_type tags: tires a tire wall (TYRE_WALL); a fence of concrete or stone a solid
+	 *         fence (built as a wall), one of railings or bars a railing, one of wire or
+	 *         rails on posts a low fence, one of panels or metal bars a panel fence; a
+	 *         jersey barrier or blocks a concrete barrier; a wall of stone or brick a
+	 *         stone wall, a noise barrier or retaining wall as one; a gate drawn as a way
+	 *         a gate (built as a fence); barrier=yes, saying no kind, a wall. A guard
+	 *         rail with tires (material=tyres: tires in a ring of guard rail, Zandvoort's)
+	 *         is its guard rail: drawn as a closed ring, its faces are both guard rails
+	 *         (what's between them and the ring's ends aren't modeled yet).
 	 */
 	static String kind(String barrier, String wall, String material, String fenceType)
 	{
-		if (barrier.equals("tyres") || barrier.equals("tires") || "tire_barrier".equals(wall) || "tyre_barrier".equals(wall)
-			|| "tyres".equals(material) || "tires".equals(material))
-			return "tyre wall";
+		boolean guardRail = barrier.equals("guard_rail") || barrier.equals("crash_barrier");
+		if (!guardRail && (barrier.equals("tyres") || barrier.equals("tires") || "tire_barrier".equals(wall) || "tyre_barrier".equals(wall)
+			|| "tyres".equals(material) || "tires".equals(material)))
+			return TYRE_WALL;
 		switch (barrier)
 		{
 		case "guard_rail":
@@ -1901,6 +2324,8 @@ public final class Barriers
 			return "concrete barrier";
 		case "retaining_wall":
 			return "retaining wall";
+		case "gate":
+			return "gate";
 		case "fence":
 			if (is(material, SOLID) || is(fenceType, SOLID))
 				return "solid fence";

@@ -1,4 +1,4 @@
-package gui.view;
+package utils.circuit;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -8,9 +8,6 @@ import java.util.Set;
 
 import utils.SegmentVector;
 import utils.check.TrackContext;
-import utils.circuit.BarrierSides;
-import utils.circuit.RoadSurface;
-import utils.circuit.Segment;
 import utils.undo.NameCounters;
 import utils.undo.UndoGroup;
 import utils.undo.UndoInterface;
@@ -185,6 +182,10 @@ public class SegmentCuts
 				{
 					undo.add(join);
 					UndoSegmentChange rename = new UndoSegmentChange(trackContext, piece);
+					// undoing gives the name back to the segment it was taken from, so the pit
+					// and camera references to it stay as they are: only those to the piece's
+					// own name follow the rename back (there are none)
+					rename.startRename(piece.getName()).to(name);
 					piece.setName(name);
 					undo.add(rename);
 					result.moved++;
@@ -195,8 +196,8 @@ public class SegmentCuts
 		}
 		if (result.split > 0)
 			// the pieces as the file will have them (their arcs and lengths floats), so
-			// what's measured on them is what importing again measures
-			plugin.torcs.RoundTrip.normalize(trackContext);
+			// what's measured on them is what importing again measures; undone with them
+			undo.add(plugin.torcs.RoundTrip.normalizeStep(trackContext));
 		return result;
 	}
 }

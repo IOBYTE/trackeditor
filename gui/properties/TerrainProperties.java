@@ -53,7 +53,7 @@ import utils.circuit.TerrainGeneration;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class TerrainProperties extends PropertyPanel
+public final class TerrainProperties extends PropertyPanel
 {
 	private static final long serialVersionUID = 1L;
 
@@ -93,9 +93,9 @@ public class TerrainProperties extends PropertyPanel
 	private JLabel				randomSeedLabel				= new JLabel();
 	private JTextField			randomSeedTextField			= hintTextField("1 (default)");
 	private JLabel				useObjectMaterialsLabel		= new JLabel();
-	private JComboBox<String>	useObjectMaterialsComboBox	= null;	
+	private JComboBox<String>	useObjectMaterialsComboBox	= null;
 	private JLabel				tiledFileLabel				= new JLabel();
-	private JTextField			tiledFileTextField			= hintTextField("none");	
+	private JTextField			tiledFileTextField			= hintTextField("none");
 	private JButton				defaultButton				= null;
 	private JButton				deleteButton				= null;
 	private JTabbedPane			tabbedPane					= null;
@@ -143,11 +143,7 @@ public class TerrainProperties extends PropertyPanel
 		initialize();
 	}
 
-	/**
-	 * This method initializes this
-	 *
-	 * @return void
-	 */
+	/** Makes the panel's controls and lays them out */
 	private void initialize()
 	{
 		addDefaultSurfaces(roadSurfaceVector);
@@ -511,8 +507,8 @@ public class TerrainProperties extends PropertyPanel
 
 	protected void elevationMapFile()
 	{
-		Boolean old = UIManager.getBoolean("FileChooser.readOnly");  
-		UIManager.put("FileChooser.readOnly", Boolean.TRUE);  
+		Boolean old = UIManager.getBoolean("FileChooser.readOnly");
+		UIManager.put("FileChooser.readOnly", Boolean.TRUE);
 		JFileChooser fc = new JFileChooser();
 		fc.setSelectedFiles(null);
 		fc.setSelectedFile(null);
@@ -595,8 +591,8 @@ public class TerrainProperties extends PropertyPanel
 
 	protected void reliefFile()
 	{
-		Boolean old = UIManager.getBoolean("FileChooser.readOnly");  
-		UIManager.put("FileChooser.readOnly", Boolean.TRUE);  
+		Boolean old = UIManager.getBoolean("FileChooser.readOnly");
+		UIManager.put("FileChooser.readOnly", Boolean.TRUE);
 		JFileChooser fc = new JFileChooser();
 		fc.setSelectedFiles(null);
 		fc.setSelectedFile(null);
@@ -662,8 +658,8 @@ public class TerrainProperties extends PropertyPanel
 
 	protected void tiledFile()
 	{
-		Boolean old = UIManager.getBoolean("FileChooser.readOnly");  
-		UIManager.put("FileChooser.readOnly", Boolean.TRUE);  
+		Boolean old = UIManager.getBoolean("FileChooser.readOnly");
+		UIManager.put("FileChooser.readOnly", Boolean.TRUE);
 		JFileChooser fc = new JFileChooser();
 		fc.setSelectedFiles(null);
 		fc.setSelectedFile(null);
@@ -686,8 +682,8 @@ public class TerrainProperties extends PropertyPanel
 				return;
 			tiledFileTextField.setText(fileName);
 		}
-	}	
-	
+	}
+
 	/**
 	 * This method initializes defaultButton
 	 *
@@ -806,9 +802,6 @@ public class TerrainProperties extends PropertyPanel
 	}
 
 	/**
-	 *
-	 */
-	/**
 	 * @return the TORCS settings for the bridges trackgen makes where the track crosses itself
 	 */
 	private javax.swing.JPanel getBridgesPanel()
@@ -856,16 +849,16 @@ public class TerrainProperties extends PropertyPanel
 		return panel;
 	}
 
-	/**
-	 * @return what accc needs to make a .acc track from trackgen's .ac files (kept in
-	 *         the track for every game: no game or trackgen reads them)
-	 */
 	/** @return a field's hint for accc's default distance: "300 (default)" */
 	private static String acccHint(double meters)
 	{
 		return (meters == Math.rint(meters) ? String.valueOf((long) meters) : String.valueOf(meters)) + " (default)";
 	}
 
+	/**
+	 * @return the settings accc needs to make a .acc track from trackgen's .ac files
+	 *         (kept in the track for every game: no game or trackgen reads them)
+	 */
 	private javax.swing.JPanel getAccPanel()
 	{
 		javax.swing.JPanel panel = new javax.swing.JPanel();

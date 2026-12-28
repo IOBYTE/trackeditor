@@ -18,7 +18,10 @@ import java.util.Set;
  * center line when terrain data is coarse) from a terrain service (such as the USGS
  * 3D Elevation Program in the United States) mapped onto earth coordinates via
  * {@link RacewayFit}. Samples slightly inside each road edge so roadside walls or
- * embankments do not artificially elevate the road surface.
+ * embankments do not artificially elevate the road surface, and the center line too,
+ * to put right an edge sample off where the other edge and the middle aren't (on a
+ * kerb or a wall all the same, or a bad spot in the data: putRight), and to take each
+ * edge's heights from the middle's with its crossfall smoothed (smoothCrossfall).
  */
 public final class EdgeHeights
 {
@@ -48,6 +51,8 @@ public final class EdgeHeights
 	public double[]	left, right;
 	/** Count of missing elevation samples (interpolated from neighbors) and total points sampled. */
 	public int		missing, sampled;
+	/** how many edge samples were off where the other edge and the middle weren't, and were put right from them (putRight) */
+	public int		putRight;
 	/** Coarsest data spacing (in meters) among all elevation samples used ({@link ElevationSource.Sampled#coarsest()}). */
 	public double	resolution	= Double.NaN;
 	/** Comma-separated names of elevation sources used (finest first) and their combined attribution credits. */
@@ -59,6 +64,20 @@ public final class EdgeHeights
 	 * rather than actual road banking.
 	 */
 	public static final double	BANKING_SPACING	= 5;
+
+	/** how far along the track (m, each way) an edge's usual height from the middle is taken over (putRight) */
+	static final double	USUAL_ALONG		= 25;
+	/**
+	 * how far (m) an edge's height from the middle is off its usual to be put right,
+	 * the other edge's no more than half this off its own (putRight)
+	 */
+	static final double	OFF_USUAL		= 0.15;
+	/**
+	 * how far along the track (m, each way) an edge's height from the middle is
+	 * smoothed over: its median over this, then the mean of those over half of it
+	 * (smoothCrossfall)
+	 */
+	static final double	CROSSFALL_ALONG	= 20;
 
 	/**
 	 * Center-line elevations (in meters) sampled at the same stations as the edges when
@@ -255,19 +274,30 @@ public final class EdgeHeights
 		}
 		if (h.missing == z.length)
 			throw new IOException("no heights: " + source.name + " has no terrain here");
-		h.left = spread(fill(zl), index, at);
-		h.right = spread(fill(zr), index, at);
-		// When terrain resolution is too coarse for cross-track banking, sample the center line as well
+		// the center line too: an edge off where the other edge and the middle aren't is put right from them
+		double[] cl = new double[count], co = new double[count], sampledAt = new double[count];
+		for (int k = 0; k < count; k++)
+		{
+			double[] ll = fit.mapToLatLon(mid[index[k]][0], mid[index[k]][1]);
+			cl[k] = ll[0];
+			co[k] = ll[1];
+			sampledAt[k] = at[index[k]];
+		}
+		double[] zc = source.finest(cl, co, progress).heights;
+		double[] rl = putRight(zl, zr, zc, sampledAt, at[n]), rr = putRight(zr, zl, zc, sampledAt, at[n]);
+		for (int k = 0; k < count; k++)
+		{
+			if (rl[k] != zl[k] && !Double.isNaN(zl[k]))
+				h.putRight++;
+			if (rr[k] != zr[k] && !Double.isNaN(zr[k]))
+				h.putRight++;
+		}
+		// then each edge the middle's height plus its own from it, smoothed along the track: as smooth as the middle, and as each other
+		h.left = spread(fill(smoothCrossfall(rl, zc, sampledAt, at[n])), index, at);
+		h.right = spread(fill(smoothCrossfall(rr, zc, sampledAt, at[n])), index, at);
+		// When terrain resolution is too coarse for cross-track banking, the center line's heights are kept
 		if (h.resolution >= BANKING_SPACING - 1e-9)
 		{
-			double[] cl = new double[count], co = new double[count];
-			for (int k = 0; k < count; k++)
-			{
-				double[] ll = fit.mapToLatLon(mid[index[k]][0], mid[index[k]][1]);
-				cl[k] = ll[0];
-				co[k] = ll[1];
-			}
-			double[] zc = source.finest(cl, co, progress).heights;
 			boolean any = false;
 			for (double v : zc)
 				any |= !Double.isNaN(v);
@@ -275,6 +305,236 @@ public final class EdgeHeights
 				h.centre = spread(fill(zc), index, at);
 		}
 		return h;
+	}
+
+	/**
+	 * Puts right an edge's heights where only it is off: where its height from the
+	 * middle is more than OFF_USUAL off its usual (the median over USUAL_ALONG each
+	 * way along the track) while the other edge's is within half that of its own, the
+	 * edge's height is the middle's plus its usual, taken again without those off, as
+	 * a line along the track (usualLine).
+	 * Those are the samples that land on something beside the road (a kerb, a wall, a
+	 * building's edge) or on a bad spot in the data, the other edge and the middle on
+	 * the road. Where both edges are off together (the road banks, or the middle is the
+	 * one off), they're left as they are; so is an edge off for longer than USUAL_ALONG
+	 * (its usual is then off too).
+	 *
+	 * @param edge   the edge's heights at the samples (m; NaN for none)
+	 * @param other  the other edge's
+	 * @param middle the center line's
+	 * @param along  how far along the track each sample is (m, increasing)
+	 * @param lap    the lap's length (m): the samples go round
+	 * @return the edge's heights, those off put right (a new array)
+	 */
+	static double[] putRight(double[] edge, double[] other, double[] middle, double[] along, double lap)
+	{
+		int m = edge.length;
+		double[] out = edge.clone(), offEdge = new double[m], offOther = new double[m], near = new double[m];
+		for (int k = 0; k < m; k++)
+		{
+			offEdge[k] = edge[k] - middle[k];
+			offOther[k] = other[k] - middle[k];
+		}
+		// those off, then their usual again without them (with them, it leans their way)
+		boolean[] off = new boolean[m];
+		double[] kept = offEdge.clone();
+		for (int k = 0; k < m; k++)
+		{
+			if (Double.isNaN(offEdge[k]) || Double.isNaN(offOther[k]))
+				continue;
+			double usualEdge = usual(offEdge, along, lap, k, near), usualOther = usual(offOther, along, lap, k, near);
+			off[k] = Math.abs(offEdge[k] - usualEdge) > OFF_USUAL && Math.abs(offOther[k] - usualOther) <= OFF_USUAL / 2;
+			if (off[k])
+				kept[k] = Double.NaN;
+		}
+		double[] at = new double[m];
+		for (int k = 0; k < m; k++)
+			if (off[k])
+			{
+				double usualEdge = usualLine(kept, along, lap, k, near, at);
+				if (!Double.isNaN(usualEdge))
+					out[k] = middle[k] + usualEdge;
+			}
+		return out;
+	}
+
+	/**
+	 * The usual value at a sample from those near it, as a line along the track (where
+	 * the road starts to bank, say, its edges' height from the middle changes along
+	 * it): the line through the values of the samples within USUAL_ALONG of it, round
+	 * the lap (NaN left out), whose slope is the median of the slopes between each two
+	 * of them and whose height at the sample the median of theirs less the slope's
+	 * (Theil and Sen's: a few values off don't tilt it).
+	 *
+	 * @param values the samples' values
+	 * @param along  how far along the track each sample is (m, increasing)
+	 * @param lap    the lap's length (m)
+	 * @param k      the sample
+	 * @param near   room for the values near it (as many as there are samples)
+	 * @param at     and for how far along the track each is from sample k (m)
+	 * @return the line's height at sample k; NaN when there are fewer than 5 values
+	 */
+	private static double usualLine(double[] values, double[] along, double lap, int k, double[] near, double[] at)
+	{
+		int m = values.length, count = 0;
+		for (int j = 0; j < m; j++)
+		{
+			int i = (k + j) % m;
+			double d = along[i] - along[k];
+			if (d < 0)
+				d += lap;
+			if (d > USUAL_ALONG)
+				break;
+			if (!Double.isNaN(values[i]))
+			{
+				near[count] = values[i];
+				at[count++] = d;
+			}
+		}
+		for (int j = 1; j < m; j++)
+		{
+			int i = (k - j + m) % m;
+			double d = along[k] - along[i];
+			if (d < 0)
+				d += lap;
+			if (d > USUAL_ALONG || lap - d <= USUAL_ALONG)
+				break;
+			if (!Double.isNaN(values[i]))
+			{
+				near[count] = values[i];
+				at[count++] = -d;
+			}
+		}
+		if (count < 5)
+			return Double.NaN;
+		double[] slopes = new double[count * (count - 1) / 2];
+		int n = 0;
+		for (int a = 0; a < count; a++)
+			for (int b = a + 1; b < count; b++)
+				if (Math.abs(at[b] - at[a]) > 1e-6)
+					slopes[n++] = (near[b] - near[a]) / (at[b] - at[a]);
+		double slope = n == 0 ? 0 : median(slopes, n);
+		double[] heights = new double[count];
+		for (int a = 0; a < count; a++)
+			heights[a] = near[a] - slope * at[a];
+		return median(heights, count);
+	}
+
+	/**
+	 * The median of the first values.
+	 *
+	 * @param values values (sorted here)
+	 * @param count  how many of them
+	 * @return their median
+	 */
+	private static double median(double[] values, int count)
+	{
+		Arrays.sort(values, 0, count);
+		return count % 2 == 1 ? values[count / 2] : (values[count / 2 - 1] + values[count / 2]) / 2;
+	}
+
+	/**
+	 * An edge's heights as the middle's plus the edge's own height from it smoothed
+	 * along the track: its median over CROSSFALL_ALONG each way, then the mean of those
+	 * over half that. An edge's samples reach off the road (the kerb, the gutter, the
+	 * grass or a wall beside it) where the middle's don't, so each edge on its own is
+	 * rougher along the track than the middle, and one side can be rough where the
+	 * other is smooth; from the middle, both edges are as smooth as it, and as each
+	 * other. The road's banking and crown (its crossfall, changing over tens of meters)
+	 * are kept. Where the middle has no height, or the edge's height from it has none
+	 * near, the edge's own height is kept (NaN where it has none).
+	 *
+	 * @param edge   the edge's heights at the samples (m; NaN for none)
+	 * @param middle the center line's
+	 * @param along  how far along the track each sample is (m, increasing)
+	 * @param lap    the lap's length (m): the samples go round
+	 * @return the edge's heights from the middle (a new array)
+	 */
+	static double[] smoothCrossfall(double[] edge, double[] middle, double[] along, double lap)
+	{
+		int m = edge.length;
+		double[] off = new double[m], median = new double[m], out = edge.clone(), near = new double[m];
+		for (int k = 0; k < m; k++)
+			off[k] = edge[k] - middle[k];
+		for (int k = 0; k < m; k++)
+		{
+			int count = near(off, along, lap, k, CROSSFALL_ALONG, near);
+			median[k] = count == 0 ? Double.NaN : median(near, count);
+		}
+		for (int k = 0; k < m; k++)
+		{
+			if (Double.isNaN(edge[k]) || Double.isNaN(middle[k]))
+				continue;
+			int count = near(median, along, lap, k, CROSSFALL_ALONG / 2, near);
+			if (count == 0)
+				continue;
+			double sum = 0;
+			for (int i = 0; i < count; i++)
+				sum += near[i];
+			out[k] = middle[k] + sum / count;
+		}
+		return out;
+	}
+
+	/**
+	 * The usual value near a sample: the median of those of the samples within
+	 * USUAL_ALONG of it along the track, round the lap (NaN left out).
+	 *
+	 * @param values the samples' values
+	 * @param along  how far along the track each sample is (m, increasing)
+	 * @param lap    the lap's length (m)
+	 * @param k      the sample
+	 * @param near   room for the values near it (as many as there are samples)
+	 * @return the median; NaN when there are fewer than 5 values
+	 */
+	private static double usual(double[] values, double[] along, double lap, int k, double[] near)
+	{
+		int count = near(values, along, lap, k, USUAL_ALONG, near);
+		if (count < 5)
+			return Double.NaN;
+		return median(near, count);
+	}
+
+	/**
+	 * The values of the samples near one, round the lap: those within a distance of it
+	 * along the track, each once (NaN left out).
+	 *
+	 * @param values the samples' values
+	 * @param along  how far along the track each sample is (m, increasing)
+	 * @param lap    the lap's length (m)
+	 * @param k      the sample
+	 * @param reach  how far along the track each way (m)
+	 * @param near   where the values go (room for as many as there are samples)
+	 * @return how many there are
+	 */
+	private static int near(double[] values, double[] along, double lap, int k, double reach, double[] near)
+	{
+		int m = values.length, count = 0;
+		// k and those after it, then those before it, as far as reach (each once)
+		for (int j = 0; j < m; j++)
+		{
+			int i = (k + j) % m;
+			double d = along[i] - along[k];
+			if (d < 0)
+				d += lap;
+			if (d > reach)
+				break;
+			if (!Double.isNaN(values[i]))
+				near[count++] = values[i];
+		}
+		for (int j = 1; j < m; j++)
+		{
+			int i = (k - j + m) % m;
+			double d = along[k] - along[i];
+			if (d < 0)
+				d += lap;
+			// (not one counted after k already, round a short lap)
+			if (d > reach || lap - d <= reach)
+				break;
+			if (!Double.isNaN(values[i]))
+				near[count++] = values[i];
+		}
+		return count;
 	}
 
 	/**

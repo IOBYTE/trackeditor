@@ -699,7 +699,6 @@ class CameraPlayer
 		return new float[] { (float) x, (float) y, track.heightL(p.seg, p.toStart, p.toRight) };
 	}
 
-	/** Puts the car where it is, and looks at it from the camera the game uses there. */
 	/** @return the view: where it looks at, its direction, distance and field of view */
 	private double[] view()
 	{
@@ -716,6 +715,11 @@ class CameraPlayer
 		return placedView == null || !java.util.Arrays.equals(placedView, view());
 	}
 
+	/**
+	 * Puts the car where it is now, and the view on it: from the camera the game uses
+	 * there (from above the track when none does), or driving, from behind the car or
+	 * from the driver's seat.
+	 */
 	private void show()
 	{
 		RoadMesh mesh = renderer.getMesh();

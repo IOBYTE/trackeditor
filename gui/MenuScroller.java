@@ -44,7 +44,7 @@ import javax.swing.event.MenuListener;
  * wheel anywhere on the menu. The footer (like a separator and Clear History)
  * is always shown below.
  */
-public class MenuScroller
+public final class MenuScroller
 {
 	// how often an arrow scrolls while the mouse rests on it
 	private static final int		SCROLL_DELAY	= 80;

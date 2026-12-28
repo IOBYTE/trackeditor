@@ -77,6 +77,26 @@ public final class PitLaneFit
 	public static final double	MAX_UNSEEN	= 150;
 	/** below this sine the ray grazes the outline: its crossing isn't the lane's width */
 	private static final double	GRAZING		= 0.35;
+	/**
+	 * with an outline that's the track's surface too (OsmPits.Proposal.outlineShared):
+	 * how far past the lane's line its edge may be and still be the lane's, m
+	 */
+	public static final double	SHARED_REACH	= 15;
+	/**
+	 * the outline crossing this near the road's edge, in or out, m, is the road's
+	 * edge: the outline drawn along it (a surface that's the track's too, a pit wall
+	 * on the edge), whether the lane starts there is from just past it; a barrier
+	 * this near it is a pit wall on the edge, the lane starting past it
+	 */
+	private static final double	ON_EDGE		= 0.5;
+	/**
+	 * how far into the lane's outline the pit wall can be and still be the lane's edge,
+	 * m: an outline made from the lane's line and its width, or drawn roughly, can
+	 * reach over the wall that really bounds the lane (Suzuka's pit entry)
+	 */
+	private static final double	WALL_INTO	= 1.5;
+	/** the narrowest the lane is left past a wall inside its outline, m */
+	private static final double	LANE_MIN	= 3;
 	/** how far before the pit buildings the lane's width without the boxes is looked for, m */
 	private static final double	BOXES_BEFORE	= 150;
 	/** how far the pit side (with its barrier) stops short of the pit buildings' front, m */
@@ -97,6 +117,14 @@ public final class PitLaneFit
 		/** the box line, from the road's edge (m), whether a painted line gave it, and whether the stalls reach the buildings */
 		public double				boxLine	= Double.NaN;
 		public boolean				boxLineMapped, fromBuildings;
+		/** what the outline was made from, OpenStreetMap having none (OsmPits.Proposal.outlineMadeFrom); null for OpenStreetMap's */
+		public String				outlineMadeFrom;
+		/** how far along the pits a pit wall was put in, OpenStreetMap having none there, m */
+		public double				wallAdded;
+		/** how many of the pits' segments had their curb on the pit side taken away, OpenStreetMap mapping no kerb there */
+		public int					curbsRemoved;
+		/** how many of the pits' segments had their run-off on the pit side (a plan border) taken away, its surface not drivable */
+		public int					runoffsRemoved;
 		/** the lane's length the outline couldn't be measured for, m */
 		public double				unseen;
 		/** how many times sides were cut back */
@@ -110,7 +138,9 @@ public final class PitLaneFit
 			if (problem != null)
 				return problem;
 			StringBuilder b = new StringBuilder();
-			b.append(String.format(Locale.US, "The pit lane was fitted to OpenStreetMap's outline from %s (entry) to %s (exit).%n", entry, exit));
+			b.append(outlineMadeFrom == null ? String.format(Locale.US, "The pit lane was fitted to OpenStreetMap's outline from %s (entry) to %s (exit).%n", entry, exit)
+				: String.format(Locale.US, "The pit lane was fitted to an outline made from %s, OpenStreetMap having none, from %s (entry) to %s (exit).%n", outlineMadeFrom,
+					entry, exit));
 			b.append(String.format(Locale.US, "The pits: %d, %.2f m long, %.2f m wide, from %s (start and start buildings) to %s (stop buildings and end); "
 				+ "the pit side is %.2f m wide along them.%n", pits, pitLength, pitWidth, startBuildings, stopBuildings, stallSideWidth));
 			if (fromBuildings)
@@ -134,6 +164,10 @@ public final class PitLaneFit
 		boolean		measured;
 		double		border, side, barrier;
 		double		wallAt	= Double.NaN;
+		/** the pit wall's back, its far face, where OpenStreetMap maps it as an area or two lines (NaN for none) */
+		double		wallBack	= Double.NaN;
+		/** whether the pit wall here was put in, OpenStreetMap having none */
+		boolean		wallAdded;
 		double[]	edge, out;
 	}
 
@@ -179,10 +213,12 @@ public final class PitLaneFit
 		double[] st = starts(segs);
 		int n = segs.size();
 
-		// across the track at every segment's start
+		// across the track at every segment's start (with an outline that's the track's surface too, only
+		// where the lane's line is beside the track: its edge is the lane's there, elsewhere the track's)
+		double[][] laneLine = p.outlineShared ? p.lane : null;
 		Across[] a = new Across[n];
 		for (int k = 0; k < n; k++)
-			a[k] = measure(segs.get(k), st[k], left, p.outline, barriers, buildings, markings);
+			a[k] = measure(segs.get(k), st[k], left, p.outline, laneLine, barriers, buildings, markings);
 
 		// the lane: back from the buildings' start and on from their end, while the outline is beside the track
 		int s0 = segs.indexOf(startPiece), e0 = segs.indexOf(endPiece);
@@ -233,16 +269,89 @@ public final class PitLaneFit
 				: x.measured && past > 0.3 && past < MAX_RAIL ? past : Double.NaN;
 		}
 		fill(b, 0, m, x -> x.extra, (x, v) -> x.extra = v);
-		// the pit wall: in the gap, and not a lone other barrier the ray happens to cross
+		// the track's curbs on the pit side, kept in the border before the wall and the lane: a run-off's kerb (a curb border's
+		// own slice before its run-off's plan strip), or a plain curb border (its width); and the ground past it, the run-off's
+		// surface for a run-off, the grass for a plain curb
+		String grass = surface(context, "grass");
+		// the curbs OpenStreetMap maps on the pit side's road edge: only those stay (none is made against the pit wall, along
+		// the garages or in the lane)
+		boolean[] osmKerb = osmKerbs(segs, ks, left, barriersJson, frame);
+		// and the run-offs: only those cars can drive on (asphalt, tarmac, concrete: drivable) stay, a grass verge or a
+		// gravel trap doesn't; a kerb's run-off not drivable grass
+		boolean[] drivableRunoff = new boolean[Math.max(0, m - 1)];
+		for (int i = 0; i + 1 < m; i++)
+		{
+			utils.circuit.GameSides.State g = utils.circuit.GameSides.of(segs.get(ks.get(i)), !left, context);
+			java.util.List<utils.circuit.BorderStrip> strips = g.borderStrips;
+			String surface = "curb".equals(g.borderStyle) && utils.circuit.BorderStrip.isRunoff(strips) && strips.get(0).getSurface() != null
+				? strips.get(0).getSurface() : g.borderSurface;
+			drivableRunoff[i] = drivable(surface);
+		}
+		int curbsRemoved = 0;
+		double[][] curbs = new double[m - 1][], curbHeights = new double[m - 1][];
+		String[] runoffSurfaces = new String[m - 1], curbStyles = new String[m - 1], borderSurfaces = new String[m - 1];
+		for (int i = 0; i + 1 < m; i++)
+		{
+			Segment seg = segs.get(ks.get(i));
+			java.util.List<utils.circuit.BorderStrip> strips = (left ? seg.getLeft() : seg.getRight()).getBorderStrips();
+			utils.circuit.GameSides.State g = utils.circuit.GameSides.of(seg, !left, context);
+			boolean kerb = utils.circuit.BorderStrip.isRunoff(strips);
+			boolean plainCurb = !kerb && "curb".equals(g.borderStyle) && (g.borderStrips == null || g.borderStrips.isEmpty())
+				&& (g.borderStartWidth > 0.01 || g.borderEndWidth > 0.01);
+			// (or the curb a fit before left: a curb's border with strips past its own slice, the grass, the wall, the lane:
+			// fitting again keeps it, as along the pits without the wall)
+			boolean fittedCurb = !kerb && !plainCurb && "curb".equals(g.borderStyle) && strips != null && !strips.isEmpty()
+				&& strips.get(0).hasDistance() && (strips.get(0).getStartDistance() > 0.01 || strips.get(0).getEndDistance() > 0.01);
+			if (!osmKerb[i] && (kerb || fittedCurb || plainCurb))
+				curbsRemoved++;
+			curbs[i] = !osmKerb[i] ? new double[2]
+				: (kerb || fittedCurb) && strips.get(0).hasDistance() ? new double[] { strips.get(0).getStartDistance(), strips.get(0).getEndDistance() }
+				: plainCurb ? new double[] { Math.max(0, g.borderStartWidth), Math.max(0, g.borderEndWidth) } : new double[2];
+			runoffSurfaces[i] = kerb ? (drivableRunoff[i] ? strips.get(0).getSurface() : grass)
+				: fittedCurb ? (strips.get(0).isPlan() && strips.get(0).getSurface() != null ? strips.get(0).getSurface() : grass) : plainCurb ? grass : null;
+			// (its heights as they are now: set on it, as the segment before it may not be a curb after the fit)
+			curbHeights[i] = new double[] { g.borderStartHeight, g.borderEndHeight };
+			// (and its style, set on it too: the segment before it, the style carrying on from it, may become a plan)
+			curbStyles[i] = g.borderStyle;
+			borderSurfaces[i] = g.borderSurface;
+		}
+		// the pit wall: in the gap, or on the road's edge with the lane starting there (OpenStreetMap's outline drawn along
+		// the wall: the lane then starts past it), and not a lone other barrier the ray happens to cross
+		double wallWidth = utils.circuit.BorderStrip.DEFAULT_WALL_WIDTH;
 		for (int i = 0; i < m; i++)
 		{
 			Across x = b[i];
-			if (Double.isNaN(x.wall) || x.wall > x.gap - 0.3)
+			if (Double.isNaN(x.wall))
 				continue;
+			boolean onEdge = x.wall <= ON_EDGE && x.gap < Math.max(0, x.wall) + wallWidth + 0.3;
+			// (at the lane's edge or a little into its outline: the wall bounds the lane, which starts past it, past its back
+			// where OpenStreetMap maps it as an area)
+			boolean atLane = x.wall > x.gap - 0.3 && !onEdge;
 			double before = i > 0 ? b[i - 1].wall : Double.NaN, after = i + 1 < m ? b[i + 1].wall : Double.NaN;
-			x.wallAt = !Double.isNaN(before) && !Double.isNaN(after) && Math.abs(x.wall - before) > 0.8 && Math.abs(x.wall - after) > 0.8
-				? (before + after) / 2 : x.wall;
+			x.wallAt = Math.max(0, !Double.isNaN(before) && !Double.isNaN(after) && Math.abs(x.wall - before) > 0.8 && Math.abs(x.wall - after) > 0.8
+				? (before + after) / 2 : x.wall);
+			if (onEdge || atLane)
+				x.gap = Math.max(x.gap, x.wallAt + wallWidth + 0.05);
+			// a wall OpenStreetMap maps as an area (or two lines) is as thick as it is there, the lane past its back
+			if (!Double.isNaN(x.wallBack))
+				x.gap = Math.max(x.gap, x.wallAt + wallThickness(x) + 0.05);
 		}
+		// the pits have to have a pit wall: where OpenStreetMap has none along them, one against the lane (past OpenStreetMap's curb
+		// there), the lane starting past it when there's no room
+		double added = 0;
+		for (int i = 1; i + 1 < m; i++)
+		{
+			Across x = b[i];
+			if (!Double.isNaN(x.wallAt) || !stalls(x.along, bs, be, lap) || Double.isNaN(x.gap))
+				continue;
+			double curb = Math.max(curbs[i - 1][1], curbs[i][0]);
+			x.wallAt = Math.max(curb, x.gap - wallWidth - 0.05);
+			x.gap = Math.max(x.gap, x.wallAt + wallWidth + 0.05);
+			x.wallAdded = true;
+			added += b[i + 1].along - x.along;
+		}
+		r.wallAdded = added;
+		r.curbsRemoved = curbsRemoved;
 		for (int i = 0; i < m; i++)
 		{
 			Across x = b[i];
@@ -262,19 +371,23 @@ public final class PitLaneFit
 		// the track's run-offs on the pit side (a plan border, as imported) stay: the border is the run-off where the lane is
 		// further out (and reaches the pit wall), the side from its edge to the lane
 		boolean[] runoff = new boolean[m - 1];
+		int runoffsRemoved = 0;
 		double[] runoffAt = new double[m];
 		for (int i = 0; i + 1 < m; i++)
 		{
 			utils.circuit.GameSides.State g = utils.circuit.GameSides.of(segs.get(ks.get(i)), !left, context);
 			// (a plan border, or a run-off with a kerb: a curb border, the kerb its own slice, then the run-off's plan strip)
 			boolean isRunoff = "plan".equals(g.borderStyle) || "curb".equals(g.borderStyle) && utils.circuit.BorderStrip.isRunoff(g.borderStrips);
-			double w0 = isRunoff ? g.borderStartWidth : 0, w1 = isRunoff ? g.borderEndWidth : 0;
+			if (isRunoff && !drivableRunoff[i] && (g.borderStartWidth > 0.01 || g.borderEndWidth > 0.01))
+				runoffsRemoved++;
+			double w0 = isRunoff && drivableRunoff[i] ? g.borderStartWidth : 0, w1 = isRunoff && drivableRunoff[i] ? g.borderEndWidth : 0;
 			runoff[i] = w0 > 0.01 || w1 > 0.01;
 			if (i > 0)
 				runoffAt[i] = Math.max(runoffAt[i], w0);
 			if (i + 1 < m - 1)
 				runoffAt[i + 1] = w1;
 		}
+		r.runoffsRemoved = runoffsRemoved;
 		for (int i = 1; i < m - 1; i++)
 		{
 			Across x = b[i];
@@ -282,7 +395,7 @@ public final class PitLaneFit
 				continue;
 			double keep = runoffAt[i];
 			if (!Double.isNaN(x.wallAt))
-				keep = Math.max(keep, x.wallAt + utils.circuit.BorderStrip.DEFAULT_WALL_WIDTH + 0.05);
+				keep = Math.max(keep, x.wallAt + wallThickness(x) + 0.05);
 			keep = Math.min(keep, x.border);
 			x.side += x.border - keep;
 			x.border = keep;
@@ -340,7 +453,7 @@ public final class PitLaneFit
 		r.cuts = uncross(b);
 
 		// the segments, checked as built: sides whose outer edges (the terrain's edge) cross, step by step, are cut back till none do
-		String grass = surface(context, "grass"), lane = surface(context, "asphalt"), boxes = surface(context, "asphalt-pits");
+		String lane = surface(context, "asphalt"), boxes = surface(context, "asphalt-pits");
 		double[][] heights = new double[m][];
 		for (int i = 0; i < m; i++)
 		{
@@ -353,18 +466,6 @@ public final class PitLaneFit
 			if (i == 0)
 				h = there.getSideEndHeight();
 			heights[i] = new double[] { h };
-		}
-		// the run-offs' kerbs in the borders: a curb border's own slice before its run-off's plan strip (BorderStrip), its
-		// widths that strip's distances; and the run-off's surface, that strip's (none: 0 wide, null)
-		double[][] curbs = new double[m - 1][];
-		String[] runoffSurfaces = new String[m - 1];
-		for (int i = 0; i + 1 < m; i++)
-		{
-			SegmentSide side = left ? segs.get(ks.get(i)).getLeft() : segs.get(ks.get(i)).getRight();
-			java.util.List<utils.circuit.BorderStrip> strips = side.getBorderStrips();
-			boolean kerb = utils.circuit.BorderStrip.isRunoff(strips);
-			curbs[i] = kerb && strips.get(0).hasDistance() ? new double[] { strips.get(0).getStartDistance(), strips.get(0).getEndDistance() } : new double[2];
-			runoffSurfaces[i] = kerb ? strips.get(0).getSurface() : null;
 		}
 		// where the track beside the lane's end has a run-off, the side there steps out from under it: the corner they share flat
 		// (height 0, as the run-off's plan border is), else they'd meet at two heights with a crack between
@@ -387,15 +488,21 @@ public final class PitLaneFit
 		for (int i = 0; i < m; i++)
 			if (!Double.isNaN(b[i].sideEnd) && Math.abs(b[i].sideEnd - b[i].side) > 0.01)
 				heights[i][0] = 0;
+		// the segment past the fit takes its border from the one before it, the fit's last: what the game has there now set
+		// on it, so its curb carries on past the pits
+		keepBorder(after, left, context);
 		for (int round = 0;; round++)
 		{
 			for (int i = 0; i + 1 < m; i++)
 			{
 				Segment s = segs.get(ks.get(i));
 				boolean stall = stalls(b[i].along, bs, be, lap) && stalls(b[i + 1].along, bs, be, lap);
-				// a run-off keeps its surface, and outside the stalls so does the side beyond it
+				// a run-off keeps its surface, and outside the stalls so does the side beyond it; unless the lane starts at the
+				// side's inner edge at both ends, the run-off gone under it: the side is the lane
+				boolean laneFills = b[i].gap - b[i].border <= 0.05 && b[i + 1].gap - b[i + 1].border <= 0.05;
 				apply(s, left, b[i], b[i + 1], heights[i][0], heights[i + 1][0], runoff[i], grass,
-					stall && boxes != null ? boxes : runoff[i] ? null : lane, curbs[i], runoffSurfaces[i]);
+					stall && boxes != null ? boxes : runoff[i] && !laneFills ? null : lane, curbs[i], runoffSurfaces[i], curbHeights[i], curbStyles[i],
+					borderSurfaces[i]);
 			}
 			reshape(context);
 			if (round == 40)
@@ -416,6 +523,19 @@ public final class PitLaneFit
 		if (barriersJson != null)
 		{
 			List<utils.circuit.RoadSurface.Ground> grounds = grounds(barriersJson, frame, name -> hasSurface(context, name));
+			// the lane itself, from where it starts to its outer edge, is the lane's asphalt over any ground OpenStreetMap maps
+			// across it (an outline made from the lane's line and width reaches over the grass beside it)
+			if (lane != null)
+				for (int i = 0; i + 1 < m; i++)
+				{
+					Across x0 = b[i], x1 = b[i + 1];
+					if (!x0.measured || !x1.measured || x0.edge == null || x1.edge == null || !(x0.outer > x0.gap) || !(x1.outer > x1.gap))
+						continue;
+					double[][] quad = { at(x0, x0.gap), at(x1, x1.gap), at(x1, x1.outer), at(x0, x0.outer), at(x0, x0.gap) };
+					List<double[][]> ways = new ArrayList<double[][]>();
+					ways.add(quad);
+					grounds.add(new utils.circuit.RoadSurface.Ground(lane, ways, true));
+				}
 			java.util.Map<Segment, Boolean> fitted = new java.util.IdentityHashMap<Segment, Boolean>();
 			for (int i = 0; i + 1 < m; i++)
 				fitted.put(segs.get(ks.get(i)), stalls(b[i].along, bs, be, lap) && stalls(b[i + 1].along, bs, be, lap));
@@ -479,6 +599,7 @@ public final class PitLaneFit
 		r.boxLine = boxLine;
 		r.boxLineMapped = lineMapped;
 		r.fromBuildings = fromBuildings;
+		r.outlineMadeFrom = p.outlineMade ? p.outlineMadeFrom : null;
 		pits.setSide(p.side);
 		pits.setEntry(segs.get(entry).getName());
 		pits.setStart(startPiece.getName());
@@ -505,6 +626,15 @@ public final class PitLaneFit
 				+ "the sides there stop short of the curve's center and of each other (cut back %d times), so the lane isn't all on the track there.", unseen, r.cuts));
 		else if (r.cuts > 0)
 			r.notes.add(String.format(Locale.US, "Sides that would have crossed each other were cut back %d times.", r.cuts));
+		if (r.runoffsRemoved > 0)
+			r.notes.add(String.format(Locale.US, "The track's run-off on the pit side was taken away along %d segment%s of the pits, its surface not drivable (only asphalt, tarmac and concrete stay).",
+				r.runoffsRemoved, r.runoffsRemoved == 1 ? "" : "s"));
+		if (r.curbsRemoved > 0)
+			r.notes.add(String.format(Locale.US, "The track's curb on the pit side was taken away along %d segment%s of the pits, OpenStreetMap mapping no kerb there.",
+				r.curbsRemoved, r.curbsRemoved == 1 ? "" : "s"));
+		if (r.wallAdded > 0)
+			r.notes.add(String.format(Locale.US, "OpenStreetMap has no pit wall along %.0f m of the pits: one was put in there, against the lane "
+				+ "(past the track's curb where OpenStreetMap maps one there), the lane starting past it where there was no room.", r.wallAdded));
 		r.notes.add(String.format(Locale.US, "%s was split where the pit buildings start, and %s where they end (made one step, so the game's buildings stop there).",
 			startPiece.getName(), endPiece.getName()));
 		if (r.stripped > 0)
@@ -521,8 +651,15 @@ public final class PitLaneFit
 
 	// ---- measuring
 
-	private static Across measure(Segment s, double along, boolean left, double[][] outline, List<double[][]> barriers, List<double[][]> buildings,
-		List<double[][]> markings)
+	/**
+	 * @param lane the lane's line when the outline is the track's surface too
+	 *            (OsmPits.Proposal.outlineShared): the outline is measured only
+	 *            where the ray crosses it, between the outline's crossings (the lane's
+	 *            edges), its outer one no more than SHARED_REACH past it; null for
+	 *            an outline of the lane's own
+	 */
+	private static Across measure(Segment s, double along, boolean left, double[][] outline, double[][] lane, List<double[][]> barriers,
+		List<double[][]> buildings, List<double[][]> markings)
 	{
 		Across x = new Across();
 		x.along = along;
@@ -538,13 +675,25 @@ public final class PitLaneFit
 		x.out = new double[] { ux, uy };
 		double[] from = { e[0] - 0.5 * ux, e[1] - 0.5 * uy }, to = { e[0] + REACH * ux, e[1] + REACH * uy };
 		List<double[]> hits = crossings(from, to, outline, true);
-		boolean inside = contains(outline, e[0] + 0.3 * ux, e[1] + 0.3 * uy);
+		// past the crossings on the road's edge (ON_EDGE): inside the outline there, the lane starts at the edge
+		double past = 0;
+		for (double[] h : hits)
+			if (Math.abs(h[0]) <= ON_EDGE)
+				past = Math.max(past, h[0]);
+		double probe = past + 0.3;
+		for (double[] h : hits)
+			if (h[0] > past + 0.01)
+			{
+				probe = Math.min(probe, (past + h[0]) / 2);
+				break;
+			}
+		boolean inside = contains(outline, e[0] + probe * ux, e[1] + probe * uy);
 		double[] gap = null, outer = null;
 		if (inside)
 		{
 			gap = new double[] { 0, 1 };
 			for (double[] h : hits)
-				if (h[0] > 0.3)
+				if (h[0] > past + 0.01 && h[0] > 0.3)
 				{
 					outer = h;
 					break;
@@ -552,7 +701,7 @@ public final class PitLaneFit
 		}
 		else
 			for (int k = 0; k < hits.size(); k++)
-				if (hits.get(k)[0] > 0.3)
+				if (hits.get(k)[0] > past + 0.01 && hits.get(k)[0] > 0.3)
 				{
 					gap = hits.get(k);
 					outer = k + 1 < hits.size() ? hits.get(k + 1) : null;
@@ -564,15 +713,36 @@ public final class PitLaneFit
 			x.outer = outer[0];
 			x.measured = true;
 		}
+		if (lane != null && x.measured)
+		{
+			// the lane's line between the edges found, the outer one near it: else they're the track's (another part of it)
+			List<double[]> on = crossings(from, to, lane, false);
+			double at = on.isEmpty() ? Double.NaN : on.get(0)[0];
+			if (Double.isNaN(at) || at < x.gap - 0.5 || at > x.outer || x.outer - at > SHARED_REACH)
+			{
+				x.gap = Double.NaN;
+				x.outer = Double.NaN;
+				x.measured = false;
+			}
+		}
 		for (double[][] line : barriers)
 			for (double[] h : crossings(from, to, line, false))
 			{
 				double d = h[0];
-				if (d > 0.3 && !Double.isNaN(x.gap) && d < x.gap + 0.3 && (Double.isNaN(x.wall) || d < x.wall))
+				// (in the gap, or on the road's edge: ON_EDGE either side of it; or a little into the lane's outline, the lane
+				// left wide enough past it, an outline reaching over the wall that bounds the lane)
+				if (d > -ON_EDGE && !Double.isNaN(x.gap) && d < Math.max(x.gap, ON_EDGE) + WALL_INTO
+					&& (Double.isNaN(x.outer) || d < x.outer - LANE_MIN) && (Double.isNaN(x.wall) || d < x.wall))
 					x.wall = d;
 				if (!Double.isNaN(x.outer) && d > x.outer + 0.3 && (Double.isNaN(x.rail) || d < x.rail))
 					x.rail = d;
 			}
+		// the wall's back: the next line crossed within WALL_INTO past its face (an area's other side)
+		if (!Double.isNaN(x.wall))
+			for (double[][] line : barriers)
+				for (double[] h : crossings(from, to, line, false))
+					if (h[0] > x.wall + 0.05 && h[0] <= x.wall + WALL_INTO && (Double.isNaN(x.wallBack) || h[0] < x.wallBack))
+						x.wallBack = h[0];
 		if (!x.measured)
 			return x;
 		// the nearest building past the lane, and a line painted inside the lane (clear of its edges), the nearest its outer edge
@@ -580,6 +750,9 @@ public final class PitLaneFit
 			for (double[] h : crossings(from, to, building, true))
 				if (h[0] > x.outer - 0.3 && (Double.isNaN(x.building) || h[0] < x.building))
 					x.building = h[0];
+		// a guard rail behind the building isn't the lane's
+		if (!Double.isNaN(x.rail) && !Double.isNaN(x.building) && x.rail > x.building)
+			x.rail = Double.NaN;
 		for (double[][] marking : markings)
 			for (double[] h : crossings(from, to, marking, false))
 				if (h[0] > x.gap + 0.5 && h[0] < x.outer - 0.5 && h[1] >= GRAZING && (Double.isNaN(x.line) || h[0] > x.line))
@@ -891,20 +1064,37 @@ public final class PitLaneFit
 	 *
 	 * @param curb the run-off's kerb widths at the segment's ends (0 for none)
 	 * @param runoffSurface the run-off's surface, beyond its kerb (null: the border's)
+	 * @param curbHeight the curb's heights at the segment's ends as they were (its own slice keeps them)
+	 * @param curbStyle the border's style as it was (a curb keeps it)
+	 * @param borderSurface the border's surface as it was (a curb's, left on a run-off whose curb goes, becomes the grass)
 	 */
 	private static void apply(Segment s, boolean left, Across x0, Across x1, double h0, double h1, boolean runoff, String border, String surface,
-		double[] curb, String runoffSurface)
+		double[] curb, String runoffSurface, double[] curbHeight, String curbStyle, String borderSurface)
 	{
 		SegmentSide side = left ? s.getLeft() : s.getRight();
-		boolean kerb = runoff && (curb[0] > 0 || curb[1] > 0);
+		// (a run-off's kerb, or the track's plain curb: the border stays a curb, its own slice the curb,
+		// unless the fit leaves the border no room for it at either end)
+		boolean kerb = Math.min(curb[0], x0.border) > 0.01 || Math.min(curb[1], x1.border) > 0.01;
 		if (!kerb)
 			side.setBorderStyle("plan");
-		// (a run-off keeps its surface and height)
-		if (!runoff)
+		else if (curbStyle != null)
+			side.setBorderStyle(curbStyle);
+		// (a run-off keeps its surface, a curb its surface and height: the curb's heights set on it, as they were; a plan's
+		// height 0 at both ends, as a height not set on it would carry on from a curb before it, and a curb's surface left
+		// on it, the curb gone, the grass's)
+		if (!kerb)
 		{
-			side.setBorderHeight(0);
-			if (border != null)
+			side.setBorderHeight(Double.NaN);
+			side.setBorderStartHeight(0);
+			side.setBorderEndHeight(0);
+			if (border != null && (!runoff || borderSurface != null && borderSurface.startsWith("curb")))
 				side.setBorderSurface(border);
+		}
+		else if (kerb && curbHeight != null && !Double.isNaN(curbHeight[0]) && !Double.isNaN(curbHeight[1]))
+		{
+			side.setBorderHeight(Double.NaN);
+			side.setBorderStartHeight(curbHeight[0]);
+			side.setBorderEndHeight(curbHeight[1]);
 		}
 		side.setBorderWidth(Double.NaN);
 		side.setBorderStartWidth(x0.border);
@@ -918,9 +1108,10 @@ public final class PitLaneFit
 		// the kerb no wider than the border, then the wall where OSM has it, inside the border at both ends and past the kerb,
 		// then the plan out to the border's edge
 		double c0 = kerb ? Math.min(curb[0], x0.border) : 0, c1 = kerb ? Math.min(curb[1], x1.border) : 0;
-		double width = utils.circuit.BorderStrip.DEFAULT_WALL_WIDTH;
 		double w0 = Double.isNaN(x0.wallAt) ? x1.wallAt : x0.wallAt, w1 = Double.isNaN(x1.wallAt) ? x0.wallAt : x1.wallAt;
-		boolean wall = !Double.isNaN(w0) && Math.min(x0.border - width - w0, x1.border - width - w1) >= 0 && Math.min(w0 - c0, w1 - c1) >= 0;
+		// (as thick as it is at each end: OpenStreetMap's area, or the default)
+		double t0 = wallThickness(Double.isNaN(x0.wallAt) ? x1 : x0), t1 = wallThickness(Double.isNaN(x1.wallAt) ? x0 : x1);
+		boolean wall = !Double.isNaN(w0) && Math.min(x0.border - t0 - w0, x1.border - t1 - w1) >= 0 && Math.min(w0 - c0, w1 - c1) >= 0;
 		java.util.List<utils.circuit.BorderStrip> strips = new java.util.ArrayList<utils.circuit.BorderStrip>();
 		String plan = kerb ? runoffSurface : null;
 		if (wall && kerb)
@@ -928,7 +1119,7 @@ public final class PitLaneFit
 				Double.NaN, null, null));
 		if (wall)
 		{
-			utils.circuit.BorderStrip w = new utils.circuit.BorderStrip(utils.circuit.BorderStrip.WALL, width, width, null);
+			utils.circuit.BorderStrip w = new utils.circuit.BorderStrip(utils.circuit.BorderStrip.WALL, t0, t1, null);
 			strips.add(kerb ? w : w.withDistances(round(w0), round(w1)));
 		}
 		if (wall || kerb)
@@ -939,6 +1130,30 @@ public final class PitLaneFit
 		side.setBorderStrips(strips);
 	}
 
+	/**
+	 * the side's border as the game has it now set on the side itself, where it takes it from the side before: its style,
+	 * surface and end (its start goes on from the side before)
+	 */
+	private static void keepBorder(Segment segment, boolean left, TrackContext context)
+	{
+		SegmentSide side = left ? segment.getLeft() : segment.getRight();
+		utils.circuit.GameSides.State g = utils.circuit.GameSides.of(segment, !left, context);
+		if (side.getBorderStyle() == null || side.getBorderStyle().isEmpty())
+			side.setBorderStyle(g.borderStyle);
+		if (side.getBorderSurface() == null || side.getBorderSurface().isEmpty())
+			side.setBorderSurface(g.borderSurface);
+		if (!context.getVariableBorderWidth())
+		{
+			if (Double.isNaN(side.getBorderWidth()))
+				side.setBorderWidth(g.borderWidth);
+		}
+		// (the end only: its start carries on from the fit's end, the border widening back to what it was along it)
+		else if (Double.isNaN(side.getBorderWidth()) && Double.isNaN(side.getBorderEndWidth()))
+			side.setBorderEndWidth(g.borderEndWidth);
+		if (Double.isNaN(side.getBorderHeight()) && Double.isNaN(side.getBorderEndHeight()))
+			side.setBorderEndHeight(g.borderEndHeight);
+	}
+
 	/** to a millimetre */
 	private static double round(double v)
 	{
@@ -947,6 +1162,267 @@ public final class PitLaneFit
 
 	/** the side's outer corner of each step: left 8 and 9, right 20 and 21 (Segment's LEFT_SIDE_START_LEFT and on) */
 	private static final int	LEFT_CORNER	= 8, RIGHT_CORNER = 20;
+
+	/**
+	 * Deletes the pits: the pit side from the pit entry to the exit gets the border, side and barrier the track has just
+	 * before the entry (no strips: no pit wall, lane or boxes; the barrier not locked), the segment after the exit keeps
+	 * what it has, and the track has no pits (Properties > Pits: no side, segments, number or size; the pits' style,
+	 * indicator and speed limit kept). Import features can then match that side too.
+	 *
+	 * @return the undo step, null when the track has no pits to delete
+	 */
+	public static utils.undo.UndoInterface deletePits(EditorFrame editorFrame)
+	{
+		Pits pits = editorFrame.getTrackData().getMainTrack().getPits();
+		if (pits == null || pits.getSide() == null || editorFrame.getTrackData().getSegments().isEmpty())
+			return null;
+		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame, editorFrame::redrawCircuit);
+		clearPits(editorFrame);
+		undo.captureAfter();
+		return undo;
+	}
+
+	/** deletePits' work, without the undo step: the track with no pits after */
+	static void clearPits(TrackContext editorFrame)
+	{
+		List<Segment> segs = editorFrame.getTrackData().getSegments();
+		Pits pits = editorFrame.getTrackData().getMainTrack().getPits();
+		if (pits == null || pits.getSide() == null || segs.isEmpty())
+			return;
+		String from = pits.getEntry() != null ? pits.getEntry() : pits.getStart(), to = pits.getExit() != null ? pits.getExit() : pits.getEnd();
+		int first = -1, last = -1, n = segs.size();
+		for (int i = 0; i < n; i++)
+		{
+			if (segs.get(i).getName().equals(from))
+				first = i;
+			if (segs.get(i).getName().equals(to))
+				last = i;
+		}
+		if (first >= 0 && last >= 0)
+		{
+			boolean right = "right".equals(pits.getSide());
+			Segment before = segs.get((first - 1 + n) % n), after = segs.get((last + 1) % n);
+			utils.circuit.GameSides.State was = utils.circuit.GameSides.of(before, right, editorFrame);
+			utils.circuit.GameSides.State next = utils.circuit.GameSides.of(after, right, editorFrame);
+			boolean variable = editorFrame.getVariableBorderWidth();
+			// the side's heights from the one before the entry's end to the one after the exit's start, along the way (one
+			// where only one is set, none where neither is): no crack at either end
+			SegmentSide b0 = right ? before.getRight() : before.getLeft(), a0 = right ? after.getRight() : after.getLeft();
+			double h0 = b0.getSideEndHeight(), h1 = a0.getSideStartHeight();
+			if (Double.isNaN(h0))
+				h0 = h1;
+			if (Double.isNaN(h1))
+				h1 = h0;
+			// and the border's and side's widths the same way, from the one before's to the one after's own start (else
+			// the one before's: what the segment after takes from the exit)
+			double bw0 = variable ? was.borderEndWidth : was.borderWidth, bw1 = variable ? a0.getBorderStartWidth() : a0.getBorderWidth();
+			if (Double.isNaN(bw1) && variable)
+				bw1 = a0.getBorderWidth();
+			if (Double.isNaN(bw1))
+				bw1 = bw0;
+			double sw0 = was.sideEndWidth, sw1 = a0.getSideStartWidth();
+			if (Double.isNaN(sw1))
+				sw1 = sw0;
+			double total = 0;
+			for (int i = first; ; i = (i + 1) % n)
+			{
+				total += segs.get(i).getLength();
+				if (i == last)
+					break;
+			}
+			double along = 0;
+			for (int i = first; ; i = (i + 1) % n)
+			{
+				SegmentSide side = right ? segs.get(i).getRight() : segs.get(i).getLeft();
+				side.setBorderStrips(null);
+				side.setBorderStyle(was.borderStyle);
+				side.setBorderSurface(was.borderSurface);
+				side.setBorderHeight(Double.NaN);
+				side.setBorderStartHeight(was.borderEndHeight);
+				side.setBorderEndHeight(was.borderEndHeight);
+				double t0 = total > 0 ? along / total : 0;
+				along += segs.get(i).getLength();
+				double t1 = total > 0 ? along / total : 1;
+				if (variable)
+				{
+					side.setBorderWidth(Double.NaN);
+					side.setBorderStartWidth(cm(bw0 + (bw1 - bw0) * t0));
+					side.setBorderEndWidth(cm(bw0 + (bw1 - bw0) * t1));
+				}
+				else
+					side.setBorderWidth(was.borderWidth);
+				side.setSideStartWidth(cm(sw0 + (sw1 - sw0) * t0));
+				side.setSideEndWidth(cm(sw0 + (sw1 - sw0) * t1));
+				side.setSideStartHeight(Double.isNaN(h0) ? Double.NaN : Math.round((h0 + (h1 - h0) * t0) * 1000) / 1000.0);
+				side.setSideEndHeight(Double.isNaN(h0) ? Double.NaN : Math.round((h0 + (h1 - h0) * t1) * 1000) / 1000.0);
+				side.setSideSurface(was.sideSurface);
+				side.setStrips(null);
+				side.setBarrierStyle(was.barrierStyle);
+				side.setBarrierWidth(was.barrierWidth);
+				side.setBarrierHeight(was.barrierHeight);
+				side.setBarrierSurface(was.barrierSurface);
+				side.setBarrierLocked(false);
+				if (i == last)
+					break;
+			}
+			// the segment after the exit as it was: what it took from the exit set on it (its widths' and heights' ends: their
+			// starts go on from the exit's end, as the track has it before the pits now)
+			SegmentSide side = right ? after.getRight() : after.getLeft();
+			if (side.getBorderStyle() == null || side.getBorderStyle().isEmpty())
+				side.setBorderStyle(next.borderStyle);
+			if (side.getBorderSurface() == null || side.getBorderSurface().isEmpty())
+				side.setBorderSurface(next.borderSurface);
+			if (variable && Double.isNaN(side.getBorderWidth()))
+			{
+				if (Double.isNaN(side.getBorderEndWidth()))
+					side.setBorderEndWidth(next.borderEndWidth);
+				if (Double.isNaN(side.getBorderHeight()) && Double.isNaN(side.getBorderEndHeight()))
+					side.setBorderEndHeight(next.borderEndHeight);
+			}
+			else if (!variable && Double.isNaN(side.getBorderWidth()))
+				side.setBorderWidth(next.borderWidth);
+			if (Double.isNaN(side.getSideEndWidth()))
+				side.setSideEndWidth(next.sideEndWidth);
+			if (side.getSideSurface() == null || side.getSideSurface().isEmpty())
+				side.setSideSurface(next.sideSurface);
+			if (side.getBarrierStyle() == null || side.getBarrierStyle().isEmpty())
+				side.setBarrierStyle(next.barrierStyle);
+		}
+		clearPitsProperties(pits);
+	}
+
+	/**
+	 * Properties > Pits with no pits: no side, no segments for them, nor their number and size (their style, indicator and
+	 * speed limit kept, for pits made again)
+	 */
+	public static void clearPitsProperties(Pits pits)
+	{
+		pits.setSide(null);
+		pits.setEntry(null);
+		pits.setStart(null);
+		pits.setStartBuildings(null);
+		pits.setStopBuildings(null);
+		pits.setEnd(null);
+		pits.setExit(null);
+		pits.setMaxPits(Integer.MAX_VALUE);
+		pits.setWidth(Double.NaN);
+		pits.setLength(Double.NaN);
+	}
+
+	/** to a centimetre */
+	private static double cm(double v)
+	{
+		return Math.round(v * 100) / 100.0;
+	}
+
+	/** how much of a segment's road edge needs an OpenStreetMap kerb beside it for its curb to stay (osmKerbs) */
+	private static final double	KERB_FOUND	= 0.5;
+
+	/**
+	 * @return for each segment of the fit (ks' but the last), whether OpenStreetMap maps a kerb (Barriers.parseKerbs) along
+	 *         the pit side's road edge there: beside at least KERB_FOUND of it, within RoadSurface.KERB_REACH out from the
+	 *         edge (RoadSurface.INSIDE in); none without the features' download
+	 */
+	private static boolean[] osmKerbs(List<Segment> segs, List<Integer> ks, boolean left, String barriersJson, Imagery.Frame frame)
+		throws java.io.IOException
+	{
+		List<double[][]> kerbs = new ArrayList<double[][]>();
+		List<Boolean> areas = new ArrayList<Boolean>();
+		if (barriersJson != null)
+			for (Barriers.Kerb k : Barriers.parseKerbs(barriersJson))
+			{
+				kerbs.add(xy(k.lat, k.lon, frame));
+				areas.add(k.area);
+			}
+		return besideEdge(segs, ks, left, kerbs, areas, utils.circuit.RoadSurface.KERB_REACH);
+	}
+
+	/** @return whether cars can drive on the game's surface: asphalt, tarmac or concrete (their variants: asphalt-lines...) */
+	static boolean drivable(String surface)
+	{
+		if (surface == null)
+			return false;
+		String s = surface.toLowerCase(Locale.ROOT);
+		return s.startsWith("asphalt") || s.startsWith("tarmac") || s.startsWith("concrete");
+	}
+
+	/** @return the points in the editor's frame */
+	private static double[][] xy(double[] lat, double[] lon, Imagery.Frame frame)
+	{
+		double[][] xy = new double[lat.length][];
+		for (int i = 0; i < xy.length; i++)
+			xy[i] = frame.xy(lat[i], lon[i]);
+		return xy;
+	}
+
+	/**
+	 * @return for each segment of the fit (ks' but the last), whether one of the shapes (lines, or areas' outlines) is
+	 *         beside at least KERB_FOUND of the pit side's road edge there: an area over the edge, or a line or an outline
+	 *         crossed from RoadSurface.INSIDE inside the edge out to reach past it
+	 */
+	private static boolean[] besideEdge(List<Segment> segs, List<Integer> ks, boolean left, List<double[][]> kerbs, List<Boolean> areas, double reach)
+	{
+		boolean[] found = new boolean[Math.max(0, ks.size() - 1)];
+		if (kerbs.isEmpty())
+			return found;
+		final int edge = left ? 0 : 3, edgeEnd = left ? 1 : 2, other = left ? 3 : 0;
+		double in = utils.circuit.RoadSurface.INSIDE;
+		for (int i = 0; i < found.length; i++)
+		{
+			Segment s = segs.get(ks.get(i));
+			Point3D[] q = s.getPoints();
+			if (q == null || s.nbSteps <= 0 || q.length % s.nbSteps != 0)
+				continue;
+			int stride = q.length / s.nbSteps, looked = 0, beside = 0;
+			for (int step = 0; step < s.nbSteps; step++)
+			{
+				Point3D a = q[step * stride + edge], b = q[step * stride + edgeEnd], o = q[step * stride + other];
+				double ex = (a.x + b.x) / 2, ey = (a.y + b.y) / 2;
+				// out: away from the road, across from the other edge's start
+				double ux = a.x - o.x, uy = a.y - o.y, ul = Math.hypot(ux, uy);
+				if (ul < 1e-6)
+					continue;
+				ux /= ul;
+				uy /= ul;
+				looked++;
+				double ox = ex - ux * in, oy = ey - uy * in, px = ex + ux * reach, py = ey + uy * reach;
+				for (int k = 0; k < kerbs.size(); k++)
+				{
+					double[][] line = kerbs.get(k);
+					boolean hit = areas.get(k) && (inside(line, ex + ux * 0.25, ey + uy * 0.25) || inside(line, ox, oy));
+					for (int j = 0; !hit && j + 1 < line.length; j++)
+						hit = crosses(ox, oy, px, py, line[j], line[j + 1]);
+					if (hit)
+					{
+						beside++;
+						break;
+					}
+				}
+			}
+			found[i] = looked > 0 && beside >= KERB_FOUND * looked;
+		}
+		return found;
+	}
+
+	/** @return whether (x, y) is inside the closed ring */
+	private static boolean inside(double[][] ring, double x, double y)
+	{
+		boolean in = false;
+		for (int i = 0, j = ring.length - 1; i < ring.length; j = i++)
+			if ((ring[i][1] > y) != (ring[j][1] > y) && x < ring[j][0] + (y - ring[j][1]) * (ring[i][0] - ring[j][0]) / (ring[i][1] - ring[j][1]))
+				in = !in;
+		return in;
+	}
+
+	/** @return whether the segment (ax, ay)-(bx, by) crosses the segment p-q */
+	private static boolean crosses(double ax, double ay, double bx, double by, double[] p, double[] q)
+	{
+		double dx = bx - ax, dy = by - ay, ex = q[0] - p[0], ey = q[1] - p[1], den = dx * ey - dy * ex;
+		if (Math.abs(den) < 1e-12)
+			return false;
+		double t = ((p[0] - ax) * ey - (p[1] - ay) * ex) / den, u = ((p[0] - ax) * dy - (p[1] - ay) * dx) / den;
+		return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+	}
 
 	/**
 	 * @return the lane's boundaries (indexes into ks) at the start of each segment
@@ -1073,7 +1549,7 @@ public final class PitLaneFit
 				if (st[i + 1] - along < 0.05)
 					return segs.get((i + 1) % segs.size());
 				Segment s = segs.get(i);
-				Segment piece = new gui.view.SegmentSplitter(context).splitAtFraction(s, (along - st[i]) / formulaLength(s));
+				Segment piece = new utils.circuit.SegmentSplitter(context).splitAtFraction(s, (along - st[i]) / formulaLength(s));
 				reshape(context);
 				return piece;
 			}
@@ -1083,7 +1559,7 @@ public final class PitLaneFit
 
 	private static double formulaLength(Segment s)
 	{
-		return gui.view.SegmentSplitter.formulaLength(s);
+		return utils.circuit.SegmentSplitter.formulaLength(s);
 	}
 
 	private static double[] starts(List<Segment> segs)
@@ -1096,6 +1572,24 @@ public final class PitLaneFit
 		return ((v % lap) + lap) % lap;
 	}
 
+	/**
+	 * @return how thick the pit wall is at a boundary: from its face to its back where
+	 *         OpenStreetMap maps both (an area, or two lines), at least the default
+	 */
+	private static double wallThickness(Across x)
+	{
+		double width = utils.circuit.BorderStrip.DEFAULT_WALL_WIDTH;
+		if (Double.isNaN(x.wallAt) || Double.isNaN(x.wallBack))
+			return width;
+		return Math.max(width, Math.min(WALL_INTO, Math.round((x.wallBack - x.wallAt) * 100) / 100.0));
+	}
+
+	/** @return the point this far out from the road's edge at a boundary, along its ray */
+	private static double[] at(Across x, double d)
+	{
+		return new double[] { x.edge[0] + d * x.out[0], x.edge[1] + d * x.out[1] };
+	}
+
 	private static Across copy(Across a)
 	{
 		Across x = new Across();
@@ -1103,6 +1597,7 @@ public final class PitLaneFit
 		x.gap = a.gap;
 		x.outer = a.outer;
 		x.wall = a.wall;
+		x.wallBack = a.wallBack;
 		x.rail = a.rail;
 		x.measured = a.measured;
 		x.edge = a.edge;

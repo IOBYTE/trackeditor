@@ -44,7 +44,7 @@ import javax.swing.text.Document;
 import utils.SegmentSliderLayout;
 /**
  * @author Charalampos Alexopoulos
- * 
+ *
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
@@ -79,7 +79,7 @@ public class SegmentSlider extends JPanel
 	private boolean			integerFormat	= false;
 
 	/**
-	 *  
+	 *
 	 */
 	public SegmentSlider(double min, double max, double defaultValue, double resolution)
 	{
@@ -112,7 +112,7 @@ public class SegmentSlider extends JPanel
 	}
 
 	/**
-	 *  
+	 *
 	 */
 	private void initialize()
 	{
@@ -126,9 +126,9 @@ public class SegmentSlider extends JPanel
 		else
 		{
 			nf.setMaximumFractionDigits(3);
-			nf.setMinimumFractionDigits(1);			
+			nf.setMinimumFractionDigits(1);
 		}
-		
+
 		attLabel = new JLabel();
 		sectionLabel = new JLabel();
 		this.setLayout(new SegmentSliderLayout());
@@ -173,11 +173,6 @@ public class SegmentSlider extends JPanel
 		return getSlider().getValue() * resolution;
 	}
 
-	/**
-	 * This method initializes textField
-	 * 
-	 * @return javax.swing.JTextField
-	 */
 	// > 0 while the slider changes its own text
 	private int settingText = 0;
 
@@ -197,12 +192,17 @@ public class SegmentSlider extends JPanel
 		}
 	}
 
+	/**
+	 * This method initializes textField
+	 *
+	 * @return javax.swing.JTextField
+	 */
 	private JTextField getTextField()
 	{
 		if (textField == null)
 		{
 			textField = new JTextField();
-			textField.setHorizontalAlignment(JTextField.LEFT);			
+			textField.setHorizontalAlignment(JTextField.LEFT);
 			textField.getDocument().addDocumentListener(new DocumentListener()
 			{
 				public void changedUpdate(DocumentEvent e)
@@ -326,7 +326,7 @@ public class SegmentSlider extends JPanel
 	}
 	/**
 	 * This method initializes slider
-	 * 
+	 *
 	 * @return javax.swing.JSlider
 	 */
 	private JSlider getSlider()
@@ -342,7 +342,7 @@ public class SegmentSlider extends JPanel
 	}
 	/**
 	 * This method initializes checkBox
-	 * 
+	 *
 	 * @return javax.swing.JCheckBox
 	 */
 	private JCheckBox getCheckBox()
@@ -514,13 +514,6 @@ public class SegmentSlider extends JPanel
 	}
 
 	/**
-	 * What the game uses when the value isn't set, shown greyed out in its place
-	 * (as a border's start width carried on from the segment before)
-	 *
-	 * @param value the value used, NaN to show none
-	 * @param tip why it is used, for the box's tool tip
-	 */
-	/**
 	 * Sets the value ticking the box starts from when the inherited one is 0, "none"
 	 * (a wall's width, a fence's height): a useful one instead of nothing
 	 */
@@ -531,6 +524,13 @@ public class SegmentSlider extends JPanel
 
 	private double			startWhenNone	= Double.NaN;
 
+	/**
+	 * What the game uses when the value isn't set, shown greyed out in its place
+	 * (as a border's start width carried on from the segment before)
+	 *
+	 * @param value the value used, NaN to show none
+	 * @param tip why it is used, for the box's tool tip
+	 */
 	public void setInherited(double value, String tip)
 	{
 		inherited = value;
@@ -700,10 +700,7 @@ public class SegmentSlider extends JPanel
 
 		return value;
 	}
-	/**
-	 * @param value
-	 *            The value to set.
-	 */
+	/** @param val the value to show: NaN for not set (Integer.MAX_VALUE too, in a slider of whole numbers) */
 	public void setValue(double val)
 	{
 		// a new value to show: what was refused before no longer applies
@@ -784,10 +781,7 @@ public class SegmentSlider extends JPanel
 		return s.equals("-") || s.equals(".") || s.equals("-.");
 	}
 
-	/**
-	 * @param value
-	 *            The frozen value to set.
-	 */
+	/** @param val the value to show, with the slider and its box disabled: NaN for not set */
 	public void setValueFrozen(double val)
 	{
 		value = val;
@@ -945,7 +939,7 @@ public class SegmentSlider extends JPanel
 		public void checkBoxChanged()
 		{
 			checkboxChanged();
-			
+
 			double	oldValue = value;
 			if (checkBox.isSelected())
 			{

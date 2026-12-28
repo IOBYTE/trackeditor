@@ -61,7 +61,7 @@ import bsh.Interpreter;
  * TODO To change the template for this generated type comment go to Window -
  * Preferences - Java - Code Style - Code Templates
  */
-public class SegmentEditorDlg extends JDialog implements SliderListener
+public final class SegmentEditorDlg extends JDialog implements SliderListener
 {
 	private static final long serialVersionUID = 1L;
 
@@ -176,7 +176,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 			// add new surfaces from Surfaces
 			addDefaultSurfaces(roadSurfaceVector, roadSurfaceItems);
-			
+
 			setShape(shape);
 
 			initialize();
@@ -1241,6 +1241,32 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		return shape;
 	}
 
+	/** whether the dialog is adding one of its own undo steps (addStep) */
+	private boolean	addingStep	= false;
+
+	/**
+	 * Adds one of the dialog's own undo steps: the view starts the dialog's step
+	 * again for any other step (CircuitView.undoStepped), not for these.
+	 */
+	private void addStep(UndoInterface step)
+	{
+		addingStep = true;
+		try
+		{
+			Undo.add(step);
+		}
+		finally
+		{
+			addingStep = false;
+		}
+	}
+
+	/** @return whether the dialog is adding one of its own undo steps */
+	public boolean isAddingStep()
+	{
+		return addingStep;
+	}
+
 	/**
 	 * Every edit in the dialog comes here: the track needs saving, and the first
 	 * edit of the shown segment adds its undo step.
@@ -1255,7 +1281,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 		if (pendingUndo != null)
 		{
-			Undo.add(pendingUndo);
+			addStep(pendingUndo);
 			undoGroupAdded = pendingUndo == undoGroup;
 			pendingUndo = null;
 		}
@@ -1278,7 +1304,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 				if (undoGroup != null && (pendingUndo == undoGroup || undoGroupAdded))
 					undoGroup.add(result.step);
 				else
-					Undo.add(result.step);
+					addStep(result.step);
 			}
 			if (result.changed)
 			{
@@ -1386,7 +1412,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 
 		if (pendingUndo != null)
 		{
-			Undo.add(pendingUndo);
+			addStep(pendingUndo);
 			undoGroupAdded = pendingUndo == undoGroup;
 			pendingUndo = null;
 		}
@@ -1470,7 +1496,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 				getSurfaceComboBox().setSelectedItem(shape.getSurface());
 			else
 				getSurfaceComboBox().setSelectedIndex(-1);
-			
+
 			this.getGradeSlider().setValue(shape.getGrade());
 			this.getStartTangentSlider().setValue(shape.getProfilStartTangent());
 			this.getStartTangentLeftSlider().setValue(shape.getProfilStartTangentLeft());
@@ -1622,7 +1648,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		Segment after = utils.circuit.SegmentKind.to(before, type);
 		data.replace(pos, after);
 		after.setCount(pos + 1);
-		Undo.add(new utils.undo.UndoReplaceSegment(editorFrame, before, after));
+		addStep(new utils.undo.UndoReplaceSegment(editorFrame, before, after));
 		editorFrame.documentIsModified = true;
 		dirty = true;
 		editorFrame.getTrackData().calculateSegmentValues(editorFrame);
@@ -1659,7 +1685,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 		{
 			shape.setProfil(getProfileButton().getSelected());
 		}
-		
+
 		if (shape.getValidProfil(editorFrame).equals("linear"))
 		{
 			// a linear profile has no tangents
@@ -1757,10 +1783,10 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setHeightStart(shape.getCalculatedHeightStart());
 				slider.setValue(shape.getHeightStart());
-				
+
 				shape.setHeightStartLeft(Double.NaN);
 				heightStartLeftSlider.setValue(shape.getHeightStartLeft());
-				
+
 				shape.setHeightStartRight(Double.NaN);
 				heightStartRightSlider.setValue(shape.getHeightStartRight());
 			}
@@ -1771,7 +1797,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setHeightStartLeft(shape.getCalculatedHeightStartLeft());
 				slider.setValue(shape.getHeightStartLeft());
-				
+
 				shape.setHeightStart(Double.NaN);
 				heightStartSlider.setValue(shape.getHeightStart());
 			}
@@ -1793,10 +1819,10 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setHeightEnd(shape.getCalculatedHeightEnd());
 				slider.setValue(shape.getHeightEnd());
-				
+
 				shape.setHeightEndLeft(Double.NaN);
 				heightEndLeftSlider.setValue(shape.getHeightEndLeft());
-				
+
 				shape.setHeightEndRight(Double.NaN);
 				heightEndRightSlider.setValue(shape.getHeightEndRight());
 			}
@@ -1807,7 +1833,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setHeightEndLeft(shape.getCalculatedHeightEndLeft());
 				slider.setValue(shape.getHeightEndLeft());
-				
+
 				shape.setHeightEnd(Double.NaN);
 				heightEndSlider.setValue(shape.getHeightEnd());
 			}
@@ -1818,7 +1844,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setHeightEndRight(shape.getCalculatedHeightEndRight());
 				slider.setValue(shape.getHeightEndRight());
-				
+
 				shape.setHeightEnd(Double.NaN);
 				heightEndSlider.setValue(shape.getHeightEnd());
 			}
@@ -1853,10 +1879,10 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilStartTangent(shape.getCalculatedStartTangent());
 				slider.setValue(shape.getProfilStartTangent());
-				
+
 				shape.setProfilStartTangentLeft(Double.NaN);
 				startTangentLeftSlider.setValue(shape.getProfilStartTangentLeft());
-				
+
 				shape.setProfilStartTangentRight(Double.NaN);
 				startTangentRightSlider.setValue(shape.getProfilStartTangentRight());
 			}
@@ -1867,7 +1893,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilStartTangentLeft(shape.getCalculatedStartTangentLeft());
 				slider.setValue(shape.getProfilStartTangentLeft());
-				
+
 				shape.setProfilStartTangent(Double.NaN);
 				startTangentSlider.setValue(shape.getProfilStartTangent());
 			}
@@ -1878,7 +1904,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilStartTangentRight(shape.getCalculatedStartTangentRight());
 				slider.setValue(shape.getProfilStartTangentRight());
-				
+
 				shape.setProfilStartTangent(Double.NaN);
 				startTangentSlider.setValue(shape.getProfilStartTangent());
 			}
@@ -1889,10 +1915,10 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilEndTangent(shape.getCalculatedEndTangent());
 				slider.setValue(shape.getProfilEndTangent());
-				
+
 				shape.setProfilEndTangentLeft(Double.NaN);
 				endTangentLeftSlider.setValue(shape.getProfilEndTangentLeft());
-				
+
 				shape.setProfilEndTangentRight(Double.NaN);
 				endTangentRightSlider.setValue(shape.getProfilEndTangentRight());
 			}
@@ -1903,7 +1929,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilEndTangentLeft(shape.getCalculatedEndTangentLeft());
 				slider.setValue(shape.getProfilEndTangentLeft());
-				
+
 				shape.setProfilEndTangent(Double.NaN);
 				endTangentSlider.setValue(shape.getProfilEndTangent());
 			}
@@ -1914,7 +1940,7 @@ public class SegmentEditorDlg extends JDialog implements SliderListener
 			{
 				shape.setProfilEndTangentRight(shape.getCalculatedEndTangentRight());
 				slider.setValue(shape.getProfilEndTangentRight());
-				
+
 				shape.setProfilEndTangent(Double.NaN);
 				endTangentSlider.setValue(shape.getProfilEndTangent());
 			}

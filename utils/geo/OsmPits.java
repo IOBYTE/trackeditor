@@ -66,6 +66,26 @@ public final class OsmPits
 	public static final double		OUTLINE_COVERS	= 0.8;
 	/** how much of the track's center line beside the pits an outline may hold: more, and it's the track's surface (or the whole venue's), not the lane's */
 	public static final double		OUTLINE_TRACK	= 0.2;
+	/**
+	 * with no outline in OpenStreetMap, one is made (Proposal.outlineMade): how far
+	 * past the fast lane's outer edge the garage side (an area in front of the garages,
+	 * or a pit building's front) is looked for along the pits, m
+	 */
+	public static final double		GARAGE_REACH	= 20;
+	/** how near the fast lane's outer edge an area has to start to be the one in front of the garages, m */
+	private static final double		AREA_NEAR		= 1.5;
+	/** how much of the pits the garage side has to be found along for an outline to be made, 0 to 1 */
+	public static final double		MADE_COVERS		= 0.5;
+	/** how far short of a pit building's front an area in front of the garages is kept, m (the pit side's barrier there, and a little) */
+	private static final double		BUILDING_SHORT	= 1.5;
+	/** a gap along the pits this short where no garage side is found is bridged, m */
+	private static final double		MADE_GAP		= 10;
+	/**
+	 * how far the made outline keeps out to the garages past where they're last found,
+	 * m: its step back to the fast lane past the pits' ends, not on them (the pit lane
+	 * fit measures across the track there, along the step)
+	 */
+	private static final double		MADE_HOLD		= 3;
 
 	private OsmPits()
 	{
@@ -79,6 +99,8 @@ public final class OsmPits
 		double[][]			xy;
 		/** its nodes' ids, one for each point (none when the download hasn't them) */
 		long[]				nodes;
+		/** the circuit (type=circuit) that lists it as its pit lane (role pit_lane, pit or pits), else null */
+		String				circuitPitLane;
 
 		String tag(String key)
 		{
@@ -301,8 +323,21 @@ public final class OsmPits
 		/** the outline's way, and whether it's tagged as the pit lane (else it's a road's surface that holds it) */
 		public long					outlineId;
 		public boolean				outlineTagged;
+		/**
+		 * whether the outline is the track's surface too: a road's surface holding more
+		 * of the track's center line round the lap than of the lane (one area for the
+		 * whole road, as Salzburgring's): along the pits its edge is the lane's
+		 */
+		public boolean				outlineShared;
 		/** how much of the lane beside the pits the outline holds, 0 to 1 */
 		public double				outlineCovers;
+		/**
+		 * whether the outline is made, OpenStreetMap having none: the fast lane (the pit
+		 * lane's line, laneWidth wide), and along the pits out to the garages (an area in
+		 * front of them, else a pit building's front); what it's made from, in words
+		 */
+		public boolean				outlineMade;
+		public String				outlineMadeFrom;
 		/**
 		 * with an outline, and the entry or exit attached: whether it's where the outline
 		 * starts to split from the track, or finishes merging with it (else the outline
@@ -559,11 +594,13 @@ public final class OsmPits
 			features(p, centre, features, right);
 		else
 			p.lines.add("No features' download: no buildings or pit wall looked for.");
-		// its outline: what's mapped of its surface
+		// its outline: what's mapped of its surface; else one made from the lane's line and the garages
 		outline(p, raceways, features, sampled.subList(run[0], run[1] + 1), sampled);
 
-		// the other pit ways: entries or exits on the lane
+		// the other pit ways: entries or exits on the lane (an entry of its own taken in place of the lane's detached one: its points)
 		double[][] mainPoints = lanes.get(main);
+		List<double[]> entryPoints = null;
+		List<Beside> entryAt = null;
 		for (int i = 0; i < lanes.size(); i++)
 		{
 			if (i == main)
@@ -577,8 +614,12 @@ public final class OsmPits
 				Beside join = centre.beside(e[0], e[1]);
 				// on the track's side all along, and joining the lane where it's attached on to the pits
 				List<Beside> branch = new ArrayList<Beside>();
+				List<double[]> branchPoints = new ArrayList<double[]>();
 				for (double[] q : resample(other, STEP))
+				{
 					branch.add(centre.beside(q[0], q[1]));
+					branchPoints.add(q);
+				}
 				Part part = new Part(branch, 0, branch.size() - 1, laneHalf);
 				// (before the pits themselves: the buildings, else where the lane runs alongside)
 				double pitsFrom = Double.isNaN(p.buildingsStart) ? p.start : p.buildingsStart;
@@ -597,6 +638,8 @@ public final class OsmPits
 					Way head = chains.get(i).get(0);
 					p.entryNode = head.nodes != null && trackNodes(raceways, pitWays).containsKey(head.nodes[0]) ? head.nodes[0] : 0;
 					p.entryBranch = what;
+					entryPoints = branchPoints;
+					entryAt = branch;
 					p.lines.add("  The pits' entry is this one: the lane's own is detached.");
 				}
 			}
@@ -605,6 +648,31 @@ public final class OsmPits
 					centre.where(be.along), length(other)));
 			else
 				p.lines.add(String.format(Locale.US, "Another pit way, %s (%.0f m), neither enters nor leaves the lane: left out.", what, length(other)));
+		}
+		// no outline: one made from the lane's line and the garages; with an entry of its own, from that entry on to the
+		// lane where it joins it, and the lane from there (not the lane's detached entry)
+		if (p.outline == null && features != null)
+		{
+			List<double[]> made = sampled;
+			List<Beside> madeAt = at;
+			if (entryPoints != null && !entryPoints.isEmpty())
+			{
+				double[] join = entryPoints.get(entryPoints.size() - 1);
+				int k = 0;
+				for (int i = 1; i < sampled.size(); i++)
+					if (Math.hypot(sampled.get(i)[0] - join[0], sampled.get(i)[1] - join[1]) < Math.hypot(sampled.get(k)[0] - join[0], sampled.get(k)[1] - join[1]))
+						k = i;
+				made = new ArrayList<double[]>(entryPoints);
+				madeAt = new ArrayList<Beside>(entryAt);
+				made.addAll(sampled.subList(Math.min(k + 1, sampled.size()), sampled.size()));
+				madeAt.addAll(at.subList(Math.min(k + 1, at.size()), at.size()));
+			}
+			madeOutline(p, centre, features, made, madeAt, right);
+			if (p.outlineMade && entryPoints != null)
+			{
+				p.outlineMadeFrom += ", from " + p.entryBranch + " (the lane's own entry is detached)";
+				p.lines.add("  Made from " + p.entryBranch + " where it leaves the track, on to the lane where it joins it: not the lane's own detached entry.");
+			}
 		}
 		if (!Double.isNaN(p.speedLimit))
 			p.lines.add(String.format(Locale.US, "Speed limit: %.0f km/h.", p.speedLimit));
@@ -647,6 +715,20 @@ public final class OsmPits
 			endFromOutline(p, true);
 		if (p.exitAttached && !p.exitMadeUp)
 			endFromOutline(p, false);
+		// a made outline is the lane's own line widened: it leaves and joins the track where the lane does
+		if (p.outlineMade)
+		{
+			if (p.entryAttached && !p.entryMadeUp)
+			{
+				p.entryFromOutline = true;
+				p.lines.add("Entry from the made outline: where the lane leaves the track, " + centre.where(p.entry) + (p.entryNode != 0 ? ", at node " + p.entryNode : "") + ".");
+			}
+			if (p.exitAttached && !p.exitMadeUp)
+			{
+				p.exitFromOutline = true;
+				p.lines.add("Exit from the made outline: where the lane joins the track, " + centre.where(p.exit) + (p.exitNode != 0 ? ", at node " + p.exitNode : "") + ".");
+			}
+		}
 		if (features != null)
 			entryExitWalls(p, centre, features, right, pitsStart, pitsEnd);
 		p.lines.add("As Properties > Pits would have it (" + p.side + " side, the pits " + (Double.isNaN(p.buildingsStart) ? "where the lane runs alongside" : "beside the buildings")
@@ -1083,10 +1165,11 @@ public final class OsmPits
 	 * area tagged as a pit lane (raceway=pitlane and the like), or a road's surface
 	 * (area:highway=raceway), the one holding the most of the lane beside the pits, at
 	 * least OUTLINE_COVERS of it; not one that holds the track's center line beside
-	 * them too (more than OUTLINE_TRACK of it), or more of the track's center line
-	 * round the lap than of the lane: the track's surface, or the venue's, with the
-	 * lane inside it (Salzburgring's ends short of the track beside the pits, but
-	 * holds 2 km of the lap).
+	 * them too (more than OUTLINE_TRACK of it). One that holds more of the track's
+	 * center line round the lap than of the lane is the track's surface too, mapped
+	 * as one area with the lane (Salzburgring's ends short of the track beside the
+	 * pits, but holds 2 km of the lap): along the pits its edge is the lane's, and it's
+	 * taken when no other holds as much (Proposal.outlineShared).
 	 *
 	 * @param beside the lane's points beside the pits (the track's frame)
 	 * @param lane   all the lane's points, STEP apart
@@ -1114,6 +1197,7 @@ public final class OsmPits
 		}
 		Way best = null, holdsTrack = null;
 		double bestCovers = 0;
+		boolean bestShared = false;
 		java.util.Set<Long> seen = new java.util.HashSet<Long>();
 		for (Way w : candidates)
 		{
@@ -1144,17 +1228,20 @@ public final class OsmPits
 			for (double[] q : lane)
 				if (shape.contains(q[0], q[1]))
 					laneIn++;
-			if (!road.isEmpty() && track > OUTLINE_TRACK * road.size() || lapIn > laneIn)
+			if (!road.isEmpty() && track > OUTLINE_TRACK * road.size())
 			{
 				if (covers >= OUTLINE_COVERS)
 					holdsTrack = w;
 				continue;
 			}
-			// (tagged as the pit lane first, at as much)
-			if (covers > bestCovers || covers == bestCovers && best != null && tagged && !isPitArea(best))
+			boolean shared = lapIn > laneIn;
+			// (tagged as the pit lane first, at as much, then one that isn't the track's surface too)
+			if (covers > bestCovers
+				|| covers == bestCovers && best != null && (tagged && !isPitArea(best) || tagged == isPitArea(best) && !shared && bestShared))
 			{
 				best = w;
 				bestCovers = covers;
+				bestShared = shared;
 			}
 		}
 		if (best != null && bestCovers >= OUTLINE_COVERS)
@@ -1163,10 +1250,14 @@ public final class OsmPits
 			p.outlineId = best.id;
 			p.outlineTagged = isPitArea(best);
 			p.outlineCovers = bestCovers;
+			p.outlineShared = bestShared;
 			p.outlineWay = best;
 			p.outlineCandidates = candidates;
 			p.lines.add(String.format(Locale.US, "Outline: way %d, %s, holding %.0f%% of the lane beside the pits.", best.id,
-				p.outlineTagged ? "tagged as the pit lane" : "a road's surface (area:highway=raceway) not tagged as the pit lane", 100 * bestCovers));
+				p.outlineTagged ? "tagged as the pit lane"
+					: bestShared ? "a road's surface (area:highway=raceway) that's the track's surface too: one area for the road and the lane, its edge the lane's along the pits"
+					: "a road's surface (area:highway=raceway) not tagged as the pit lane",
+				100 * bestCovers));
 		}
 		else
 			p.lines.add(best == null ? "Outline: none. OpenStreetMap has no area tagged as the pit lane, and no road's surface (area:highway=raceway) around it"
@@ -1177,6 +1268,203 @@ public final class OsmPits
 	}
 
 	/**
+	 * With no outline in OpenStreetMap, one made (Proposal.outlineMade): the fast lane,
+	 * the pit lane's line laneWidth wide (its width tag, else LANE_WIDTH), and along the
+	 * pits (pitsStart to pitsEnd) its outer edge out to the garages: an area in front
+	 * of them (a closed way with area:highway, motorsport or raceway, starting within
+	 * AREA_NEAR of the fast lane's outer edge), its far edge; else the nearest pit
+	 * building's front, within GARAGE_REACH of that edge. Only when the garage side is
+	 * found along MADE_COVERS of the pits or more: else there's not enough to go on,
+	 * and no outline is made.
+	 *
+	 * @param lane the lane's points, STEP apart, and where each is beside the track (at)
+	 */
+	private static void madeOutline(Proposal p, Centre centre, List<Way> features, List<double[]> lane, List<Beside> at, boolean right)
+	{
+		int n = lane.size();
+		if (n < 2)
+			return;
+		double half = p.laneWidth / 2, lap = centre.lap;
+		double from = unwrap(p.pitsStart(), p.entry, lap), to = unwrap(p.pitsEnd(), p.entry, lap);
+		// the areas in front of the garages, and the buildings
+		List<Way> areas = new ArrayList<Way>(), buildings = new ArrayList<Way>();
+		for (Way w : features)
+		{
+			if (w.xy.length < 4 || !same(w.xy[0], w.xy[w.xy.length - 1]) || w.tag("barrier") != null)
+				continue;
+			if (w.tag("building") != null)
+				buildings.add(w);
+			else if (w.tag("area:highway") != null || w.tag("motorsport") != null || w.tag("raceway") != null)
+				areas.add(w);
+		}
+		double[][] near = new double[n][], far = new double[n][];
+		double[] out = new double[n];
+		boolean[] stall = new boolean[n], found = new boolean[n];
+		java.util.Set<String> used = new java.util.LinkedHashSet<String>();
+		int stalls = 0, finds = 0, byArea = 0;
+		for (int i = 0; i < n; i++)
+		{
+			double[] q = lane.get(i), a = lane.get(Math.max(0, i - 1)), b = lane.get(Math.min(n - 1, i + 1));
+			double tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty);
+			if (tl < 1e-9)
+			{
+				near[i] = q;
+				far[i] = q;
+				continue;
+			}
+			// the way out from the track: the one away from its center line
+			double ux = -ty / tl, uy = tx / tl;
+			Beside here = at.get(i), there = centre.beside(q[0] + ux, q[1] + uy);
+			if (there != null && Math.abs(there.right) < Math.abs(here.right))
+			{
+				ux = -ux;
+				uy = -uy;
+			}
+			near[i] = new double[] { q[0] - ux * half, q[1] - uy * half };
+			out[i] = half;
+			double along = unwrap(here.along, p.entry, lap);
+			if (along >= from && along <= to)
+			{
+				stall[i] = true;
+				stalls++;
+				// from just inside the fast lane's outer edge, outwards
+				double[] start = { q[0] + ux * (half - 0.5), q[1] + uy * (half - 0.5) }, end = { q[0] + ux * (half + GARAGE_REACH), q[1] + uy * (half + GARAGE_REACH) };
+				double garage = Double.NaN;
+				String what = null;
+				for (Way w : areas)
+				{
+					List<Double> ts = crossings(start, end, w.xy);
+					boolean inside = contains(w.xy, start[0], start[1]);
+					double enter = inside ? 0 : ts.isEmpty() ? Double.NaN : ts.get(0);
+					if (Double.isNaN(enter) || enter > 0.5 + AREA_NEAR)
+						continue;
+					// its far edge: the crossing out of it
+					double leave = Double.NaN;
+					for (double t : ts)
+						if (t > enter + 0.01)
+						{
+							leave = t;
+							break;
+						}
+					if (!Double.isNaN(leave) && (Double.isNaN(garage) || leave > garage))
+					{
+						garage = leave;
+						what = "area way " + w.id;
+					}
+				}
+				boolean area = !Double.isNaN(garage);
+				// the nearest pit building's front: with an area, the area stops short of it; without one, the
+				// outline is the fast lane there (the pit lane fit steps the pit side out to the buildings' front)
+				double front = Double.NaN;
+				String building = null;
+				for (Way w : buildings)
+					for (double t : crossings(start, end, w.xy))
+						if (t > 0 && (Double.isNaN(front) || t < front))
+						{
+							front = t;
+							building = "building way " + w.id + (w.name() != null ? " \"" + w.name() + "\"" : "");
+						}
+				if (area && !Double.isNaN(front))
+					garage = Math.min(garage, front - BUILDING_SHORT);
+				if (area && garage - 0.5 > 0.5)
+				{
+					out[i] = half - 0.5 + garage;
+					found[i] = true;
+					finds++;
+					byArea++;
+					used.add(what);
+				}
+				else if (!Double.isNaN(front) && front - 0.5 > 0.5)
+				{
+					found[i] = true;
+					finds++;
+					used.add(building);
+				}
+			}
+		}
+		if (stalls == 0 || finds < MADE_COVERS * stalls)
+		{
+			p.lines.add(String.format(Locale.US, "No outline made: the garage side (an area in front of the garages, or a pit building's front, within %.0f m of the fast lane) "
+				+ "is found along %.0f%% of the pits (%.0f%% needed).", GARAGE_REACH, stalls == 0 ? 0 : 100.0 * finds / stalls, 100 * MADE_COVERS));
+			return;
+		}
+		// short gaps along the pits bridged: out to the garages either side
+		for (int i = 0; i < n; i++)
+		{
+			if (!stall[i] || found[i])
+				continue;
+			int j = i;
+			while (j < n && stall[j] && !found[j])
+				j++;
+			if (i > 0 && found[i - 1] && j < n && found[j] && (j - i) * STEP <= MADE_GAP)
+				for (int k = i; k < j; k++)
+					out[k] = out[i - 1] + (out[j] - out[i - 1]) * (k - i + 1) / (j - i + 1);
+			i = j;
+		}
+		// out to the garages a little past where they're first and last found
+		int hold = (int) Math.round(MADE_HOLD / STEP);
+		double[] kept = out.clone();
+		for (int i = 0; i < n; i++)
+			if (found[i])
+				for (int k = Math.max(0, i - hold); k <= Math.min(n - 1, i + hold); k++)
+					if (!found[k])
+						kept[k] = Math.max(kept[k], out[i]);
+		out = kept;
+		for (int i = 0; i < n; i++)
+		{
+			double[] q = lane.get(i);
+			double dx = q[0] - near[i][0], dy = q[1] - near[i][1], dl = Math.hypot(dx, dy);
+			far[i] = dl < 1e-9 ? q : new double[] { q[0] + dx / dl * out[i], q[1] + dy / dl * out[i] };
+		}
+		// the outline: the fast lane's inner edge along, back along the outer edge (out to the garages along the pits)
+		double[][] ring = new double[2 * n + 1][];
+		for (int i = 0; i < n; i++)
+		{
+			ring[i] = near[i];
+			ring[2 * n - 1 - i] = far[i];
+		}
+		ring[2 * n] = ring[0];
+		p.outline = ring;
+		p.outlineMade = true;
+		p.outlineCovers = (double) finds / stalls;
+		p.outlineMadeFrom = String.format(Locale.US, "the pit lane's line, the fast lane %.1f m wide%s, %s",
+			p.laneWidth, p.laneWidthMapped ? " (OpenStreetMap's width)" : " (OpenStreetMap doesn't say: the default)",
+			byArea * 2 >= finds ? "and along the pits out to the area in front of the garages"
+				: "with the pit buildings beside it along the pits (the fit takes the pit side out to their front)");
+		p.lines.add(String.format(Locale.US, "Outline made (OpenStreetMap has none): %s, found along %.0f%% of the pits (%s).", p.outlineMadeFrom, 100.0 * finds / stalls,
+			String.join(", ", used)));
+	}
+
+	/** @return how far along the ray from a to b it crosses the closed line, m, sorted */
+	private static List<Double> crossings(double[] a, double[] b, double[][] line)
+	{
+		List<Double> ts = new ArrayList<Double>();
+		double len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+		for (int i = 0; i + 1 < line.length; i++)
+		{
+			double[] q = line[i], e = line[i + 1];
+			double den = (b[0] - a[0]) * (e[1] - q[1]) - (b[1] - a[1]) * (e[0] - q[0]);
+			if (Math.abs(den) < 1e-12)
+				continue;
+			double t = ((q[0] - a[0]) * (e[1] - q[1]) - (q[1] - a[1]) * (e[0] - q[0])) / den;
+			double u = ((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / den;
+			if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+				ts.add(t * len);
+		}
+		Collections.sort(ts);
+		return ts;
+	}
+
+	private static boolean contains(double[][] poly, double x, double y)
+	{
+		boolean in = false;
+		for (int i = 0, j = poly.length - 1; i < poly.length; j = i++)
+			if ((poly[i][1] > y) != (poly[j][1] > y) && x < (poly[j][0] - poly[i][0]) * (y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0])
+				in = !in;
+		return in;
+	}
+
+	/**
 	 * The entry or exit, from the outline (only for one attached to the track as
 	 * OpenStreetMap has it, not made up): where it starts to split from the track,
 	 * and where it finishes merging with it. Of its points before the pits (along the
@@ -1184,7 +1472,10 @@ public final class OsmPits
 	 * past the exit as found), the ones on the track's surface: the nodes it shares
 	 * with another road's surface (area:highway=raceway), else, when it shares none,
 	 * the ones on the road (ON_TRACK); the first of them along the track, or the last.
-	 * The edge it leaves or joins by can be a taper or a step. Sets
+	 * An outline that's the track's surface too (Proposal.outlineShared): its points on
+	 * the pits' side on the road's edge (ON_TRACK), the nearest the pits: where its edge
+	 * leaves the road's, and comes back to it. The edge it leaves or joins by can be a
+	 * taper or a step. Sets
 	 * Proposal.entryFromOutline or exitFromOutline, and the entry or exit to it, when
 	 * there's one.
 	 */
@@ -1196,7 +1487,7 @@ public final class OsmPits
 		// the nodes of the track's surface: the other roads' surfaces the track runs
 		// through (some of its center line inside them)
 		java.util.Set<Long> surface = new java.util.HashSet<Long>();
-		if (outline.nodes != null)
+		if (outline.nodes != null && !p.outlineShared)
 			for (Way w : p.outlineCandidates)
 				if (w != outline && w.id != outline.id && w.nodes != null && "raceway".equals(w.tag("area:highway")) && holdsTrack(w, p.centre))
 					for (long n : w.nodes)
@@ -1220,8 +1511,12 @@ public final class OsmPits
 			double out = entry ? unwrap(p.start, b.along, lap) - b.along : unwrap(b.along, p.end, lap) - p.end;
 			if (out <= 0 || out > reach)
 				continue;
-			boolean merged = shares ? surface.contains(outline.nodes[i]) : b.outside() <= ON_TRACK;
-			if (merged && (Double.isNaN(best) || out > best))
+			boolean merged;
+			if (p.outlineShared)
+				merged = ("right".equals(p.side) ? b.right > 0 : b.right < 0) && b.outside() <= ON_TRACK;
+			else
+				merged = shares ? surface.contains(outline.nodes[i]) : b.outside() <= ON_TRACK;
+			if (merged && (Double.isNaN(best) || (p.outlineShared ? out < best : out > best)))
 			{
 				best = out;
 				bestAlong = b.along;
@@ -1232,7 +1527,8 @@ public final class OsmPits
 		if (Double.isNaN(best))
 		{
 			p.lines.add(what + " from the outline: none. The outline doesn't meet the track " + (entry ? "before" : "after") + " the pits"
-				+ (shares ? " (it shares no node with the track's surface there)." : " (no point of it on the road there)."));
+				+ (p.outlineShared ? " (no point of its edge on the road's edge on the pits' side there)."
+					: shares ? " (it shares no node with the track's surface there)." : " (no point of it on the road there)."));
 			return;
 		}
 		if (entry)
@@ -1248,7 +1544,8 @@ public final class OsmPits
 			p.exitNode = bestNode;
 		}
 		p.lines.add(what + " from the outline: where it " + (entry ? "starts to split from" : "finishes merging with") + " the track, " + p.centre.where(bestAlong)
-			+ (shares ? ", at node " + bestNode + ", the " + (entry ? "first" : "last") + " it shares with the track's surface." : ", its " + (entry ? "first" : "last")
+			+ (p.outlineShared ? (bestNode != 0 ? ", at node " + bestNode : "") + ", where its edge " + (entry ? "leaves" : "comes back to") + " the road's edge on the pits' side."
+				: shares ? ", at node " + bestNode + ", the " + (entry ? "first" : "last") + " it shares with the track's surface." : ", its " + (entry ? "first" : "last")
 				+ " point on the road."));
 	}
 
@@ -1295,6 +1592,9 @@ public final class OsmPits
 			return false;
 		String service = w.tag("service"), raceway = w.tag("raceway");
 		if ("pit_lane".equals(service) || "pit_lane".equals(raceway) || "pitlane".equals(raceway) || "yes".equals(w.tag("pit_lane")))
+			return true;
+		// one the circuit's relation lists as its pit lane
+		if (w.circuitPitLane != null)
 			return true;
 		return w.named(PIT_NAMES);
 	}
@@ -1373,6 +1673,8 @@ public final class OsmPits
 		for (Way w : chain)
 		{
 			String n = w.name() != null ? "\"" + w.name() + "\"" : "way " + w.id;
+			if (w.circuitPitLane != null && w.name() == null)
+				n += " (the pit lane of " + w.circuitPitLane + ")";
 			if (!names.contains(n))
 				names.add(n);
 		}
@@ -1492,6 +1794,31 @@ public final class OsmPits
 			}
 			ways.add(w);
 		}
+		// the circuit's relation (type=circuit): the ways it lists as its pit lane
+		Map<Long, Way> byId = new java.util.HashMap<Long, Way>();
+		for (Way w : ways)
+			byId.put(w.id, w);
+		for (Object e : Json.array(Json.parse(json), "elements"))
+		{
+			Map<String, Object> tags = Json.object(e, "tags");
+			if (!"relation".equals(Json.string(e, "type")) || tags == null || !"circuit".equals(Json.string(tags, "type")))
+				continue;
+			String name = Json.string(tags, "name:en") != null ? Json.string(tags, "name:en") : Json.string(tags, "name");
+			String circuit = "relation " + (long) Json.number(e, "id") + (name != null ? " \"" + name + "\"" : "");
+			List<Object> members = Json.array(e, "members");
+			if (members == null)
+				continue;
+			for (Object m : members)
+			{
+				String role = Json.string(m, "role");
+				Way w = "way".equals(Json.string(m, "type")) ? byId.get((long) Json.number(m, "ref")) : null;
+				if (w != null && role != null && role.matches(CIRCUIT_PIT_ROLES) && w.circuitPitLane == null)
+					w.circuitPitLane = circuit;
+			}
+		}
 		return ways;
 	}
+
+	/** the roles of a circuit relation's members that are its pit lane */
+	private static final String	CIRCUIT_PIT_ROLES	= "pit_?lane|pits?";
 }

@@ -9,12 +9,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 # the editor's jar and the libraries next to it
 sep=":"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sep=";" ;; esac
-cp="$jar"
+# a path as java takes it: Windows' own form under Git Bash, which leaves the paths
+# in a list joined with ; as they are (/c/Users/..., a path java can't find)
+native() {
+	if command -v cygpath > /dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi
+}
+cp=$(native "$jar")
 for lib in "$(dirname "$jar")"/*.jar; do
-	[ "$lib" = "$jar" ] || cp="$cp$sep$lib"
+	[ "$lib" = "$jar" ] || cp="$cp$sep$(native "$lib")"
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$classes" -cp "$cp" "$here/SpiralCheck.java" || exit 2
-java -cp "$classes$sep$cp" utils.SpiralCheck "$track" "$tolerance" 2>&1 | grep -v "^Picked up "
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/SpiralCheck.java")" || exit 2
+java -cp "$(native "$classes")$sep$cp" utils.SpiralCheck "$(native "$track")" "$tolerance" 2>&1 | grep -v "^Picked up "
 exit "${PIPESTATUS[0]}"
