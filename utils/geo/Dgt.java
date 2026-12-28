@@ -14,13 +14,14 @@ import java.util.regex.Pattern;
  * Portugal's Direção-Geral do Território data centre (CDD): its catalogue search,
  * which anyone may use, and its downloads, which need a free account. It has no
  * key for programs, so a download signs in through its sign-in page (Keycloak) the
- * way a browser does, with the e-mail and password the editor asks the user for
- * (login), and keeps the session's cookies for the rest of the run. The password is
- * sent only to the sign-in page's own address on dgterritorio.gov.pt, over https,
- * and kept in memory only. Each request is a Web.exchange (it follows the redirects
- * itself, keeping the cookies), so a cancel stops it and a busy answer is waited
- * out. Without the editor's window code (the track checker reaches utils.geo, see
- * utils.check.ImportGuard).
+ * way a browser does, with the e-mail and password the editor, or the import
+ * command, asks the user for (login), and keeps the session's cookies for the rest
+ * of the run. The password is sent only to the sign-in page's own address on
+ * dgterritorio.gov.pt, over https, and kept in memory only (unless the user has it
+ * saved on this computer, login.accepted). Each request is a Web.exchange (it
+ * follows the redirects itself, keeping the cookies), so a cancel stops it and a
+ * busy answer is waited out. Without the editor's window code (the track checker
+ * reaches utils.geo, see utils.check.ImportGuard).
  */
 public final class Dgt
 {
@@ -28,6 +29,11 @@ public final class Dgt
 	public static String	search		= "https://cdd.dgterritorio.gov.pt/dgt-be/v1/search";
 	/** where the account is made */
 	public static final String	REGISTER	= "https://cdd.dgterritorio.gov.pt";
+	/**
+	 * what the account's saved as on this computer when the user asks (utils.SavedLogin),
+	 * by the editor and the import command alike: each signs in with the other's
+	 */
+	public static final String	SAVED_AS	= "DgtAccount";
 
 	/** asks the user for the account: e-mail and password, or null if they won't sign in */
 	public interface Login

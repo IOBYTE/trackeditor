@@ -28,7 +28,7 @@ import utils.check.TrackLoader;
 import utils.circuit.Georeference;
 
 /**
- * Fits a track's pit lane to OpenStreetMap's outline (gui.PitLaneFit, the pits
+ * Fits a track's pit lane to OpenStreetMap's outline (PitLaneFit, the pits
  * dialog's Fit the Lane) in memory, prints what it did, and checks the track
  * before and after: it fails when the fit leaves the checker anything new but
  * the pit boxes' texture notes (where the last pit and the finish line fall).
@@ -56,7 +56,7 @@ public class LaneFitCheck
 		}
 		String barriers = features.isFile() ? new String(Files.readAllBytes(features.toPath()), "UTF-8") : null;
 		OsmPits.Proposal p = OsmPits.propose(t, frame, new String(Files.readAllBytes(raceways.toPath()), "UTF-8"), barriers);
-		gui.PitLaneFit.Result r = gui.PitLaneFit.fit(t, p, frame, barriers);
+		PitLaneFit.Result r = PitLaneFit.fit(t, p, frame, barriers);
 		System.out.println(dir.getName() + ":");
 		System.out.println(r.report());
 		if (r.problem != null)
@@ -87,7 +87,7 @@ public class LaneFitCheck
 		LoadedTrack settings = new LoadedTrack(GameType.CARS_SPORTS_RACING, "", "");
 		settings.setVariableBorderWidthPreference(true);
 		LoadedTrack t = TrackLoader.load(new File(dir, dir.getName() + ".xml"), settings, (ti, m, e) -> {});
-		gui.PitLaneFit.reshape(t);
+		PitLaneFit.reshape(t);
 		return t;
 	}
 }

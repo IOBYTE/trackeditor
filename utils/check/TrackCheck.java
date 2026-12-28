@@ -175,9 +175,7 @@ public final class TrackCheck
 	private String					binOption		= null;
 	private boolean					noPrefs			= false;
 	private boolean					checkDefaultObjectsOption	= false;
-	private boolean					variableBordersOption		= false;
-	/** the option's name as given: --variable-width or --variable-borders */
-	private String					variableBordersName			= "--variable-width";
+	private boolean					experimentalOption			= false;
 	private boolean					trackgen		= false;
 	// how long trackgen may take for a track before it's stopped, 0 for as long as it takes
 	private long					trackgenTimeout	= 300;
@@ -392,11 +390,9 @@ public final class TrackCheck
 				noValue(name, value);
 				checkDefaultObjectsOption = true;
 				break;
-			case "--variable-borders":
-			case "--variable-width":
+			case "--experimental":
 				noValue(name, value);
-				variableBordersOption = true;
-				variableBordersName = name;
+				experimentalOption = true;
 				break;
 			case "--show":
 				for (String kind : (value != null ? value : next(args, ++i, name)).split(","))
@@ -544,10 +540,10 @@ public final class TrackCheck
 		// experimental, and only CSR's track loader reads them
 		if (game == GameType.CARS_SPORTS_RACING)
 		{
-			if (variableBordersOption)
+			if (experimentalOption)
 			{
 				variableBorderWidth = true;
-				settings.add("Variable-width track and borders: yes (" + variableBordersName + ")");
+				settings.add("Variable-width track and borders: yes (--experimental)");
 			}
 			else if (preferences != null && preferences.getBoolean(VARIABLE_BORDER_WIDTH, false))
 			{
@@ -555,9 +551,9 @@ public final class TrackCheck
 				settings.add("Variable-width track and borders: yes (the editor's preferences)");
 			}
 		}
-		else if (variableBordersOption)
+		else if (experimentalOption)
 		{
-			err.println(slashes(variableBordersName + " isn't used: it's for CSR's version 4 tracks (the track's and the borders' start and end widths)"));
+			err.println(slashes("--experimental isn't used: it's for CSR's version 4 tracks (the track's and the borders' start and end widths)"));
 		}
 
 		if (trackgen)
@@ -1511,18 +1507,18 @@ public final class TrackCheck
 			+ "                       stop trackgen when it takes longer for a track (default: 300;" + n
 			+ "                       0: no limit). The track's closure isn't checked then" + n
 			+ "  --show KINDS         also report messages Check hides at first: saving (what saving" + n
-			+ "                       changes), png (converting textures), objects (the objects'" + n
-			+ "                       models), or all; comma separated. Without saving, the" + n
-			+ "                       warnings the editor shows when it opens a track are reported" + n
-			+ "                       instead: values the game reads differently than they're" + n
-			+ "                       written, and keys in their section more than once" + n
+			+ "                       changes, and what the game doesn't read), png (converting" + n
+			+ "                       textures), objects (the objects' models), or all; comma" + n
+			+ "                       separated. Without saving, the warnings the editor shows" + n
+			+ "                       when it opens a track are reported instead: values the game" + n
+			+ "                       reads differently than they're written, and keys in their" + n
+			+ "                       section more than once" + n
 			+ "  --check-default-objects" + n
 			+ "                       check the default objects' models too (default: the editor's" + n
 			+ "                       preference)" + n
-			+ "  --variable-width, --variable-borders" + n
-			+ "                       CSR: the track (each side of its center line) and its borders" + n
-			+ "                       can have a start and an end width (experimental; default: the" + n
-			+ "                       editor's preference)" + n
+			+ "  --experimental       CSR: the experimental mode, where the track (each side of its" + n
+			+ "                       center line) and its borders can have a start and an end" + n
+			+ "                       width (default: the editor's preference)" + n
 			+ n
 			+ "Output:" + n
 			+ "  --format FORMAT      text (default), or github: annotations for GitHub Actions," + n

@@ -957,6 +957,13 @@ public class Track3DWindow extends JFrame
 		double[] saved = null;
 		if (newTrack)
 		{
+			// driving, playing the cameras or looking around was on the track before:
+			// stopped, so the camera goes where the new track is seen from, not back
+			// to where it was on the old one
+			playButton.setSelected(false);
+			driveButton.setSelected(false);
+			lookButton.setSelected(false);
+			player.trackReplaced();
 			// as it was last shown, else with its raceline layer when its road names one
 			saved = parseViewState(editorFrame.get3DView());
 			racelineButton.setSelected(saved != null ? saved[6] != 0 : TrackScene.namesRaceline(editorFrame));
@@ -974,7 +981,10 @@ public class Track3DWindow extends JFrame
 			else
 				renderer.camera.fit(mesh, renderer.getHeightScale(), false);
 		}
-		shownTrack = track;
+		// shown once it has a road to look at: a track with none yet (still being read,
+		// or a failed import's) gets its camera at the first rebuild that has one
+		if (!mesh.isEmpty() || track == null)
+			shownTrack = track;
 
 		String name = trackName();
 		setTitle(name == null ? "3D View" : "3D View — " + name);

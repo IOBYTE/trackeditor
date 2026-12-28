@@ -58,6 +58,38 @@ public class ImageSectionCheck
 				sources += roundTrip(job, s, null, BackgroundImageJob.PROJECTIONS.get(0), 50, 0.25, "background.jpg");
 			check(sources.isEmpty(), "every image source (" + Imagery.sources().size()
 				+ "): the section's names known, once each, in order, and read back", sources);
+			// NAIP: 30 cm pixels at first (it's 30 cm in some states), and found by the name it went by before
+			Imagery.Source naip = BackgroundImageJob.source("USGS NAIP, 30 to 60 cm (United States)");
+			List<CommandFile.Value> former = new ArrayList<CommandFile.Value>();
+			former.add(new CommandFile.Value("source", "USGS NAIP, about 1 m (United States)", 2));
+			OsmTrackImport.ImageSettings old = new OsmTrackImport.ImageSettings("check.ini", former);
+			check(naip != null && naip.resolution == 0.3 && job.resolution(naip, 50) == 0.3 && old.problems.isEmpty() && naip.equals(old.source),
+				"NAIP: its finest pixels 0.3 m, asked for at first; a command file naming it as it was (about 1 m) still finds it",
+				naip == null ? "no NAIP" : naip.resolution + " m, " + job.resolution(naip, 50) + " m at first; " + old.problems + " " + old.source);
+			// the regions' own sources: each the first at a track in it, before the wider ones
+			// round it (NAIP, France's, Sentinel-2); Misano's from AGEA's where Emilia-Romagna's
+			// own 2022 flight has none (the sources after it, in turn)
+			String firsts = "";
+			Object[][] tracks = { { 49.32971, 8.57428, "LGL DOP20" }, { 50.33083, 6.94206, "LVermGeo DOP20" }, { 51.53432, 13.93212, "LGB DOP20" },
+				{ 50.79164, 12.68868, "GeoSN DOP20" }, { 44.34099, 11.71190, "Regione Emilia-Romagna orthophoto 2022" },
+				{ 43.99938, 11.37236, "Regione Toscana" }, { 41.92672, -73.37983, "CT ECO" }, { 42.23609, -72.24402, "MassGIS" },
+				{ 42.33638, -76.92505, "NYS orthophoto" }, { 40.68901, -82.63636, "OSIP" }, { 36.56245, -79.20635, "VBMP" },
+				{ 45.30431, -76.67128, "Ontario Imagery" }, { 46.18757, -74.61144, "MRNF" }, { 45.50485, -73.52991, "MRNF" },
+				{ 48.58, 7.75, "IGN BD ORTHO" }, { 34.14594, -83.81493, "USGS NAIP" }, { 52.83058, -1.37479, "Sentinel-2" } };
+			for (Object[] t : tracks)
+			{
+				Imagery.Source best = Imagery.best((Double) t[0], (Double) t[1]);
+				if (!best.name.startsWith((String) t[2]))
+					firsts += " " + t[0] + ", " + t[1] + ": " + best.name + ";";
+			}
+			List<Imagery.Source> all = Imagery.sources();
+			int misano = all.indexOf(Imagery.best(43.96147, 12.68363)), agea = -1;
+			for (int k = misano + 1; k < all.size() && agea < 0; k++)
+				if (all.get(k).covers(43.96147, 12.68363))
+					agea = k;
+			if (agea < 0 || !all.get(agea).name.contains("AGEA 2023"))
+				firsts += " Misano's next: " + (agea < 0 ? "none" : all.get(agea).name);
+			check(firsts.isEmpty(), "the regions' own sources first at their tracks (" + tracks.length + "), Misano's next AGEA's 2023", firsts);
 			String owns = "";
 			for (String c : BackgroundImageJob.PROJECTIONS)
 				owns += roundTrip(job, null, own.getPath(), c, 37.5, 1.25, "my image.jpg");

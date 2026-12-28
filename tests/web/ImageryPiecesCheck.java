@@ -45,9 +45,14 @@ import com.sun.net.httpserver.HttpServer;
  * beside that when asked for coarser than its full resolution: at 0.3 m its pieces
  * with the placeholder asked for again at that and made smaller (the strip comes),
  * at 0.22 m none; where it has no image, holes, filled from the next source
- * (Imagery.fillHoles), the rest left as it was. And that turning one picture (the
- * user's own, or a tile source's) gives the same image as going through every
- * pixel.
+ * (Imagery.fillHoles), the rest left as it was. Then from a WMS of a region
+ * (Imagery.Wms) with no image outside it, white there unless asked for PNG with no
+ * color there, and from an image server of it the same (Imagery.Export.clears,
+ * PNG32 and transparent): its coarse map of the area asked for once, its pieces inside the
+ * region as JPEG, those the region's edge crosses as PNG with no color outside it,
+ * those wholly outside not asked for; no white in the image, holes outside the
+ * region, filled from the next source. And that turning one picture (the user's
+ * own, or a tile source's) gives the same image as going through every pixel.
  *
  * Usage: ImageryPiecesCheck. Exit codes: 0 all ok, 1 a check failed, 2 it couldn't
  * run. It takes about a minute and a few hundred MB.
@@ -90,6 +95,17 @@ public class ImageryPiecesCheck
 	private static final AtomicInteger	fine		= new AtomicInteger();
 	/** the next source's red and blue */
 	private static final int			NEXT		= 7 << 16 | 100;
+	/** where the WMS has an image (Web Mercator m): west of this */
+	private static volatile double		regionEast;
+	/**
+	 * the WMS's requests: as JPEG; as PNG with no color where it has none, and of
+	 * those its coarse map (Imagery.Wms.GAPS pixels across or down at most); in
+	 * another format
+	 */
+	private static final AtomicInteger	asJpeg		= new AtomicInteger(), asClear = new AtomicInteger(), coarseMaps = new AtomicInteger(),
+		otherFormat = new AtomicInteger();
+	/** the WMS's color where it has no image, unless asked for none */
+	private static final int			WHITE		= 0xFFFFFF;
 
 	/** none made: its checks are static */
 	private ImageryPiecesCheck()
@@ -186,6 +202,58 @@ public class ImageryPiecesCheck
 					rgb[j * w + i] = color(box[0] + (i + 0.5) * sx, box[3] - (j + 0.5) * sy) & 0x00FF00 | NEXT;
 			return rgb;
 		}));
+		// a WMS of a region (west of regionEast) with no image outside it: white there, unless
+		// asked for PNG with no color there (TRANSPARENT). It answers PNG either way, so the
+		// colors come as made
+		server.createContext("/wms", x -> {
+			double[] box = new double[4];
+			int w = 0, h = 0;
+			String format = "";
+			boolean clear = false;
+			for (String kv : x.getRequestURI().getRawQuery().split("&"))
+			{
+				String[] p = kv.split("=", 2);
+				String v = URLDecoder.decode(p[1], "UTF-8");
+				if (p[0].equals("BBOX"))
+					for (int k = 0; k < 4; k++)
+						box[k] = Double.parseDouble(v.split(",")[k]);
+				else if (p[0].equals("WIDTH"))
+					w = Integer.parseInt(v);
+				else if (p[0].equals("HEIGHT"))
+					h = Integer.parseInt(v);
+				else if (p[0].equals("FORMAT"))
+					format = v;
+				else if (p[0].equals("TRANSPARENT"))
+					clear = v.equals("TRUE");
+			}
+			regionImage(x, box, w, h, format.equals("image/jpeg") && !clear, format.equals("image/png") && clear);
+		});
+		// the same region's image server (an ArcGIS export): white where it has no image, unless
+		// asked for PNG32 with no color there (transparent)
+		server.createContext("/regionExport", x -> {
+			double[] box = new double[4];
+			int w = 0, h = 0;
+			String format = "";
+			boolean clear = false;
+			for (String kv : x.getRequestURI().getRawQuery().split("&"))
+			{
+				String[] p = kv.split("=", 2);
+				String v = URLDecoder.decode(p[1], "UTF-8");
+				if (p[0].equals("bbox"))
+					for (int k = 0; k < 4; k++)
+						box[k] = Double.parseDouble(v.split(",")[k]);
+				else if (p[0].equals("size"))
+				{
+					w = Integer.parseInt(v.split(",")[0]);
+					h = Integer.parseInt(v.split(",")[1]);
+				}
+				else if (p[0].equals("format"))
+					format = v;
+				else if (p[0].equals("transparent"))
+					clear = v.equals("true");
+			}
+			regionImage(x, box, w, h, format.equals("jpg") && !clear, format.equals("png32") && clear);
+		});
 		server.start();
 		Imagery.Export export = new Imagery.Export("test", "test", 0.15, "http://127.0.0.1:" + server.getAddress().getPort() + "/export", (la, lo) -> true);
 		try
@@ -202,6 +270,8 @@ public class ImageryPiecesCheck
 			Imagery.Export next = new Imagery.Export("next", "next's credit", 0.6, at + "/fallback", (la, lo) -> true);
 			holes(first, next, 0.3);
 			holes(first, next, 0.22);
+			wms(new Imagery.Wms("region", "region's credit", 0.15, at + "/wms", "ortho", (la, lo) -> true), next, 0.22);
+			wms(new Imagery.Export("region's export", "its credit", 0.15, at + "/regionExport", (la, lo) -> true).clears(), next, 0.22);
 		}
 		finally
 		{
@@ -377,6 +447,132 @@ public class ImageryPiecesCheck
 		is(String.format(Locale.US, "%s: the holes filled from the next source (%d holes left): %d of %d pixels its; the strip %d of %d the first's; "
 			+ "elsewhere %d of %d", size, warp.holes(), block[3], block[0], strip[1], strip[0], rest[1], rest[0]),
 			warp.holes() == 0 && filled.size() == 1 && asked.size() == 1 && block[3] == block[0] && all(strip) && all(rest));
+	}
+
+	/**
+	 * A WMS of a region, or an image server (an ArcGIS export) that says it can send
+	 * no color where it has none (Imagery.Export.clears), with no image outside it:
+	 * its coarse map of the area's box (Imagery.Export.GAPS pixels) asked for once;
+	 * its pieces inside the region as JPEG, those the region's edge crosses as PNG
+	 * with no color outside it, those wholly outside not asked for; no white (its color outside when asked for JPEG) in the
+	 * image, holes outside the region, filled from the next source
+	 * (Imagery.fillHoles), the region's left as it was.
+	 *
+	 * @param first the WMS, or the image server
+	 * @param next the next source
+	 * @param res the image's pixels, m
+	 * @throws IOException when the image can't be had
+	 */
+	private static void wms(Imagery.Export first, Imagery.Export next, double res) throws IOException
+	{
+		int width = (int) Math.ceil(WIDE / res), height = (int) Math.ceil(HIGH / res);
+		Imagery.Warp warp = new Imagery.Warp(FRAME, LEFT, TOP, res, width, height);
+		double[] box = box(warp.outline());
+		double[] sw = Imagery.WEB_MERCATOR.project(box[0], box[1]), ne = Imagery.WEB_MERCATOR.project(box[2], box[3]);
+		regionEast = sw[0] + 0.4 * (ne[0] - sw[0]);
+		asJpeg.set(0);
+		asClear.set(0);
+		coarseMaps.set(0);
+		otherFormat.set(0);
+		int[] pieces = { 0 };
+		first.fetch(warp.outline(), res, warp, (done, of) -> {
+			pieces[0] = of;
+			return true;
+		});
+		String size = String.format(Locale.US, "%s at %.2f m", first instanceof Imagery.Wms ? "WMS" : "image server", res);
+		int clearPieces = asClear.get() - coarseMaps.get(), unasked = pieces[0] - asJpeg.get() - clearPieces;
+		is(String.format(Locale.US, "%s: its coarse map asked for %d time(s); %d pieces: %d as JPEG, %d as PNG with no color where it has none, "
+			+ "%d not asked for (none of the region's), %d in another format", size, coarseMaps.get(), pieces[0], asJpeg.get(), clearPieces, unasked,
+			otherFormat.get()), coarseMaps.get() == 1 && asJpeg.get() > 0 && clearPieces > 0 && unasked > 0 && otherFormat.get() == 0);
+		int[] in = new int[5], out = new int[5];
+		region(warp.image(null), res, in, out);
+		is(String.format(Locale.US, "%s: in the region %d of %d pixels its; outside it %d of %d holes (%d holes in all); %d white", size, in[1], in[0],
+			out[2], out[0], warp.holes(), in[4] + out[4]), all(in) && out[2] == out[0] && in[4] + out[4] == 0);
+		List<Imagery.Source> filled = Imagery.fillHoles(warp, first, java.util.Arrays.<Imagery.Source> asList(first, next), res, null, null);
+		in = new int[5];
+		out = new int[5];
+		region(warp.image(null), res, in, out);
+		is(String.format(Locale.US, "%s: the holes filled from the next source (%d holes left): outside the region %d of %d pixels its; in it %d of %d "
+			+ "the first's; %d white", size, warp.holes(), out[3], out[0], in[1], in[0], in[4] + out[4]),
+			warp.holes() == 0 && filled.size() == 1 && out[3] == out[0] && all(in) && in[4] + out[4] == 0);
+	}
+
+	/**
+	 * Answers a request of the region's server (a WMS's, or an image server's): its
+	 * colors in the region; outside it white, or no color when asked for so. PNG
+	 * either way, so the colors come as made. Counted as JPEG, with no color where
+	 * it has none (and of those its coarse map), or in another format.
+	 *
+	 * @param x the exchange
+	 * @param box the image's box (Web Mercator m): x, y least, x, y most
+	 * @param w its pixels across
+	 * @param h its pixels down
+	 * @param jpeg whether it was asked for as JPEG
+	 * @param clear whether it was asked for with no color where the server has no image
+	 * @throws IOException when it can't be answered
+	 */
+	private static void regionImage(com.sun.net.httpserver.HttpExchange x, double[] box, int w, int h, boolean jpeg, boolean clear) throws IOException
+	{
+		if (jpeg)
+			asJpeg.incrementAndGet();
+		else if (clear)
+		{
+			asClear.incrementAndGet();
+			if (Math.max(w, h) <= Imagery.Export.GAPS)
+				coarseMaps.incrementAndGet();
+		}
+		else
+			otherFormat.incrementAndGet();
+		BufferedImage image = new BufferedImage(w, h, clear ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
+		double sx = (box[2] - box[0]) / w, sy = (box[3] - box[1]) / h;
+		for (int j = 0; j < h; j++)
+			for (int i = 0; i < w; i++)
+			{
+				double px = box[0] + (i + 0.5) * sx, py = box[3] - (j + 0.5) * sy;
+				image.setRGB(i, j, px < regionEast ? 0xFF000000 | color(px, py) : clear ? 0 : 0xFF000000 | WHITE);
+			}
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		ImageIO.write(image, "png", bytes);
+		x.getResponseHeaders().add("Content-Type", "image/png");
+		x.sendResponseHeaders(200, bytes.size());
+		try (OutputStream out = x.getResponseBody())
+		{
+			bytes.writeTo(out);
+		}
+	}
+
+	/**
+	 * Counts an image's pixels in the WMS's region and outside it (3 m and more from
+	 * its edge): each's count, those of the WMS's colors, the gray ones (holes), the
+	 * next source's (its red and blue) and the white ones.
+	 *
+	 * @param image the image
+	 * @param res its pixels, m
+	 * @param in counted in the region
+	 * @param out counted outside it
+	 */
+	private static void region(BufferedImage image, double res, int[] in, int[] out)
+	{
+		double margin = 3 / Math.cos(Math.toRadians(FRAME.latLon(0, 0)[0]));
+		for (int j = 0; j < image.getHeight(); j += 7)
+			for (int i = 0; i < image.getWidth(); i += 7)
+			{
+				double[] ll = FRAME.latLon(LEFT + (i + 0.5) * res, TOP - (j + 0.5) * res);
+				double x = Imagery.WEB_MERCATOR.project(ll[0], ll[1])[0];
+				int[] where = x < regionEast - margin ? in : x > regionEast + margin ? out : null;
+				if (where == null)
+					continue;
+				int c = image.getRGB(i, j) & 0xFFFFFF;
+				where[0]++;
+				if (c == GRAY)
+					where[2]++;
+				else if ((c & 0xFF00FF) == NEXT)
+					where[3]++;
+				else if (c == WHITE)
+					where[4]++;
+				else
+					where[1]++;
+			}
 	}
 
 	/**

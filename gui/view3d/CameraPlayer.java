@@ -449,6 +449,20 @@ class CameraPlayer
 		window.layoutChanged();
 	}
 
+	/**
+	 * Another track replaced the one it was on: stops, leaving the view for the
+	 * window to place on the new track, rather than going back to where it was on
+	 * the old one. A camera edit not finished yet was the old track's, so it isn't
+	 * made an undo step of the new one, and the camera in the edit panel isn't
+	 * looked for on the new track by its name.
+	 */
+	void trackReplaced()
+	{
+		pending = null;
+		edited = null;
+		setActive(false, true);
+	}
+
 	void setPlaying(boolean play)
 	{
 		if (!play)

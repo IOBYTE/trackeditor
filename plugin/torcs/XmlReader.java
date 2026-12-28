@@ -111,20 +111,36 @@ public class XmlReader
 		public final String		wrongType;
 		// why saving removes it, when it isn't just that the editor doesn't read it
 		public final String		reason;
+		// the names of the sections it's in, from the top, then its own (the path
+		// splits wrongly at a slash in a name), and their lines in the file
+		public final List<String>	names;
+		public final int[]			lines;
 
-		FileKey(int line, String path, boolean section, int keys, String wrongType)
+		FileKey(Element element, String path, boolean section, int keys, String wrongType)
 		{
-			this(line, path, section, keys, wrongType, null);
+			this(element, path, section, keys, wrongType, null);
 		}
 
-		FileKey(int line, String path, boolean section, int keys, String wrongType, String reason)
+		FileKey(Element element, String path, boolean section, int keys, String wrongType, String reason)
 		{
-			this.line = line;
+			this.line = lineOf(element);
 			this.path = path;
 			this.section = section;
 			this.keys = keys;
 			this.wrongType = wrongType;
 			this.reason = reason;
+			java.util.LinkedList<String> names = new java.util.LinkedList<String>();
+			java.util.LinkedList<Integer> lines = new java.util.LinkedList<Integer>();
+			// up to the file's own element, which has no name in the path
+			for (Element e = element; e != null && e.getParentElement() != null; e = e.getParentElement())
+			{
+				names.addFirst(e.getAttributeValue("name"));
+				lines.addFirst(lineOf(e));
+			}
+			this.names = java.util.Collections.unmodifiableList(names);
+			this.lines = new int[lines.size()];
+			for (int i = 0; i < this.lines.length; i++)
+				this.lines[i] = lines.get(i);
 		}
 	}
 
@@ -188,40 +204,39 @@ public class XmlReader
             Element child = (Element) o;
             String name = child.getAttributeValue("name");
             String childPath = path.isEmpty() ? name : path + "/" + name;
-            int line = lineOf(child);
 
             if (child.getName().equals("section"))
             {
                 if (skippedSegments.containsKey(child))
-                    unreadKeys.add(new FileKey(line, childPath, true, countKeys(child), null, skippedSegments.get(child)));
+                    unreadKeys.add(new FileKey(child, childPath, true, countKeys(child), null, skippedSegments.get(child)));
                 else if (read.contains(child) || hasRead(child))
                     findUnread(child, childPath);
                 else if (hasEarlierSection(element, child, name))
-                    unreadKeys.add(new FileKey(line, childPath, true, countKeys(child), null,
+                    unreadKeys.add(new FileKey(child, childPath, true, countKeys(child), null,
                         "is in its section more than once: the game can't load a track file with two sections of "
                         + "the same name, and the editor reads only the first, so saving removes this one"));
                 else
-                    unreadKeys.add(new FileKey(line, childPath, true, countKeys(child), null));
+                    unreadKeys.add(new FileKey(child, childPath, true, countKeys(child), null));
             }
             else if (child.getName().equals("attnum") || child.getName().equals("attstr"))
             {
                 if (read.contains(child) && typeMismatched.contains(child) && !typeMatched.contains(child))
-                    unreadKeys.add(new FileKey(line, childPath, false, 1, child.getName()));
+                    unreadKeys.add(new FileKey(child, childPath, false, 1, child.getName()));
                 else if (read.contains(child))
-                    readKeys.add(new FileKey(line, childPath, false, 1, null));
+                    readKeys.add(new FileKey(child, childPath, false, 1, null));
                 else if (ignoredKeys.containsKey(child))
-                    unreadKeys.add(new FileKey(line, childPath, false, 1, null, ignoredKeys.get(child)));
+                    unreadKeys.add(new FileKey(child, childPath, false, 1, null, ignoredKeys.get(child)));
                 else if (reportedDuplicates.contains(child))
-                    unreadKeys.add(new FileKey(line, childPath, false, 1, null,
+                    unreadKeys.add(new FileKey(child, childPath, false, 1, null,
                         "is in its section more than once: like the game, the first one is used, so saving removes this one"));
                 else
-                    unreadKeys.add(new FileKey(line, childPath, false, 1, null));
+                    unreadKeys.add(new FileKey(child, childPath, false, 1, null));
             }
             else
             {
                 // the games' parameter parser skips any other element
                 String tag = "<" + child.getName() + (name != null ? " name=\"" + name + "\"" : "") + ">";
-                unreadKeys.add(new FileKey(line, path.isEmpty() ? tag : path + "/" + tag, false, 1, null,
+                unreadKeys.add(new FileKey(child, path.isEmpty() ? tag : path + "/" + tag, false, 1, null,
                     "isn't a section, attnum or attstr, so no game reads it and saving removes it"));
             }
         }

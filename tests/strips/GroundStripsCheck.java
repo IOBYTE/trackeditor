@@ -86,7 +86,7 @@ public class GroundStripsCheck
 			before.add(m.toString());
 		List<RoadSurface.SideSurface> sides = RoadSurface.sideStrips(t, grounds);
 		RoadSurface.applySideSurfaces(t, sides);
-		gui.PitLaneFit.reshape(t);
+		utils.geo.PitLaneFit.reshape(t);
 
 		Set<String> print = new HashSet<String>();
 		for (int i = 1; i < args.length; i++)

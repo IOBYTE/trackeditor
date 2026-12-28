@@ -8,9 +8,8 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.io.File;
 import java.nio.file.Files;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -30,6 +29,7 @@ import utils.Properties;
 import utils.circuit.Georeference;
 import utils.geo.Imagery;
 import utils.geo.OsmPits;
+import utils.geo.PitsJob;
 
 /**
  * File > Import > Pits from OpenStreetMap: what OpenStreetMap has for the pits
@@ -46,9 +46,9 @@ public final class OsmPitsDialog extends JDialog
 
 	public static final String		TITLE	= "Pits from OpenStreetMap";
 	/** the step, as its saved reports' names have it (utils.Reports) */
-	public static final String		REPORT	= "OSM pits import";
+	public static final String		REPORT	= PitsJob.REPORT;
 	/** its command file's section (parameters), as its report ends with it */
-	public static final String		SECTION	= "osm pits import";
+	public static final String		SECTION	= PitsJob.SECTION;
 
 	private final EditorFrame		editorFrame;
 	private OsmPits.Proposal		proposal;
@@ -195,28 +195,27 @@ public final class OsmPitsDialog extends JDialog
 		setLocationRelativeTo(editorFrame);
 	}
 
-	/** @return why the track can't have its pits from OpenStreetMap, or null */
+	/**
+	 * Why the track can't have its pits from OpenStreetMap (PitsJob.problem).
+	 *
+	 * @param editorFrame the editor
+	 * @return why, or null when it can
+	 */
 	public static String problem(EditorFrame editorFrame)
 	{
-		String problem = BackgroundImageDialog.problem(editorFrame);
-		if (problem != null)
-			return problem;
-		if (!racewaysFile().isFile())
-			return "The track's " + utils.SourceFolder.NAME + " folder has no " + OsmImportDialog.RACEWAYS_SAVED
-				+ ": the pits are found in the raceways the track was imported from\n(File > Import > Track from OpenStreetMap keeps them there).";
-		return null;
+		return PitsJob.problem(editorFrame, Properties.getInstance().getPath());
 	}
 
 	/** @return the raceways the track was imported from, kept in its source folder */
 	private static File racewaysFile()
 	{
-		return utils.SourceFolder.file(Properties.getInstance().getPath(), OsmImportDialog.RACEWAYS_SAVED);
+		return PitsJob.raceways(Properties.getInstance().getPath());
 	}
 
 	/** @return the features' download (buildings, walls), kept in the track's source folder */
 	private static File featuresFile()
 	{
-		return utils.SourceFolder.file(Properties.getInstance().getPath(), OsmFeaturesDialog.SAVED);
+		return PitsJob.features(Properties.getInstance().getPath());
 	}
 
 	/** a row: its name, field, unit, where it is (for a place along the lap) and where its value is from */
@@ -261,11 +260,7 @@ public final class OsmPitsDialog extends JDialog
 		File raceways = racewaysFile(), features = featuresFile();
 		try
 		{
-			Georeference geo = editorFrame.getTrackData().getGeoreference();
-			Imagery.Frame frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
-			editorFrame.getTrackData().calculateSegmentValues(editorFrame);
-			proposal = OsmPits.propose(editorFrame, frame, new String(Files.readAllBytes(raceways.toPath()), "UTF-8"),
-				features.isFile() ? new String(Files.readAllBytes(features.toPath()), "UTF-8") : null);
+			proposal = PitsJob.find(editorFrame, raceways, features);
 		}
 		catch (Exception e)
 		{
@@ -276,26 +271,15 @@ public final class OsmPitsDialog extends JDialog
 			preview();
 			return;
 		}
-		SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-		status.setText("From the raceways downloaded " + date.format(new Date(raceways.lastModified())) + (features.isFile()
-			? " and the features downloaded " + date.format(new Date(features.lastModified())) : " (no features' download: no buildings or pit wall looked for)")
-			+ ", in the track's " + utils.SourceFolder.NAME + " folder.");
+		status.setText(PitsJob.status(raceways, features));
 		reportArea.setText(proposal.report());
 		reportArea.setCaretPosition(0);
 		OsmPits.Proposal p = proposal;
 		// only with enough to go on: a lane beside the track with an outline, and an
 		// entry or exit attached to the track as OpenStreetMap has them (none made up)
 		// (the entry where the outline starts to split from the track, the exit where it finishes merging with it)
-		boolean entryAttached = p.entryAttached && !p.entryMadeUp, exitAttached = p.exitAttached && !p.exitMadeUp;
-		boolean entryOk = entryAttached && p.entryFromOutline, exitOk = exitAttached && p.exitFromOutline;
-		String why = p.side == null ? "OpenStreetMap has no pit lane beside the track."
-			: !p.pitsAttached ? "The pit lane beside the pits is detached from the track as OpenStreetMap has it: the games have pits only on the track's side."
-			: p.outline == null ? "OpenStreetMap has no outline for the pit lane: no area tagged as the pit lane, and no road's surface (area:highway=raceway) "
-				+ "around it that isn't the track's too. Nor is there enough to make one from: an area in front of the garages, or the pit buildings, beside "
-				+ "the pits. Without one, there isn't enough to go on."
-			: !entryOk && !exitOk ? "Neither the pit lane's entry nor its exit can be used: its entry " + whyNot(entryAttached, "before") + ", and its exit "
-				+ whyNot(exitAttached, "after") + "."
-			: null;
+		boolean entryOk = PitsJob.entryOk(p), exitOk = PitsJob.exitOk(p);
+		String why = PitsJob.unusable(p);
 		usable = why == null;
 		unusable = why;
 		if (!usable)
@@ -311,11 +295,9 @@ public final class OsmPitsDialog extends JDialog
 		enableValues(true);
 		entryField.setEnabled(entryOk);
 		exitField.setEnabled(exitOk);
-		found = new String[] { entryOk ? along(p.entry) : "", along(p.pitsStart()), along(p.pitsEnd()), exitOk ? along(p.exit) : "", size(p.laneWidth),
-			p.pits > 0 ? Integer.toString(p.pits) : "", size(OsmPits.PIT_LENGTH), size(p.speedLimit) };
+		found = PitsJob.found(p);
 		if (!entryOk || !exitOk)
-			tell("The pit lane's " + (entryOk ? "exit " + whyNot(exitAttached, "after") : "entry " + whyNot(entryAttached, "before")) + ", so it's left out: only its "
-				+ (entryOk ? "entry" : "exit") + " is used.\n\nSee the dialog's report for what OpenStreetMap has.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+			tell(PitsJob.leftOut(p) + "\n\nSee the dialog's report for what OpenStreetMap has.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
 		filling = true;
 		sideCombo.setSelectedItem(p.side);
 		filling = false;
@@ -324,13 +306,6 @@ public final class OsmPitsDialog extends JDialog
 
 	/** whether the values can be used: a lane with an outline and an attached entry or exit */
 	private boolean	usable;
-
-	/** @return why an entry or exit can't be used: it's detached, or the outline doesn't meet the track there ("before" or "after" the pits) */
-	private static String whyNot(boolean attached, String where)
-	{
-		return attached ? "isn't known well enough (the outline doesn't meet the track " + where + " the pits)"
-			: "is detached from the track as OpenStreetMap has it";
-	}
 
 	/** says something in a popup, once the dialog is showing */
 	private void tell(String message, int type)
@@ -372,19 +347,19 @@ public final class OsmPitsDialog extends JDialog
 		utils.Reports.Found before = checked();
 		boolean wasModified = editorFrame.documentIsModified;
 		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame, editorFrame::redrawCircuit);
-		gui.PitLaneFit.Result r;
+		utils.geo.PitLaneFit.Result r;
 		try
 		{
 			if (features.isFile())
 				barriers = new String(Files.readAllBytes(features.toPath()), "UTF-8");
 			Georeference geo = editorFrame.getTrackData().getGeoreference();
 			Imagery.Frame frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
-			r = gui.PitLaneFit.fit(editorFrame, p, frame, barriers);
+			r = utils.geo.PitLaneFit.fit(editorFrame, p, frame, barriers);
 		}
 		catch (Exception e)
 		{
 			e.printStackTrace();
-			r = new gui.PitLaneFit.Result();
+			r = new utils.geo.PitLaneFit.Result();
 			r.problem = "The pit lane couldn't be fitted: " + e;
 		}
 		if (r.problem != null)
@@ -469,13 +444,13 @@ public final class OsmPitsDialog extends JDialog
 
 	/**
 	 * Every value Fit the Lane uses, as a command file's section ("[osm pits import]",
-	 * CommandSection): the downloads it fits to, from the track's source folder (the
-	 * raceways; the barriers, the features' download, when there is one), how many
-	 * pits and the speed limit, each with where it's from in a comment. The rest
-	 * (the side, the entry, the pits' start and end, the exit, the lane's width, the
-	 * pit length) Fit the Lane takes from OpenStreetMap itself, not from the dialog:
-	 * they're in comments, as the dialog shows them. A control this leaves out is
-	 * named in a comment at the end, so it's not missed.
+	 * PitsJob.section, CommandSection): the downloads it fits to, from the track's
+	 * source folder (the raceways; the barriers, the features' download, when there
+	 * is one), how many pits and the speed limit, each with where it's from in a
+	 * comment. The rest (the side, the entry, the pits' start and end, the exit, the
+	 * lane's width, the pit length) Fit the Lane takes from OpenStreetMap itself, not
+	 * from the dialog: they're in comments, as the dialog shows them. A control this
+	 * leaves out is named in a comment at the end, so it's not missed.
 	 *
 	 * @param pits how many pits, 0 for none known
 	 * @param speed the speed limit, km/h, NaN for none
@@ -485,41 +460,39 @@ public final class OsmPitsDialog extends JDialog
 	private String parameters(int pits, double speed, boolean used)
 	{
 		CommandSection section = new CommandSection(this, SECTION);
-		section.comment(used ? "the values the last Fit the Lane used: a command line fits the pits again with them"
-			: "the values Fit the Lane would use (it hasn't been run since the dialog opened): a command line fits the pits with them");
 		File raceways = racewaysFile(), features = featuresFile();
-		section.line("raceways", utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED);
-		section.comment("in the track's folder: the pit lane, its outline and the pit buildings" + downloaded(raceways));
-		if (features.isFile())
+		PitsJob.section(new utils.CommandFile.Section()
 		{
-			section.line("barriers", utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED);
-			section.comment("in the track's folder: the pit wall and guard rails" + downloaded(features));
-		}
-		else
-			section.comment("barriers: none (no features' download), so no pit wall or guard rails are looked for");
-		section.control("pits", pitsField, pits > 0 ? Integer.toString(pits) : "");
-		section.comment("how many" + from(pitsFrom, pits <= 0 ? "none known" : ""));
-		section.control("speed limit", speedField, size(speed));
-		section.comment("km/h, empty for none" + from(speedFrom, ""));
-		section.comment("the rest Fit the Lane takes from OpenStreetMap itself, as the dialog shows it:");
-		section.comment(values(pitsField, speedField).replaceFirst("^The pits as they are here:\\R", "").replaceAll("(?m)^[ \\t]+", "").trim());
-		section.hidden(sideCombo, entryField, startField, endField, exitField, laneWidthField, pitLengthField);
+			@Override
+			public void line(String name, Object value)
+			{
+				section.line(name, value);
+			}
+
+			@Override
+			public void comment(String comment)
+			{
+				section.comment(comment);
+			}
+
+			@Override
+			public void control(String name, String control, Object value)
+			{
+				section.covered(control);
+				section.line(name, value);
+			}
+
+			@Override
+			public void hidden(String... controls)
+			{
+				section.covered(controls);
+			}
+		}, used, utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED, raceways,
+			features.isFile() ? utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED : null, features, pits, pitsFrom.getText(), speed,
+			speedFrom.getText(), values(pitsField, speedField));
 		// (not settings: what OpenStreetMap has, in words, and whether it's shown on the map)
 		section.covered("reportArea", "showCheck");
 		return section.finish();
-	}
-
-	/** @return ", downloaded" and the file's date, as the dialog says it; ": not there" for none */
-	private static String downloaded(File file)
-	{
-		return file.isFile() ? ", downloaded " + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(file.lastModified())) : ": not there";
-	}
-
-	/** @return ": " and where a value is from, as the dialog says it (else otherwise); empty for neither */
-	private static String from(JLabel from, String otherwise)
-	{
-		String text = from.getText().trim();
-		return !text.isEmpty() ? ": " + text : !otherwise.isEmpty() ? ": " + otherwise : "";
 	}
 
 	/**
@@ -535,16 +508,11 @@ public final class OsmPitsDialog extends JDialog
 	{
 		utils.Reports.Found now = checked();
 		utils.Reports.Changes changed = checkedBeforeFit != null ? utils.Reports.changes(checkedBeforeFit, now) : null;
-		String shown = status.getText() + "\n\n" + values() + "\n" + (fitted != null ? fitted.trim() : "Fit the Lane hasn't been run since the dialog opened.")
-			+ "\n\nCheck: " + now.messages.size() + (now.messages.size() == 1 ? " message" : " messages")
-			+ (changed != null ? String.format(Locale.US, ", %s new since the fit, %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
-				changed.gone.isEmpty() ? "none" : changed.gone.size() + "") : "")
-			+ " (Save report lists them).";
 		String found = proposal != null ? proposal.report() : "Nothing: the pits couldn't be looked for.";
 		String parameters = fitParameters != null ? fitParameters : parameters(pitsToUse(proposal), speedToUse(proposal), false);
-		String text = shown + "\n\nCheck: " + utils.Reports.check(now.messages) + (changed != null ? changed.lines("the fit") : "")
-			+ "\nWhat OpenStreetMap has\n" + found.replaceAll("(?m)^", "  ") + "\n"
-			+ "\nTo run it again (a command file's section)\n\n" + parameters;
+		String[] report = PitsJob.report(status.getText(), values(), fitted != null ? fitted : "Fit the Lane hasn't been run since the dialog opened.", now, changed,
+			found, parameters);
+		String shown = report[0], text = report[1];
 		boolean warn = !usable || fitted != null && fitted.startsWith("Fit the Lane didn't");
 		ReportDialog.show(this, TITLE, shown, warn ? javax.swing.JOptionPane.WARNING_MESSAGE : javax.swing.JOptionPane.INFORMATION_MESSAGE,
 			Properties.getInstance().getPath(), REPORT, reportName(), () -> text);
@@ -560,28 +528,23 @@ public final class OsmPitsDialog extends JDialog
 	 */
 	private String values(JTextField... leftOut)
 	{
-		if (proposal == null)
-			return "The pits couldn't be looked for.\n";
-		if (!usable)
-			return "The pits can't be had from OpenStreetMap: " + unusable + "\n";
-		StringBuilder b = new StringBuilder("The pits as they are here:\n");
-		b.append("  Side: ").append(sideCombo.getSelectedItem()).append(" (").append(sideFrom.getText()).append(")\n");
-		String[] names = { "Entry", "Pits start", "Pits end", "Exit", "Lane width", "Pits", "Pit length", "Speed limit" };
-		String[] units = { " m along the lap", " m along the lap", " m along the lap", " m along the lap", " m", "", " m", " km/h" };
-		JLabel[] wheres = { entryWhere, startWhere, endWhere, exitWhere, null, null, null, null };
+		JLabel[] whereLabels = { entryWhere, startWhere, endWhere, exitWhere, null, null, null, null };
 		JTextField[] fields = fields();
-		JLabel[] froms = froms();
+		JLabel[] fromLabels = froms();
+		String[] values = new String[fields.length], wheres = new String[fields.length], froms = new String[fields.length];
+		List<Integer> out = new ArrayList<Integer>();
 		for (int i = 0; i < fields.length; i++)
 		{
+			values[i] = fields[i].getText();
+			wheres[i] = whereLabels[i] == null ? null : whereLabels[i].getText();
+			froms[i] = fromLabels[i].getText();
 			if (java.util.Arrays.asList(leftOut).contains(fields[i]))
-				continue;
-			String value = fields[i].getText().trim();
-			b.append("  ").append(names[i]).append(": ").append(value.isEmpty() ? "none" : value + units[i]);
-			if (wheres[i] != null && !wheres[i].getText().isEmpty())
-				b.append(", ").append(wheres[i].getText());
-			b.append(" (").append(froms[i].getText()).append(")\n");
+				out.add(i);
 		}
-		return b.toString();
+		int[] left = new int[out.size()];
+		for (int i = 0; i < left.length; i++)
+			left[i] = out.get(i);
+		return PitsJob.values(proposal, String.valueOf(sideCombo.getSelectedItem()), sideFrom.getText(), values, wheres, froms, left);
 	}
 
 	/**
@@ -628,7 +591,7 @@ public final class OsmPitsDialog extends JDialog
 			return;
 		JTextField[] fields = fields();
 		JLabel[] froms = froms();
-		String[] origins = usable ? origins(p) : new String[fields.length];
+		String[] origins = usable ? PitsJob.origins(p) : new String[fields.length];
 		for (int i = 0; i < fields.length; i++)
 		{
 			boolean same = found != null && fields[i].getText().trim().equals(found[i] == null ? "" : found[i]);
@@ -642,7 +605,7 @@ public final class OsmPitsDialog extends JDialog
 				|| fields[i] == endField || fields[i] == exitField || number(text) > 0));
 			fields[i].setBackground(ok ? UIManager.getColor("TextField.background") : new Color(0xFF, 0xD0, 0xD0));
 		}
-		sideFrom.setText(!usable ? sideFrom.getText() : p.side.equals(sideCombo.getSelectedItem()) ? "OpenStreetMap: where most of the lane is" : "typed in");
+		sideFrom.setText(!usable ? sideFrom.getText() : p.side.equals(sideCombo.getSelectedItem()) ? PitsJob.sideOrigin() : "typed in");
 		JLabel[] wheres = { entryWhere, startWhere, endWhere, exitWhere };
 		JTextField[] places = { entryField, startField, endField, exitField };
 		for (int i = 0; i < places.length; i++)
@@ -651,25 +614,6 @@ public final class OsmPitsDialog extends JDialog
 			wheres[i].setText(!usable || Double.isNaN(a) ? "" : p.where(a));
 		}
 		preview();
-	}
-
-	/** @return where each value is from, as OpenStreetMap gave it, in the fields' order */
-	private static String[] origins(OsmPits.Proposal p)
-	{
-		String entry = p.entryFromOutline && p.outlineMade ? "OpenStreetMap: where the lane leaves the track" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
-			: p.entryFromOutline ? "OpenStreetMap: where the outline starts to split" + (p.entryNode != 0 ? " (node " + p.entryNode + ")" : "")
-			: p.entryMadeUp ? "made up: a ramp to where the lane is attached"
-			: p.entryBranch != null ? "OpenStreetMap: " + p.entryBranch + (p.entryNode != 0 ? ", node " + p.entryNode : "") + " (the lane's own is detached)"
-			: p.entryNode != 0 ? "OpenStreetMap: node " + p.entryNode + ", shared with the track" : "OpenStreetMap: the lane's first point";
-		String exit = p.exitFromOutline && p.outlineMade ? "OpenStreetMap: where the lane joins the track" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
-			: p.exitFromOutline ? "OpenStreetMap: where the outline finishes merging" + (p.exitNode != 0 ? " (node " + p.exitNode + ")" : "")
-			: p.exitMadeUp ? "made up: a ramp from where the lane is attached"
-			: p.exitNode != 0 ? "OpenStreetMap: node " + p.exitNode + ", shared with the track" : "OpenStreetMap: the lane's last point";
-		boolean buildings = !Double.isNaN(p.buildingsStart);
-		String place = buildings ? "OpenStreetMap: the pit buildings" : "OpenStreetMap: where the lane runs alongside";
-		return new String[] { entry, place, place, exit, p.laneWidthMapped ? "OpenStreetMap: its width tag" : "default: OpenStreetMap doesn't say",
-			p.pits > 0 ? "OpenStreetMap: the pit buildings" : "OpenStreetMap has no pit buildings", "default", Double.isNaN(p.speedLimit)
-				? "OpenStreetMap doesn't say" : "OpenStreetMap: its maxspeed tag" };
 	}
 
 	/** shows the lane and the places on the 2D view (or nothing, when Show on the map is off) */
@@ -722,31 +666,25 @@ public final class OsmPitsDialog extends JDialog
 		super.dispose();
 	}
 
-	/** @return a place along the lap, from the start line round to the lap's length, to 0.1 m */
-	private String along(double v)
-	{
-		double lap = proposal == null ? Double.NaN : proposal.lap();
-		return size(Double.isNaN(lap) || Double.isNaN(v) ? v : ((v % lap) + lap) % lap);
-	}
-
-	/** @return a value to 0.1, without a needless ".0"; empty for NaN */
+	/**
+	 * A value, as the dialog shows it (PitsJob.size).
+	 *
+	 * @param v the value
+	 * @return it to 0.1, without a needless ".0"; empty for NaN
+	 */
 	private static String size(double v)
 	{
-		if (Double.isNaN(v))
-			return "";
-		double r = Math.round(v * 10) / 10.0;
-		return r == Math.rint(r) ? Long.toString((long) r) : String.format(Locale.US, "%.1f", r);
+		return PitsJob.size(v);
 	}
 
+	/**
+	 * A number as it's typed (PitsJob.number).
+	 *
+	 * @param s the text
+	 * @return its value, NaN when it isn't one
+	 */
 	private static double number(String s)
 	{
-		try
-		{
-			return Double.parseDouble(s.trim());
-		}
-		catch (NumberFormatException e)
-		{
-			return Double.NaN;
-		}
+		return PitsJob.number(s);
 	}
 }

@@ -147,13 +147,13 @@ public final class BackgroundImageJob
 	/**
 	 * A source by its name, as the section names it.
 	 *
-	 * @param name its name, as the dialog lists it
+	 * @param name its name, as the dialog lists it, or one it went by before
 	 * @return the source (one of Imagery.sources()), or null for none of them
 	 */
 	public static Imagery.Source source(String name)
 	{
 		for (Imagery.Source s : Imagery.sources())
-			if (s.name.equals(name))
+			if (s.named(name))
 				return s;
 		return null;
 	}

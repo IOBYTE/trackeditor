@@ -68,14 +68,15 @@ public final class Reports
 	/**
 	 * What Check found, for a step's report: how many messages, then each one, the
 	 * ones Check shows at first, then the kinds it hides at first (objects' files,
-	 * converting textures to png, what saving changes, textures not found).
+	 * converting textures to png, what saving changes and what the game doesn't read,
+	 * textures not found).
 	 *
 	 * @param all the messages (messages)
 	 * @return the lines, each ending with a line break
 	 */
 	public static String check(java.util.List<utils.check.CheckMessage> all)
 	{
-		String[] kinds = { "Objects' files", "Converting textures to png", "What saving changes", "Textures not found" };
+		String[] kinds = { "Objects' files", "Converting textures to png", "What saving changes, and what the game doesn't read", "Textures not found" };
 		java.util.List<java.util.List<String>> hidden = new java.util.ArrayList<java.util.List<String>>();
 		for (int i = 0; i < kinds.length; i++)
 			hidden.add(new java.util.ArrayList<String>());

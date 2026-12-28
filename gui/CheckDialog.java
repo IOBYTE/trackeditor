@@ -183,8 +183,9 @@ public final class CheckDialog extends JDialog
 		// the game reads .rgb textures too: converting them is only a suggestion
 		pngButton.setToolTipText("Shows or hides the messages about .rgb textures that should be converted to png");
 		pngButton.addActionListener(e -> showMessages());
-		// keys the editor doesn't keep are often only left over from an older version
-		savingButton.setToolTipText("Shows or hides messages about items in the file that saving will remove");
+		// keys the editor doesn't keep, or the game doesn't read, are often only left over
+		// from an older version
+		savingButton.setToolTipText("Shows or hides messages about items in the file that saving will remove, or that the game doesn't read");
 		savingButton.addActionListener(e -> showMessages());
 		textureButton.setToolTipText("Shows or hides the messages about textures that aren't found");
 		textureButton.addActionListener(e -> showMessages());
@@ -272,7 +273,7 @@ public final class CheckDialog extends JDialog
 	private void showMessages()
 	{
 		JButton[] buttons = { objectFilesButton, pngButton, savingButton, textureButton };
-		String[] names = { "object messages", "convert to png messages", "saving removes messages", "texture not found messages" };
+		String[] names = { "object messages", "convert to png messages", "unused key messages", "texture not found messages" };
 		int[] counts = new int[buttons.length];
 		messages.clear();
 		for (CheckMessage message : allMessages)

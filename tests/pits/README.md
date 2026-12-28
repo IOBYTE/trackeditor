@@ -26,7 +26,7 @@ and exit segments, and the entry length, pits offset, pits length and exit lengt
 
 `run.sh --fit path/to/track-folder` (the editor's jar or classes first, as above,
 to use another) fits the track's pit lane to OpenStreetMap's outline in memory, as
-the pits dialog's Fit the Lane does (`gui.PitLaneFit`), prints what it did, and
+the pits dialog's Fit the Lane does (`utils.geo.PitLaneFit`), prints what it did, and
 runs Check on the track before and after. It fails (exit 1) when the fit couldn't
 be done (a pit lane without an outline, say) or Check says anything new other
 than its notes on where the last pit and the finish line fall for the pit boxes'

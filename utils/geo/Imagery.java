@@ -184,6 +184,8 @@ public final class Imagery
 		public final String	credit;
 		/** its finest pixels, m */
 		public final double	resolution;
+		/** the names it went by before: a command file that names it by one of these still finds it (named) */
+		private final List<String>	formerly	= new ArrayList<String>();
 
 		Source(String name, String credit, double resolution)
 		{
@@ -193,6 +195,24 @@ public final class Imagery
 		}
 
 		public abstract boolean covers(double lat, double lon);
+
+		/**
+		 * Sets the names it went by before.
+		 *
+		 * @param names them
+		 * @return this source
+		 */
+		Source formerly(String... names)
+		{
+			formerly.addAll(java.util.Arrays.asList(names));
+			return this;
+		}
+
+		/** @return whether it goes by a name: its own, or one it went by before */
+		public boolean named(String n)
+		{
+			return name.equals(n) || formerly.contains(n);
+		}
 
 		/** the same source when it has the same name: sources() makes them anew each time */
 		@Override
@@ -354,6 +374,8 @@ public final class Imagery
 		static final int	PIECE	= 2000;
 		/** a piece with the server's placeholder is asked for again finer only up to this many times its pixels across */
 		static final double	FINER	= 3;
+		/** the most pixels across or down of the coarse image that a server's gaps are found from */
+		static final int	GAPS	= 256;
 		/**
 		 * the coarsest pixels the server gives all it has at (grid m): asked for
 		 * coarser, it can send its placeholder for parts it has finer; NaN when not
@@ -371,7 +393,13 @@ public final class Imagery
 		 * that shifts them across datums without the shift between them): its own
 		 */
 		private final Projection	grid;
-		private final int			wkid;
+		final int					wkid;
+		/**
+		 * whether the server can send its image with no color where it has none
+		 * (outside its region): then where it has none round an area is found first
+		 * (gaps), and its pieces there are asked for so
+		 */
+		private boolean				clears;
 
 		Export(String name, String credit, double resolution, String url, java.util.function.BiPredicate<Double, Double> covers)
 		{
@@ -431,7 +459,7 @@ public final class Imagery
 					double xmin = sw[0] + i * PIECE * px, ymax = ne[1] - j * PIECE * px;
 					// (each part scaled to the size asked for, at its place in the mosaic)
 					piece((part, partW, partH, partX, partY) -> g.drawImage(part, (int) Math.round((partX - sw[0]) / px),
-						(int) Math.round((ne[1] - partY) / px), partW, partH, null), pw, ph, xmin, ymax, px, px, progress);
+						(int) Math.round((ne[1] - partY) / px), partW, partH, null), pw, ph, xmin, ymax, px, px, false, progress);
 					done++;
 					Web.check(progress == null || progress.done(done, across * down));
 				}
@@ -485,6 +513,10 @@ public final class Imagery
 			// the pieces the area meets (or comes within two pixels of: its edge's pixels are
 			// interpolated from the pixels round them)
 			List<int[]> needed = new ArrayList<int[]>();
+			// where the server has no image round the area (outside its region): its pieces
+			// there asked for with no color where it has none, those it has none of at all
+			// not asked for
+			Gaps gaps = gaps(xmin - 2 * px, ymin - 2 * px, xmax + 2 * px, ymax + 2 * px, progress);
 			for (int j = 0; j < down; j++)
 				for (int i = 0; i < across; i++)
 				{
@@ -500,15 +532,32 @@ public final class Imagery
 				// the piece and its border
 				int pw = piece[2] + 2, ph = piece[3] + 2;
 				double left = xmin + piece[0] * inner * px - px, top = ymax - piece[1] * inner * px + px;
-				BufferedImage image = assemble(pw, ph, left, top, px, px, progress);
-				boolean[] holes = Placeholder.find(image);
-				if (holes != null && px > fullTo && px <= FINER * fullTo)
+				int has = gaps == null ? Gaps.ALL : gaps.has(left, top - ph * px, left + pw * px, top);
+				BufferedImage image;
+				boolean[] holes;
+				if (has == Gaps.NONE)
 				{
-					// asked for again at the pixels the server gives all it has at (as
-					// near as whole pixels across and down the piece come), and made smaller
-					int fw = (int) Math.ceil(pw * px / fullTo), fh = (int) Math.ceil(ph * px / fullTo);
-					BufferedImage fine = assemble(fw, fh, left, top, pw * px / fw, ph * px / fh, progress);
-					holes = shrink(fine, Placeholder.find(fine), image);
+					image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
+					holes = new boolean[pw * ph];
+					java.util.Arrays.fill(holes, true);
+				}
+				else if (has == Gaps.SOME)
+				{
+					holes = new boolean[pw * ph];
+					image = assemble(pw, ph, left, top, px, px, holes, progress);
+				}
+				else
+				{
+					image = assemble(pw, ph, left, top, px, px, null, progress);
+					holes = Placeholder.find(image);
+					if (holes != null && px > fullTo && px <= FINER * fullTo)
+					{
+						// asked for again at the pixels the server gives all it has at (as
+						// near as whole pixels across and down the piece come), and made smaller
+						int fw = (int) Math.ceil(pw * px / fullTo), fh = (int) Math.ceil(ph * px / fullTo);
+						BufferedImage fine = assemble(fw, fh, left, top, pw * px / fw, ph * px / fh, null, progress);
+						holes = shrink(fine, Placeholder.find(fine), image);
+					}
 				}
 				Picture picture = new Picture(image, grid, new double[] { px, 0, 0, -px, left + px / 2, top - px / 2 });
 				picture.border = 1;
@@ -530,27 +579,119 @@ public final class Imagery
 		 * @param ymax its top side's y (grid m)
 		 * @param sx the width of its pixels (grid m)
 		 * @param sy their height (grid m)
+		 * @param clear null for the parts asked for as they come; else they're asked
+		 *            for with no color where the server has no image (pieceUrl's
+		 *            clear), and those pixels (a row after another) set true here:
+		 *            they're black in the image
 		 * @param progress told how much has arrived; null for nothing
 		 * @return the image
 		 * @throws IOException when a part can't be had
 		 */
-		private BufferedImage assemble(int w, int h, double xmin, double ymax, double sx, double sy, Progress progress) throws IOException
+		private BufferedImage assemble(int w, int h, double xmin, double ymax, double sx, double sy, boolean[] clear, Progress progress)
+			throws IOException
 		{
 			BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
 			Graphics2D g = image.createGraphics();
 			try
 			{
-				Part draw = (part, partW, partH, partX, partY) -> g.drawImage(part, (int) Math.round((partX - xmin) / sx),
-					(int) Math.round((ymax - partY) / sy), partW, partH, null);
+				Part draw = (part, partW, partH, partX, partY) -> {
+					int x = (int) Math.round((partX - xmin) / sx), y = (int) Math.round((ymax - partY) / sy);
+					g.drawImage(part, x, y, partW, partH, null);
+					if (clear != null)
+						noColor(part, partW, partH, x, y, clear, w, h);
+				};
 				for (int y = 0; y < h; y += PIECE)
 					for (int x = 0; x < w; x += PIECE)
-						piece(draw, Math.min(PIECE, w - x), Math.min(PIECE, h - y), xmin + x * sx, ymax - y * sy, sx, sy, progress);
+						piece(draw, Math.min(PIECE, w - x), Math.min(PIECE, h - y), xmin + x * sx, ymax - y * sy, sx, sy, clear != null, progress);
 			}
 			finally
 			{
 				g.dispose();
 			}
 			return image;
+		}
+
+		/**
+		 * Sets an image's pixels where a part of it has no color (its alpha under half)
+		 * as holes.
+		 *
+		 * @param part the part, as the server sent it
+		 * @param partW its pixels across in the image (it's scaled to them)
+		 * @param partH its pixels down
+		 * @param x its left column in the image
+		 * @param y its top row
+		 * @param holes the image's holes, a row after another
+		 * @param w the image's pixels across
+		 * @param h its pixels down
+		 */
+		private static void noColor(BufferedImage part, int partW, int partH, int x, int y, boolean[] holes, int w, int h)
+		{
+			if (!part.getColorModel().hasAlpha())
+				return;
+			for (int r = Math.max(0, -y); r < partH && y + r < h; r++)
+				for (int c = Math.max(0, -x); c < partW && x + c < w; c++)
+					if (part.getRGB(c * part.getWidth() / partW, r * part.getHeight() / partH) >>> 24 < 128)
+						holes[(y + r) * w + x + c] = true;
+		}
+
+		/**
+		 * Where the server has no image in a box (outside its region, say), from a
+		 * coarse image of it (GAPS pixels across or down). Only a server that can send
+		 * its image with no color where it has none (clears: a WMS's TRANSPARENT, an
+		 * ArcGIS export's PNG32) can say.
+		 *
+		 * @param xmin the box's left side's x (grid m)
+		 * @param ymin its bottom's y
+		 * @param xmax its right side's x
+		 * @param ymax its top's y
+		 * @param progress told how much has arrived; null for nothing
+		 * @return where it has none; null when it has an image all over it, or can't say
+		 * @throws IOException when the coarse image can't be had
+		 */
+		Gaps gaps(double xmin, double ymin, double xmax, double ymax, Progress progress) throws IOException
+		{
+			if (!clears)
+				return null;
+			// the box's image at GAPS pixels across or down, with no color where it has none
+			double size = Math.max(xmax - xmin, ymax - ymin) / GAPS;
+			int w = Math.max(1, (int) Math.ceil((xmax - xmin) / size)), h = Math.max(1, (int) Math.ceil((ymax - ymin) / size));
+			byte[] bytes = Web.get(pieceUrl(xmin, ymax - h * size, xmin + w * size, ymax, w, h, true), progress == null ? null : progress::received);
+			BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+			if (image == null)
+				throw new IOException(name + ": " + Web.text(bytes).replaceAll("\\s+", " ").trim());
+			if (!image.getColorModel().hasAlpha())
+				return null;
+			boolean[] none = new boolean[w * h];
+			boolean any = false;
+			for (int r = 0; r < h; r++)
+				for (int c = 0; c < w; c++)
+					if (image.getRGB(c * image.getWidth() / w, r * image.getHeight() / h) >>> 24 < 255)
+						any = none[r * w + c] = true;
+			return any ? new Gaps(none, w, h, xmin, ymax, size) : null;
+		}
+
+		/**
+		 * Says the server can send its image with no color where it has none (an
+		 * ArcGIS export's PNG32 and transparent), so that where it has none round an
+		 * area is found first (gaps) and left out.
+		 *
+		 * @return this source
+		 */
+		Export clears()
+		{
+			clears = true;
+			return this;
+		}
+
+		/**
+		 * @param clear whether the piece is to have no color where the server has no
+		 *            image (only asked of one that says where it has none: gaps)
+		 * @return the address of a piece: its box in the grid, and its size in pixels
+		 */
+		String pieceUrl(double xmin, double ymin, double xmax, double ymax, int pw, int ph, boolean clear)
+		{
+			String u = pieceUrl(xmin, ymin, xmax, ymax, pw, ph);
+			return clear ? u.replace("&format=jpg", "&format=png32&transparent=true") : u;
 		}
 
 		/**
@@ -604,12 +745,15 @@ public final class Imagery
 		 * @param ymax its top side's y (grid m)
 		 * @param sx the width of its pixels (grid m)
 		 * @param sy their height (grid m)
+		 * @param clear whether it's asked for with no color where the server has no
+		 *            image (pieceUrl's clear)
 		 * @param progress told how much has arrived; null for nothing
 		 * @throws IOException when it can't be had
 		 */
-		private void piece(Part out, int pw, int ph, double xmin, double ymax, double sx, double sy, Progress progress) throws IOException
+		private void piece(Part out, int pw, int ph, double xmin, double ymax, double sx, double sy, boolean clear, Progress progress)
+			throws IOException
 		{
-			String u = pieceUrl(xmin, ymax - ph * sy, xmin + pw * sx, ymax, pw, ph);
+			String u = pieceUrl(xmin, ymax - ph * sy, xmin + pw * sx, ymax, pw, ph, clear);
 			byte[] bytes;
 			try
 			{
@@ -621,13 +765,13 @@ public final class Imagery
 				if (!Web.tooSlow(e) || Math.max(pw, ph) <= SMALLEST_PIECE)
 					throw e;
 				int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
-				piece(out, hw, hh, xmin, ymax, sx, sy, progress);
+				piece(out, hw, hh, xmin, ymax, sx, sy, clear, progress);
 				if (pw > hw)
-					piece(out, pw - hw, hh, xmin + hw * sx, ymax, sx, sy, progress);
+					piece(out, pw - hw, hh, xmin + hw * sx, ymax, sx, sy, clear, progress);
 				if (ph > hh)
-					piece(out, hw, ph - hh, xmin, ymax - hh * sy, sx, sy, progress);
+					piece(out, hw, ph - hh, xmin, ymax - hh * sy, sx, sy, clear, progress);
 				if (pw > hw && ph > hh)
-					piece(out, pw - hw, ph - hh, xmin + hw * sx, ymax - hh * sy, sx, sy, progress);
+					piece(out, pw - hw, ph - hh, xmin + hw * sx, ymax - hh * sy, sx, sy, clear, progress);
 				return;
 			}
 			BufferedImage part = ImageIO.read(new ByteArrayInputStream(bytes));
@@ -658,6 +802,96 @@ public final class Imagery
 			String crs = "http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FEPSG%2F0%2F3857";
 			return String.format(Locale.US, "%s?bbox=%.3f,%.3f,%.3f,%.3f&bbox-crs=%s&crs=%s&width=%d&height=%d&f=png", map, xmin, ymin, xmax, ymax,
 				crs, crs, pw, ph);
+		}
+	}
+
+	/**
+	 * A WMS's map (GetMap, version 1.3.0), in Web Mercator, in pieces of at most
+	 * Export.PIECE pixels, as JPEG; where the server has no image round the area (a
+	 * state's map that has none outside the state, say: Gaps), as PNG with no color
+	 * where it has none, which is left out (Picture.holes) and filled from the
+	 * sources after it.
+	 */
+	static class Wms extends Export
+	{
+		private final String	service, layer;
+
+		/**
+		 * @param service the service's address (its GetMap's, without the request)
+		 * @param layer the layer's name, as an address has it
+		 */
+		Wms(String name, String credit, double resolution, String service, String layer, java.util.function.BiPredicate<Double, Double> covers)
+		{
+			super(name, credit, resolution, service, covers);
+			this.service = service;
+			this.layer = layer;
+			clears();
+		}
+
+		@Override
+		String pieceUrl(double xmin, double ymin, double xmax, double ymax, int pw, int ph)
+		{
+			return pieceUrl(xmin, ymin, xmax, ymax, pw, ph, false);
+		}
+
+		@Override
+		String pieceUrl(double xmin, double ymin, double xmax, double ymax, int pw, int ph, boolean clear)
+		{
+			return String.format(Locale.US, "%s%sSERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=%s&STYLES=&CRS=EPSG:%d&BBOX=%.3f,%.3f,%.3f,%.3f"
+				+ "&WIDTH=%d&HEIGHT=%d&FORMAT=%s", service, service.contains("?") ? "&" : "?", layer, wkid, xmin, ymin, xmax, ymax, pw, ph,
+				clear ? "image/png&TRANSPARENT=TRUE" : "image/jpeg");
+		}
+	}
+
+	/**
+	 * Where a server has no image round an area: a coarse image's pixels (cells) of
+	 * the box round it that have no color, or some none (Export.gaps).
+	 */
+	static final class Gaps
+	{
+		/** a box the server has an image all over, none of, or some of (has) */
+		static final int		ALL		= 0, NONE = 1, SOME = 2;
+
+		/** the cells, a row after another: true where it has no image */
+		private final boolean[]	none;
+		/** the cells across and down */
+		private final int		w, h;
+		/** the box's left side's x and top's y, and the cells' size (grid m) */
+		private final double	xmin, ymax, size;
+
+		Gaps(boolean[] none, int w, int h, double xmin, double ymax, double size)
+		{
+			this.none = none;
+			this.w = w;
+			this.h = h;
+			this.xmin = xmin;
+			this.ymax = ymax;
+			this.size = size;
+		}
+
+		/**
+		 * Whether the server has an image all over a box, none of it, or some: from the
+		 * cells it meets and those next to them (a cell's color comes from a little
+		 * round it).
+		 *
+		 * @param x0 the box's left side's x (grid m)
+		 * @param y0 its bottom's y
+		 * @param x1 its right side's x
+		 * @param y1 its top's y
+		 * @return ALL, NONE or SOME
+		 */
+		int has(double x0, double y0, double x1, double y1)
+		{
+			int c0 = Math.max(0, (int) Math.floor((x0 - xmin) / size) - 1), c1 = Math.min(w - 1, (int) Math.floor((x1 - xmin) / size) + 1);
+			int r0 = Math.max(0, (int) Math.floor((ymax - y1) / size) - 1), r1 = Math.min(h - 1, (int) Math.floor((ymax - y0) / size) + 1);
+			boolean some = false, all = true;
+			for (int r = r0; r <= r1; r++)
+				for (int c = c0; c <= c1; c++)
+					if (none[r * w + c])
+						some = true;
+					else
+						all = false;
+			return !some ? ALL : all ? NONE : SOME;
 		}
 	}
 
@@ -1004,6 +1238,44 @@ public final class Imagery
 	public static String	lombardyOrtho2021	= "https://www.cartografia.servizirl.it/arcgis5/rest/services/Ortofoto/Ortofoto_2021/ImageServer/exportImage";
 	/** basemap.at's orthophoto of Austria (Web Mercator tiles, CC BY 4.0) */
 	public static String	basemapAtTiles	= "https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg";
+	/**
+	 * the LGL's 20 cm orthophotos of Baden-Wuerttemberg (its WMS ATKIS DOP-RGB 20,
+	 * open data since June 2024, dl-de/by-2-0: none outside the state)
+	 */
+	public static String	lglBwDop20		= "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C";
+	/** GeoSN's 20 cm orthophotos of Saxony (its WMS SN DOP-RGB, dl-de/by-2-0: none outside the state) */
+	public static String	geoSnDop20		= "https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest";
+	/**
+	 * Emilia-Romagna's WMS of its own 2022 flight (20 cm, CC BY 4.0), which has only
+	 * parts of the region (Imola's town and some of its circuit)
+	 */
+	public static String	emiliaRomagna2022	= "https://servizigis.regione.emilia-romagna.it/wms/rer2022_rgb";
+	/**
+	 * Emilia-Romagna's WMS of AGEA's 2023 orthophotos (20 cm, all the region). AGEA
+	 * owns them, as Lombardy's (see lombardyOrtho2024): to look at and trace, not
+	 * to pass on
+	 */
+	public static String	emiliaRomagnaAgea2023	= "https://servizigis.regione.emilia-romagna.it/wms/agea2023_rgb";
+	/** Tuscany's 2023 orthophotos (20 cm, CC BY 4.0: the dataset's licence; its WMS, OFC_RT) */
+	public static String	tuscany2023		= "https://www502.regione.toscana.it/ows_ofc/com.rt.wms.RTmap/wms?map=owsofc_rt";
+	/** the LGB's 20 cm orthophotos of Brandenburg and Berlin (its WMS DOP20c, dl-de/by-2-0) */
+	public static String	brandenburgDop20	= "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms";
+	/** the LVermGeo's 20 cm orthophotos of Rhineland-Palatinate (its WMS RP DOP20, dl-de/by-2-0) */
+	public static String	rhinelandPalatinateDop20	= "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi";
+	/** Connecticut's 2023 statewide orthophotos, 3 inch (CT ECO's image service, as a WMS) */
+	public static String	connecticut2023	= "https://cteco.uconn.edu/ctraster/services/images/Ortho_2023/ImageServer/WMSServer";
+	/** New York State's latest orthophotos (its WMS of 2022 to 2025's, each a layer, the newest drawn last) */
+	public static String	newYorkLatest	= "https://orthos.its.ny.gov/arcgis/services/wms/Latest/MapServer/WMSServer";
+	/** MassGIS's 2023 orthophotos of Massachusetts, 15 cm (its tile service at ArcGIS Online, to zoom 20; no restrictions) */
+	public static String	massachusetts2023Tiles	= "https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/orthos2023/MapServer/tile/{z}/{y}/{x}";
+	/** Ohio's most current OSIP orthophotos (2017 to 2024; 6 inch in many counties, 1 ft elsewhere): its image service */
+	public static String	ohioOsip		= "https://maps.ohio.gov/image/rest/services/osip_most_current/ImageServer/exportImage";
+	/** Virginia's most recent VBMP orthophotos (VGIN's map service) */
+	public static String	virginiaVbmp	= "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer/export";
+	/** Quebec's orthoimagery, the government's continuous mosaic (the MRNF's WMS Imagerie_Continue, CC BY 4.0) */
+	public static String	quebecImagery	= "https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Continue";
+	/** the Ontario Imagery Web Map Service (LIO's map service; the province's latest imagery) */
+	public static String	ontarioImagery	= "https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_Imagery/Ontario_Imagery_Web_Map_Service/MapServer/export";
 
 	/** the sources, best first where they overlap */
 	public static List<Source> sources()
@@ -1017,8 +1289,24 @@ public final class Imagery
 		list.add(new Export("TxGIO StratMap 2021, 15 cm (Travis County, Texas)",
 			"StratMap 2021 / Texas Geographic Information Office (TxGIO), Capital Area Council of Governments and partners", 0.1524,
 			stratMapCentralTexas, "&bandIds=0,1,2", (lat, lon) -> lat >= 30.005 && lat <= 30.645 && lon >= -98.195 && lon <= -97.35).fullTo(0.3048));
-		list.add(new Export("USGS NAIP, about 1 m (United States)", "USDA NAIP / USGS The National Map: Orthoimagery (public domain)", 0.6, usgsNaip,
-			(lat, lon) -> EdgeHeights.covers(lat, lon)));
+		// states' own, finer than NAIP: Connecticut (Lime Rock), Massachusetts (Palmer), New
+		// York (Watkins Glen), Ohio (Mid-Ohio), Virginia (VIR, Dominion)
+		list.add(new Wms("CT ECO orthophoto 2023, 7.5 cm (Connecticut)", "CT State GIS Office / CT ECO: 2023 aerial imagery", 0.075,
+			connecticut2023, "Ortho_2023", (lat, lon) -> ElevationSource.inside(lat, lon, CONNECTICUT)));
+		list.add(new Tiles("MassGIS orthophoto 2023, 15 cm (Massachusetts)", "MassGIS (Bureau of Geographic Information): 2023 aerial imagery", 0.15,
+			massachusetts2023Tiles, 20, (lat, lon) -> ElevationSource.inside(lat, lon, MASSACHUSETTS)));
+		list.add(new Wms("NYS orthophoto, latest, 30 cm (New York)", "NYS ITS Geospatial Services: New York State orthoimagery", 0.3, newYorkLatest,
+			"0,1,2,3", (lat, lon) -> ElevationSource.inside(lat, lon, NEW_YORK)));
+		list.add(new Export("OSIP orthophoto, most current, 15 to 30 cm (Ohio)", "Ohio Statewide Imagery Program (OSIP), Ohio DAS OIT / OGRIP", 0.15,
+			ohioOsip, (lat, lon) -> ElevationSource.inside(lat, lon, OHIO)).clears());
+		list.add(new Export("VBMP orthophoto, most recent, 15 to 30 cm (Virginia)", "Virginia Geographic Information Network (VGIN): VBMP orthoimagery",
+			0.15, virginiaVbmp, (lat, lon) -> ElevationSource.inside(lat, lon, VIRGINIA)).clears());
+		// NAIP is flown at 30 cm in some states (Connecticut, Massachusetts, Ohio, Oregon,
+		// Florida: Lime Rock, Palmer, Mid-Ohio, Portland, Daytona, Sebring) and 60 cm in
+		// others; its catalog says which, but takes seconds to answer, or fails. So 30
+		// cm everywhere: 60 cm imagery comes at twice its pixels across, no more detail
+		list.add(new Export("USGS NAIP, 30 to 60 cm (United States)", "USDA NAIP / USGS The National Map: Orthoimagery (public domain)", 0.3, usgsNaip,
+			(lat, lon) -> EdgeHeights.covers(lat, lon)).formerly("USGS NAIP, about 1 m (United States)"));
 		// Belgium's regions, before the Netherlands (whose rough box takes in Flanders)
 		list.add(new Tiles("Digitaal Vlaanderen orthophoto, 25 cm (Flanders)", "Orthofotomozaiek, meest recent / Digitaal Vlaanderen", 0.25,
 			flandersTiles, 19, (lat, lon) -> inFlanders(lat, lon)));
@@ -1036,6 +1324,28 @@ public final class Imagery
 			0.5, gsiPhotoTiles, 18, (lat, lon) -> ElevationSource.JAPAN.covers(lat, lon)));
 		list.add(new Tiles("basemap.at orthophoto, 30 cm (Austria)", "Datenquelle: basemap.at (CC BY 4.0)", 0.3, basemapAtTiles, 19,
 			(lat, lon) -> ElevationSource.BEV.covers(lat, lon)));
+		// after France's and Austria's: the state's rough outline takes in parts of theirs
+		// (Alsace, Vorarlberg), which the LGL's map has no image of
+		// Rhineland-Palatinate (the Nuerburgring) before Baden-Wuerttemberg, whose rough outline
+		// takes in the Palatinate
+		list.add(new Wms("LVermGeo DOP20 orthophoto, 20 cm (Rhineland-Palatinate)", "\u00a9 GeoBasis-DE / LVermGeoRP, dl-de/by-2-0, www.lvermgeo.rlp.de",
+			0.2, rhinelandPalatinateDop20, "rp_dop20", (lat, lon) -> ElevationSource.inside(lat, lon, RHINELAND_PALATINATE)));
+		list.add(new Wms("LGL DOP20 orthophoto, 20 cm (Baden-Wuerttemberg)", "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0", 0.2, lglBwDop20,
+			"IMAGES_DOP_20_RGB", (lat, lon) -> ElevationSource.BW_DGM1.covers(lat, lon)));
+		list.add(new Wms("LGB DOP20 orthophoto, 20 cm (Brandenburg and Berlin)", "\u00a9 GeoBasis-DE/LGB, dl-de/by-2-0", 0.2, brandenburgDop20,
+			"bebb_dop20c", (lat, lon) -> ElevationSource.inside(lat, lon, BRANDENBURG)));
+		list.add(new Wms("GeoSN DOP20 orthophoto, 20 cm (Saxony)", "Landesamt f\u00fcr Geobasisinformation Sachsen (GeoSN), dl-de/by-2-0", 0.2,
+			geoSnDop20, "sn_dop_020", (lat, lon) -> ElevationSource.inside(lat, lon, SAXONY)));
+		// Emilia-Romagna (Imola, Misano): its own 2022 flight where it has one, then AGEA's
+		// 2023 (not to pass on) where it hasn't; then Tuscany (Mugello)
+		list.add(new Wms("Regione Emilia-Romagna orthophoto 2022, 20 cm (parts of Emilia-Romagna)",
+			"Ortofoto RER 2022 / Regione Emilia-Romagna (CC BY 4.0)", 0.2, emiliaRomagna2022, "RER2022_RGB",
+			(lat, lon) -> ElevationSource.EMILIA_ROMAGNA.covers(lat, lon)));
+		list.add(new Wms("Regione Emilia-Romagna orthophoto AGEA 2023, 20 cm (Emilia-Romagna; not to pass on)",
+			"Fonte/Propriet\u00e0: Agenzia per le erogazioni in agricoltura (AGEA) - Regione Emilia-Romagna", 0.2, emiliaRomagnaAgea2023,
+			"Agea2023_RGB", (lat, lon) -> ElevationSource.EMILIA_ROMAGNA.covers(lat, lon)));
+		list.add(new Wms("Regione Toscana orthophoto 2023, 20 cm (Tuscany)", "Ortofoto 2023 / Regione Toscana (CC BY 4.0)", 0.2, tuscany2023,
+			"rt_ofc.5k23.32bit", (lat, lon) -> ElevationSource.inside(lat, lon, TUSCANY)));
 		// Lombardy (Monza, Cremona, Franciacorta): the newest flight first, 2021's if it can't be had.
 		// Asked for in their own grid (Gauss-Boaga, Monte Mario): moved into Web Mercator,
 		// the server leaves out the shift between the datums, putting them about 80 m off
@@ -1046,6 +1356,11 @@ public final class Imagery
 		list.add(new Export("Regione Lombardia orthophoto AGEA 2021, 20 cm (Lombardy; not to pass on)",
 			"Fonte/Propriet\u00e0: Agenzia per le erogazioni in agricoltura (AGEA) - Regione Lombardia", 0.2, lombardyOrtho2021, "",
 			(lat, lon) -> ElevationSource.inLombardy(lat, lon), GaussBoaga::fromLatLon, 3003));
+		list.add(new Export("Ontario Imagery Web Map Service, about 20 cm (Ontario)",
+			"Ontario Ministry of Natural Resources: Ontario Imagery (Open Government Licence - Ontario)", 0.2, ontarioImagery,
+			(lat, lon) -> ElevationSource.inside(lat, lon, ONTARIO)).clears());
+		list.add(new Wms("MRNF orthoimagery, about 20 cm (Quebec)", "Gouvernement du Qu\u00e9bec, MRNF: Imagerie orthorectifi\u00e9e (CC BY 4.0)", 0.2,
+			quebecImagery, "Imagerie_GQ", (lat, lon) -> ElevationSource.inside(lat, lon, QUEBEC)));
 		list.add(new Tiles("Sentinel-2 cloudless 2016, 10 m (world)",
 			"Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)", 10, eoxTiles, 15,
 			(lat, lon) -> Math.abs(lat) <= 85));
@@ -1061,6 +1376,62 @@ public final class Imagery
 	{
 		return ElevationSource.BELGIUM.covers(lat, lon) && lat >= 50.76 && lat <= 51.52 && lon >= 2.53 && lon <= 5.92;
 	}
+
+	/** Saxony, roughly and a little round it (latitude, longitude): GeoSN's map has no image outside it */
+	private static final double[][]	SAXONY	= { { 51.70, 12.15 }, { 51.70, 13.25 }, { 51.50, 13.60 }, { 51.45, 14.00 }, { 51.60, 14.70 },
+		{ 51.50, 15.05 }, { 51.05, 15.05 }, { 50.85, 14.85 }, { 50.85, 14.30 }, { 50.70, 13.90 }, { 50.60, 13.30 }, { 50.45, 12.95 },
+		{ 50.30, 12.40 }, { 50.15, 12.20 }, { 50.30, 11.90 }, { 50.55, 12.00 }, { 50.70, 12.25 }, { 50.95, 12.15 }, { 51.10, 12.20 },
+		{ 51.30, 12.15 } };
+
+	/** Tuscany, roughly and a little round it, without its islands (latitude, longitude) */
+	private static final double[][]	TUSCANY	= { { 44.47, 9.85 }, { 44.25, 10.30 }, { 44.15, 10.75 }, { 44.10, 11.10 }, { 44.22, 11.30 },
+		{ 44.05, 11.65 }, { 43.85, 11.95 }, { 43.75, 12.15 }, { 43.60, 12.35 }, { 43.45, 12.15 }, { 43.20, 12.05 }, { 42.95, 11.95 },
+		{ 42.80, 11.95 }, { 42.65, 11.75 }, { 42.40, 11.55 }, { 42.35, 11.20 }, { 42.70, 10.90 }, { 42.95, 10.50 }, { 43.30, 10.45 },
+		{ 43.70, 10.25 }, { 44.05, 10.05 }, { 44.20, 9.85 }, { 44.35, 9.70 } };
+
+	/** Brandenburg and Berlin, roughly and a little round them (latitude, longitude) */
+	private static final double[][]	BRANDENBURG	= { { 53.45, 11.85 }, { 53.60, 12.35 }, { 53.50, 13.30 }, { 53.60, 13.70 }, { 53.45, 14.45 },
+		{ 52.90, 14.20 }, { 52.60, 14.65 }, { 52.30, 14.80 }, { 51.85, 14.75 }, { 51.55, 14.80 }, { 51.38, 14.10 }, { 51.40, 13.95 },
+		{ 51.40, 13.20 }, { 51.65, 12.85 }, { 51.85, 12.25 }, { 52.10, 12.15 }, { 52.40, 12.20 }, { 52.60, 11.85 }, { 52.90, 11.50 },
+		{ 53.05, 11.20 }, { 53.25, 11.40 } };
+
+	/** Rhineland-Palatinate, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	RHINELAND_PALATINATE	= { { 50.25, 6.08 }, { 50.55, 6.35 }, { 50.75, 7.05 }, { 50.65, 7.40 },
+		{ 50.95, 7.75 }, { 50.70, 8.15 }, { 50.35, 8.05 }, { 50.05, 8.30 }, { 49.80, 8.48 }, { 49.45, 8.50 }, { 49.05, 8.25 }, { 48.95, 7.95 },
+		{ 49.15, 7.40 }, { 49.45, 7.25 }, { 49.60, 6.90 }, { 49.45, 6.40 }, { 49.70, 6.33 }, { 50.05, 6.10 } };
+
+	/** Connecticut, roughly (latitude, longitude) */
+	private static final double[][]	CONNECTICUT	= { { 42.06, -73.50 }, { 42.04, -71.78 }, { 41.30, -71.83 }, { 41.25, -72.40 }, { 41.05, -73.30 },
+		{ 40.98, -73.67 }, { 41.10, -73.74 }, { 41.21, -73.49 } };
+
+	/** Massachusetts, roughly, without its islands (latitude, longitude) */
+	private static final double[][]	MASSACHUSETTS	= { { 42.75, -73.27 }, { 42.70, -71.25 }, { 42.88, -70.82 }, { 42.30, -70.60 }, { 41.75, -69.90 },
+		{ 41.55, -69.95 }, { 41.52, -70.65 }, { 41.48, -71.12 }, { 42.01, -71.38 }, { 42.02, -71.80 }, { 42.05, -73.49 } };
+
+	/** New York State, roughly (latitude, longitude) */
+	private static final double[][]	NEW_YORK	= { { 42.00, -79.77 }, { 42.00, -75.35 }, { 41.35, -74.70 }, { 41.00, -73.90 }, { 40.50, -74.26 },
+		{ 40.48, -73.90 }, { 40.55, -71.85 }, { 41.20, -71.85 }, { 41.10, -73.73 }, { 42.05, -73.49 }, { 42.75, -73.27 }, { 43.60, -73.25 },
+		{ 45.02, -73.34 }, { 45.02, -74.70 }, { 44.00, -76.40 }, { 43.60, -79.10 }, { 42.80, -79.00 }, { 42.50, -79.77 } };
+
+	/** Ohio, roughly (latitude, longitude) */
+	private static final double[][]	OHIO	= { { 41.98, -84.82 }, { 41.72, -83.45 }, { 41.50, -82.70 }, { 41.50, -81.70 }, { 41.98, -80.52 },
+		{ 40.64, -80.52 }, { 39.72, -80.85 }, { 39.00, -81.75 }, { 38.40, -82.60 }, { 38.70, -83.70 }, { 38.78, -84.85 }, { 39.10, -84.82 } };
+
+	/** Virginia, roughly (latitude, longitude) */
+	private static final double[][]	VIRGINIA	= { { 39.46, -77.72 }, { 38.95, -77.05 }, { 38.00, -76.25 }, { 37.95, -75.25 }, { 36.55, -75.87 },
+		{ 36.54, -83.68 }, { 37.25, -81.75 }, { 37.55, -80.30 }, { 38.30, -79.50 }, { 38.95, -78.40 } };
+
+	/** Ontario, roughly (latitude, longitude) */
+	private static final double[][]	ONTARIO	= { { 41.68, -82.50 }, { 42.30, -83.10 }, { 43.00, -82.40 }, { 45.30, -81.70 }, { 46.50, -84.60 },
+		{ 48.00, -89.50 }, { 48.60, -93.00 }, { 49.00, -95.15 }, { 52.80, -95.15 }, { 56.90, -88.00 }, { 55.00, -82.30 }, { 51.50, -79.50 },
+		{ 47.00, -79.50 }, { 46.10, -77.60 }, { 45.60, -76.50 }, { 45.55, -75.60 }, { 45.47, -74.40 }, { 44.95, -74.70 }, { 44.40, -75.80 },
+		{ 43.50, -76.40 }, { 43.30, -79.00 }, { 42.80, -78.90 }, { 42.30, -80.00 } };
+
+	/** Quebec, roughly (latitude, longitude): its border with Ontario as ONTARIO's */
+	private static final double[][]	QUEBEC	= { { 45.00, -74.70 }, { 45.00, -71.50 }, { 45.30, -71.00 }, { 45.90, -70.25 }, { 46.40, -70.00 },
+		{ 47.45, -69.20 }, { 47.30, -68.30 }, { 48.00, -67.60 }, { 48.10, -66.00 }, { 48.50, -64.20 }, { 49.30, -64.20 }, { 50.20, -66.50 },
+		{ 50.00, -60.00 }, { 51.40, -57.10 }, { 52.00, -57.10 }, { 52.00, -63.00 }, { 55.00, -63.50 }, { 62.50, -73.00 }, { 62.50, -78.50 },
+		{ 51.50, -79.50 }, { 47.00, -79.50 }, { 46.10, -77.60 }, { 45.60, -76.50 }, { 45.55, -75.60 }, { 45.47, -74.40 } };
 
 	/** @return whether a place is in Monaco (IGN's orthophoto takes it in) */
 	static boolean inMonaco(double lat, double lon)

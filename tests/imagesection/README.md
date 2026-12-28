@@ -15,7 +15,16 @@ user's own image with each of its coordinates. It fails when:
   isn't a file, coordinates that aren't one of the dialog's, an own image or its
   coordinates with another source, a margin or pixels out of range, or a name it
   doesn't know;
-- a section with no values doesn't leave them as the dialog has them at first.
+- a section with no values doesn't leave them as the dialog has them at first;
+- NAIP's finest pixels aren't 0.3 m, or aren't what Get image asks for at first (NAIP
+  is flown at 30 cm in some states, 60 cm in others), or a section naming it as it
+  was before ("USGS NAIP, about 1 m (United States)") doesn't find it.
+- A region's own source isn't the first at a track in it (Hockenheim, the
+  Nuerburgring, the Lausitzring, the Sachsenring, Imola, Mugello, Lime Rock, Palmer,
+  Watkins Glen, Mid-Ohio, VIR, Calabogie, Mont-Tremblant, Gilles Villeneuve), before
+  the wider sources round it; or a place outside them (Strasbourg, Road Atlanta,
+  Donington) gets one; or at Misano, where Emilia-Romagna's own 2022 flight has no
+  image, the next source isn't AGEA's 2023.
 
     tests/imagesection/run.sh path/to/trackeditor.jar
 

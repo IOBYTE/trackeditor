@@ -282,7 +282,7 @@ public final class FeaturesImport
 		Boolean clearStaleRunoffs(List<String> names);
 
 		/**
-		 * Deletes the track's pits (gui.PitLaneFit.deletePits).
+		 * Deletes the track's pits (PitLaneFit.deletePits).
 		 *
 		 * @return the undo step; null when it has none
 		 */

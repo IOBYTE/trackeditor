@@ -2532,7 +2532,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 		if (pitsDeleted)
 		{
 			utils.circuit.Pits none = utils.undo.UndoPitGeneration.clonePits(pits);
-			PitLaneFit.clearPitsProperties(none);
+			utils.geo.PitLaneFit.clearPitsProperties(none);
 			trackData.getMainTrack().setPits(none);
 		}
 		SegmentVector track = new SegmentVector();
@@ -3909,7 +3909,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 	/** where an earlier version saved the e-mail given for Portugal's DGT data centre: taken out at start */
 	private static final String	DGT_EMAIL	= "DgtEmail";
 	/** the DGT account saved on this computer when the user asks (utils.SavedLogin: the password in the system's protected storage) */
-	private final utils.SavedLogin	dgtSaved	= new utils.SavedLogin(preferences, "DgtAccount");
+	private final utils.SavedLogin	dgtSaved	= new utils.SavedLogin(preferences, utils.geo.Dgt.SAVED_AS);
 	/** whether to save the account being signed in with once the DGT accepts it (asked on OK); null: nothing to do */
 	private volatile Boolean		dgtSave;
 

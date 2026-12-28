@@ -29,9 +29,11 @@ public final class CheckMessage
 	/**
 	 * What the messages say about something in the file that saving removes: "saving
 	 * removes it", or "saving for Speed Dreams removes it" (a game's name can have
-	 * spaces)
+	 * spaces); or that the game doesn't read, which saving keeps: "Speed Dreams
+	 * doesn't read them; saving keeps them" (see TrackLoader)
 	 */
-	private static final Pattern	SAVING_MESSAGE		= Pattern.compile("\\bsaving (for .+? )?removes (it|this one)\\b");
+	private static final Pattern	SAVING_MESSAGE		=
+		Pattern.compile("\\bsaving (for .+? )?removes (it|this one)\\b|\\bdoesn't read (it|them); saving keeps (it|them)$");
 
 	/** What the messages say about a texture that isn't found, the data folder set or not */
 	private static final Pattern	TEXTURE_NOT_FOUND	= Pattern.compile(" texture .+ (not found$|isn't in the track's folder)");
@@ -58,7 +60,7 @@ public final class CheckMessage
 	private final boolean			objectFile;
 	// only suggests converting an .rgb texture to png
 	private final boolean			png;
-	// says the file has something that saving removes
+	// says the file has something that saving removes, or that the game doesn't read
 	private final boolean			saving;
 	// says a texture isn't found
 	private final boolean			texture;
@@ -139,7 +141,10 @@ public final class CheckMessage
 		return png;
 	}
 
-	/** @return whether it says the file has something that saving removes */
+	/**
+	 * @return whether it says the file has something that saving removes, or that the
+	 *         game doesn't read
+	 */
 	public boolean isSaving()
 	{
 		return saving;

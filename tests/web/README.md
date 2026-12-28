@@ -97,6 +97,14 @@ north):
   are asked for again); at 0.22 m none are. Where it has no image the image has holes
   (gray), filled from the next source (`Imagery.fillHoles`), and the rest is the
   first source's.
+- A WMS of a region (`Imagery.Wms`), with no image outside it (white there, as a
+  state's map is, unless asked for PNG with no color there), and an image server of
+  the same region that says it can send no color where it has none
+  (`Imagery.Export.clears`, an ArcGIS export's PNG32 and transparent): its coarse map
+  of the area (256 pixels) is asked for once, its pieces inside the region as JPEG,
+  those the region's edge crosses as PNG with no color outside it, and those wholly
+  outside not at all. No white comes into the image: outside the region it has holes,
+  filled from the next source, and the region's is the first's.
 - One picture turned to the track (the user's own, or a tile source's) is the same as
   going through every pixel, in Web Mercator and UTM.
 

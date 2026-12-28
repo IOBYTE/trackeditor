@@ -1,1 +1,1 @@
---game csr --variable-borders oval/oval.xml
+--game csr --experimental oval/oval.xml

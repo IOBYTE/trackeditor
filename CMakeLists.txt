@@ -14,7 +14,6 @@ set(_JAVA_SRC
       gui/BackgroundImageDialog.java
       gui/OsmFeaturesDialog.java
       gui/OsmPitsDialog.java
-      gui/PitLaneFit.java
       gui/CheckDialog.java
       gui/CommandSection.java
       gui/DefaultObjectsDialog.java
@@ -122,6 +121,7 @@ set(_JAVA_SRC
       utils/check/CameraProblems.java
       utils/check/CheckMessage.java
       utils/check/Closure.java
+      utils/check/GameKeys.java
       utils/check/ImportGuard.java
       utils/check/LoadedTrack.java
       utils/check/ReadNotices.java
@@ -156,6 +156,8 @@ set(_JAVA_SRC
       utils/geo/Imagery.java
       utils/geo/Json.java
       utils/geo/OsmPits.java
+      utils/geo/PitLaneFit.java
+      utils/geo/PitsJob.java
       utils/geo/RacewayCrossings.java
       utils/geo/RacewayFit.java
       utils/geo/RacewayImport.java

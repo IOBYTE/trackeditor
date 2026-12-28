@@ -159,13 +159,13 @@ CASES = [
     ('clean', SD, track('oval')),
     ('clean-torcs', '--game torcs oval/oval.xml', track('oval')),
     ('clean-csr', '--game csr oval/oval.xml', track('oval')),
-    # CSR's version 4 loader: a border can widen along a segment, like a side; the editor uses it with --variable-borders
-    ('border-variable-width-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    # CSR's version 4 loader: a border can widen along a segment, like a side; the editor uses it with --experimental
+    ('border-variable-width-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     ('border-variable-width-off-csr', '--game csr oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
-    # the track's half widths (an import's): CSR's version 4 track with --variable-width; else the Main Track width all round
-    ('track-variable-width-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+    # the track's half widths (an import's): CSR's version 4 track with --experimental; else the Main Track width all round
+    ('track-variable-width-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         extra=[num('width start left', 5, 'm'), num('width start right', 5, 'm'), num('width end left', 7, 'm'), num('width end right', 6, 'm')]),
         turn1=curve('turn 1', extra=[num('width end left', 5, 'm'), num('width end right', 5, 'm')])))),
     ('track-variable-width-off-csr', '--game csr oval/oval.xml', track('oval', oval(front=straight('front',
@@ -175,15 +175,15 @@ CASES = [
         extra=[num('width end left', 7, 'm')])))),
     # a half width that steps where segments meet: turn 1 starts narrower than the front straight ends, and the
     # front straight starts wider than the last segment ends (at the start line)
-    ('track-width-jump-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+    ('track-width-jump-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         extra=[num('width end left', 7, 'm')]),
         turn1=curve('turn 1', extra=[num('width start left', 6, 'm'), num('width start right', 4, 'm')])))),
-    ('track-width-jump-start-line-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+    ('track-width-jump-start-line-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         extra=[num('width start left', 6, 'm'), num('width end left', 5, 'm')])))),
     # the Georeference: TORCS reads it, CSR's file carries it for tools (experimental); both need the latitude and the longitude
-    ('georeference-csr', '--game csr --variable-width oval/oval.xml', track('oval', root_extra=[section('Georeference',
+    ('georeference-csr', '--game csr --experimental oval/oval.xml', track('oval', root_extra=[section('Georeference',
         num('latitude', 30.1335687, 'deg'), num('longitude', -97.6423095, 'deg'), num('altitude', 154.9, 'm'), num('heading', 128, 'deg'))])),
-    ('georeference-latitude-only-csr', '--game csr --variable-width oval/oval.xml', track('oval', root_extra=[section('Georeference',
+    ('georeference-latitude-only-csr', '--game csr --experimental oval/oval.xml', track('oval', root_extra=[section('Georeference',
         num('latitude', 30.1335687, 'deg'))])),
     # without the experimental option CSR's Georeference isn't checked
     ('georeference-latitude-only-csr-not-experimental', '--game csr oval/oval.xml', track('oval', root_extra=[section('Georeference',
@@ -195,36 +195,36 @@ CASES = [
         left=side('Left', border=[num('width', 1, 'm'), num('start width', 0.5, 'm'), num('end width', 2, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # a tapered curb whose segment sets "height" keeps the slope of its wide end: 0.1 m in 1 m here, as the 0.05 m in 0.5 m curb after it
     # (of another surface, so it is another border: one of the same surface would step from 1 m to 0.5 m)
-    ('curb-taper-slope-matches-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('curb-taper-slope-matches-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.25, 'm'), num('end width', 1, 'm'), num('height', 0.1, 'm'), text('surface', 'grass'), text('style', 'curb')]))))),
     # it narrows from 1 m to 0.5 m, 0.05 m high: 5%, but the 0.05 m in 0.5 m curb (of another surface) after it is 10%
-    ('curb-taper-slope-differs-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('curb-taper-slope-differs-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('start width', 1, 'm'), num('end width', 0.5, 'm'), num('height', 0.05, 'm'), text('surface', 'grass'), text('style', 'curb')]))))),
     # a border's height can change along a segment too: 0.05 m to 0.1 m here, meeting the curbs on both sides
-    ('border-variable-height-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-variable-height-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 0.5, 'm'), num('start height', 0.05, 'm'), num('end height', 0.1, 'm'), text('surface', 'curb'), text('style', 'curb')])),
         turn1=curve('turn 1', left=side('Left', border=[num('width', 0.5, 'm'), num('height', 0.1, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # it rises to 0.1 m, but the 0.05 m curb after it doesn't
-    ('border-variable-height-differs-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-variable-height-differs-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 0.5, 'm'), num('start height', 0.05, 'm'), num('end height', 0.1, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # CSR: a border that meets the next segment's of the same surface shouldn't step: 1 m wide here, the curbs either side 0.5 m
-    ('border-step-width-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-step-width-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 1, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # 0.1 m high here, the curbs either side 0.05 m
-    ('border-step-height-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-step-height-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 0.5, 'm'), num('height', 0.1, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # the same, but a border of another surface is another border: no step
-    ('border-step-other-surface-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-step-other-surface-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 1, 'm'), num('height', 0.1, 'm'), text('surface', 'grass'), text('style', 'curb')]))))),
     # it widens from 0.5 m to 1 m, so it meets the 0.5 m curb before it but steps at the one after it
-    ('border-step-tapered-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-step-tapered-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 1, 'm'), num('start height', 0.05, 'm'), num('end height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # a start and an end height are used as they are, even the same and with widths that differ: 0.05 m all along,
     # which at 1 m wide is 5%, not the 10% of the curb after it; saved as start and end heights, as a height would taper
-    ('curb-start-end-height-same-widths-differ-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', oval(front=straight('front',
+    ('curb-start-end-height-same-widths-differ-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('start width', 0.5, 'm'), num('end width', 1, 'm'), num('start height', 0.05, 'm'), num('end height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # the same start and end height is saved as the height
-    ('border-start-end-height-same-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-start-end-height-same-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 0.5, 'm'), num('start height', 0.05, 'm'), num('end height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # a border's height is both of its heights, so CSR doesn't read a start or end height with it
     ('border-height-and-start-end-csr', '--game csr --show saving oval/oval.xml', track('oval', oval(front=straight('front',
@@ -234,34 +234,34 @@ CASES = [
     # sloping out to the same outer edge from a different place: the sides' surfaces don't meet, a crack the sky
     # shows through. Front's left border is a 3 m run-off, the curbs either side 0.5 m; every left side reaches 4.5 m
     # out, 1 m up at its outer edge
-    ('side-crack-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(
+    ('side-crack-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(
         front=straight('front', left=crack_side(border=[num('width', 3, 'm'), text('surface', 'road'), text('style', 'plan')], width=1.5)),
         turn1=curve('turn 1', left=crack_side()), back=straight('back', left=crack_side()), turn2=curve('turn 2', left=crack_side())))),
     # the same with the sides flat: they meet, no crack
-    ('side-crack-flat-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(
+    ('side-crack-flat-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(
         front=straight('front', left=crack_side(border=[num('width', 3, 'm'), text('surface', 'road'), text('style', 'plan')], width=1.5, rise=0)),
         turn1=curve('turn 1', left=crack_side(rise=0)), back=straight('back', left=crack_side(rise=0)), turn2=curve('turn 2', left=crack_side(rise=0))))),
     # CSR: front's left side is 3 mm wider than the sides either side of it, so the terrain's left edge steps 3 mm
     # at front's ends: trackgen's easymesh can fail on a step that small ("cannot recover the boundary side")
-    ('side-step-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.003, end=4.003))))),
+    ('side-step-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.003, end=4.003))))),
     # a step of 2 cm is meant (a side meeting a barrier, say): not reported
-    ('side-step-large-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.02, end=4.02))))),
+    ('side-step-large-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.02, end=4.02))))),
     # CSR builds a track in doubles when its header asks for it: saving keeps it with the experimental preference on
-    ('loader-precision-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
+    ('loader-precision-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     # and without it: the game builds the track with it, so saving keeps it whenever a track has it
     ('loader-precision-not-experimental-csr', '--game csr --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     # Speed Dreams doesn't read it: saving for Speed Dreams removes it
     ('loader-precision-sd', '--game sd --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     # CSR, experimental: the walls square to the sides' edges; kept for CSR, removed for the others
-    ('wall-width-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', header_extra=[text('wall width', 'edge')])),
+    ('wall-width-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', header_extra=[text('wall width', 'edge')])),
     ('wall-width-sd', '--game sd --show saving oval/oval.xml', track('oval', header_extra=[text('wall width', 'edge')])),
-    ('border-variable-width-past-curve-center-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(turn1=curve('turn 1', radius=20,
+    ('border-variable-width-past-curve-center-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(turn1=curve('turn 1', radius=20,
         right=side('Right', border=[num('start width', 0.5, 'm'), num('end width', 12, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')])),
         turn2=curve('turn 2', radius=20)))),
     # CSR, experimental: a border's strips (BorderStrip), laid out from the road's edge: the border's own curb up to the first
     # strip's distance, a plan, a wall with a fence on its middle, the pit stands' plan, a second wall, and the last strip out to
     # the border's outer edge (a pit wall); kept on saving
-    ('border-strips-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 6, 'm'), num('height', 0.05, 'm'), text('surface', 'road'), text('style', 'curb'), strips(
             [num('start distance', 0.5, 'm'), num('start width', 1, 'm'), text('surface', 'road')],
             [text('style', 'wall'), num('start width', 0.3, 'm'), num('start height', 1, 'm'), text('surface', 'wall'), num('fence height', 2.5, 'm'),
@@ -270,7 +270,7 @@ CASES = [
             [text('style', 'wall'), num('start width', 0.3, 'm'), num('start height', 1, 'm'), text('surface', 'wall')],
             [text('surface', 'grass')])]))))),
     # a curb strip and a standalone fence (no width: the strip after it starts where it stands); kept on saving
-    ('border-strips-curb-fence-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-curb-fence-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [num('start distance', 1, 'm'), text('style', 'curb'), num('start width', 0.5, 'm'), num('end width', 0.8, 'm'), num('start height', 0.05, 'm'),
                 text('surface', 'curb')],
@@ -278,13 +278,13 @@ CASES = [
             [text('style', 'fence'), num('fence height', 2, 'm'), text('fence style', 'fence2'), text('fence surface', 'wall')],
             [text('surface', 'grass')])]))))),
     # distances on a strip other than the first, a strip without widths that isn't the last, and a last strip with widths
-    ('border-strips-layout-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-layout-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [num('start distance', 0.5, 'm'), text('surface', 'road')],
             [num('start distance', 1, 'm'), num('start width', 1, 'm'), text('surface', 'road')],
             [num('start width', 1, 'm'), text('surface', 'grass')])]))))),
     # a style, a fence style and a fence position the game doesn't know, and keys a style doesn't use
-    ('border-strips-unknown-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-unknown-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [text('style', 'kerb'), num('start width', 0.5, 'm'), text('surface', 'curb')],
             [text('style', 'wall'), num('start width', 0.3, 'm'), num('fence height', 2, 'm'), text('fence style', 'net'), text('fence position', 'top')],
@@ -292,38 +292,38 @@ CASES = [
             [text('style', 'fence'), num('start width', 1, 'm'), text('surface', 'road')],
             [text('surface', 'grass')])]))))),
     # a wall's fence keys with no fence height (no fence), and sizes less than 0
-    ('border-strips-negative-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-negative-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [num('start distance', -0.5, 'm'), num('end distance', 0.5, 'm'), num('start width', -1, 'm'), num('end width', 1, 'm')],
             [text('style', 'wall'), num('start width', 0.3, 'm'), num('start height', -1, 'm'), text('fence surface', 'wall')],
             [text('style', 'fence'), num('fence height', -2, 'm')],
             [text('surface', 'grass')])]))))),
     # strips past the border's outer edge, and a wall with no side beyond it
-    ('border-strips-past-edge-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-strips-past-edge-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', start=0, end=0, border=[num('width', 2, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [num('start distance', 0.5, 'm'), num('start width', 1, 'm'), num('end width', 3, 'm')],
             [text('style', 'wall'), num('start width', 0.5, 'm')],
             [text('surface', 'grass')])]))))),
     # sizes less than 0: a border width and a curb border's height
-    ('border-width-negative', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-width-negative', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', -1, 'm'), num('height', -0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
     # a curb sinking below the road (an FIA negative kerb): only CSR's experimental track builds one whole;
     # elsewhere it's reported, as is a wall border below the road in any game
     # a side's widths and a wall barrier's width less than 0, and a half width of the track's (CSR's variable track width)
     ('side-width-negative', SD, track('oval', oval(front=straight('front',
         right=side('Right', start=-2, end=4, barrier=[num('width', -0.5, 'm'), num('height', 1, 'm'), text('surface', 'wall'), text('style', 'wall')]))))),
-    ('track-half-width-negative-csr', '--game csr --variable-width oval/oval.xml', track('oval', oval(front=straight('front',
+    ('track-half-width-negative-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         extra=[num('width start left', -1, 'm'), num('width start right', 5, 'm'), num('width end left', 5, 'm'), num('width end right', 5, 'm')])))),
     ('border-height-negative-sd', SD, track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 1, 'm'), num('height', -0.05, 'm'), text('surface', 'curb'), text('style', 'curb')]))))),
-    ('border-height-negative-wall-csr', '--game csr --variable-borders oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-height-negative-wall-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
         left=side('Left', border=[num('width', 0.5, 'm'), num('height', -1, 'm'), text('surface', 'wall'), text('style', 'wall')]))))),
     # a border's strips without the experimental preference: reported once, dropped on saving
     ('border-strips-not-experimental-csr', '--game csr oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), strips(
             [text('style', 'wall'), num('start distance', 1, 'm'), num('start width', 0.3, 'm')], [text('surface', 'grass')])]))))),
     # the run-off curb, wall and catch fence keys a border had before strips: no longer read, so saving removes them
-    ('border-old-keys-csr', '--game csr --variable-borders --show saving oval/oval.xml', track('oval', oval(front=straight('front',
+    ('border-old-keys-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', oval(front=straight('front',
         right=side('Right', border=[num('width', 4, 'm'), text('surface', 'road'), text('style', 'plan'), num('curb start width', 0.5, 'm'),
             num('wall start width', 1, 'm'), num('wall height', 1, 'm'), num('wall start distance', 2, 'm'), num('fence height', 2, 'm'),
             num('fence start distance', 2, 'm')]))))),

@@ -27,11 +27,15 @@ import utils.circuit.ObjShapeRelief;
 import utils.circuit.TerrainGeneration;
 import utils.geo.BackgroundImageJob;
 import utils.geo.BarrierHeights;
+import utils.geo.Dgt;
 import utils.geo.EdgeHeights;
 import utils.geo.ElevationMapJob;
 import utils.geo.ElevationSource;
 import utils.geo.FeaturesImport;
 import utils.geo.Imagery;
+import utils.geo.OsmPits;
+import utils.geo.PitLaneFit;
+import utils.geo.PitsJob;
 import utils.geo.RacewayImport;
 import utils.geo.RacewayLoop;
 import utils.geo.Raceways;
@@ -55,9 +59,11 @@ import utils.geo.SmoothingSpline;
  * the options the file's [background image] section has (ImageSettings: the section
  * the image's saved report ends with); and with then elevation map it then makes
  * the terrain's elevation map (utils.geo.ElevationMapJob), with the options the
- * file's [elevation map] section has (MapSettings). The ones a section leaves out
- * are as the dialog has them at first. The pits the editor's Import adds after the
- * barriers (then pits) aren't made here yet: it says so.
+ * file's [elevation map] section has (MapSettings). With then pits it fits the
+ * pits after the barriers, as the editor's Import does (the pits dialog's Fit the
+ * Lane: utils.geo.PitsJob, utils.geo.PitLaneFit), with the values the file's [osm
+ * pits import] section has (PitsSettings: the section the pits' saved report ends
+ * with). The ones a section leaves out are as the dialog has them at first.
  */
 public final class OsmTrackImport
 {
@@ -293,7 +299,49 @@ public final class OsmTrackImport
 			}
 			else if (imageValues != null)
 				settings.notes.add(file + ": the [" + BackgroundImageJob.SECTION + "] section is left out: then background image = no");
-			return importTrack(settings, features, image, map, out, err);
+			// the pits' values: their section, else as the dialog has them at first
+			List<CommandFile.Value> pitsValues;
+			try
+			{
+				pitsValues = CommandFile.read(f, PitsJob.SECTION);
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			PitsSettings pits = null;
+			if (settings.pits)
+			{
+				problems = names(pitsValues != null ? pitsValues : new ArrayList<CommandFile.Value>(), PitsJob.NAMES);
+				if (!problems.isEmpty())
+				{
+					for (String problem : problems)
+						err.println(file + ":" + problem);
+					return FAILED;
+				}
+				pits = new PitsSettings(file, pitsValues != null ? pitsValues : new ArrayList<CommandFile.Value>());
+				if (!pits.problems.isEmpty())
+				{
+					for (String problem : pits.problems)
+						err.println(problem);
+					return FAILED;
+				}
+			}
+			else if (pitsValues != null)
+				settings.notes.add(file + ": the [" + PitsJob.SECTION + "] section is left out: then pits = no");
+			// Portugal's LIDAR terrain's account, when a download needs one (DgtLogin)
+			Dgt.Login before = Dgt.login;
+			if (before == null)
+				Dgt.login = new DgtLogin(out, DgtLogin.terminal(), EDITOR_PREFERENCES);
+			try
+			{
+				return importTrack(settings, features, pits, image, map, out, err);
+			}
+			finally
+			{
+				Dgt.login = before;
+			}
 		}
 		catch (RuntimeException | Error e)
 		{
@@ -953,6 +1001,93 @@ public final class OsmTrackImport
 	}
 
 	/**
+	 * The pits' section's values ([osm pits import], the section the pits dialog's
+	 * saved report ends with: utils.geo.PitsJob.section), as the pits are fitted
+	 * after the barriers (then pits): the downloads they're fitted to (the raceways and
+	 * the barriers, each a file's path in the track's folder, or a full path), how
+	 * many pits and the speed limit; the ones not given as the dialog has them at
+	 * first: the downloads the import keeps in the track's source folder, and
+	 * OpenStreetMap's number and speed limit.
+	 */
+	static final class PitsSettings extends Values
+	{
+		/** the raceways' download, as given (a path in the track's folder, or a full one); null for the source folder's */
+		final String	raceways;
+		/** the features' download, as given; null for the source folder's, when it has one */
+		final String	barriers;
+		/** how many pits; 0 for as many as OpenStreetMap's pit buildings hold */
+		final int		pits;
+		/** the pit lane's speed limit, km/h; NaN for OpenStreetMap's */
+		final double	speed;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 *            (none when there's no section)
+		 */
+		PitsSettings(String file, List<CommandFile.Value> values)
+		{
+			super(file, values);
+			raceways = path("raceways");
+			barriers = path("barriers");
+			// (empty, as the dialog's field may be: as OpenStreetMap has them)
+			String count = text("pits", "").trim();
+			int n = 0;
+			if (!count.isEmpty())
+			{
+				try
+				{
+					n = Integer.parseInt(count);
+					if (n < 1)
+						problem("pits", "less than 1: " + count);
+				}
+				catch (NumberFormatException e)
+				{
+					problem("pits", "not a whole number: " + count);
+				}
+			}
+			pits = Math.max(n, 0);
+			speed = text("speed limit", "").trim().isEmpty() ? Double.NaN : number("speed limit", Double.NaN, 1, 1000);
+			sortProblems();
+		}
+
+		/**
+		 * A download's path.
+		 *
+		 * @param name the value's name
+		 * @return it as given, or null when it isn't (or is empty: a mistake)
+		 */
+		private String path(String name)
+		{
+			String v = text(name, null);
+			if (v != null && v.trim().isEmpty())
+			{
+				problem(name, "empty: a file's path in the track's folder, or the line left out for the " + SourceFolder.NAME + " folder's");
+				return null;
+			}
+			return v == null ? null : v.trim();
+		}
+
+		/**
+		 * A download's file.
+		 *
+		 * @param path the track's folder
+		 * @param given the file as given, or null
+		 * @param otherwise the file when it isn't given
+		 * @return the file: in the track's folder unless it's a full path
+		 */
+		static File file(String path, String given, File otherwise)
+		{
+			if (given == null)
+				return otherwise;
+			File f = new File(given);
+			return f.isAbsolute() ? f : new File(path, given);
+		}
+	}
+
+	/**
 	 * A game's name as the file has it (and the import dialog's section, and check's
 	 * --game).
 	 *
@@ -999,19 +1134,22 @@ public final class OsmTrackImport
 	 * downloaded), the roads joining them when they need it, the circuit and its loop,
 	 * the start and the straights, the bridges and tunnels, the heights, the fit; then
 	 * the new project, its report (the track as imported), the barriers when they're
-	 * asked for (importFeatures), the background image (importBackgroundImage) and
-	 * the elevation map (importElevationMap) when they're asked for, and its track and
-	 * project files, and what was downloaded in its source folder.
+	 * asked for (importFeatures), the pits (importPits), the background image
+	 * (importBackgroundImage) and the elevation map (importElevationMap) when they're
+	 * asked for, and its track and project files, and what was downloaded in its
+	 * source folder.
 	 *
 	 * @param s the settings
 	 * @param features the barriers' settings, or null without barriers
+	 * @param pits the pits' settings, or null without the pits
 	 * @param image the background image's settings, or null without a background image
 	 * @param map the elevation map's settings, or null without an elevation map
 	 * @param out where what's done is said
 	 * @param err where problems go
 	 * @return the exit code: OK, MESSAGES (imported, with something to say) or FAILED
 	 */
-	private static int importTrack(Settings s, FeaturesSettings features, ImageSettings image, MapSettings map, PrintStream out, PrintStream err)
+	private static int importTrack(Settings s, FeaturesSettings features, PitsSettings pits, ImageSettings image, MapSettings map, PrintStream out,
+		PrintStream err)
 	{
 		List<String> messages = new ArrayList<String>(s.notes);
 		try
@@ -1255,13 +1393,6 @@ public final class OsmTrackImport
 				: !Double.isNaN(s.spacing) ? s.spacing : best != null ? best.spacing : 4;
 			// (the fit's warnings are in its summary, above)
 			boolean warned = !result.warnings.isEmpty();
-			// the pits the editor's Import adds after the barriers aren't made here yet
-			if (s.pits)
-			{
-				String notDone = "not done by the command yet: the pits (the editor's Import does them)";
-				messages.add(notDone);
-				said.add(notDone);
-			}
 			// the import's report, as the editor's Save report writes it, in the track's
 			// reports folder: the track as imported, before the barriers (the editor shows
 			// it then)
@@ -1299,6 +1430,10 @@ public final class OsmTrackImport
 				if (!hadHeights && heightsKept != null && heightsKept.isFile())
 					kept.add(BarrierHeights.SAVED);
 			}
+			// the pits, as the editor's Import fits them after the barriers (adding them
+			// fits the track again, which would leave the pit lane behind)
+			if (s.pits)
+				importPits(pits, track, project.path, name, out, messages);
 			// the terrain's border margin, as Properties > Terrain sets it: after the
 			// barriers (adding them builds the track again, with new terrain settings),
 			// before the background image and the elevation map, which go round the
@@ -1306,7 +1441,7 @@ public final class OsmTrackImport
 			if (!Double.isNaN(s.borderMargin))
 				track.getTerrainGeneration().setBorderMargin(s.borderMargin);
 			// the background image, then the terrain's elevation map, as the editor's
-			// Import gets them after the barriers (and the pits, not made here yet)
+			// Import gets them after the barriers and the pits
 			boolean imaged = s.backgroundImage && importBackgroundImage(image, track, out, messages);
 			if (s.elevationMap)
 				importElevationMap(map, track, out, messages);
@@ -1363,6 +1498,179 @@ public final class OsmTrackImport
 			err.println("Not imported: " + e);
 			return FAILED;
 		}
+	}
+
+	/**
+	 * Fits the pits, as the editor's Import does after the barriers (the pits
+	 * dialog's Fit the Lane, gui.OsmPitsDialog: utils.geo.PitsJob, PitLaneFit): to
+	 * what OpenStreetMap has for them in the downloads the import keeps in the track's
+	 * source folder (or the section's), with how many pits and the speed limit the
+	 * section says, else OpenStreetMap's; the rest (the side, the entry and exit, the
+	 * pits' start and end, the lane's width) the fit takes from OpenStreetMap itself.
+	 * What OpenStreetMap has must be enough to go on, as the dialog's Fit the Lane
+	 * needs: a pit lane beside the track with an outline, and an entry or exit attached
+	 * to the track. Its report, as the dialog's Save report writes it, is kept in the
+	 * track's reports folder. What can't be done is said (messages), the track left
+	 * as it was.
+	 *
+	 * @param settings the pits' values
+	 * @param track the track, as imported (and with its barriers)
+	 * @param path the track's folder
+	 * @param name the track's name, for its report
+	 * @param out where what's done is said
+	 * @param messages where what can't be done goes
+	 * @return whether the pits were fitted
+	 */
+	private static boolean importPits(PitsSettings settings, LoadedTrack track, String path, String name, PrintStream out, List<String> messages)
+	{
+		File raceways = PitsSettings.file(path, settings.raceways, PitsJob.raceways(path));
+		File features = PitsSettings.file(path, settings.barriers, PitsJob.features(path));
+		String problem = BackgroundImageJob.problem(track);
+		if (problem == null && !raceways.isFile())
+			problem = settings.raceways != null ? "raceways: no such file: " + raceways : PitsJob.problem(track, path);
+		if (problem == null && settings.barriers != null && !features.isFile())
+			problem = "barriers: no such file: " + features;
+		if (problem != null)
+		{
+			messages.add("the pits aren't fitted: " + problem.replace('\n', ' '));
+			return false;
+		}
+		out.println("Pits: from " + raceways.getName() + (features.isFile() ? " and " + features.getName() : "") + "...");
+		OsmPits.Proposal p;
+		try
+		{
+			p = PitsJob.find(track, raceways, features);
+		}
+		catch (IOException e)
+		{
+			messages.add("the pits aren't fitted: the downloads can't be read: " + e.getMessage());
+			return false;
+		}
+		String status = PitsJob.status(raceways, features);
+		String racewaysName = settings.raceways != null ? settings.raceways : SourceFolder.NAME + "/" + RacewayImport.RACEWAYS_SAVED;
+		String barriersName = !features.isFile() ? null : settings.barriers != null ? settings.barriers : SourceFolder.NAME + "/" + FeaturesImport.SAVED;
+		String unusable = PitsJob.unusable(p), fitted, parameters;
+		Reports.Found before = null;
+		if (unusable != null)
+		{
+			messages.add("the pits aren't fitted: " + unusable);
+			fitted = "Fit the Lane wasn't run: what OpenStreetMap has can't be used.";
+			parameters = pitsSection(p, settings, false, racewaysName, raceways, barriersName, features);
+		}
+		else
+		{
+			String leftOut = PitsJob.leftOut(p);
+			if (leftOut != null)
+				out.println("  " + leftOut);
+			// every value the fit uses, as the dialog keeps them before it
+			parameters = pitsSection(p, settings, true, racewaysName, raceways, barriersName, features);
+			// as many as the section says, else as OpenStreetMap has; the same for the speed limit
+			p.pits = settings.pits > 0 ? settings.pits : p.pits;
+			p.speedLimit = !Double.isNaN(settings.speed) ? settings.speed : p.speedLimit;
+			Reports.Found checked = Reports.found(track);
+			// (on a problem the track is put back as it was: a split may have been made)
+			utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(track, () -> {
+			});
+			String barriers = null;
+			PitLaneFit.Result r;
+			try
+			{
+				if (features.isFile())
+					barriers = new String(java.nio.file.Files.readAllBytes(features.toPath()), "UTF-8");
+				r = PitLaneFit.fit(track, p, PitsJob.frame(track), barriers);
+			}
+			catch (Exception e)
+			{
+				r = new PitLaneFit.Result();
+				r.problem = "The pit lane couldn't be fitted: " + e;
+			}
+			if (r.problem != null)
+			{
+				undo.undo();
+				fitted = "Fit the Lane didn't change the track: " + r.problem;
+				messages.add("the pits aren't fitted: " + r.problem);
+			}
+			else
+			{
+				before = checked;
+				fitted = r.report() + (barriers == null ? "\nThere's no features' download, so no pit wall or guard rails were looked for.\n" : "");
+				for (String line : fitted.trim().split("\\R"))
+					out.println("  " + line);
+			}
+			// what OpenStreetMap has beside the track as it is now
+			try
+			{
+				p = PitsJob.find(track, raceways, features);
+			}
+			catch (IOException e)
+			{
+				// (what it had before the fit, then)
+			}
+		}
+		Reports.Found now = Reports.found(track);
+		String[] report = PitsJob.report(status, pitsValues(p), fitted, now, before != null ? Reports.changes(before, now) : null, p.report(), parameters);
+		try
+		{
+			out.println("Report: " + Reports.save(path, PitsJob.REPORT, name, report[1]));
+		}
+		catch (IOException e)
+		{
+			messages.add("the pits' report can't be saved: " + e.getMessage());
+		}
+		return before != null;
+	}
+
+	/**
+	 * The pits' values as the dialog shows them, OpenStreetMap's, for the report
+	 * (PitsJob.values): each with where it is along the lap and where it's from.
+	 *
+	 * @param p what OpenStreetMap has
+	 * @param leftOut rows not wanted (PitsJob.PIT_COUNT, PitsJob.SPEED_LIMIT)
+	 * @return the lines, each ending with a line break
+	 */
+	private static String pitsValues(OsmPits.Proposal p, int... leftOut)
+	{
+		if (PitsJob.unusable(p) != null)
+			return PitsJob.values(p, null, null, null, null, null);
+		String[] found = PitsJob.found(p), origins = PitsJob.origins(p);
+		// (an entry or exit that can't be used is left out, as the dialog has it)
+		if (!PitsJob.entryOk(p))
+			origins[PitsJob.ENTRY] = PitsJob.leftOutOrigin(p, false);
+		if (!PitsJob.exitOk(p))
+			origins[PitsJob.EXIT] = PitsJob.leftOutOrigin(p, true);
+		return PitsJob.values(p, p.side, PitsJob.sideOrigin(), found, PitsJob.wheres(p, found), origins, leftOut);
+	}
+
+	/**
+	 * Every value the fit uses, as a command file's section (PitsJob.section), as the
+	 * dialog keeps it before Fit the Lane: how many pits and the speed limit, each
+	 * from the command file when it gives one OpenStreetMap doesn't, else as
+	 * OpenStreetMap has it.
+	 *
+	 * @param p what OpenStreetMap has
+	 * @param settings the pits' values
+	 * @param used whether the fit uses them (else it would)
+	 * @param racewaysName the raceways' download as the section names it
+	 * @param raceways the raceways' download
+	 * @param barriersName the features' download as the section names it; null for none
+	 * @param features the features' download
+	 * @return the section, a line each
+	 */
+	private static String pitsSection(OsmPits.Proposal p, PitsSettings settings, boolean used, String racewaysName, File raceways, String barriersName,
+		File features)
+	{
+		boolean usable = PitsJob.unusable(p) == null;
+		String[] found = usable ? PitsJob.found(p) : new String[PitsJob.SPEED_LIMIT + 1], origins = usable ? PitsJob.origins(p) : null;
+		int pits = settings.pits > 0 ? settings.pits : p.pits;
+		double speed = !Double.isNaN(settings.speed) ? settings.speed : p.speedLimit;
+		String pitsFrom = !usable ? "" : settings.pits > 0 && !Integer.toString(settings.pits).equals(found[PitsJob.PIT_COUNT]) ? "the command file"
+			: origins[PitsJob.PIT_COUNT];
+		String speedFrom = !usable ? "" : !Double.isNaN(settings.speed) && !PitsJob.size(settings.speed).equals(found[PitsJob.SPEED_LIMIT]) ? "the command file"
+			: origins[PitsJob.SPEED_LIMIT];
+		CommandFile.Text section = new CommandFile.Text(PitsJob.SECTION);
+		PitsJob.section(section, used, racewaysName, raceways, barriersName, features, pits, pitsFrom, speed, speedFrom,
+			pitsValues(p, PitsJob.PIT_COUNT, PitsJob.SPEED_LIMIT));
+		return section.toString();
 	}
 
 	/**
@@ -2004,6 +2312,209 @@ public final class OsmTrackImport
 		return FAILED;
 	}
 
+	/** the editor's preferences (gui.EditorFrame's, by its package), where it saves the DGT account */
+	static final String	EDITOR_PREFERENCES	= "/gui";
+
+	/**
+	 * The free DGT account Portugal's LIDAR terrain needs (Dgt.login), for the
+	 * command: the one saved on this computer when there is one (the editor's sign-in
+	 * saves it when asked, utils.SavedLogin), else asked for on the terminal, the
+	 * password unseen as it's typed, with the choice to save it the same way once the
+	 * DGT accepts it. Without a terminal to ask on (the input or output redirected, or
+	 * Git Bash's own window, where Java has none) only a saved account will do: it
+	 * says how to get one. Dgt keeps the account in memory for the rest of the run,
+	 * and it's written nowhere else.
+	 */
+	static final class DgtLogin implements Dgt.Login
+	{
+		/** where it asks: the terminal the command runs in (see terminal) */
+		interface Terminal
+		{
+			/**
+			 * Asks for a line.
+			 *
+			 * @param prompt what's asked
+			 * @return the line typed, or null at the input's end
+			 */
+			String readLine(String prompt);
+
+			/**
+			 * Asks for a password, unseen as it's typed.
+			 *
+			 * @param prompt what's asked
+			 * @return the password typed; null at the input's end
+			 */
+			char[] readPassword(String prompt);
+		}
+
+		/** where it says what it does */
+		private final PrintStream	out;
+		/** where it asks, or null for nowhere */
+		private final Terminal		terminal;
+		/** the preferences' node the account's saved in (EDITOR_PREFERENCES) */
+		private final String		node;
+		/** whether to save the account being signed in with once the DGT accepts it */
+		private volatile boolean	save;
+		/** whether the account being signed in with is the saved one */
+		private volatile boolean	usingSaved;
+
+		/**
+		 * A sign-in for the command.
+		 *
+		 * @param out where it says what it does
+		 * @param terminal where it asks, or null for nowhere (terminal())
+		 * @param node the preferences' node the account's saved in: EDITOR_PREFERENCES
+		 */
+		DgtLogin(PrintStream out, Terminal terminal, String node)
+		{
+			this.out = out;
+			this.terminal = terminal;
+			this.node = node;
+		}
+
+		@Override
+		public String[] ask(String problem)
+		{
+			save = false;
+			if (problem != null)
+				out.println("  DGT: " + problem + (usingSaved ? " (the account saved on this computer)" : ""));
+			boolean wasSaved = usingSaved;
+			usingSaved = false;
+			SavedLogin saved = saved(false);
+			if (problem == null && saved != null && saved.saved())
+			{
+				String[] account = saved.load();
+				if (account != null)
+				{
+					out.println("  DGT: signing in as " + account[0] + " (the account saved on this computer)");
+					usingSaved = true;
+					return account;
+				}
+				out.println("  DGT: the account saved on this computer (" + saved.email() + ") can't be read");
+			}
+			if (terminal == null)
+			{
+				out.println("  DGT: "
+					+ (wasSaved ? "no terminal to ask for another account on" : "no account is saved on this computer, and there's no terminal to ask for one on")
+					+ ". Sign in once in the editor (an import with the DGT's terrain) and let it save the password, or run this where it can ask: "
+					+ (windows() ? "in cmd, PowerShell or Windows Terminal (in Git Bash, through winpty: winpty java ...)" : "in a terminal, its input and output not redirected")
+					+ ".");
+				return null;
+			}
+			out.println("  DGT: Portugal's 0.5 m LIDAR terrain comes from the DGT data centre, which needs a free account: make one at " + Dgt.REGISTER
+				+ " and confirm its e-mail. The password is sent only to the DGT's sign-in page, and kept only while this runs unless you save it.");
+			out.flush();
+			String known = Dgt.email() != null ? Dgt.email() : saved != null ? saved.email() : null;
+			String email = terminal.readLine("  DGT e-mail" + (known != null ? " [" + known + "]" : "") + ": ");
+			if (email == null)
+				return null;
+			email = email.trim();
+			if (email.isEmpty() && known != null)
+				email = known;
+			if (email.isEmpty())
+				return null;
+			char[] typed = terminal.readPassword("  DGT password: ");
+			if (typed == null || typed.length == 0)
+				return null;
+			String password = new String(typed);
+			java.util.Arrays.fill(typed, ' ');
+			if (SavedLogin.available())
+			{
+				String answer = terminal.readLine("  Save the e-mail and password on this computer, so you aren't asked again (the password "
+					+ SavedLogin.where() + ", once the DGT accepts it)? [y/N]: ");
+				save = answer != null && answer.trim().toLowerCase(Locale.ROOT).startsWith("y");
+			}
+			return new String[] { email, password };
+		}
+
+		@Override
+		public void accepted(String email, String password)
+		{
+			if (!save)
+				return;
+			save = false;
+			SavedLogin saved = saved(true);
+			if (saved != null && saved.save(email, password))
+				out.println("  DGT: the account is saved on this computer");
+			else
+				out.println("  DGT: the account couldn't be saved on this computer: you'll be asked for it again next time");
+		}
+
+		@Override
+		public boolean hasSaved()
+		{
+			SavedLogin saved = saved(false);
+			return saved != null && saved.saved();
+		}
+
+		/**
+		 * The account saved on this computer, in the preferences' node.
+		 *
+		 * @param make whether to make the node when it isn't there (to save in it)
+		 * @return the saved account, null when the node isn't there (looked up without
+		 *         making it, as on a CI computer) or can't be read
+		 */
+		private SavedLogin saved(boolean make)
+		{
+			try
+			{
+				java.util.prefs.Preferences root = java.util.prefs.Preferences.userRoot();
+				return make || root.nodeExists(node) ? new SavedLogin(root.node(node), Dgt.SAVED_AS) : null;
+			}
+			catch (java.util.prefs.BackingStoreException | SecurityException | IllegalStateException e)
+			{
+				return null;
+			}
+		}
+
+		/**
+		 * Whether this is Windows, where Git Bash's own window is no terminal to Java.
+		 *
+		 * @return whether it is
+		 */
+		private static boolean windows()
+		{
+			return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+		}
+
+		/**
+		 * The terminal the command runs in, to ask on.
+		 *
+		 * @return it, or null when there's none: the input or output redirected, or a
+		 *         window Java can't ask in (Git Bash's own)
+		 */
+		static Terminal terminal()
+		{
+			final java.io.Console console = System.console();
+			if (console == null)
+				return null;
+			// (from Java 22 there's a console when there's no terminal too: a password typed into it would show)
+			try
+			{
+				if (Boolean.FALSE.equals(java.io.Console.class.getMethod("isTerminal").invoke(console)))
+					return null;
+			}
+			catch (ReflectiveOperationException e)
+			{
+				// (before Java 22 a console is a terminal)
+			}
+			return new Terminal()
+			{
+				@Override
+				public String readLine(String prompt)
+				{
+					return console.readLine("%s", prompt);
+				}
+
+				@Override
+				public char[] readPassword(String prompt)
+				{
+					return console.readPassword("%s", prompt);
+				}
+			};
+		}
+	}
+
 	/**
 	 * The help, as --help shows it.
 	 *
@@ -2035,9 +2546,16 @@ public final class OsmTrackImport
 			+ "The barriers are read from the folder when it has them (barriers, as that" + n
 			+ "section says), else downloaded." + n
 			+ n
-			+ "The pits the editor's Import adds after the barriers aren't made here yet: with" + n
-			+ "then pits = yes the command says it didn't do them. Without the line it's yes in" + n
-			+ "CSR's experimental mode, as the dialog's check box is at first, else no." + n
+			+ "With then pits = yes it then fits the pits as the editor's Import does after the" + n
+			+ "barriers (the pits dialog's Fit the Lane): the pit lane fitted to what" + n
+			+ "OpenStreetMap has for it in the raceways and the features' downloads, with its" + n
+			+ "own report in the reports folder. Without the line it's yes in CSR's" + n
+			+ "experimental mode, as the dialog's check box is at first, else no; the fit needs" + n
+			+ "CSR's experimental mode, and a pit lane beside the track with an outline (or the" + n
+			+ "pit buildings to make one from) and an entry or exit attached to the track. Its" + n
+			+ "values are the file's [osm pits import] section's: the section the pits' saved" + n
+			+ "report ends with, under \"To run it again\"; the ones it leaves out (or all, with" + n
+			+ "no such section) are as the dialog has them at first." + n
 			+ n
 			+ "With then background image = yes (as the section has it unless it says no) it" + n
 			+ "then gets the 2D view's background image as the editor's Import does, saved in" + n
@@ -2055,6 +2573,13 @@ public final class OsmTrackImport
 			+ "\"To run it again\"; the ones it leaves out (or all, with no such section) are as" + n
 			+ "the dialog has them at first." + n
 			+ n
+			+ "Portugal's 0.5 m LIDAR terrain (DGT) needs a free account, made at" + n
+			+ Dgt.REGISTER + ". It signs in with the one saved on this computer" + n
+			+ "when there is one (the editor's sign-in saves it when asked, and so does this" + n
+			+ "command), else asks for it on the terminal, the password unseen. Without a" + n
+			+ "terminal to ask on (the input or output redirected; Git Bash's own window: run" + n
+			+ "it through winpty) only a saved account will do." + n
+			+ n
 			+ "The file (UTF-8, with or without a byte order mark; CRLF or LF line ends):" + n
 			+ "  [osm track import]   starts the section the import uses, up to the next" + n
 			+ "                       [section]; the values in other sections, and before the" + n
@@ -2063,6 +2588,7 @@ public final class OsmTrackImport
 			+ "                       starts the barriers' section, the same way" + n
 			+ "  [background image]   starts the background image's section, the same way" + n
 			+ "  [elevation map]      starts the elevation map's section, the same way" + n
+			+ "  [osm pits import]    starts the pits' section, the same way" + n
 			+ "  name = value         a value: the name is everything before the first =, the" + n
 			+ "                       value everything after it (it may be empty, and may have =" + n
 			+ "                       and # in it), each trimmed" + n
@@ -2104,6 +2630,16 @@ public final class OsmTrackImport
 			+ "source, else the best there, when it isn't given; buildings is yes or no (flat" + n
 			+ "ground under the barriers' buildings), yes when there are some if not given." + n
 			+ n
+			+ "The pits' names, as their report has them (each once at most):" + n
+			+ wrapped(PitsJob.NAMES, n)
+			+ "raceways and barriers are the downloads the pits are fitted to, each a file's" + n
+			+ "path in the project folder (or a full path): the raceways' and the features'" + n
+			+ "downloads in its source folder when not given (the barriers only when it has" + n
+			+ "them). pits is how many (1 or more), speed limit the pit lane's in km/h; as" + n
+			+ "OpenStreetMap has them when not given, or empty. The rest (the side, the entry" + n
+			+ "and exit, the pits' start and end, the lane's width) the fit takes from" + n
+			+ "OpenStreetMap itself." + n
+			+ n
 			+ "Options:" + n
 			+ "  --                   what follows is the file, even if it starts with -" + n
 			+ "  -h, --help           show this help" + n
@@ -2112,8 +2648,9 @@ public final class OsmTrackImport
 			+ "Exit codes:" + n
 			+ "  0  the track is imported" + n
 			+ "  1  it is, with something to say: the fit's warnings, what isn't done here (the" + n
-			+ "     barriers that can't be downloaded, or have nothing to change; a background" + n
-			+ "     image or an elevation map that can't be downloaded)" + n
+			+ "     barriers that can't be downloaded, or have nothing to change; pits that" + n
+			+ "     can't be fitted; a background image or an elevation map that can't be" + n
+			+ "     downloaded)" + n
 			+ "  2  it isn't: a bad option, no file or more than one, a file that can't be read," + n
 			+ "     a line that's none of the above, no [osm track import] section, a name in" + n
 			+ "     any section that's unknown or there twice, a value that isn't what its" + n

@@ -1,8 +1,9 @@
-oval/oval.xml:135: Main Track/Track Segments/front/Right Border/curb start width: the editor doesn't read it, so saving removes it
-oval/oval.xml:136: Main Track/Track Segments/front/Right Border/wall start width: the editor doesn't read it, so saving removes it
-oval/oval.xml:137: Main Track/Track Segments/front/Right Border/wall height: the editor doesn't read it, so saving removes it
-oval/oval.xml:138: Main Track/Track Segments/front/Right Border/wall start distance: the editor doesn't read it, so saving removes it
-oval/oval.xml:139: Main Track/Track Segments/front/Right Border/fence height: the editor doesn't read it, so saving removes it
-oval/oval.xml:140: Main Track/Track Segments/front/Right Border/fence start distance: the editor doesn't read it, so saving removes it
-1 track checked: 6 messages (closure not checked: add --trackgen)
+oval/oval.xml:6: Surfaces/road/color R1, color G1 and color B1 (12 keys in all): Cars Sports Racing doesn't read them; saving keeps them
+oval/oval.xml:135: Main Track/Track Segments/front/Right Border/curb start width: neither the editor nor Cars Sports Racing reads it, so saving removes it
+oval/oval.xml:136: Main Track/Track Segments/front/Right Border/wall start width: neither the editor nor Cars Sports Racing reads it, so saving removes it
+oval/oval.xml:137: Main Track/Track Segments/front/Right Border/wall height: neither the editor nor Cars Sports Racing reads it, so saving removes it
+oval/oval.xml:138: Main Track/Track Segments/front/Right Border/wall start distance: neither the editor nor Cars Sports Racing reads it, so saving removes it
+oval/oval.xml:139: Main Track/Track Segments/front/Right Border/fence height: the editor doesn't read it, so saving removes it, though Cars Sports Racing reads that name
+oval/oval.xml:140: Main Track/Track Segments/front/Right Border/fence start distance: neither the editor nor Cars Sports Racing reads it, so saving removes it
+1 track checked: 7 messages (closure not checked: add --trackgen)
 exit 1

@@ -285,11 +285,13 @@ public class TrackLoader
 	 * @return the keys and sections in the file just read that saving won't keep, as
 	 *         messages: the ones the editor doesn't read (or skips, like the game), and
 	 *         the ones it reads that it doesn't write for this game (the game doesn't
-	 *         use them)
+	 *         use them); and the ones saving keeps that the game doesn't read (see
+	 *         GameKeys), once for each place in the file (see NotRead)
 	 * @param paths gets the path in the file of what each message is about
 	 */
 	private List<String> findUnusedKeys(java.util.Map<String, String> paths)
 	{
+		GameType game = trackContext.getGameType();
 		List<String> messages = new ArrayList<String>();
 		for (XmlReader.FileKey key : xmlReader.getUnreadKeys())
 		{
@@ -301,23 +303,46 @@ public class TrackLoader
 				message = lineText(key) + what + " is a number (attnum) but is read as text (attstr), so the game doesn't use it and saving removes it";
 			else if (key.reason != null)
 				message = lineText(key) + what + ": " + key.reason;
+			else if (GameKeys.unread(game, key.names, key.section) < 0)
+				message = lineText(key) + what + ": the editor doesn't read it, so saving removes it, though " + game.getName() + " reads that name";
 			else
-				message = lineText(key) + what + ": the editor doesn't read it, so saving removes it";
+				message = lineText(key) + what + ": neither the editor nor " + game.getName() + " reads it, so saving removes it";
 			messages.add(message);
 			paths.put(message, key.path);
 		}
 		try
 		{
 			java.util.Set<String> written = XmlReader.getKeyPaths(new XmlWriter(trackContext).getDocument(""));
+			// what saving keeps that the game doesn't read, by its place
+			java.util.Map<String, NotRead> notRead = new java.util.LinkedHashMap<String, NotRead>();
 			for (XmlReader.FileKey key : xmlReader.getReadKeys())
 			{
 				if (!written.contains(key.path) && !writtenAsOther(key.path, written))
 				{
-					String message = lineText(key) + key.path + ": " + trackContext.getGameType().getName() + " doesn't use it, so saving for " +
-						trackContext.getGameType().getShortName() + " removes it";
+					String message = lineText(key) + key.path + ": " + game.getName() + " doesn't use it, so saving for " +
+						game.getShortName() + " removes it";
 					messages.add(message);
 					paths.put(message, key.path);
 				}
+				else if (written.contains(key.path))
+				{
+					// the editor's own keys aren't the game's
+					int unread = GameKeys.unread(game, key.names, false);
+					if (unread < 0 || GameKeys.isEditors(key.names))
+						continue;
+					String place = NotRead.place(key.names, unread);
+					NotRead item = notRead.get(place);
+					if (item == null)
+						notRead.put(place, new NotRead(key.names, key.lines, unread));
+					else
+						item.add(key.names, unread);
+				}
+			}
+			for (NotRead item : notRead.values())
+			{
+				String message = item.message(game);
+				messages.add(message);
+				paths.put(message, item.path);
 			}
 		}
 		catch (Exception e)
@@ -326,6 +351,87 @@ public class TrackLoader
 			e.printStackTrace();
 		}
 		return messages;
+	}
+
+	/**
+	 * The keys saving keeps whose names the game doesn't read in a place of the file
+	 * (a section, or such a section of each item of a list, like the surfaces), or the
+	 * sections with such a name there and the keys in them: the first one, the other
+	 * names, and how many there are
+	 */
+	static final class NotRead
+	{
+		final boolean					section;
+		final int						line;
+		final String					path;
+		final String					first;
+		// the keys' names after the first one's, in file order
+		final java.util.Set<String>		names		= new java.util.LinkedHashSet<String>();
+		// the sections (for sections), each as its names (a name can have a slash)
+		final java.util.Set<String>		sections	= new java.util.HashSet<String>();
+		int								keys;
+
+		/**
+		 * @param names a key's names (see XmlReader.FileKey)
+		 * @param lines their lines
+		 * @param unread the first of them the game doesn't read
+		 */
+		NotRead(List<String> names, int[] lines, int unread)
+		{
+			section = unread < names.size() - 1;
+			line = lines[unread];
+			path = String.join("/", names.subList(0, unread + 1));
+			first = names.get(unread);
+			add(names, unread);
+		}
+
+		/**
+		 * @return the place of the file of what's at unread in the key's names, the same
+		 *         for each item of a list: "key Surfaces/*" for a surface's key,
+		 *         "section Main Track/Track Segments/* /Foo" for a segment's section
+		 */
+		static String place(List<String> names, int unread)
+		{
+			boolean section = unread < names.size() - 1;
+			List<String> place = new ArrayList<String>();
+			for (int i = 0; i < (section ? unread + 1 : unread); i++)
+				place.add(GameKeys.isListItem(names, i, false) ? "*" : names.get(i));
+			return (section ? "section " : "key ") + place;
+		}
+
+		void add(List<String> names, int unread)
+		{
+			if (!section && !names.get(unread).equals(first))
+				this.names.add(names.get(unread));
+			sections.add(names.subList(0, unread + 1).toString());
+			keys++;
+		}
+
+		/**
+		 * @return what it says: "Line 6: Surfaces/road/color R1, color G1 and color B1 (12
+		 *         keys in all): Speed Dreams doesn't read them; saving keeps them", or for
+		 *         sections "section Georeference (4 keys): ...", "section Main
+		 *         Track/Track Segments/front/Foo (12 keys in 3 sections): ..."
+		 */
+		String message(GameType game)
+		{
+			String what;
+			if (section)
+				what = "section " + path + " (" + keys + (keys == 1 ? " key" : " keys")
+					+ (sections.size() > 1 ? " in " + sections.size() + " sections" : "") + ")";
+			else
+			{
+				what = path;
+				int i = 0;
+				for (String name : names)
+					what += (++i == names.size() ? " and " : ", ") + name;
+				if (keys > names.size() + 1)
+					what += " (" + keys + " keys in all)";
+			}
+			int count = section ? sections.size() : keys;
+			return (line > 0 ? "Line " + line + ": " : "") + what + ": " + game.getName() + " doesn't read "
+				+ (count == 1 ? "it; saving keeps it" : "them; saving keeps them");
+		}
 	}
 
 	/**

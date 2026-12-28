@@ -79,7 +79,7 @@ public final class OsmFeaturesDialog extends JDialog
 	/** OpenStreetMap's buildings downloaded too (off unless asked: they're many), for the Show OpenStreetMap buildings button */
 	private final JCheckBox			buildingsCheck		= new JCheckBox("Buildings, towers, poles and advertising", true);
 	private final JCheckBox			treesCheck			= new JCheckBox("Trees", true);
-	/** the track's pits deleted before the import (PitLaneFit.deletePits): its steps would otherwise go over the pit side */
+	/** the track's pits deleted before the import (utils.geo.PitLaneFit.deletePits): its steps would otherwise go over the pit side */
 	private final JCheckBox			deletePitsCheck		= new JCheckBox("Delete the pits first", false);
 	private final JTextField		forestField			= new JTextField(FeaturesImport.format(utils.Properties.DEFAULT_FOREST_SPACING).replaceFirst("\\.0$", ""), 3);
 	/** where the dialog keeps the widths option between times */
@@ -1438,7 +1438,7 @@ public final class OsmFeaturesDialog extends JDialog
 		@Override
 		public utils.undo.UndoInterface deletePits()
 		{
-			return PitLaneFit.deletePits(editorFrame);
+			return utils.geo.PitLaneFit.deletePits(editorFrame, editorFrame::redrawCircuit);
 		}
 
 		@Override

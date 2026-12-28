@@ -1,3 +1,4 @@
+oval/oval.xml:6: Surfaces/road/color R1, color G1 and color B1 (12 keys in all): Speed Dreams doesn't read them; saving keeps them
 oval/oval.xml:61: Header/loader precision: Speed Dreams doesn't use it, so saving for Speed Dreams removes it
-1 track checked: 1 message (closure not checked: add --trackgen)
+1 track checked: 2 messages (closure not checked: add --trackgen)
 exit 1
