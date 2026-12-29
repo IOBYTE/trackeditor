@@ -550,6 +550,18 @@ public final class EditorFrame extends JFrame implements TrackContext
 				return dgtSaved.saved();
 			}
 		};
+		utils.geo.Imagery.Key.asker = new utils.geo.Imagery.Key.Asker()
+		{
+			public String ask(utils.geo.Imagery.Key key, String problem)
+			{
+				return askImageryKey(key, problem);
+			}
+
+			public void accepted(utils.geo.Imagery.Key key, String value)
+			{
+				imageryKeyAccepted(key, value);
+			}
+		};
 		// (an e-mail an earlier version saved in the preferences as it was, not with its password: taken out)
 		preferences.remove(DGT_EMAIL);
 		interactiveFixes = preferences.getBoolean(INTERACTIVE_FIXES, false);
@@ -2209,8 +2221,37 @@ public final class EditorFrame extends JFrame implements TrackContext
 		createImported(dialog, imported, ", from OpenStreetMap", "Import Track from OpenStreetMap");
 	}
 
-	/** the imported track as a new project, named after the track (with barriers when asked) */
+	/**
+	 * The imported track as a new project, named after the track, with the steps after
+	 * it when asked (importedProject): one run of the chain, which every report of it
+	 * says (utils.Reports.Run). It ends with the steps, or when the pits' dialog, which
+	 * doesn't block the editor, closes.
+	 */
 	private void createImported(OsmImportDialog dialog, utils.TrackFitter.Result imported, String from, String title)
+	{
+		utils.Reports.Run run = utils.Reports.beginChain("OSM track import");
+		boolean[] waits = { false };
+		try
+		{
+			importedProject(dialog, imported, from, title, run, waits);
+		}
+		finally
+		{
+			if (!waits[0])
+				utils.Reports.endChain(run);
+		}
+	}
+
+	/**
+	 * The imported track as a new project, named after the track (with barriers when
+	 * asked): createImported.
+	 *
+	 * @param run the run of the chain it is (createImported)
+	 * @param waits set when the run goes on after this returns: the steps after the
+	 *            pits wait until their dialog is closed, and end the run then
+	 */
+	private void importedProject(OsmImportDialog dialog, utils.TrackFitter.Result imported, String from, String title, utils.Reports.Run run,
+		boolean[] waits)
 	{
 		NewProjectInfo newProjectInfo = new NewProjectInfo();
 		String name = dialog.getTrackName();
@@ -2266,11 +2307,21 @@ public final class EditorFrame extends JFrame implements TrackContext
 		// value the import used as a command file's section (a command-line import can run it again), in the track's reports folder
 		String settings = dialog.importSettings(), parameters = dialog.importParameters(), downloads = dialog.downloadsReport();
 		String elevations = dialog.elevationReport();
+		// what failed or was left unfinished (the fit's warnings, the downloads that failed), and the figures to compare runs, as the import command's
+		List<String> notDone = new ArrayList<String>(imported.warnings);
+		notDone.addAll(utils.Reports.failedDownloads(downloads));
+		// what Check finds as the import ends (for its report, and the run's count after each step)
+		List<utils.check.CheckMessage> checked = utils.Reports.messages(this);
+		utils.Reports.stepChecked("OSM track import", checked);
 		ReportDialog.show(this, title, message, JOptionPane.INFORMATION_MESSAGE, Properties.getInstance().getPath(), "OSM track import", name,
-			() -> message + "\n\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nElevations\n" + elevations.replaceAll("(?m)^", "  ")
-				+ "\nCheck: " + utils.Reports.check(this)
+			() -> {
+				return message + "\n\n" + utils.Reports.unfinished(notDone) + "\n"
+					+ new utils.Reports.Figures().track(this).fit(imported).add("failed or unfinished", notDone.size()).check(checked, null).lines()
+					+ "\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nElevations\n" + elevations.replaceAll("(?m)^", "  ")
+				+ "\nCheck: " + utils.Reports.check(checked)
 				+ (settings != null ? "\nHow it was imported\n" + settings.replaceAll("(?m)^", "  ") + "\n" : "")
-				+ (parameters != null ? "\nTo run it again (a command file's section)\n\n" + parameters : ""));
+				+ (parameters != null ? "\nTo run it again (a command file's section)\n\n" + parameters : "");
+			});
 		if (dialog.wantsBarriers())
 		{
 			// once the barriers are here, the track is imported again with segments
@@ -2294,8 +2345,20 @@ public final class EditorFrame extends JFrame implements TrackContext
 		// pit lane behind. Their dialog doesn't block the editor (the map can be looked at
 		// while it's open), so the background image and the elevation map wait until it's
 		// closed; when it can't open (it says why), they come straight away
-		if (dialog.wantsPits() && importPits(rest))
+		if (dialog.wantsPits() && importPits(() -> {
+			try
+			{
+				rest.run();
+			}
+			finally
+			{
+				utils.Reports.endChain(run);
+			}
+		}, () -> utils.Reports.endChain(run)))
+		{
+			waits[0] = true;
 			return;
+		}
 		rest.run();
 	}
 
@@ -2693,7 +2756,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 	/** File > Import > Pits from OpenStreetMap: the dialog, or the open one brought to the front */
 	private void importPits()
 	{
-		importPits(null);
+		importPits(null, null);
 	}
 
 	/**
@@ -2703,9 +2766,12 @@ public final class EditorFrame extends JFrame implements TrackContext
 	 *
 	 * @param then run once the dialog is closed (after an import: the steps asked for
 	 *            after the pits), or null
-	 * @return whether the dialog is open: then runs when it's closed (else not at all)
+	 * @param otherwise run instead of then when it's closed because another track was
+	 *            opened (after an import: the run of the chain ends), or null
+	 * @return whether the dialog is open: then (or otherwise) runs when it's closed
+	 *         (else neither does)
 	 */
-	private boolean importPits(Runnable then)
+	private boolean importPits(Runnable then, Runnable otherwise)
 	{
 		if (osmPitsDialog == null || !osmPitsDialog.isDisplayable())
 		{
@@ -2734,6 +2800,8 @@ public final class EditorFrame extends JFrame implements TrackContext
 					e.getWindow().removeWindowListener(this);
 					if (trackData == track)
 						then.run();
+					else if (otherwise != null)
+						otherwise.run();
 				}
 			});
 		}
@@ -4009,6 +4077,113 @@ public final class EditorFrame extends JFrame implements TrackContext
 				}
 			}
 			java.util.Arrays.fill(typed, ' ');
+		};
+		if (SwingUtilities.isEventDispatchThread())
+			ask.run();
+		else
+			try
+			{
+				SwingUtilities.invokeAndWait(ask);
+			}
+			catch (InterruptedException e)
+			{
+				Thread.currentThread().interrupt();
+				return null;
+			}
+			catch (java.lang.reflect.InvocationTargetException e)
+			{
+				return null;
+			}
+		return answer[0];
+	}
+
+	/**
+	 * the image sources' keys (by what they're saved as, Imagery.Key.savedAs) to save
+	 * once their service accepts them (asked on OK)
+	 */
+	private final transient Set<String>	keysToSave	= java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * An image source's service accepted its key: saved on this computer when the user
+	 * asked for it.
+	 *
+	 * @param key the service's key
+	 * @param value the key itself
+	 */
+	private void imageryKeyAccepted(utils.geo.Imagery.Key key, String value)
+	{
+		if (!keysToSave.remove(key.savedAs) || new utils.SavedLogin(preferences, key.savedAs).save(utils.geo.Imagery.Key.SAVED_ACCOUNT, value))
+			return;
+		SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+			"The key couldn't be saved on this computer: you'll be asked for it again next time.", key.service + " key", JOptionPane.WARNING_MESSAGE));
+	}
+
+	/**
+	 * Asks for the free key an image source needs (Imagery.Key.asker: Finland's NLS's):
+	 * the one saved on this computer if there is one (and it wasn't just refused),
+	 * else asked for, with the choice on OK to save it (once its service accepts it).
+	 * Imagery keeps it in memory for the rest of the run. Called from the image
+	 * download's thread, or this one.
+	 *
+	 * @param key the service's key
+	 * @param problem why it's asked again (the last was refused), or null
+	 * @return the key, or null if the user won't give one
+	 */
+	private String askImageryKey(utils.geo.Imagery.Key key, String problem)
+	{
+		keysToSave.remove(key.savedAs);
+		utils.SavedLogin saved = new utils.SavedLogin(preferences, key.savedAs);
+		if (problem == null && saved.saved())
+		{
+			String[] account = saved.load();
+			if (account != null)
+				return account[1];
+		}
+		final String[] answer = { null };
+		Runnable ask = () -> {
+			javax.swing.JPasswordField field = new javax.swing.JPasswordField(36);
+			JPanel panel = new JPanel(new java.awt.GridBagLayout());
+			java.awt.GridBagConstraints g = new java.awt.GridBagConstraints();
+			g.gridx = 0;
+			g.gridy = 0;
+			g.gridwidth = 2;
+			g.anchor = java.awt.GridBagConstraints.WEST;
+			g.insets = new java.awt.Insets(0, 0, 8, 0);
+			panel.add(new javax.swing.JLabel("<html>" + key.service + "'s images need a free key: make one as " + key.register
+				+ " says,<br>then paste it here. The key is sent only to the service's own address. Once the service accepts it,<br>"
+				+ "the key is kept while the editor runs, so you aren't asked again, and saved on this computer if you choose to."
+				+ (problem == null ? "" : "<br><br><b>" + problem.replace("&", "&amp;").replace("<", "&lt;") + "</b>") + "</html>"), g);
+			g.gridwidth = 1;
+			g.insets = new java.awt.Insets(2, 0, 2, 6);
+			g.gridy = 1;
+			panel.add(new javax.swing.JLabel("Key:"), g);
+			g.gridx = 1;
+			panel.add(field, g);
+			// the key shown while ticked, as typed
+			final char hidden = field.getEchoChar();
+			javax.swing.JCheckBox show = new javax.swing.JCheckBox("Show key");
+			show.addActionListener(e -> field.setEchoChar(show.isSelected() ? (char) 0 : hidden));
+			g.gridy = 2;
+			panel.add(show, g);
+			int choice = JOptionPane.showConfirmDialog(this, panel, key.service + " key", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+			char[] typed = field.getPassword();
+			String value = new String(typed).trim();
+			java.util.Arrays.fill(typed, ' ');
+			if (choice == JOptionPane.OK_OPTION && !value.isEmpty())
+			{
+				answer[0] = value;
+				// saved once its service accepts it, if wanted; not: one saved before taken out
+				if (utils.SavedLogin.available())
+				{
+					int save = JOptionPane.showConfirmDialog(this, "Save the key on this computer, so you aren't asked for it again?\n"
+						+ "It's saved " + utils.SavedLogin.where() + ",\nonce the service accepts it.", "Save key", JOptionPane.YES_NO_OPTION,
+						JOptionPane.QUESTION_MESSAGE);
+					if (save == JOptionPane.YES_OPTION)
+						keysToSave.add(key.savedAs);
+					else if (save == JOptionPane.NO_OPTION && saved.saved())
+						saved.forget();
+				}
+			}
 		};
 		if (SwingUtilities.isEventDispatchThread())
 			ask.run();

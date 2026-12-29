@@ -549,8 +549,21 @@ public final class ElevationMapJob
 		 */
 		public Report report(List<CheckMessage> checked)
 		{
+			Reports.stepChecked(SECTION, checked);
 			String shown = outcome + "\n\nCheck: " + checked.size() + (checked.size() == 1 ? " message" : " messages") + " (Save report lists them).";
-			String text = shown + "\n\nDownloads\n" + downloads().replaceAll("(?m)^(?! )", "  ") + "\n\nElevation map\n" + map().replaceAll("(?m)^", "  ")
+			String downloads = downloads();
+			List<String> failed = new ArrayList<String>();
+			ElevationMap.Result r = result;
+			if (this.failed)
+				failed.add("the map wasn't made: " + outcome);
+			if (r != null && r.missing > 0)
+				failed.add(String.format(Locale.US, "%,d of %,d heights had none from %s, filled from around them, within the map's area: x %.1f to %.1f m, y %.1f to %.1f m"
+					+ " in the track's frame", r.missing, r.samples, source.name, area.left, area.right, area.bottom, area.top));
+			if (r != null && r.roadPoints == 0)
+				failed.add("the map isn't moved to the track's heights: it has no height where the road is");
+			failed.addAll(Reports.failedDownloads(downloads));
+			String text = shown + "\n\n" + Reports.unfinished(failed) + "\n" + new Reports.Figures().add("failed or unfinished", failed.size()).check(checked, null).lines()
+				+ "\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nElevation map\n" + map().replaceAll("(?m)^", "  ")
 				+ "\nCheck: " + Reports.check(checked) + "\nHow it was made\n" + settings.replaceAll("(?m)^", "  ")
 				+ "\nTo run it again (a command file's section)\n\n" + parameters;
 			return new Report(shown, text);

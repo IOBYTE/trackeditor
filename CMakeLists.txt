@@ -377,6 +377,16 @@ endforeach()
 set(_DEPENDENCY_FILE "${CMAKE_CURRENT_BINARY_DIR}/trackeditor-jars.txt")
 file(WRITE "${_DEPENDENCY_FILE}" "${_DEPENDENCY_LIST}")
 
+# The sources, for the jar's build stamp (cmake/stamp.cmake: Build-Sources), and
+# Git, for the commit it was built from (none: "not known")
+set(_SOURCE_LIST "")
+foreach(_SRC ${_JAVA_SRC})
+   set(_SOURCE_LIST "${_SOURCE_LIST}${_SRC}\n")
+endforeach()
+set(_SOURCE_FILE "${CMAKE_CURRENT_BINARY_DIR}/trackeditor-sources.txt")
+file(WRITE "${_SOURCE_FILE}" "${_SOURCE_LIST}")
+find_package(Git QUIET)
+
 # The paths, in a file the assembly script reads, avoiding command-line quoting
 # issues with MSBuild on Windows
 set(_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/trackeditor-config.cmake")
@@ -387,14 +397,19 @@ set(CLASSES_JAR \"${_CLASSES_JAR}\")
 set(DEPENDENCY_FILE \"${_DEPENDENCY_FILE}\")
 set(JAR_FILE \"${_JAR_FILE}\")
 set(MANIFEST \"${_MANIFEST}\")
+set(SOURCE_DIR \"${CMAKE_CURRENT_SOURCE_DIR}\")
+set(SOURCE_FILE \"${_SOURCE_FILE}\")
+set(GIT_EXE \"${GIT_EXECUTABLE}\")
 ")
 
 # The assembly script: extracts all the jars, removes their signatures, and
-# packs them again as one
+# packs them again as one, with the build stamp in its manifest
 set(_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/assemble-trackeditor.cmake")
 file(WRITE "${_SCRIPT}"
 "include(\${CMAKE_CURRENT_LIST_DIR}/trackeditor-config.cmake)
 
+# the jar from before goes first: a packing that fails leaves no jar to be tested
+file(REMOVE \"\${JAR_FILE}\")
 file(REMOVE_RECURSE \"\${STAGING}\")
 file(MAKE_DIRECTORY \"\${STAGING}\")
 
@@ -425,7 +440,9 @@ if(_SIG_FILES)
    file(REMOVE \${_SIG_FILES})
 endif()
 
-execute_process(COMMAND \"\${JAR_EXE}\" cfm \"\${JAR_FILE}\" \"\${MANIFEST}\" .
+# when it was built, from what (STAMPED_MANIFEST)
+include(\"\${SOURCE_DIR}/cmake/stamp.cmake\")
+execute_process(COMMAND \"\${JAR_EXE}\" cfm \"\${JAR_FILE}\" \"\${STAMPED_MANIFEST}\" .
                 WORKING_DIRECTORY \"\${STAGING}\"
                 RESULT_VARIABLE _RC)
 if(_RC)
@@ -435,7 +452,9 @@ endif()
 
 add_custom_command(OUTPUT "${_JAR_FILE}"
                    # the jar file too, not only the target, so a change to the classes packs it again
+                   # (and stamps it again: the stamp is made only then)
                    DEPENDS trackeditor-classes "${_CLASSES_JAR}" ${_DEPENDENCIES}
+                           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stamp.cmake" "${_SOURCE_FILE}"
                    COMMAND "${CMAKE_COMMAND}" -P "${_SCRIPT}"
                    COMMENT "Packaging trackeditor.jar")
 

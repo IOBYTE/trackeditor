@@ -434,14 +434,17 @@ public final class GameSides
 		public final String	text;
 		/** whether the game folds the side over, past the curve's center */
 		public final boolean	folds;
+		/** what kind of problem it is, as a short fixed tag (Check's reports sort and count by it) */
+		public final String		kind;
 
-		Problem(String field, String text)
+		Problem(String kind, String field, String text)
 		{
-			this(field, text, false);
+			this(kind, field, text, false);
 		}
 
-		Problem(String field, String text, boolean folds)
+		Problem(String kind, String field, String text, boolean folds)
 		{
+			this.kind = kind;
 			this.field = field;
 			this.text = text;
 			this.folds = folds;
@@ -512,7 +515,7 @@ public final class GameSides
 			// the same width at both ends shows on the one the segment sets
 			SegmentSide own = right ? segment.getRight() : segment.getLeft();
 			String field = sides[0] != sides[1] ? ends[i] : !Double.isNaN(own.getSideStartWidth()) || Double.isNaN(own.getSideEndWidth()) ? "start" : "end";
-			problems.add(new Problem(sideReaches ? "side " + field + " width" : "barrier width", text, true));
+			problems.add(new Problem("side-past-center", sideReaches ? "side " + field + " width" : "barrier width", text, true));
 		}
 	}
 
@@ -649,7 +652,7 @@ public final class GameSides
 		{
 			if (values[i] < 0)
 			{
-				problems.add(new Problem(field, names[i] + " is " + number(values[i]) + " m, less than 0. " + what));
+				problems.add(new Problem("width-negative", field, names[i] + " is " + number(values[i]) + " m, less than 0. " + what));
 				return;
 			}
 		}
@@ -678,7 +681,7 @@ public final class GameSides
 		if (borderStyle != null && !borderStyle.isEmpty() &&
 			!borderStyle.equals("plan") && !borderStyle.equals("curb") && !borderStyle.equals("wall"))
 		{
-			problems.add(new Problem("border style", "border style \"" + borderStyle + "\" isn't valid, so the game treats it as a wall"));
+			problems.add(new Problem("border-style-invalid", "border style", "border style \"" + borderStyle + "\" isn't valid, so the game treats it as a wall"));
 		}
 		// (TORCS keeps a plan border's height for the borders after it, so it isn't ignored there)
 		if (game.planBorderResetsHeight() && state.borderStyle.equals("plan"))
@@ -690,7 +693,7 @@ public final class GameSides
 			{
 				if (!Double.isNaN(heights[i]) && heights[i] != 0)
 				{
-					problems.add(new Problem("border height", "border style is plan, but a " + names[i] + " of " + heights[i] + " is set. The game ignores it and uses 0. Set the border style to curb or wall, or remove the " + names[i]));
+					problems.add(new Problem("border-plan-height", "border height", "border style is plan, but a " + names[i] + " of " + heights[i] + " is set. The game ignores it and uses 0. Set the border style to curb or wall, or remove the " + names[i]));
 					break;
 				}
 			}
@@ -711,19 +714,19 @@ public final class GameSides
 			!barrierStyle.equals("fence") && !(game.hasFence1Fence2() && (barrierStyle.equals("fence1") || barrierStyle.equals("fence2"))))
 		{
 			if (walls)
-				problems.add(new Problem("barrier style", "barrier style \"" + barrierStyle + "\" isn't fence or wall, so the game treats it as a wall"));
+				problems.add(new Problem("barrier-style-invalid", "barrier style", "barrier style \"" + barrierStyle + "\" isn't fence or wall, so the game treats it as a wall"));
 			else
-				problems.add(new Problem("barrier style", "barrier style \"" + barrierStyle + "\" isn't recognized by the game, so it keeps the previous style (" + state.barrierStyle + ")"));
+				problems.add(new Problem("barrier-style-unknown", "barrier style", "barrier style \"" + barrierStyle + "\" isn't recognized by the game, so it keeps the previous style (" + state.barrierStyle + ")"));
 		}
 		if ((fence || state.barrierStyle.equals("no barrier") || state.barrierStyle.equals(INVISIBLE)) && !Double.isNaN(side.getBarrierWidth())
 			&& side.getBarrierWidth() != 0)
 		{
-			problems.add(new Problem("barrier width", "barrier style is " + state.barrierStyle + ", but a width of " + side.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width"));
+			problems.add(new Problem("barrier-fence-width", "barrier width", "barrier style is " + state.barrierStyle + ", but a width of " + side.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width"));
 		}
 		if ((state.barrierStyle.equals("no barrier") || state.barrierStyle.equals(INVISIBLE)) && !Double.isNaN(side.getBarrierHeight())
 			&& side.getBarrierHeight() != 0)
 		{
-			problems.add(new Problem("barrier height", "barrier style is " + state.barrierStyle + ", but a height of " + side.getBarrierHeight() + " is set. The game ignores it and uses 0"));
+			problems.add(new Problem("barrier-fence-height", "barrier height", "barrier style is " + state.barrierStyle + ", but a height of " + side.getBarrierHeight() + " is set. The game ignores it and uses 0"));
 		}
 
 		insideCurve(problems, segment, right, state, trackContext);
@@ -739,11 +742,11 @@ public final class GameSides
 			// (CSR: the heights it takes can differ at its start and end)
 			String uses = Math.abs(state.borderStartHeight - state.borderEndHeight) < TAPER_TOLERANCE ? String.valueOf(state.borderStartHeight)
 				: "a start height of " + number(state.borderStartHeight) + " and an end height of " + number(state.borderEndHeight);
-			problems.add(new Problem("border height", "border style changed from " + previous.borderStyle + " to " + state.borderStyle + ", but no new height is set (the game uses " + uses + ")"));
+			problems.add(new Problem("border-height-not-reset", "border height", "border style changed from " + previous.borderStyle + " to " + state.borderStyle + ", but no new height is set (the game uses " + uses + ")"));
 		}
 		if (!state.barrierStyle.equals(previous.barrierStyle) && state.barrierStyle.equals("wall") && Double.isNaN(side.getBarrierWidth()))
 		{
-			problems.add(new Problem("barrier width", "barrier style changed from " + previous.barrierStyle + " to wall, but no new width is set (the game uses " + state.barrierWidth + ")"));
+			problems.add(new Problem("barrier-width-not-reset", "barrier width", "barrier style changed from " + previous.barrierStyle + " to wall, but no new width is set (the game uses " + state.barrierWidth + ")"));
 		}
 		// CSR's track loader takes a missing barrier style from a list that has no
 		// "no barrier", so after one it reads past the end of the list (once per run
@@ -752,7 +755,7 @@ public final class GameSides
 		if (trackContext.getCarsSportsRacing() && "no barrier".equals(previousSide.getBarrierStyle()) &&
 			(barrierStyle == null || barrierStyle.isEmpty()))
 		{
-			problems.add(new Problem("barrier style", "comes after a side with no barrier but doesn't set its own barrier style. CSR then uses an undefined style for it and the following segments until one sets a style, and it can crash"));
+			problems.add(new Problem("barrier-style-after-none", "barrier style", "comes after a side with no barrier but doesn't set its own barrier style. CSR then uses an undefined style for it and the following segments until one sets a style, and it can crash"));
 		}
 		return problems;
 	}

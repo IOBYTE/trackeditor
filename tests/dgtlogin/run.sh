@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks the import command's DGT sign-in (see DgtLoginCheck.java and README.md).
+# Checks the import command's DGT sign-in and its asking for an image source's key (see
+# DgtLoginCheck.java, KeyLoginCheck.java and README.md).
 #   run.sh path/to/trackeditor.jar
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -18,6 +19,12 @@ for lib in "$(dirname "$jar")"/*.jar; do
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/DgtLoginCheck.java")" || exit 2
-java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.DgtLoginCheck 2>&1 | grep -v "^Picked up "
-exit "${PIPESTATUS[0]}"
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/DgtLoginCheck.java")" "$(native "$here/KeyLoginCheck.java")" \
+	|| exit 2
+worst=0
+for check in DgtLoginCheck KeyLoginCheck; do
+	java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.$check 2>&1 | grep -v "^Picked up "
+	status=${PIPESTATUS[0]}
+	[ "$status" -gt "$worst" ] && worst=$status
+done
+exit "$worst"

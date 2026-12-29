@@ -3,5 +3,6 @@ oval/oval.xml: Segment front Right Border strip 2's fence style "net" isn't fenc
 oval/oval.xml: Segment front Right Border strip 2's fence position "top" isn't front, middle or rear: it stands in the middle.
 oval/oval.xml: Segment front Right Border strip 3 is a plan, which doesn't use its heights, fence keys, fence position: they do nothing.
 oval/oval.xml: Segment front Right Border strip 4 is a fence, which doesn't use its widths, surface (a fence's is its fence surface): they do nothing.
-1 track checked: 5 messages (closure not checked: add --trackgen)
+oval/oval.xml: Segment front: on the right, its border is 4.00 m wide of road: a run-off wider than a car (2.00 m) that isn't asphalt or concrete should be a side.
+1 track checked: 6 messages (closure not checked: add --trackgen)
 exit 1

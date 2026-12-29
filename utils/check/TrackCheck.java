@@ -352,6 +352,7 @@ public final class TrackCheck
 				return OK;
 			case "--version":
 				out.println(slashes("Track editor " + Properties.getInstance().version));
+				out.println(slashes("Build: " + utils.EditorJar.stamp().line()));
 				return OK;
 			case "--game":
 				gameOption = value != null ? value : next(args, ++i, name);

@@ -939,17 +939,17 @@ public final class RacewayImport
 	 * @param kerbEnds whether segments end where kerbs end
 	 * @param then what's done after the import, as the report says it (like "barriers,
 	 *            no background image, an elevation map")
-	 * @param jarCreated when the editor's jar was made (utils.EditorJar.created), or null
+	 * @param editor the editor and its build (utils.EditorJar.editor)
 	 * @param result the track fitted, or null
 	 * @return the lines
 	 */
-	public String describe(TrackFitter.Options options, Raceways.Layout layout, String leaveOut, boolean kerbEnds, String then, String jarCreated,
+	public String describe(TrackFitter.Options options, Raceways.Layout layout, String leaveOut, boolean kerbEnds, String then, String editor,
 		TrackFitter.Result result)
 	{
 		StringBuilder b = new StringBuilder();
 		java.util.function.BiConsumer<String, String> line = (k, v) -> b.append(b.length() == 0 ? "" : "\n").append(k).append(": ").append(v);
 		line.accept("Imported from OpenStreetMap", java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)));
-		line.accept("Editor's jar created", jarCreated != null ? jarCreated : "not known (not run from a jar)");
+		line.accept("Editor", editor);
 		String osm = osmTimestamp();
 		line.accept("OpenStreetMap's data as of", osm != null ? osm : "not known");
 		line.accept("Circuit", layout != null ? layout.toString() + " (relation " + layout.id + ")"

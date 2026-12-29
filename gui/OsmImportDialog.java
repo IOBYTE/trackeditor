@@ -1865,7 +1865,7 @@ public final class OsmImportDialog extends JDialog
 			importedSettings = imp.describe(options, chosenLayout(), excludeField.getText(), kerbCheck.isSelected(),
 				(wantsBarriers() ? "barriers" : "no barriers") + ", " + (wantsPits() ? "the pits" : "no pits") + ", "
 					+ (wantsBackgroundImage() ? "a background image" : "no background image") + ", "
-					+ (wantsElevationMap() ? "an elevation map" : "no elevation map"), utils.EditorJar.created(), result);
+					+ (wantsElevationMap() ? "an elevation map" : "no elevation map"), utils.EditorJar.editor(), result);
 		}
 		catch (RuntimeException e)
 		{

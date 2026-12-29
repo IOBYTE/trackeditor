@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the editor's downloads (utils.geo.Web, and the classes that use it) against an HTTP
 # server of their own on this computer: no internet needed (see WebCheck.java, WebUsersCheck.java,
-# ImageryPiecesCheck.java).
+# ImageryPiecesCheck.java, ImagerySourcesCheck.java).
 #   run.sh                     the editor as Eclipse builds it (its classes beside the sources)
 #   run.sh path/to/editor      the editor: its jar, or a folder of its classes
 # Exit codes: 0 all ok, 1 a check failed, 2 it couldn't run.
@@ -47,9 +47,9 @@ done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
 javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/WebCheck.java")" "$(native "$here/WebUsersCheck.java")" \
-	"$(native "$here/ImageryPiecesCheck.java")" || exit 2
+	"$(native "$here/ImageryPiecesCheck.java")" "$(native "$here/ImagerySourcesCheck.java")" || exit 2
 worst=0
-for check in WebCheck WebUsersCheck ImageryPiecesCheck; do
+for check in WebCheck WebUsersCheck ImageryPiecesCheck ImagerySourcesCheck; do
 	echo "== $check"
 	java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.geo.$check 2>&1 | grep -v "^Picked up "
 	status=${PIPESTATUS[0]}

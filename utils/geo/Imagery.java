@@ -186,6 +186,11 @@ public final class Imagery
 		public final double	resolution;
 		/** the names it went by before: a command file that names it by one of these still finds it (named) */
 		private final List<String>	formerly	= new ArrayList<String>();
+		/**
+		 * whether, when its server doesn't answer, the image comes from the sources
+		 * after it instead of failing (Imagery.fetch, fillHoles)
+		 */
+		boolean						fallsBack;
 
 		Source(String name, String credit, double resolution)
 		{
@@ -205,6 +210,19 @@ public final class Imagery
 		Source formerly(String... names)
 		{
 			formerly.addAll(java.util.Arrays.asList(names));
+			return this;
+		}
+
+		/**
+		 * Says that when its server doesn't answer, the image comes from the sources
+		 * after it (Imagery.fetch, fillHoles) instead of failing: for a server that
+		 * some computers can't reach.
+		 *
+		 * @return this source
+		 */
+		Source fallsBack()
+		{
+			fallsBack = true;
 			return this;
 		}
 
@@ -264,12 +282,166 @@ public final class Imagery
 		}
 	}
 
-	/** Web Mercator tiles ("Google" tiling), from a URL with {z}, {x} and {y} */
+	/**
+	 * A key a service's addresses need (Finland's NLS's, NLS_KEY): free, made by the
+	 * user on the service's site. It's asked of the user when it's first needed
+	 * (asker: the editor's window, or the import command), and kept in memory for the
+	 * rest of the run once the service has accepted it (unless the user has it saved
+	 * on this computer, asker.accepted). It's sent only to the service's own address,
+	 * in the tiles' addresses (Tiles.keyed), and written nowhere else.
+	 */
+	public static final class Key
+	{
+		/** asks the user for a service's key */
+		public interface Asker
+		{
+			/**
+			 * Asks for the key.
+			 *
+			 * @param key the service's key
+			 * @param problem why it's asked again (the last was refused), or null
+			 * @return the key, or null if the user won't give one
+			 */
+			String ask(Key key, String problem);
+
+			/**
+			 * Told the key the service has just accepted (to save it, when the user
+			 * asked to).
+			 *
+			 * @param key the service's key
+			 * @param value the key itself
+			 */
+			default void accepted(Key key, String value)
+			{
+			}
+		}
+
+		/** set by the editor's window and the import command; null (the track checker, say): no key, so no tiles */
+		public static volatile Asker	asker;
+		/**
+		 * the name a key's saved under on this computer (utils.SavedLogin keeps a name
+		 * and its secret): a key has no name of its own
+		 */
+		public static final String		SAVED_ACCOUNT	= "key";
+
+		/** the service, as the user is told of it */
+		public final String	service;
+		/** where a key is made, or how to */
+		public final String	register;
+		/** what the key's saved as on this computer when the user asks (utils.SavedLogin), by the editor and the import command alike */
+		public final String	savedAs;
+		/** the key this run, once the service has accepted it; null before */
+		private String		accepted;
+		/** the key given but not accepted yet, or null */
+		private String		given;
+
+		/**
+		 * A service's key.
+		 *
+		 * @param service the service, as the user is told of it
+		 * @param register where a key is made
+		 * @param savedAs what it's saved as on this computer
+		 */
+		Key(String service, String register, String savedAs)
+		{
+			this.service = service;
+			this.register = register;
+			this.savedAs = savedAs;
+		}
+
+		/**
+		 * The key: the one the service accepted this run, or the one given, or asked for.
+		 *
+		 * @return it
+		 * @throws IOException when the user won't give one (or there's no one to ask)
+		 */
+		synchronized String get() throws IOException
+		{
+			return accepted != null ? accepted : given != null ? given : ask(null);
+		}
+
+		/**
+		 * The service refused a key (HTTP 401 or 403): another asked for, unless it's
+		 * been given since.
+		 *
+		 * @param used the key it refused
+		 * @return the key to try now
+		 * @throws IOException when the user won't give another
+		 */
+		synchronized String refused(String used) throws IOException
+		{
+			String now = accepted != null ? accepted : given;
+			if (now != null && !now.equals(used))
+				return now;
+			accepted = null;
+			given = null;
+			return ask("The key was refused.");
+		}
+
+		/**
+		 * The service answered with a key: it's kept for the run.
+		 *
+		 * @param used the key
+		 */
+		void worked(String used)
+		{
+			Asker a;
+			synchronized (this)
+			{
+				if (used == null || !used.equals(given))
+					return;
+				accepted = given;
+				given = null;
+				a = asker;
+			}
+			if (a != null)
+				a.accepted(this, used);
+		}
+
+		/**
+		 * Asks the user for the key.
+		 *
+		 * @param problem why it's asked again, or null
+		 * @return the key
+		 * @throws IOException when the user won't give one
+		 */
+		private String ask(String problem) throws IOException
+		{
+			Asker a = asker;
+			String k = a == null ? null : a.ask(this, problem);
+			if (k == null || k.trim().isEmpty())
+				throw new IOException(service + " needs a free key (see " + register + "); or choose another image source");
+			given = k.trim();
+			return given;
+		}
+
+		@Override
+		public String toString()
+		{
+			return service;
+		}
+	}
+
+	/** the key Finland's National Land Survey's open map tiles need */
+	public static final Key	NLS_KEY	= new Key("Finland's National Land Survey (NLS)", "https://www.maanmittauslaitos.fi/en/node/13473", "NlsApiKey");
+
+	/**
+	 * Web Mercator tiles ("Google" tiling), from a URL with {z}, {x} and {y} (and
+	 * {key}, for a service that needs one: keyed)
+	 */
 	static class Tiles extends Source
 	{
 		private final String	url;
 		private final int		maxZoom;
 		private final java.util.function.BiPredicate<Double, Double>	covers;
+		/**
+		 * the color the server's tiles have where it has no image (outside a city,
+		 * say), or -1 for none: where they have it (blanks), and the tiles that don't
+		 * come, are holes, filled from the sources after it
+		 */
+		private int				blank	= -1;
+		/** the key the address's {key} is, for a service that needs one; null for none */
+		private Key				key;
 
 		Tiles(String name, String credit, double resolution, String url, int maxZoom, java.util.function.BiPredicate<Double, Double> covers)
 		{
@@ -283,6 +455,48 @@ public final class Imagery
 		public boolean covers(double lat, double lon)
 		{
 			return covers.test(lat, lon);
+		}
+
+		/**
+		 * Sets the color the server's tiles have where it has no image: there (blanks),
+		 * and where tiles don't come, the picture has holes.
+		 *
+		 * @param rgb the color: red, green and blue
+		 * @return this source
+		 */
+		Tiles blank(int rgb)
+		{
+			blank = rgb & 0xFFFFFF;
+			return this;
+		}
+
+		/**
+		 * Sets the key the address's {key} is: asked for when it's first needed, and
+		 * again when the server refuses it (HTTP 401 or 403).
+		 *
+		 * @param key the key
+		 * @return this source
+		 */
+		Tiles keyed(Key key)
+		{
+			this.key = key;
+			return this;
+		}
+
+		/**
+		 * The address of a tile.
+		 *
+		 * @param z its zoom
+		 * @param x its column
+		 * @param y its row
+		 * @param k the key, or null for none
+		 * @return its address
+		 * @throws IOException when the key can't be put in it
+		 */
+		private String tileUrl(int z, int x, int y, String k) throws IOException
+		{
+			String u = url.replace("{z}", Integer.toString(z)).replace("{x}", Integer.toString(x)).replace("{y}", Integer.toString(y));
+			return k == null ? u : u.replace("{key}", java.net.URLEncoder.encode(k, "UTF-8"));
 		}
 
 		@Override
@@ -318,25 +532,65 @@ public final class Imagery
 			g.fillRect(0, 0, mosaic.getWidth(), mosaic.getHeight());
 			int done = 0, missing = 0;
 			IOException last = null;
+			// the key, asked for now if it hasn't been this run
+			String k = key == null ? null : key.get();
+			// where the server has no image (blank): made when a tile has some
+			boolean[] holes = null;
 			Web.check(progress == null || progress.done(0, across * down));
 			for (int ty = y0; ty <= y1; ty++)
 				for (int tx = x0; tx <= x1; tx++)
 				{
-					String u = url.replace("{z}", Integer.toString(z)).replace("{x}", Integer.toString(tx)).replace("{y}", Integer.toString(ty));
-					try
+					BufferedImage tile = null;
+					for (;;)
 					{
-						BufferedImage tile = ImageIO.read(new ByteArrayInputStream(Web.get(u)));
-						if (tile != null)
-							g.drawImage(tile, (tx - x0) * 256, (ty - y0) * 256, 256, 256, null);
-						else
-							missing++;
+						try
+						{
+							byte[] bytes = Web.get(tileUrl(z, tx, ty, k));
+							// (an image came: the key's good)
+							if (key != null)
+								key.worked(k);
+							tile = ImageIO.read(new ByteArrayInputStream(bytes));
+						}
+						catch (IOException ex)
+						{
+							if (Web.isCancelled(ex))
+								throw ex;
+							int code = Web.statusCode(ex);
+							if (key != null && (code == 401 || code == 403))
+							{
+								// the key refused: another asked for, the tile asked for again with it
+								k = key.refused(k);
+								continue;
+							}
+							last = ex;
+						}
+						break;
 					}
-					catch (IOException ex)
+					int left = (tx - x0) * 256, top = (ty - y0) * 256;
+					boolean[] none = null;
+					if (tile != null)
 					{
-						if (Web.isCancelled(ex))
-							throw ex;
-						last = ex;
+						g.drawImage(tile, left, top, 256, 256, null);
+						if (blank >= 0)
+							none = blanks(tile, blank);
+					}
+					else
+					{
 						missing++;
+						// (a tile that didn't come: all a hole)
+						if (blank >= 0)
+							none = new boolean[] { true };
+					}
+					if (none != null)
+					{
+						// the tile's holes in the mosaic (a tile not 256 pixels square scaled to it)
+						if (holes == null)
+							holes = new boolean[mosaic.getWidth() * mosaic.getHeight()];
+						int tw = tile == null ? 1 : tile.getWidth(), th = tile == null ? 1 : tile.getHeight();
+						for (int r = 0; r < 256; r++)
+							for (int c = 0; c < 256; c++)
+								if (none[r * th / 256 * tw + c * tw / 256])
+									holes[(top + r) * mosaic.getWidth() + left + c] = true;
 					}
 					done++;
 					Web.check(progress == null || progress.done(done, across * down));
@@ -349,6 +603,7 @@ public final class Imagery
 			Projection world = (la, lo) -> new double[] { worldX(lo, sz), worldY(la, sz) };
 			Picture picture = new Picture(mosaic, world, new double[] { 1, 0, 0, 1, x0 * 256 + 0.5, y0 * 256 + 0.5 });
 			picture.sourcePixels = atZero / Math.pow(2, z);
+			picture.holes = holes;
 			return picture;
 		}
 
@@ -400,6 +655,12 @@ public final class Imagery
 		 * (gaps), and its pieces there are asked for so
 		 */
 		private boolean				clears;
+		/**
+		 * the color the server's image has where it has none (outside a city, say,
+		 * when it can't send none there), or -1 for none: where it has it (blanks), the
+		 * pieces have holes, filled from the sources after it
+		 */
+		private int					blank	= -1;
 
 		Export(String name, String credit, double resolution, String url, java.util.function.BiPredicate<Double, Double> covers)
 		{
@@ -559,6 +820,9 @@ public final class Imagery
 						holes = shrink(fine, Placeholder.find(fine), image);
 					}
 				}
+				// where the server has its color for none (blank): holes too
+				if (has != Gaps.NONE && blank >= 0)
+					holes = either(holes, blanks(image, blank));
 				Picture picture = new Picture(image, grid, new double[] { px, 0, 0, -px, left + px / 2, top - px / 2 });
 				picture.border = 1;
 				picture.holes = holes;
@@ -680,6 +944,19 @@ public final class Imagery
 		Export clears()
 		{
 			clears = true;
+			return this;
+		}
+
+		/**
+		 * Sets the color the server's image has where it has none, when it sends that
+		 * even when asked for no color there: there (blanks) its pieces have holes.
+		 *
+		 * @param rgb the color: red, green and blue
+		 * @return this source
+		 */
+		Export blank(int rgb)
+		{
+			blank = rgb & 0xFFFFFF;
 			return this;
 		}
 
@@ -1128,6 +1405,155 @@ public final class Imagery
 		return any ? holes : null;
 	}
 
+	/** an area of a server's color for none (blanks) is at least BLANK_CELL pixels square of nothing else */
+	static final int	BLANK_CELL	= 32;
+	/**
+	 * how far each channel of a pixel of the color for none is from it at most; of
+	 * one at its area's edge (a JPEG's edges blur it); and how many pixels on such
+	 * edge pixels are followed
+	 */
+	static final int	BLANK_NEAR	= 3, BLANK_EDGE = 48, BLANK_RING = 8;
+	/** how deep a cell an image's side cuts is at least, pixels, for an area of the color for none */
+	static final int	BLANK_DEEP	= 4;
+
+	/**
+	 * Where an image has a server's color for having no image (white outside a
+	 * city's own, say), or no color: in areas of at least BLANK_CELL pixels square
+	 * (BLANK_NEAR from it), or along a side of the image (as at a piece's edge)
+	 * BLANK_DEEP pixels deep and half that long, and the pixels of it joined to them;
+	 * then BLANK_RING pixels on into those near it (BLANK_EDGE), as a JPEG blurs its
+	 * edges. A real roof is rarely one color to BLANK_NEAR over so many pixels.
+	 *
+	 * @param image the image (as a server sent it)
+	 * @param blank the color: red, green and blue
+	 * @return the pixels, a row after another; null when there are none
+	 */
+	static boolean[] blanks(BufferedImage image, int blank)
+	{
+		int w = image.getWidth(), h = image.getHeight();
+		int[] rgb = image.getRGB(0, 0, w, h, null, 0, w);
+		// each pixel: 2 the color (or no color), 1 near it, 0 another
+		byte[] kind = new byte[w * h];
+		for (int k = 0; k < rgb.length; k++)
+		{
+			int c = rgb[k];
+			if (c >>> 24 < 128)
+			{
+				kind[k] = 2;
+				continue;
+			}
+			int d = Math.max(Math.abs((c >> 16 & 255) - (blank >> 16 & 255)),
+				Math.max(Math.abs((c >> 8 & 255) - (blank >> 8 & 255)), Math.abs((c & 255) - (blank & 255))));
+			kind[k] = (byte) (d <= BLANK_NEAR ? 2 : d <= BLANK_EDGE ? 1 : 0);
+		}
+		// the cells that are all the color: in a grid from the top left corner (those the
+		// image's right and bottom sides cut at least half a cell across and down), and
+		// along each side of the image BLANK_DEEP pixels deep (a strip of it at a piece's
+		// edge, say)
+		boolean[] hole = new boolean[w * h];
+		int[] queue = new int[w * h];
+		int tail = 0;
+		List<int[]> cells = new ArrayList<int[]>();
+		for (int cy = 0; cy < h; cy += BLANK_CELL)
+			for (int cx = 0; cx < w; cx += BLANK_CELL)
+				if (Math.min(w, cx + BLANK_CELL) - cx >= Math.min(w, BLANK_CELL / 2) && Math.min(h, cy + BLANK_CELL) - cy >= Math.min(h, BLANK_CELL / 2))
+					cells.add(new int[] { cx, cy, Math.min(w, cx + BLANK_CELL), Math.min(h, cy + BLANK_CELL) });
+		int deep = Math.min(BLANK_DEEP, Math.min(w, h));
+		for (int along = 0; along + BLANK_CELL / 2 <= Math.max(w, h); along += BLANK_CELL / 2)
+		{
+			int to = along + BLANK_CELL;
+			if (to <= w)
+			{
+				cells.add(new int[] { along, 0, to, deep });
+				cells.add(new int[] { along, h - deep, to, h });
+			}
+			if (to <= h)
+			{
+				cells.add(new int[] { 0, along, deep, to });
+				cells.add(new int[] { w - deep, along, w, to });
+			}
+		}
+		for (int[] cell : cells)
+		{
+			boolean all = true;
+			for (int y = cell[1]; y < cell[3] && all; y++)
+				for (int x = cell[0]; x < cell[2] && all; x++)
+					all = kind[y * w + x] == 2;
+			if (!all)
+				continue;
+			for (int y = cell[1]; y < cell[3]; y++)
+				for (int x = cell[0]; x < cell[2]; x++)
+					if (!hole[y * w + x])
+					{
+						hole[y * w + x] = true;
+						queue[tail++] = y * w + x;
+					}
+		}
+		if (tail == 0)
+			return null;
+		// on from them: the pixels of the color joined to them, however far
+		for (int head = 0; head < tail; head++)
+			tail = spread(queue[head], kind, (byte) 2, hole, queue, tail, w, h);
+		// then BLANK_RING pixels on into those near it (or of it, beyond those near it)
+		int from = 0;
+		for (int ring = 0; ring < BLANK_RING; ring++)
+		{
+			int to = tail;
+			for (int head = from; head < to; head++)
+				tail = spread(queue[head], kind, (byte) 1, hole, queue, tail, w, h);
+			from = to;
+		}
+		return hole;
+	}
+
+	/**
+	 * Marks the pixels next to one (left, right, up and down) of a kind or nearer
+	 * the color for none, not marked yet, and puts them in the queue.
+	 *
+	 * @param k the pixel
+	 * @param kind each pixel's kind
+	 * @param of the kind: 2 the color, 1 near it as well
+	 * @param marked the pixels marked
+	 * @param queue the pixels to go on from
+	 * @param tail the queue's end
+	 * @param w the image's pixels across
+	 * @param h its pixels down
+	 * @return the queue's end now
+	 */
+	private static int spread(int k, byte[] kind, byte of, boolean[] marked, int[] queue, int tail, int w, int h)
+	{
+		int x = k % w, y = k / w;
+		for (int d = 0; d < 4; d++)
+		{
+			int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
+			if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+				continue;
+			int m = ny * w + nx;
+			if (marked[m] || kind[m] < of)
+				continue;
+			marked[m] = true;
+			queue[tail++] = m;
+		}
+		return tail;
+	}
+
+	/**
+	 * Two sets of holes as one.
+	 *
+	 * @param a some holes, a row after another; null for none
+	 * @param b others, the same size; null for none
+	 * @return the pixels that are holes in either; null for none
+	 */
+	static boolean[] either(boolean[] a, boolean[] b)
+	{
+		if (a == null || b == null)
+			return a == null ? b : a;
+		boolean[] both = new boolean[a.length];
+		for (int k = 0; k < a.length; k++)
+			both[k] = a[k] || b[k];
+		return both;
+	}
+
 	/**
 	 * Whether a polygon and a box meet: a side of the polygon has a part in the box,
 	 * or the box is inside the polygon.
@@ -1276,6 +1702,34 @@ public final class Imagery
 	public static String	quebecImagery	= "https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Continue";
 	/** the Ontario Imagery Web Map Service (LIO's map service; the province's latest imagery) */
 	public static String	ontarioImagery	= "https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_Imagery/Ontario_Imagery_Web_Map_Service/MapServer/export";
+	/**
+	 * North Rhine-Westphalia's latest orthophotos, 10 cm where flown since 2023 (half
+	 * the state a year), else 20 cm (Geobasis NRW's WMS DOP, its layer nw_dop_rgb;
+	 * dl-de/zero-2-0)
+	 */
+	public static String	nrwDop			= "https://www.wms.nrw.de/geobasis/wms_nw_dop";
+	/** Slovakia's orthophotomosaic, 25 cm (the GKÚ's ZBGIS WMS, its layer 1; CC BY 4.0) */
+	public static String	slovakiaOrtho	= "https://zbgisws.skgeodesy.sk/zbgis_ortofoto_wms/service.svc/get";
+	/**
+	 * Finland's orthophotos (the NLS's open WMTS, its layer ortokuva: Web Mercator
+	 * tiles to zoom 18, CC BY 4.0), with the free key it needs (NLS_KEY)
+	 */
+	public static String	finlandOrthoTiles	= "https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
+		+ "&LAYER=ortokuva&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=WGS84_Pseudo-Mercator&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&api-key={key}";
+	/**
+	 * São Paulo city's 2020 orthophotos, 10 cm (GeoSampa's GeoServer WMS, its layer
+	 * ORTO_RGB_2020_10CM; CC BY-SA): white outside the city, even when asked for no
+	 * color there
+	 */
+	public static String	saoPaulo2020	= "https://geoserver.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/ows";
+	/**
+	 * Buenos Aires city's 2017 aerial photos (USIG's map cache: Web Mercator tiles to
+	 * zoom 18, about 50 cm there; CC BY 2.5 AR): gray outside the city
+	 */
+	public static String	buenosAires2017Tiles	= "https://servicios.usig.buenosaires.gob.ar/mapcache/gmaps/"
+		+ "fotografias_aereas_2017_caba_3857@GoogleMapsCompatible/{z}/{x}/{y}.png";
+	/** EOX's Sentinel-2 cloudless of 2025 (CC BY-NC-SA 4.0: not for commercial use) */
+	public static String	eox2025Tiles	= "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg";
 
 	/** the sources, best first where they overlap */
 	public static List<Source> sources()
@@ -1322,6 +1776,11 @@ public final class Imagery
 			(lat, lon) -> ElevationSource.PORTUGAL.covers(lat, lon)));
 		list.add(new Tiles("GSI seamless aerial photo, about 0.5 m (Japan)", "Source: GSI Tiles, seamless aerial photos (Geospatial Information Authority of Japan)",
 			0.5, gsiPhotoTiles, 18, (lat, lon) -> ElevationSource.JAPAN.covers(lat, lon)));
+		// Slovakia (the Slovakia Ring) before Austria: Bratislava is on Austria's rough
+		// outline, which basemap.at has no image outside. The GKÚ's server doesn't answer
+		// some computers: the image then comes from the sources after it
+		list.add(new Wms("GK\u00da orthophotomosaic, 25 cm (Slovakia)", "Ortofotomozaika SR / GK\u00da Bratislava, NLC (CC BY 4.0)", 0.25,
+			slovakiaOrtho, "1", (lat, lon) -> ElevationSource.inside(lat, lon, SLOVAKIA)).fallsBack());
 		list.add(new Tiles("basemap.at orthophoto, 30 cm (Austria)", "Datenquelle: basemap.at (CC BY 4.0)", 0.3, basemapAtTiles, 19,
 			(lat, lon) -> ElevationSource.BEV.covers(lat, lon)));
 		// after France's and Austria's: the state's rough outline takes in parts of theirs
@@ -1330,6 +1789,10 @@ public final class Imagery
 		// takes in the Palatinate
 		list.add(new Wms("LVermGeo DOP20 orthophoto, 20 cm (Rhineland-Palatinate)", "\u00a9 GeoBasis-DE / LVermGeoRP, dl-de/by-2-0, www.lvermgeo.rlp.de",
 			0.2, rhinelandPalatinateDop20, "rp_dop20", (lat, lon) -> ElevationSource.inside(lat, lon, RHINELAND_PALATINATE)));
+		// North Rhine-Westphalia (Bilster Berg): its server doesn't answer some computers,
+		// and the image then comes from the sources after it
+		list.add(new Wms("Geobasis NRW DOP, 10 to 20 cm (North Rhine-Westphalia)", "Geobasis NRW / Land NRW, dl-de/zero-2-0",
+			0.1, nrwDop, "nw_dop_rgb", (lat, lon) -> ElevationSource.inside(lat, lon, NORTH_RHINE_WESTPHALIA)).fallsBack());
 		list.add(new Wms("LGL DOP20 orthophoto, 20 cm (Baden-Wuerttemberg)", "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0", 0.2, lglBwDop20,
 			"IMAGES_DOP_20_RGB", (lat, lon) -> ElevationSource.BW_DGM1.covers(lat, lon)));
 		list.add(new Wms("LGB DOP20 orthophoto, 20 cm (Brandenburg and Berlin)", "\u00a9 GeoBasis-DE/LGB, dl-de/by-2-0", 0.2, brandenburgDop20,
@@ -1361,6 +1824,23 @@ public final class Imagery
 			(lat, lon) -> ElevationSource.inside(lat, lon, ONTARIO)).clears());
 		list.add(new Wms("MRNF orthoimagery, about 20 cm (Quebec)", "Gouvernement du Qu\u00e9bec, MRNF: Imagerie orthorectifi\u00e9e (CC BY 4.0)", 0.2,
 			quebecImagery, "Imagerie_GQ", (lat, lon) -> ElevationSource.inside(lat, lon, QUEBEC)));
+		// Finland: the NLS's tiles need a free key, asked for once a run (NLS_KEY). Where
+		// they're white, or don't come (outside Finland), they're holes
+		list.add(new Tiles("NLS orthophoto, 50 cm (Finland; needs a free key)",
+			"Contains data from the National Land Survey of Finland (NLS): orthophotos (CC BY 4.0)", 0.5, finlandOrthoTiles, 18,
+			(lat, lon) -> ElevationSource.inside(lat, lon, FINLAND)).blank(0xFFFFFF).keyed(NLS_KEY));
+		// cities: Sao Paulo (Interlagos), white outside the city even asked for no color
+		// there; Buenos Aires (the Autodromo, at the city's edge), gray outside it
+		list.add(new Wms("PMSP orthophoto 2020, 10 cm (S\u00e3o Paulo city)", "Ortofoto 2020 - Produzido por SMUL-PMSP-PRODAM (CC BY-SA)",
+			0.1, saoPaulo2020, "ORTO_RGB_2020_10CM", (lat, lon) -> ElevationSource.inside(lat, lon, SAO_PAULO)).blank(0xFFFFFF));
+		list.add(new Tiles("GCBA aerial photo 2017, about 50 cm (Buenos Aires city)",
+			"Fotograf\u00edas a\u00e9reas 2017 / Gobierno de la Ciudad de Buenos Aires (CC BY 2.5 AR)", 0.5, buenosAires2017Tiles, 18,
+			(lat, lon) -> ElevationSource.inside(lat, lon, BUENOS_AIRES)).blank(0xD2D2D2));
+		// the world: the newest cloudless year first, which isn't for commercial use;
+		// 2016's (CC BY) for one that is
+		list.add(new Tiles("Sentinel-2 cloudless 2025, 10 m (world; non-commercial)",
+			"EOxCloudless 2025 - https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0",
+			10, eox2025Tiles, 15, (lat, lon) -> Math.abs(lat) <= 85));
 		list.add(new Tiles("Sentinel-2 cloudless 2016, 10 m (world)",
 			"Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)", 10, eoxTiles, 15,
 			(lat, lon) -> Math.abs(lat) <= 85));
@@ -1433,6 +1913,36 @@ public final class Imagery
 		{ 50.00, -60.00 }, { 51.40, -57.10 }, { 52.00, -57.10 }, { 52.00, -63.00 }, { 55.00, -63.50 }, { 62.50, -73.00 }, { 62.50, -78.50 },
 		{ 51.50, -79.50 }, { 47.00, -79.50 }, { 46.10, -77.60 }, { 45.60, -76.50 }, { 45.55, -75.60 }, { 45.47, -74.40 } };
 
+	/** North Rhine-Westphalia, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	NORTH_RHINE_WESTPHALIA	= { { 52.58, 8.62 }, { 52.52, 9.05 }, { 52.25, 9.05 }, { 52.08, 9.30 },
+		{ 51.88, 9.33 }, { 51.80, 9.48 }, { 51.58, 9.50 }, { 51.45, 9.20 }, { 51.40, 8.95 }, { 51.22, 8.80 }, { 51.08, 8.50 }, { 50.90, 8.48 },
+		{ 50.70, 8.15 }, { 50.73, 7.65 }, { 50.60, 7.25 }, { 50.55, 6.85 }, { 50.30, 6.50 }, { 50.48, 6.15 }, { 50.73, 5.95 }, { 51.02, 5.82 },
+		{ 51.25, 6.10 }, { 51.48, 6.15 }, { 51.80, 5.88 }, { 51.90, 6.40 }, { 52.08, 6.70 }, { 52.30, 7.02 }, { 52.33, 7.40 }, { 52.42, 7.62 },
+		{ 52.35, 7.90 }, { 52.12, 7.95 }, { 52.03, 8.12 }, { 52.15, 8.40 }, { 52.35, 8.40 }, { 52.48, 8.35 } };
+
+	/** Slovakia, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	SLOVAKIA	= { { 48.20, 16.80 }, { 48.62, 16.90 }, { 48.80, 17.15 }, { 48.90, 17.50 }, { 49.10, 17.95 },
+		{ 49.30, 18.20 }, { 49.55, 18.75 }, { 49.65, 19.35 }, { 49.45, 19.85 }, { 49.25, 20.05 }, { 49.45, 20.40 }, { 49.48, 21.10 },
+		{ 49.48, 21.80 }, { 49.15, 22.62 }, { 48.95, 22.62 }, { 48.32, 22.20 }, { 48.36, 21.70 }, { 48.48, 21.20 }, { 48.42, 20.45 },
+		{ 48.12, 19.85 }, { 48.00, 19.00 }, { 47.72, 18.75 }, { 47.68, 18.10 }, { 47.72, 17.60 }, { 47.98, 17.12 }, { 48.10, 16.90 } };
+
+	/** Finland with the Aland islands, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	FINLAND	= { { 59.70, 19.30 }, { 60.55, 19.30 }, { 61.20, 21.00 }, { 63.30, 21.00 }, { 64.40, 23.20 },
+		{ 65.70, 24.00 }, { 66.80, 23.80 }, { 67.40, 23.60 }, { 68.30, 22.80 }, { 68.50, 21.70 }, { 69.10, 20.40 }, { 69.35, 21.20 },
+		{ 68.95, 22.20 }, { 68.70, 23.40 }, { 68.90, 25.10 }, { 69.50, 25.90 }, { 70.15, 27.90 }, { 69.80, 29.30 }, { 69.00, 29.00 },
+		{ 68.40, 28.80 }, { 67.70, 30.10 }, { 66.50, 29.70 }, { 65.00, 30.20 }, { 64.00, 30.70 }, { 63.30, 31.30 }, { 62.85, 31.70 },
+		{ 61.80, 30.20 }, { 61.10, 28.90 }, { 60.50, 27.90 }, { 60.25, 26.80 }, { 59.95, 24.80 }, { 59.70, 22.80 }, { 59.70, 21.00 } };
+
+	/** the city of Sao Paulo, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	SAO_PAULO	= { { -23.33, -46.80 }, { -23.33, -46.62 }, { -23.40, -46.54 }, { -23.47, -46.45 },
+		{ -23.51, -46.34 }, { -23.63, -46.36 }, { -23.64, -46.47 }, { -23.66, -46.58 }, { -23.75, -46.61 }, { -23.90, -46.59 }, { -24.03, -46.68 },
+		{ -23.97, -46.80 }, { -23.80, -46.82 }, { -23.65, -46.85 }, { -23.55, -46.85 }, { -23.45, -46.82 } };
+
+	/** the city of Buenos Aires, roughly and a little round it (latitude, longitude) */
+	private static final double[][]	BUENOS_AIRES	= { { -34.520, -58.460 }, { -34.540, -58.505 }, { -34.580, -58.535 }, { -34.640, -58.540 },
+		{ -34.680, -58.500 }, { -34.712, -58.465 }, { -34.675, -58.410 }, { -34.650, -58.355 }, { -34.640, -58.330 }, { -34.600, -58.325 },
+		{ -34.570, -58.375 }, { -34.540, -58.420 } };
+
 	/** @return whether a place is in Monaco (IGN's orthophoto takes it in) */
 	static boolean inMonaco(double lat, double lon)
 	{
@@ -1483,6 +1993,37 @@ public final class Imagery
 	}
 
 	/**
+	 * Gets a source's image of a turned image's rectangle, piece by piece as it comes
+	 * in (Source.fetch). When the source falls back (Source.fallsBack) and its server
+	 * doesn't answer, what it hasn't given is left as holes, for the sources after it
+	 * to fill (fillHoles), instead of failing.
+	 *
+	 * @param source the source
+	 * @param warp the turned image: its holes are where the source fell back
+	 * @param resolution about how large its pixels are, m
+	 * @param pieces told of each piece: they fill the turned image in
+	 * @param progress told how far the download is; null for none
+	 * @return null when its image came; else why it fell back
+	 * @throws IOException when its image can't be had and it doesn't fall back, or it
+	 *             was stopped
+	 */
+	public static IOException fetch(Source source, Warp warp, double resolution, Pieces pieces, Progress progress) throws IOException
+	{
+		try
+		{
+			source.fetch(warp.outline(), resolution, pieces, progress);
+			return null;
+		}
+		catch (IOException e)
+		{
+			if (!source.fallsBack || Web.isCancelled(e))
+				throw e;
+			warp.holesWhereNone();
+			return e;
+		}
+	}
+
+	/**
 	 * Fills in a turned image's holes (where its source had only its placeholder for
 	 * having no image) from the sources after it, the next best, in turn: those that
 	 * cover the holes' middle, until there are none.
@@ -1500,6 +2041,31 @@ public final class Imagery
 	public static List<Source> fillHoles(Warp warp, Source source, List<Source> sources, double resolution,
 		java.util.function.Consumer<Source> asking, Progress progress) throws IOException
 	{
+		return fillHoles(warp, source, sources, resolution, asking, null, progress);
+	}
+
+	/**
+	 * Fills in a turned image's holes (where its source had only its placeholder for
+	 * having no image, or fell back) from the sources after it, the next best, in
+	 * turn: those that cover the holes' middle, until there are none. A source that
+	 * falls back (Source.fallsBack) whose server doesn't answer is passed over.
+	 *
+	 * @param warp the turned image
+	 * @param source its source
+	 * @param sources the sources, best first where they overlap (sources())
+	 * @param resolution about how large its pixels are, m: a source's are asked for
+	 *            no finer than its own
+	 * @param asking told of each source as it's asked
+	 * @param passedOver told of each source passed over, and why; null for nothing
+	 * @param progress told how far each download is; null for none
+	 * @return the sources that filled some of the holes, in turn
+	 * @throws IOException when a source's image can't be had (and it doesn't fall
+	 *             back), or it was stopped
+	 */
+	public static List<Source> fillHoles(Warp warp, Source source, List<Source> sources, double resolution,
+		java.util.function.Consumer<Source> asking, java.util.function.BiConsumer<Source, IOException> passedOver, Progress progress)
+		throws IOException
+	{
 		List<Source> filled = new ArrayList<Source>();
 		for (int k = sources.indexOf(source) + 1; k < sources.size() && warp.holes() > 0; k++)
 		{
@@ -1516,7 +2082,17 @@ public final class Imagery
 			int before = warp.holes();
 			if (asking != null)
 				asking.accept(next);
-			next.fetch(outline, Math.max(resolution, next.resolution), warp.filler(), progress);
+			try
+			{
+				next.fetch(outline, Math.max(resolution, next.resolution), warp.filler(), progress);
+			}
+			catch (IOException e)
+			{
+				if (!next.fallsBack || Web.isCancelled(e))
+					throw e;
+				if (passedOver != null)
+					passedOver.accept(next, e);
+			}
 			if (warp.holes() < before)
 				filled.add(next);
 		}
@@ -1648,6 +2224,37 @@ public final class Imagery
 		public int holes()
 		{
 			return holes.cardinality();
+		}
+
+		/**
+		 * Where the pixels with no picture are: the box round them.
+		 *
+		 * @return the first and last column and row with one, {x0, y0, x1, y1}; null for none
+		 */
+		public int[] holesBox()
+		{
+			if (holes.isEmpty())
+				return null;
+			int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = -1, y1 = -1;
+			for (int i = holes.nextSetBit(0); i >= 0; i = holes.nextSetBit(i + 1))
+			{
+				int x = i % width, y = i / width;
+				x0 = Math.min(x0, x);
+				x1 = Math.max(x1, x);
+				y0 = Math.min(y0, y);
+				y1 = Math.max(y1, y);
+			}
+			return new int[] { x0, y0, x1, y1 };
+		}
+
+		/**
+		 * Makes every pixel no picture has given a color a hole: for the sources after
+		 * one whose server didn't answer (Imagery.fetch).
+		 */
+		public void holesWhereNone()
+		{
+			holes.set(0, width * height);
+			holes.andNot(colored);
 		}
 
 		/**

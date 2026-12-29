@@ -3,5 +3,6 @@ oval/oval.xml: Segment front Right Border strip 2 has distances, but only the fi
 oval/oval.xml: Segment front Right Border strip 3 is the last and has widths, so the strips don't reach the border's outer edge. End them with a strip without widths.
 oval/oval.xml: Segment front Right Border strip 2 reaches 5 m out at the segment's start, past the border's outer edge (4 m), and is cut off there. Make it narrower or the border wider.
 oval/oval.xml: Segment front Right Border strip 2 reaches 5 m out at the segment's end, past the border's outer edge (4 m), and is cut off there. Make it narrower or the border wider.
-1 track checked: 5 messages (closure not checked: add --trackgen)
+oval/oval.xml: Segment front: on the right, its border is 4.00 m wide of road: a run-off wider than a car (2.00 m) that isn't asphalt or concrete should be a side.
+1 track checked: 6 messages (closure not checked: add --trackgen)
 exit 1

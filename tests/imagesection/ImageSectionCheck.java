@@ -25,7 +25,9 @@ import utils.geo.Imagery;
  * isn't a file, coordinates that aren't one of the dialog's, an own image or its
  * coordinates with another source, a margin or pixels out of range, or a name it
  * doesn't know;</li>
- * <li>a section with no values doesn't leave them as the dialog has them at first.</li>
+ * <li>a section with no values doesn't leave them as the dialog has them at first;</li>
+ * <li>a region's own source isn't the first at a track in it, or a source isn't
+ * saved as the file it should be at first (README.md has the tracks).</li>
  * </ul>
  * Usage: ImageSectionCheck (no arguments)
  */
@@ -67,15 +69,18 @@ public class ImageSectionCheck
 				"NAIP: its finest pixels 0.3 m, asked for at first; a command file naming it as it was (about 1 m) still finds it",
 				naip == null ? "no NAIP" : naip.resolution + " m, " + job.resolution(naip, 50) + " m at first; " + old.problems + " " + old.source);
 			// the regions' own sources: each the first at a track in it, before the wider ones
-			// round it (NAIP, France's, Sentinel-2); Misano's from AGEA's where Emilia-Romagna's
-			// own 2022 flight has none (the sources after it, in turn)
+			// round it (NAIP, France's, Sentinel-2's newest year); Misano's from AGEA's where
+			// Emilia-Romagna's own 2022 flight has none (the sources after it, in turn)
 			String firsts = "";
 			Object[][] tracks = { { 49.32971, 8.57428, "LGL DOP20" }, { 50.33083, 6.94206, "LVermGeo DOP20" }, { 51.53432, 13.93212, "LGB DOP20" },
 				{ 50.79164, 12.68868, "GeoSN DOP20" }, { 44.34099, 11.71190, "Regione Emilia-Romagna orthophoto 2022" },
 				{ 43.99938, 11.37236, "Regione Toscana" }, { 41.92672, -73.37983, "CT ECO" }, { 42.23609, -72.24402, "MassGIS" },
 				{ 42.33638, -76.92505, "NYS orthophoto" }, { 40.68901, -82.63636, "OSIP" }, { 36.56245, -79.20635, "VBMP" },
 				{ 45.30431, -76.67128, "Ontario Imagery" }, { 46.18757, -74.61144, "MRNF" }, { 45.50485, -73.52991, "MRNF" },
-				{ 48.58, 7.75, "IGN BD ORTHO" }, { 34.14594, -83.81493, "USGS NAIP" }, { 52.83058, -1.37479, "Sentinel-2" } };
+				{ 48.58, 7.75, "IGN BD ORTHO" }, { 34.14594, -83.81493, "USGS NAIP" }, { 51.79863, 9.05485, "Geobasis NRW" },
+				{ 48.05462, 17.56486, "GK\u00da orthophotomosaic" }, { 60.88101, 26.47908, "NLS orthophoto" }, { -23.70182, -46.69692, "PMSP" },
+				{ -34.69025, -58.45303, "GCBA" }, { 50.43693, 5.97013, "SPW" }, { 47.22213, 14.76432, "basemap.at" },
+				{ 47.58677, 19.25355, "Sentinel-2 cloudless 2025" }, { 52.83058, -1.37479, "Sentinel-2 cloudless 2025" } };
 			for (Object[] t : tracks)
 			{
 				Imagery.Source best = Imagery.best((Double) t[0], (Double) t[1]);
@@ -90,6 +95,17 @@ public class ImageSectionCheck
 			if (agea < 0 || !all.get(agea).name.contains("AGEA 2023"))
 				firsts += " Misano's next: " + (agea < 0 ? "none" : all.get(agea).name);
 			check(firsts.isEmpty(), "the regions' own sources first at their tracks (" + tracks.length + "), Misano's next AGEA's 2023", firsts);
+			// the world's sources (Sentinel-2's years) saved as background-sentinel2.jpg, the others as background.jpg
+			String files = "";
+			for (Imagery.Source s : all)
+				if (!BackgroundImageJob.fileName(s).equals(s.name.startsWith("Sentinel-2 ") ? "background-sentinel2.jpg" : "background.jpg"))
+					files += " " + s.name + ": " + BackgroundImageJob.fileName(s) + ";";
+			int world = 0;
+			for (Imagery.Source s : all)
+				if (s.name.startsWith("Sentinel-2 "))
+					world++;
+			check(files.isEmpty() && world == 2, "the world's sources (" + world + ") saved as background-sentinel2.jpg, the others as background.jpg",
+				files);
 			String owns = "";
 			for (String c : BackgroundImageJob.PROJECTIONS)
 				owns += roundTrip(job, null, own.getPath(), c, 37.5, 1.25, "my image.jpg");

@@ -21,7 +21,9 @@ bash tests/loops/run.sh "$jar"
 bash tests/spirals/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/hairpins/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/widths/run.sh "$jar"
-bash tests/reports/run.sh "$jar"
+bash tests/fitter/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/reports/run.sh "$jar" tests/check/cases/side-crack-csr/oval/oval.xml
+bash tests/stamp/run.sh "$jar"
 bash tests/projects/run.sh "$jar"
 bash tests/featuresimport/run.sh "$jar"
 bash tests/elevationmap/run.sh "$jar"

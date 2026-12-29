@@ -1,3 +1,4 @@
+oval/oval.xml: Segment front: on the right, its border is 6.00 m wide: a border is level with the road, so it's only a few metres wide (the pit side from the pit entry to the exit aside). Ground wider than 5.00 m is a side, where its heights can follow the ground.
 oval/oval.xml:6: Surfaces/road/color R1, color G1 and color B1 (12 keys in all): Cars Sports Racing doesn't read them; saving keeps them
-1 track checked: 1 message (closure not checked: add --trackgen)
+1 track checked: 2 messages (closure not checked: add --trackgen)
 exit 1

@@ -79,6 +79,8 @@ public final class OsmPitsDialog extends JDialog
 	private String					fitted;
 	/** what Check found before the last Fit the Lane that changed the track, to compare with now; null for none */
 	private transient utils.Reports.Found	checkedBeforeFit;
+	/** what Check found after each stage of the last Fit the Lane (PitLaneFit.fit), for the report; null when it didn't fit */
+	private transient utils.Reports.Stages	fitStages;
 	/** every value the last Fit the Lane used, as a command file's section (parameters); null before the first */
 	private String					fitParameters;
 	/** the values as OpenStreetMap gave them (Reset puts them back), in the fields' order */
@@ -354,7 +356,8 @@ public final class OsmPitsDialog extends JDialog
 				barriers = new String(Files.readAllBytes(features.toPath()), "UTF-8");
 			Georeference geo = editorFrame.getTrackData().getGeoreference();
 			Imagery.Frame frame = new Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading());
-			r = utils.geo.PitLaneFit.fit(editorFrame, p, frame, barriers);
+			fitStages = new utils.Reports.Stages(before);
+			r = utils.geo.PitLaneFit.fit(editorFrame, p, frame, barriers, fitStages);
 		}
 		catch (Exception e)
 		{
@@ -370,6 +373,7 @@ public final class OsmPitsDialog extends JDialog
 			refreshView();
 			fitted = "Fit the Lane didn't change the track: " + r.problem;
 			checkedBeforeFit = null;
+			fitStages = null;
 			tell(r.problem, javax.swing.JOptionPane.WARNING_MESSAGE);
 			return;
 		}
@@ -511,7 +515,8 @@ public final class OsmPitsDialog extends JDialog
 		String found = proposal != null ? proposal.report() : "Nothing: the pits couldn't be looked for.";
 		String parameters = fitParameters != null ? fitParameters : parameters(pitsToUse(proposal), speedToUse(proposal), false);
 		String[] report = PitsJob.report(status.getText(), values(), fitted != null ? fitted : "Fit the Lane hasn't been run since the dialog opened.", now, changed,
-			found, parameters);
+			found, parameters, fitStages, PitsJob.unfinished(proposal, fitted != null ? fitted : "Fit the Lane hasn't been run since the dialog opened.",
+				featuresFile().isFile()));
 		String shown = report[0], text = report[1];
 		boolean warn = !usable || fitted != null && fitted.startsWith("Fit the Lane didn't");
 		ReportDialog.show(this, TITLE, shown, warn ? javax.swing.JOptionPane.WARNING_MESSAGE : javax.swing.JOptionPane.INFORMATION_MESSAGE,

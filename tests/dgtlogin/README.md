@@ -27,8 +27,24 @@ no computer has, so none is saved. It fails when:
 - looking for a saved account made the preferences node (it mustn't write to the
   preferences of a computer that has none, a CI computer's say).
 
+`KeyLoginCheck` checks the same way how the command asks for the free key an image
+source needs (`OsmTrackImport.KeyLogin`, the command's `Imagery.Key.asker`:
+Finland's NLS orthophotos need one). It uses the key saved on this computer when
+there is one (the editor saves it when asked), else asks for it on the terminal,
+unseen, and offers to save it the same way. It fails when:
+
+- with no terminal and nothing saved, it gives a key, or doesn't say how to get one
+  (give it once in the editor and save it, or run where it can ask);
+- on a terminal, it doesn't give the key typed (trimmed), or doesn't ask for it, or
+  doesn't say where to make one and where the key goes;
+- it asks whether to save the key where it can't be saved, or doesn't ask where it
+  can be; the check always answers no, so nothing is saved;
+- when the key was refused, it doesn't say why, or doesn't ask again;
+- with no key typed, or the input at its end, it gives a key;
+- looking for a saved key made the preferences node.
+
     tests/dgtlogin/run.sh path/to/trackeditor.jar
 
-It needs no screen and no network, and it signs in nowhere. It prints a line for
-each check (`ok` or `FAILED`), then `ok` or `FAILED n`. It exits 0 when every check
-passes, 1 when one fails, and 2 when it can't run.
+It needs no screen and no network, and it signs in nowhere. Each check prints a line
+for each of its checks (`ok` or `FAILED`), then `ok` or `FAILED n`. It exits 0 when
+every check passes, 1 when one fails, and 2 when it can't run.

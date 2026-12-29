@@ -8,7 +8,7 @@ internet is needed and no real service is asked. It uses the editor as Eclipse b
     tests/web/run.sh
     tests/web/run.sh C:/Users/Bob/trackeditor/trackeditor.jar
 
-It takes about two and a half minutes. Web's own pauses between tries (2 and 4 s) and
+It takes about three and a half minutes. Web's own pauses between tries (2 and 4 s) and
 a busy server's waits (1 s each) are part of what's checked, so they can't be skipped.
 
 Exit codes: 0 all ok, 1 a check failed, 2 it couldn't run (no editor classes, or it
@@ -109,6 +109,37 @@ north):
   going through every pixel, in Web Mercator and UTM.
 
 It takes about a minute and a few hundred MB.
+
+## ImagerySourcesCheck: what some image sources need besides their pixels
+
+From servers whose pixels' colors are a function of where they are, in COTA's frame:
+
+- Where a server has no image it may send a color of its own, even when asked for
+  none there (`Imagery.blanks`): white outside São Paulo, gray outside Buenos
+  Aires. An area of it (32 pixels square, or along a side of the picture 4 deep) and
+  what's joined to it are holes, and a JPEG's blurred edge round it; a square of it
+  20 pixels across isn't. No color (a PNG's transparent pixels) is a hole too.
+- A city's tiles (`Imagery.Tiles.blank`, Buenos Aires'), gray outside it, some tiles
+  not there (HTTP 404): holes outside the city and where tiles didn't come, filled
+  from the next source; a roof of the gray inside the city left as it is.
+- A city's WMS (`Imagery.Export.blank`, São Paulo's), white outside it even asked
+  for PNG with no color there, answering JPEG as asked: holes outside the city, filled
+  from the next source; its white roofs left as they are; near-white left outside the
+  city only where a piece's edge leaves a strip of white too narrow to be clear of the
+  JPEG's blur (one pixel in a thousand at most).
+- A source whose server some computers can't reach falls back
+  (`Imagery.Source.fallsBack`): its server not answering (a port nothing listens on),
+  the image is all holes (`Imagery.fetch`), all filled from the next source; one that
+  doesn't fall back fails; one asked after a source with holes is passed over
+  (`Imagery.fillHoles`), and the next asked; stopped, it stops, not falling back.
+- Tiles that need a key (`Imagery.Tiles.keyed`, Finland's NLS's), refused without it
+  (HTTP 401) or with another (HTTP 403): the key asked for once (`Imagery.Key.asker`),
+  asked again when refused, saying so; the one that worked told to the asker (to save
+  it) and kept, so the next image asks nothing; with no asker, or one that gives no
+  key, it fails, saying where a key is made.
+
+It takes about a minute (the server that doesn't answer is asked three times, in each
+of three checks) and a few hundred MB.
 
 `tests/overpass` (Overpass's retries) and `tests/elevation` (the elevation sources'
 heights, with made-up sources) are offline too, and also use Web.

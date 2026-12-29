@@ -404,12 +404,63 @@ public final class PitsJob
 	 */
 	public static String[] report(String status, String values, String fitted, Reports.Found now, Reports.Changes changed, String found, String parameters)
 	{
+		return report(status, values, fitted, now, changed, found, parameters, null, null);
+	}
+
+	/**
+	 * What failed or was left unfinished, for the report: why the pits weren't fitted
+	 * (OpenStreetMap's can't be used, or Fit the Lane didn't change the track, or wasn't
+	 * run), the entry or exit left out and where it is, and the pit wall and rails not
+	 * looked for without the features' download.
+	 *
+	 * @param p what OpenStreetMap has, or null when it couldn't be looked for
+	 * @param fitted what the fit said (Fit the Lane's report, or why it didn't change the track)
+	 * @param barriers whether there's a features' download
+	 * @return a line each
+	 */
+	public static List<String> unfinished(OsmPits.Proposal p, String fitted, boolean barriers)
+	{
+		List<String> lines = new java.util.ArrayList<String>();
+		if (p == null)
+		{
+			lines.add("the pits couldn't be looked for: the downloads can't be read");
+			return lines;
+		}
+		String unusable = unusable(p), leftOut = leftOut(p);
+		if (unusable != null)
+			lines.add("the pits aren't fitted: " + unusable);
+		else if (leftOut != null)
+		{
+			String where = p.where(entryOk(p) ? p.exit : p.entry);
+			lines.add(leftOut + (where != null ? " (" + (entryOk(p) ? "the exit" : "the entry") + " " + where + ")" : ""));
+		}
+		if (fitted != null && (fitted.startsWith("Fit the Lane didn't") || fitted.startsWith("Fit the Lane wasn't") || fitted.startsWith("Fit the Lane hasn't")))
+			lines.add(fitted.trim());
+		if (!barriers && unusable == null)
+			lines.add("there's no features' download, so no pit wall or guard rails were looked for");
+		return lines;
+	}
+
+	/**
+	 * As report, with what Check found after each stage of the fit, and what failed or
+	 * was left unfinished.
+	 *
+	 * @param stages what Check found after each stage of the fit (PitLaneFit.fit), or null
+	 * @param notDone what failed or was left unfinished, with where (unfinished), or null
+	 */
+	public static String[] report(String status, String values, String fitted, Reports.Found now, Reports.Changes changed, String found, String parameters,
+		Reports.Stages stages, List<String> notDone)
+	{
+		Reports.stepChecked(REPORT, now.messages);
 		String shown = status + "\n\n" + values + "\n" + fitted.trim()
 			+ "\n\nCheck: " + now.messages.size() + (now.messages.size() == 1 ? " message" : " messages")
 			+ (changed != null ? String.format(Locale.US, ", %s new since the fit, %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
 				changed.gone.isEmpty() ? "none" : changed.gone.size() + "") : "")
 			+ " (Save report lists them).";
-		String text = shown + "\n\nCheck: " + Reports.check(now.messages) + (changed != null ? changed.lines("the fit") : "")
+		List<String> undone = notDone != null ? notDone : new java.util.ArrayList<String>();
+		String text = shown + "\n\n" + Reports.unfinished(undone) + "\n" + new Reports.Figures().add("failed or unfinished", undone.size())
+			.check(now.messages, changed).lines() + "\nCheck: " + Reports.check(now.messages)
+			+ (changed != null ? changed.lines("the fit") : "") + (stages != null ? stages.lines() : "")
 			+ "\nWhat OpenStreetMap has\n" + found.replaceAll("(?m)^", "  ") + "\n"
 			+ "\nTo run it again (a command file's section)\n\n" + parameters;
 		return new String[] { shown, text };

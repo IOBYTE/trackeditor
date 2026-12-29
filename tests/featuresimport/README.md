@@ -16,9 +16,14 @@ fails when:
 - the command takes a value that isn't what its name needs (a fit for the zipped
   corners that isn't one, a number out of its range, an elevation source that isn't
   one), an option the track can't have (CSR's experimental ones without the
-  preference, marshal posts without objects, no barrier where TORCS has no style
-  for it), a game or experimental preference other than the track's import's, or a
-  name it doesn't know.
+  preference, among them the guard rails' fences, the barriers in front of another
+  and the segment ends at barriers; marshal posts without objects; no barrier where
+  TORCS has no style for it), a game or experimental preference other than the
+  track's import's, or a name it doesn't know;
+- an option the command leaves as the dialog has it at first
+  (`FeaturesImport.Settings`) isn't as the dialog has it
+  (`FeaturesImport.available` and `defaultOn`): on only where the track can have
+  it and it's on at first, the walls on for every game.
 
     tests/featuresimport/run.sh path/to/trackeditor.jar
 

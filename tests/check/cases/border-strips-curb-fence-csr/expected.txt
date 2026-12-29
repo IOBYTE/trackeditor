@@ -1,3 +1,4 @@
+oval/oval.xml: Segment front: on the right, its border is 4.00 m wide of road: a run-off wider than a car (2.00 m) that isn't asphalt or concrete should be a side.
 oval/oval.xml:6: Surfaces/road/color R1, color G1 and color B1 (12 keys in all): Cars Sports Racing doesn't read them; saving keeps them
-1 track checked: 1 message (closure not checked: add --trackgen)
+1 track checked: 2 messages (closure not checked: add --trackgen)
 exit 1

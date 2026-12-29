@@ -182,6 +182,29 @@ public final class Zipper
 		public int							ready;
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
 		public final List<double[]>			failed		= new ArrayList<double[]>();
+
+		/**
+		 * The zippers found that still need cuts, and aren't failed: in the last round
+		 * (noCuts) they're left out, their sides as matched.
+		 *
+		 * @return each one's hand, and how far along its first and last lines are, m (as regions)
+		 */
+		public List<double[]> needingCuts()
+		{
+			List<double[]> left = new ArrayList<double[]>();
+			for (double[] r : regions)
+			{
+				int hand = (int) r[0];
+				boolean ready = false, gone = false;
+				for (Double along : widths.get(hand).keySet())
+					ready |= along >= r[1] - 1e-6 && along <= r[2] + 1e-6;
+				for (double[] f : failed)
+					gone |= (int) f[0] == hand && Math.abs(f[1] - r[1]) < 1e-6 && Math.abs(f[2] - r[2]) < 1e-6;
+				if (!ready && !gone)
+					left.add(r);
+			}
+			return left;
+		}
 		/**
 		 * the zipped stretches with a spiral (a curve whose radius changes along it)
 		 * that has to be split into a segment for each of its steps: the hand, and how

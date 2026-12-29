@@ -66,6 +66,10 @@ public final class CheckMessage
 	private final boolean			texture;
 	// says a side reaches past a curve's center
 	private final boolean			fold;
+	// its kind, as a short fixed tag (TrackChecker), or null
+	private final String			tag;
+	// the check that gave it (TrackChecker.check), or null
+	private final String			group;
 
 	/**
 	 * @param subject what it is about, or null
@@ -73,6 +77,29 @@ public final class CheckMessage
 	 */
 	public CheckMessage(String text, Subject subject, boolean objectFile)
 	{
+		this(text, subject, objectFile, null);
+	}
+
+	/**
+	 * @param subject what it is about, or null
+	 * @param objectFile whether it's about an object's model: its AC3D file or textures
+	 * @param tag its kind, as a short fixed tag (like crack), or null
+	 */
+	public CheckMessage(String text, Subject subject, boolean objectFile, String tag)
+	{
+		this(text, subject, objectFile, tag, tag);
+	}
+
+	/**
+	 * @param subject what it is about, or null
+	 * @param objectFile whether it's about an object's model: its AC3D file or textures
+	 * @param tag its kind, as a short fixed tag (like crack), or null
+	 * @param group the check that gave it (like cracks), or null
+	 */
+	public CheckMessage(String text, Subject subject, boolean objectFile, String tag, String group)
+	{
+		this.tag = tag;
+		this.group = group;
 		text = readableNumbers(text);
 		this.text = text;
 		this.subject = subject;
@@ -121,6 +148,22 @@ public final class CheckMessage
 	public String getText()
 	{
 		return text;
+	}
+
+	/**
+	 * @return its kind, as a short fixed tag, one for each kind of message (like crack,
+	 *         side-overlap, radius-missing), for a report to sort and count its messages
+	 *         by; null when not known
+	 */
+	public String getTag()
+	{
+		return tag;
+	}
+
+	/** @return the check that gave it (like cracks, segments, unused-keys: TrackChecker.check names them), null when not known */
+	public String getGroup()
+	{
+		return group;
 	}
 
 	/** @return what it is about, or null for nothing that can be shown */

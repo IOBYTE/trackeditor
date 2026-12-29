@@ -20,9 +20,14 @@ import utils.geo.FeaturesImport;
  * <li>the command doesn't read back the options the section was written with, as
  * they were;</li>
  * <li>the command takes a value that isn't what its name needs, an option the track
- * can't have (CSR's experimental ones without the preference, marshal posts without
- * objects, no barrier where TORCS has no style for it), a game other than the
- * track's, or a name it doesn't know.</li>
+ * can't have (CSR's experimental ones without the preference, among them the guard
+ * rails' fences, the barriers in front of another and the segment ends at barriers;
+ * marshal posts without objects; no barrier where TORCS has no style for it), a game
+ * other than the track's, or a name it doesn't know;</li>
+ * <li>an option the command leaves as the dialog has it at first
+ * (FeaturesImport.Settings) isn't as the dialog has it (FeaturesImport.available and
+ * defaultOn): on only where the track can have it and it's on at first, the walls on
+ * for every game.</li>
  * </ul>
  * Usage: FeaturesSectionCheck (no arguments)
  */
@@ -51,6 +56,10 @@ public class FeaturesSectionCheck
 			roundTrip("csr", false, folder);
 			roundTrip("sd", false, folder);
 			roundTrip("torcs", false, folder);
+			firstOptions("csr", true, folder);
+			firstOptions("csr", false, folder);
+			firstOptions("sd", false, folder);
+			firstOptions("torcs", false, folder);
 			// mistakes
 			mistake("csr", true, "zipped corners = round", "zipped corners", folder);
 			mistake("csr", true, "walls = maybe", "walls", folder);
@@ -63,7 +72,12 @@ public class FeaturesSectionCheck
 			mistake("csr", false, "track widths = no", "track widths", folder);
 			mistake("csr", false, "run-offs = no", "run-offs", folder);
 			mistake("csr", false, "marshal posts = yes", "marshal posts", folder);
+			mistake("csr", false, "guard rail fences = yes", "guard rail fences", folder);
+			mistake("csr", false, "in front of another = yes", "in front of another", folder);
+			mistake("sd", false, "in front within = 3", "in front within", folder);
+			mistake("torcs", false, "segment ends at barriers = no", "segment ends at barriers", folder);
 			mistake("torcs", false, "gaps = yes", "gaps", folder);
+			mistake("torcs", false, "gaps = no", "gaps", folder);
 			List<CommandFile.Value> unknown = new ArrayList<CommandFile.Value>();
 			unknown.add(new CommandFile.Value("walls", "yes", 2));
 			unknown.add(new CommandFile.Value("wall", "yes", 3));
@@ -100,11 +114,14 @@ public class FeaturesSectionCheck
 		FeaturesImport.Settings written = new FeaturesImport.Settings(context);
 		written.distance = 120;
 		written.walls = false;
-		written.guardRailFence = true;
 		written.fences = false;
-		written.combine = false;
-		written.innerGap = 12.5;
-		written.ends = false;
+		if (context.getCsrExperimental())
+		{
+			written.guardRailFence = true;
+			written.combine = false;
+			written.innerGap = 12.5;
+			written.ends = false;
+		}
 		written.curbs = false;
 		written.surfaces = false;
 		written.buildings = false;
@@ -187,6 +204,37 @@ public class FeaturesSectionCheck
 		differs += o.zippedCorners != written.zippedCorners ? " zippedCorners" : "";
 		differs += o.zippedTolerance != written.zippedTolerance ? " zippedTolerance" : "";
 		check(differs.isEmpty(), what + ": the options read back as written", "differ:" + differs);
+	}
+
+	/**
+	 * Checks the options the command has when the section leaves them out
+	 * (FeaturesImport.Settings) against the dialog's first ones for the track: each
+	 * check box on only where the track can have it (FeaturesImport.available) and
+	 * it's on at first (FeaturesImport.defaultOn), and the walls on for every game.
+	 *
+	 * @param game torcs, sd or csr
+	 * @param experimental CSR's experimental preference
+	 * @param folder where the track's project is
+	 */
+	private static void firstOptions(String game, boolean experimental, File folder)
+	{
+		String what = game + (experimental ? ", experimental" : "");
+		LoadedTrack context = track(trackSettings(game, experimental, folder));
+		FeaturesImport.Settings o = new FeaturesImport.Settings(context);
+		Object[][] checks = { { "wallsCheck", o.walls }, { "guardRailFenceCheck", o.guardRailFence }, { "combineCheck", o.combine },
+			{ "fencesCheck", o.fences }, { "gapsCheck", o.gaps }, { "positionsCheck", o.positions }, { "endsCheck", o.ends },
+			{ "heightsCheck", o.heights }, { "widthsCheck", o.widths }, { "curbsCheck", o.curbs }, { "surfacesCheck", o.surfaces },
+			{ "runoffsCheck", o.runoffs }, { "marshalCheck", o.marshal }, { "buildingsCheck", o.buildings }, { "treesCheck", o.trees } };
+		String differs = "";
+		for (Object[] c : checks)
+		{
+			String name = (String) c[0];
+			boolean dialog = FeaturesImport.available(context, name) && FeaturesImport.defaultOn(context, name);
+			if ((Boolean) c[1] != dialog)
+				differs += " " + name + " (" + c[1] + ", the dialog " + dialog + ")";
+		}
+		check(differs.isEmpty(), what + ": the command's first options are the dialog's", "differ:" + differs);
+		check(o.walls, what + ": the walls on at first", "walls " + o.walls);
 	}
 
 	/**

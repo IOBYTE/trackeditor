@@ -113,7 +113,7 @@ public  class Properties
 	private String				editedAfterImport		= null;
 	/** the track file's version when it was last saved (Header.getVersion), or null when not known */
 	private Integer				trackVersion			= null;
-	/** when the jar of the editor the track was last saved with was created (TrackEditor.jarCreated), or null when not known */
+	/** the editor the track was last saved with and its build (EditorJar.editor), or null when not known */
 	private String				editorJarCreated		= null;
 	private String				zippedCorners			= null;
 	private Double				zippedTolerance			= null;
@@ -989,9 +989,10 @@ public  class Properties
 	}
 
 	/**
-	 * @return when the jar of the editor the track was last saved with was created
-	 *         (UTC, ISO 8601: TrackEditor.jarCreated), which build made it; null when
-	 *         not known (or run from a class folder)
+	 * @return the editor the track was last saved with and its build stamp
+	 *         (EditorJar.editor: its version, sources, when it was built...), which
+	 *         build made it; null when not known (a project from before it was kept, or
+	 *         before the stamp: then when its jar was made)
 	 */
 	public String getEditorJarCreated()
 	{

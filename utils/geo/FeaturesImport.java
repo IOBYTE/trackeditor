@@ -437,16 +437,18 @@ public final class FeaturesImport
 
 		/**
 		 * The dialog's options at first, for a new track's project: off where the
-		 * track can't have them (CSR's experimental ones, no barrier where the game
-		 * has no style for it, marshal posts where it has no objects), and outside
-		 * CSR's experimental mode the side widths from where the barriers are and no
-		 * barrier where OpenStreetMap has none (defaultOn).
+		 * track can't have them (available: CSR's experimental ones, no barrier where
+		 * the game has no style for it, marshal posts where it has no objects), and
+		 * outside CSR's experimental mode the side widths from where the barriers are
+		 * and no barrier where OpenStreetMap has none (defaultOn).
 		 *
 		 * @param context the track
 		 */
 		public Settings(TrackContext context)
 		{
 			boolean variable = context.getVariableBorderWidth();
+			combine = context.getCsrExperimental();
+			ends = context.getCsrExperimental();
 			gaps = BarrierSides.gapStyle(context) != null && context.getCsrExperimental();
 			positions = context.getCsrExperimental();
 			heights = variable;
@@ -614,7 +616,10 @@ public final class FeaturesImport
 
 	/**
 	 * The options as the dialog would show them for the track, without the dialog:
-	 * CSR's experimental ones for a track that has its variable widths, marshal posts
+	 * CSR's experimental ones for a track that has its variable widths (the guard
+	 * rails' fences, the barriers in front of another, the segment ends where
+	 * barriers end and the run-offs with the experimental preference alone), no
+	 * barrier where there's none where the game has a style for it, marshal posts
 	 * where it has objects, the pits' option where it has pits; greyed out as the
 	 * options they go with have them.
 	 */
@@ -646,8 +651,14 @@ public final class FeaturesImport
 			case "zippedTolField":
 			case "refitButton":
 				return context.getVariableBorderWidth();
+			case "guardRailFenceCheck":
+			case "combineCheck":
+			case "innerGapField":
+			case "endsCheck":
 			case "runoffsCheck":
 				return context.getCsrExperimental();
+			case "gapsCheck":
+				return BarrierSides.gapStyle(context) != null;
 			case "marshalCheck":
 				return context.hasGraphicObjects();
 			case "deletePitsCheck":
@@ -910,6 +921,12 @@ public final class FeaturesImport
 	private boolean									fittedAgain;
 	/** what Check found on the track before this import first changed it (checkBefore), for the report; null until then */
 	private utils.Reports.Found						checkedBefore;
+	/** what Check found after each stage of this import (done, count), from checkBefore on, for the report; null until then */
+	private utils.Reports.Stages					stages;
+	/** what the last Apply couldn't do or left unfinished, with where it is, a line each, for the report */
+	private final List<String>						unfinished	= new ArrayList<String>();
+	/** what the last Apply did, in figures, for the report (Reports.Figures); null until it's done */
+	private utils.Reports.Figures					applied;
 	/** why the track can't be fitted again (OsmFeaturesDialog.setRebuild), for the report; null when it can */
 	public String									noRefit;
 
@@ -2471,6 +2488,8 @@ public final class FeaturesImport
 		if (needed)
 		{
 			checkBefore();
+			if (stages != null)
+				stages.clock();
 			host.busy(true);
 			try
 			{
@@ -2499,6 +2518,12 @@ public final class FeaturesImport
 			{
 				host.busy(false);
 			}
+		}
+		if (rounds > 0)
+		{
+			// (its shapes are worked out: the sides were matched to it again)
+			done("the track fitted again " + (rounds == 1 ? "once" : rounds == 2 ? "twice" : rounds + " times") + " from its import");
+			count();
 		}
 		if (once != null)
 		{
@@ -3285,10 +3310,14 @@ public final class FeaturesImport
 	{
 		List<BarrierSides.SideRef> sides = new ArrayList<BarrierSides.SideRef>();
 		// (not a hairpin's zipped sides: split on one leg only, the seam's corners
-		// wouldn't be the other's; their heights, the ground's at the seam, are set)
+		// wouldn't be the other's; their heights, the ground's at the seam, are set,
+		// and kept as they are when the others' are set again)
+		List<utils.circuit.SegmentSide> zipped = new ArrayList<utils.circuit.SegmentSide>();
 		for (BarrierSides.Change c : plan.changes)
 			if (!c.gap && !c.exact)
 				sides.add(new BarrierSides.SideRef(c.segment, c.right, true));
+			else if (c.exact)
+				zipped.add(c.right ? c.segment.getRight() : c.segment.getLeft());
 		utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(context);
 		double off = options.off();
 		int split = 0;
@@ -3299,7 +3328,7 @@ public final class FeaturesImport
 			{
 				// every side's heights again: the pieces' at their ends
 				int[] count = new int[1];
-				undo.add(BarrierSides.sideHeights(context, sides, ground, count));
+				undo.add(BarrierSides.sideHeights(context, sides, zipped, ground, count));
 				plan.heights = count[0];
 				host.refresh();
 			}
@@ -3334,7 +3363,7 @@ public final class FeaturesImport
 			{
 				host.refresh();
 				int[] count = new int[1];
-				undo.add(BarrierSides.sideHeights(context, sides, ground, count));
+				undo.add(BarrierSides.sideHeights(context, sides, zipped, ground, count));
 				plan.heights = count[0];
 			}
 		}
@@ -3501,6 +3530,9 @@ public final class FeaturesImport
 		// every segment's values (the same segments), the pits and the cameras
 		utils.undo.UndoPitGeneration before = new utils.undo.UndoPitGeneration(context, host::refresh);
 		stepAdded = false;
+		// (what Check found after each stage: back to here when what it does is undone)
+		int stagesMark = stages != null ? stages.mark() : 0;
+		utils.Reports.Found stagesFound = stages != null ? stages.last() : null;
 		try
 		{
 			return applying(withHeights, undo);
@@ -3536,6 +3568,8 @@ public final class FeaturesImport
 					: "Undoing what it had done failed too (" + failed + "): the track may be partly changed, check it before saving.";
 				plan = planBefore;
 				road = roadBefore;
+				if (stages != null)
+					stages.back(stagesMark, stagesFound);
 			}
 			host.refresh();
 			host.progress("Failed: " + e);
@@ -3552,6 +3586,11 @@ public final class FeaturesImport
 	 */
 	private boolean applying(boolean withHeights, utils.undo.UndoGroup undo)
 	{
+		unfinished.clear();
+		applied = null;
+		// (the stages' time from Apply: not the wait for it)
+		if (stages != null)
+			stages.clock();
 		// the pits deleted first, when asked: the sides matched again then, the pit side's too
 		pitsDeleted = false;
 		if (options.deletePits())
@@ -3561,6 +3600,7 @@ public final class FeaturesImport
 			{
 				undo.add(step);
 				pitsDeleted = true;
+				done("the pits deleted");
 				host.refresh();
 				host.progress("Matching the sides to the barriers again, the pits deleted...");
 				plan = planSides();
@@ -3572,7 +3612,10 @@ public final class FeaturesImport
 		// the step, undone last; when nothing else changes it stays, as saving would do
 		utils.undo.UndoInterface rounded = plugin.torcs.RoundTrip.normalizeStep(context);
 		undo.add(rounded);
+		if (rounded != null)
+			done("the track's values rounded as saving rounds them");
 		host.refresh();
+		count();
 		// the locked barriers stay where they are as the road and its curbs change
 		utils.circuit.BarrierLock.Held held = utils.circuit.BarrierLock.hold(context);
 		List<Double> cuts = cuts();
@@ -3581,8 +3624,10 @@ public final class FeaturesImport
 		int splits = cuts.isEmpty() ? 0 : split(cuts, undo);
 		if (splits > 0)
 		{
+			done(count(splits, "segment", "segments") + " split where barriers or kerbs end");
 			// the sides again, for the segments as they are now
 			host.refresh();
+			count();
 			host.progress("Matching the sides to the barriers again, for the segments as they are now...");
 			plan = planSides();
 			// once more where the sides matched again still need segment ends (a long
@@ -3592,6 +3637,7 @@ public final class FeaturesImport
 			if (more > 0)
 			{
 				splits += more;
+				done(count(more, "more segment", "more segments") + " split where the sides matched again need ends");
 				host.refresh();
 				plan = planSides();
 			}
@@ -3606,10 +3652,13 @@ public final class FeaturesImport
 		String runoffNote = runoffNoteOut[0];
 		if (widened + curbed + runoffBordered + taperSplits > 0)
 		{
+			done("the road's widths (" + count(widened, "segment", "segments") + "), curbs (" + curbed + ") and run-off borders (" + runoffBordered
+				+ ")" + (taperSplits > 0 ? ", " + count(taperSplits, "segment", "segments") + " split for their tapers" : ""));
 			utils.circuit.BarrierLock.Result kept = utils.circuit.BarrierLock.restore(context, held, null);
 			undo.add(kept.step);
 			// the barriers again, out from the road and curbs as they are now
 			host.refresh();
+			count();
 			host.progress("Matching the sides to the barriers again, for the road as it is now...");
 			plan = planSides();
 			// the ends that plan asks for (out from the borders the road has now, a
@@ -3617,13 +3666,18 @@ public final class FeaturesImport
 			// curving in), split now, their ends given their widths and curbs too, till
 			// the sides on the pieces need no more (how many pieces a curving barrier
 			// needs is worked out from the side before it's split)
+			boolean allRounds = true;
 			for (int round = 0; round < SPLIT_ROUNDS; round++)
 			{
 				List<Double> again = options.ends() && options.positions() ? cuts(plan) : new ArrayList<Double>();
 				int more = again.isEmpty() ? 0 : split(again, undo);
 				if (more == 0)
+				{
+					allRounds = false;
 					break;
+				}
 				splits += more;
+				done(count(more, "more segment", "more segments") + " split where the sides matched again need ends, their road given its widths and curbs");
 				host.refresh();
 				int[] road = surfaces(undo, runoffNoteOut, false);
 				widened = Math.max(widened, road[0]);
@@ -3632,6 +3686,11 @@ public final class FeaturesImport
 				runoffNote = runoffNoteOut[0];
 				plan = planSides();
 			}
+			// (the sides matched again after the last round may ask for more)
+			List<Double> left = allRounds && options.ends() && options.positions() ? cuts(plan) : new ArrayList<Double>();
+			if (!left.isEmpty())
+				unfinished.add(count(left.size(), "segment end", "segment ends") + " the sides matched to the barriers ask for weren't made after "
+					+ SPLIT_ROUNDS + " rounds of splitting: at " + places(left));
 		}
 		// CSR, experimental: the hairpins' zippers: segments split where they need
 		// segment ends, the sides matched again, until they need none, then their sides
@@ -3650,7 +3709,15 @@ public final class FeaturesImport
 				List<Double> planCuts = options.ends() ? cuts(plan, zip) : new ArrayList<Double>();
 				// (the last time round: as they are, the zippers that need more cuts left out)
 				if (zip.cuts.isEmpty() && zip.joins.isEmpty() && planCuts.isEmpty() || round == ZIP_ROUNDS - 1)
+				{
+					if (!planCuts.isEmpty())
+						unfinished.add(count(planCuts.size(), "segment end", "segment ends") + " the sides matched to the barriers ask for weren't made after "
+							+ ZIP_ROUNDS + " rounds of splitting for the zippers: at " + places(planCuts));
+					if (!zip.joins.isEmpty())
+						unfinished.add(count(zip.joins.size(), "segment end", "segment ends") + " the zippers needed taken out weren't, after " + ZIP_ROUNDS
+							+ " rounds: at " + places(zip.joins));
 					break;
+				}
 				host.progress("Splitting segments inside " + zip.regions.size() + " hairpin" + (zip.regions.size() == 1 ? "" : "s") + "...");
 				// the ends the seams don't have, by the segment after each (the splits move
 				// where along the track the plan has them a little)
@@ -3679,6 +3746,25 @@ public final class FeaturesImport
 				// the zippers that need no more cuts (the others' sides as matched)
 				zipped = utils.circuit.Zipper.apply(context, plan, zip);
 				zips = zip.ready;
+				for (double[] f : zip.failed)
+					unfinished.add("the hairpin " + hand(f[0]) + " " + stretch(f[1], f[2])
+						+ " isn't zipped: no zipper fits it, or it still needed segments split after " + ZIP_ROUNDS
+						+ " rounds; its sides are as matched to the barriers, and may overlap");
+				for (double[] r : zip.needingCuts())
+					unfinished.add("the zipper " + hand(r[0]) + " " + stretch(r[1], r[2]) + " is left out: it still needed segments split after "
+						+ ZIP_ROUNDS + " rounds; its sides are as matched to the barriers, and may overlap");
+			}
+			if (zipSplits + zipJoins + zipped > 0)
+			{
+				done("the hairpins zipped (" + count(zips, "zipper", "zippers") + ", " + count(zipSplits, "segment", "segments") + " split and "
+					+ zipJoins + " joined for them)");
+				// counted apart from the barriers: the track's shapes worked out for Check, which
+				// adding the barriers doesn't read (it sets the sides' values from the plan)
+				if (stages != null)
+				{
+					host.refresh();
+					count();
+				}
 			}
 		}
 		if (!plan.changes.isEmpty())
@@ -3687,19 +3773,26 @@ public final class FeaturesImport
 			// only the barriers' types: the sides keep their widths
 			plan.typesOnly = !options.positions();
 			undo.add(BarrierSides.apply(context, plan));
+			done("the barriers added to " + count(plan.changes.size(), "segment side", "segment sides"));
 		}
 		// the walls an import before put in the borders (at a distance out), gone: made again below where they still are
+		int stepsBefore = undo.size();
 		if (!plan.changes.isEmpty() && options.positions() && context.getVariableBorderWidth())
 			clearImportedWalls(undo);
 		else if (!plan.changes.isEmpty() && options.positions())
 			clearWallBorders(undo, plan);
+		if (undo.size() > stepsBefore)
+			done("the walls an import before put in the borders taken out");
 		// barriers in front of another: in the border, the side on to the barrier beyond
 		combinedMade = 0;
 		combinedCarried = 0;
 		if (!plan.changes.isEmpty() && options.positions() && (!combinedBins[0].isEmpty() || !combinedBins[1].isEmpty()))
 		{
 			host.refresh();
+			count();
 			combinedMade = combinedWalls(undo, plan);
+			if (combinedMade > 0)
+				done(count(combinedMade, "barrier", "barriers") + " in front of another built in the border");
 		}
 		// two parts of the track's sides that end on one barrier, or on barriers close
 		// together, kept apart: trackgen's terrain goes round their edges as one outline
@@ -3707,10 +3800,14 @@ public final class FeaturesImport
 		if (!plan.changes.isEmpty() && options.positions())
 		{
 			host.refresh();
+			count();
 			host.progress("Keeping the sides of two parts of the track apart for trackgen's terrain...");
 			utils.undo.UndoInterface step = BarrierSides.untangle(context, untangled);
 			if (step != null)
 				undo.add(step);
+			if (step != null && untangled[0] > 0)
+				done(count(untangled[0], "side", "sides") + String.format(Locale.US, " pulled in up to %.2f m, kept apart from another part of the track",
+					untangled[1] / 100.0));
 		}
 		// the sides with no barrier meeting a side with none at one corner, not
 		// stepping to their own width there (a crack once they have the ground's heights)
@@ -3718,16 +3815,21 @@ public final class FeaturesImport
 		if (!plan.changes.isEmpty() && options.positions() && context.getVariableBorderWidth())
 		{
 			host.refresh();
+			count();
 			undo.add(BarrierSides.joinGaps(context, plan, gapsJoined));
+			if (gapsJoined[0] > 0)
+				done(count(gapsJoined[0], "corner", "corners") + " of sides with no barrier joined");
 		}
 		int fitted = 0;
 		if (withHeights && options.positions() && heights != null && !plan.changes.isEmpty())
 		{
 			// the sides built first: their outer corners are on the barriers then
 			host.refresh();
+			count();
 			host.progress("Giving the sides the ground's heights at the barriers...");
 			BarrierSides.Ground ground = ground();
 			undo.add(BarrierSides.sideHeights(context, plan, ground));
+			done("the sides given the ground's heights at the barriers");
 			// (the side ends at walls put at the road's level: what the side heights
 			// asked for; the splits after also ask along the sides between their ends)
 			wallEnds = wallsLevelled.size();
@@ -3736,6 +3838,8 @@ public final class FeaturesImport
 			retainingEndsBy = retainingLevelledBy;
 			if (options.fit())
 				fitted = fit(ground, undo);
+			if (fitted > 0)
+				done(count(fitted, "segment", "segments") + " split where a side's edge was off the ground");
 		}
 		// the sides' corners where they meet at one height (no vertical holes): each side
 		// builds its corners from its own segment's edge, and the track climbs across a
@@ -3746,15 +3850,19 @@ public final class FeaturesImport
 		if (!plan.changes.isEmpty() && context.getVariableBorderWidth())
 		{
 			host.refresh();
+			count();
 			int[] count = new int[1];
 			undo.add(BarrierSides.levelSharedCorners(context, count, joins));
 			levelled = count[0];
+			if (levelled > 0)
+				done(count(levelled, "shared corner", "shared corners") + " given one height");
 		}
 		// the sides' surfaces, from the ground they're on with their widths as they are now
 		int surfaced = 0, stripped = 0;
 		if (options.surfaces() && (!grounds.isEmpty() || !runoffs.isEmpty()))
 		{
 			host.refresh();
+			count();
 			host.progress("Giving the sides the surfaces of the ground beside the track...");
 			// CSR, experimental: the surfaces across each side, as strips (SideStrip)
 			List<RoadSurface.SideSurface> sides = context.getVariableBorderWidth() ? RoadSurface.sideStrips(context, grounds())
@@ -3767,6 +3875,8 @@ public final class FeaturesImport
 				for (RoadSurface.SideSurface side : sides)
 					if (side.strips != null && !side.strips.isEmpty())
 						stripped++;
+				if (surfaced > 0)
+					done(count(surfaced, "side", "sides") + " given the ground's surfaces");
 			}
 		}
 		// CSR, experimental: a curb's or a plan border's end next to a side with none
@@ -3775,8 +3885,11 @@ public final class FeaturesImport
 		if (context.getVariableBorderWidth() && (options.curbs() || options.runoffs()))
 		{
 			host.refresh();
+			count();
 			host.progress("Tapering the curbs' and borders' ends...");
 			tapered = utils.circuit.BorderTapering.apply(context, host::refresh, undo);
+			if (tapered[0] + tapered[1] > 0)
+				done("the curbs' and borders' ends tapered (" + count(tapered[0], "segment", "segments") + " split for them)");
 			tapered[0] += taperSplits;
 			taperSplits = 0;
 		}
@@ -3784,21 +3897,30 @@ public final class FeaturesImport
 		int[] capped = { 0 };
 		if (context.getVariableBorderWidth())
 			undo.add(RoadSurface.capSidesAtCentres(context, capped));
+		if (capped[0] > 0)
+			done(count(capped[0], "side", "sides") + " stopped at their curves' centers");
 		// CSR, experimental: one height along each kerb's curbs, so they meet
 		int[] curbsLevelled = { 0 };
 		if (context.getVariableBorderWidth())
 			undo.add(RoadSurface.levelCurbHeights(context, curbsLevelled));
+		if (curbsLevelled[0] > 0)
+			done(count(curbsLevelled[0], "kerb's curbs", "kerbs' curbs") + " given one height");
 		// no start width or height where a border or its curb carries on from the segment before
 		int[] tidied = { 0 };
 		undo.add(RoadSurface.tidyStarts(context, tidied));
+		if (tidied[0] > 0)
+			done(count(tidied[0], "start width or height", "start widths and heights") + " left out");
 		// CSR, experimental: the sides meet across every join as one slope again, after the
 		// curbs' and borders' ends were tapered and the sides capped at their curves' centers
 		if (!plan.changes.isEmpty() && context.getVariableBorderWidth())
 		{
 			host.refresh();
+			count();
 			int[] joined = new int[1];
 			undo.add(BarrierSides.joinSideSlopes(context, joined, joins));
 			levelled += joined[0];
+			if (joined[0] > 0)
+				done(count(joined[0], "join", "joins") + " of sides given one slope");
 		}
 		// the paved run-offs don't give the sides a surface (they only split segments)
 		// the marshal posts, as objects
@@ -3817,6 +3939,7 @@ public final class FeaturesImport
 			{
 				undo.add(step);
 				marshals = xy.size();
+				done(count(marshals, "marshal post", "marshal posts") + " placed");
 			}
 		}
 		if (undo.size() == (rounded == null ? 0 : 1))
@@ -3834,6 +3957,17 @@ public final class FeaturesImport
 		host.refresh();
 		host.progress("Done: the barriers are added.");
 		int follow = plan.matched[0] + plan.matched[1], gaps = plan.gaps[0] + plan.gaps[1];
+		// what it did, in figures (the report's, with the track's and Check's)
+		applied = new utils.Reports.Figures().add("fitted again", fittedAgain ? "yes" : "no").add("pits deleted", pitsDeleted ? "yes" : "no")
+			.add("segments split", splits).add("segments split off the ground", fitted).add("segments split for tapers", tapered[0])
+			.add("segment ends with the outline's widths", widened).add("sides with curbs", curbed).add("sides with run-off borders", runoffBordered)
+			.add("zippers", zips).add("zipped sides", zipped).add("segments split for zippers", zipSplits).add("segments joined for zippers", zipJoins)
+			.add("sides following a barrier", follow).add("sides with no barrier", gaps).add("sides short of their curve's center", plan.shortOfCenter)
+			.add("sides with barriers in front of another", combinedMade).add("sides kept apart", untangled[0]).add("corners of sides joined", gapsJoined[0])
+			.add("side heights from the ground", withHeights && heights != null ? plan.heights : 0).add("corners given one height", levelled)
+			.add("sides with surfaces", surfaced).add("sides with strips", stripped).add("sides tapered", tapered[1])
+			.add("sides stopped at their curve's center", capped[0]).add("kerbs' curbs given one height", curbsLevelled[0])
+			.add("start widths and heights left out", tidied[0]).add("marshal posts", marshals);
 		// one result a line
 		List<String> results = new ArrayList<String>();
 		results.add(follow + " segment side" + (follow == 1 ? " follows" : "s follow") + " a barrier now.");
@@ -3937,13 +4071,22 @@ public final class FeaturesImport
 		section.control("barriers within", "distanceField", number(Properties.getInstance().getBarrierDistance()));
 		section.comment("m out from the border's edge");
 		section.control("walls", "wallsCheck", yes(options.walls()));
-		section.control("guard rail fences", "guardRailFenceCheck", yes(options.guardRailFence()));
-		section.control("in front of another", "combineCheck", yes(options.combine()));
-		section.control("in front within", "innerGapField", number(options.innerGap()));
-		section.comment("m: a barrier with another no more than that far behind it is built in the border, the side on to the one behind");
 		// the options the dialog doesn't show for the track (CSR's experimental ones
-		// when it isn't experimental, the marshal posts with no objects, the pits'
-		// with none): no line, as the import doesn't use them
+		// when it isn't experimental, no barrier where there's none in TORCS, the
+		// marshal posts with no objects, the pits' with none): no line, as the import
+		// doesn't use them
+		if (view.shown("guardRailFenceCheck"))
+			section.control("guard rail fences", "guardRailFenceCheck", yes(options.guardRailFence()));
+		else
+			section.hidden("guardRailFenceCheck");
+		if (view.shown("combineCheck"))
+		{
+			section.control("in front of another", "combineCheck", yes(options.combine()));
+			section.control("in front within", "innerGapField", number(options.innerGap()));
+			section.comment("m: a barrier with another no more than that far behind it is built in the border, the side on to the one behind");
+		}
+		else
+			section.hidden("combineCheck", "innerGapField");
 		if (view.shown("wallLevelCheck"))
 		{
 			section.control("walls at the road's level", "wallLevelCheck", yes(options.wallLevel()));
@@ -3954,10 +4097,18 @@ public final class FeaturesImport
 		else
 			section.hidden("wallLevelCheck", "wallNearField", "wallOffField");
 		section.control("fences", "fencesCheck", yes(options.fences()));
-		section.control("gaps", "gapsCheck", yes(options.gaps()));
-		section.comment("yes: " + view.label("gapsCheck"));
+		if (view.shown("gapsCheck"))
+		{
+			section.control("gaps", "gapsCheck", yes(options.gaps()));
+			section.comment("yes: " + view.label("gapsCheck"));
+		}
+		else
+			section.hidden("gapsCheck");
 		section.control("side widths", "positionsCheck", yes(options.positions()));
-		section.control("segment ends at barriers", "endsCheck", yes(options.ends()));
+		if (view.shown("endsCheck"))
+			section.control("segment ends at barriers", "endsCheck", yes(options.ends()));
+		else
+			section.hidden("endsCheck");
 		if (view.shown("heightsCheck"))
 		{
 			section.control("side heights", "heightsCheck", yes(options.heights()));
@@ -4018,7 +4169,80 @@ public final class FeaturesImport
 	public void checkBefore()
 	{
 		if (checkedBefore == null)
+		{
 			checkedBefore = host.during("Checking the track as it is before the import...", () -> utils.Reports.found(context));
+			stages = new utils.Reports.Stages(checkedBefore);
+		}
+	}
+
+	/**
+	 * Notes a stage of the import that changed the track, for the report's counts after
+	 * each stage (Reports.Stages): counted at the next count.
+	 *
+	 * @param what what it did
+	 */
+	private void done(String what)
+	{
+		if (stages != null)
+			stages.done(what);
+	}
+
+	/**
+	 * Has Check count the stages done since the last count, if any, for the report
+	 * (Reports.Stages). Only where the track's shapes have just been worked out
+	 * (host.refresh), as the import works them out anyway: counting changes nothing.
+	 */
+	private void count()
+	{
+		if (stages != null)
+			stages.count(() -> host.during("Checking the track after the last stage...", () -> utils.Reports.found(context)));
+	}
+
+	/** @return n and the thing, plural when n isn't 1: like 12 segments */
+	private static String count(int n, String one, String more)
+	{
+		return n + " " + (n == 1 ? one : more);
+	}
+
+	/**
+	 * A place along the lap in words, on the track as it is now (the plan's
+	 * segments), for what was left unfinished.
+	 *
+	 * @param along m along the lap, as the plan measures it (BarrierSides.Plan.alongStart)
+	 * @return like curve 112 (2.413 km along the lap)
+	 */
+	private String where(double along)
+	{
+		utils.SegmentVector segments = context.getTrackData().getSegments();
+		double[] starts = plan != null ? plan.alongStart : null;
+		if (starts == null || starts.length != segments.size() + 1 || segments.isEmpty())
+			return String.format(Locale.US, "%.3f km along the lap", along / 1000);
+		double lap = starts[segments.size()], a = ((along % lap) + lap) % lap;
+		int i = 0;
+		while (i + 1 < segments.size() && starts[i + 1] <= a)
+			i++;
+		return String.format(Locale.US, "%s (%.3f km along the lap)", segments.get(i).getName(), a / 1000);
+	}
+
+	/** @return a stretch along the lap in words (where), like from curve 112 (2.413 km along the lap) to curve 118 (2.580 km along the lap) */
+	private String stretch(double from, double to)
+	{
+		return "from " + where(from) + " to " + where(to);
+	}
+
+	/** @return a zipper's or hairpin's side in words: on the left, on the right */
+	private static String hand(double hand)
+	{
+		return (int) hand == 0 ? "on the left" : "on the right";
+	}
+
+	/** @return a few places along the lap in words (where), the rest counted */
+	private String places(List<Double> along)
+	{
+		List<String> words = new ArrayList<String>();
+		for (int i = 0; i < along.size() && i < 8; i++)
+			words.add(where(along.get(i)));
+		return String.join(", ", words) + (along.size() > 8 ? " and " + (along.size() - 8) + " more" : "");
 	}
 
 	/**
@@ -4043,8 +4267,7 @@ public final class FeaturesImport
 				b.append(k).append(": ").append(v).append('\n');
 		};
 		line.accept("Applied", java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)));
-		String built = utils.EditorJar.created();
-		line.accept("Editor's jar created", built != null ? built : "not known (not run from a jar)");
+		line.accept("Editor", utils.EditorJar.editor());
 		String osm = featuresJson != null ? utils.geo.Raceways.osmTimestamp(featuresJson) : null;
 		line.accept("OpenStreetMap's data as of", osm != null ? osm : "not known");
 		line.accept("Barriers up to", number(Properties.getInstance().getBarrierDistance()) + " m out from the border's edge");
@@ -4200,8 +4423,10 @@ public final class FeaturesImport
 	 * @param control an option's check box in the dialog (wallsCheck)
 	 * @return whether it can: the experimental ones only with
 	 *         CSR's experimental preference (and its version 4 file, for the ones the
-	 *         variable widths need), no barrier where there's none only where the game
-	 *         has a style for it, marshal posts only where the track has objects
+	 *         variable widths need), and so the guard rails' fences, the barriers in
+	 *         front of another and the segment ends where barriers end; no barrier
+	 *         where there's none only where the game has a style for it (not TORCS),
+	 *         marshal posts only where the track has objects
 	 */
 	public static boolean available(TrackContext context, String control)
 	{
@@ -4209,6 +4434,10 @@ public final class FeaturesImport
 		{
 		case "gapsCheck":
 			return BarrierSides.gapStyle(context) != null;
+		case "guardRailFenceCheck":
+		case "combineCheck":
+		case "endsCheck":
+			return context.getCsrExperimental();
 		case "heightsCheck":
 		case "fitCheck":
 		case "wallLevelCheck":
@@ -4269,7 +4498,7 @@ public final class FeaturesImport
 			changed = true;
 		}
 		changed |= keep("combineCheck", options.combine(), p.getBarrierInner(), p::setBarrierInner);
-		if (options.innerGap() != (Double.isNaN(p.getBarrierInnerGap()) ? INNER_GAP : p.getBarrierInnerGap()))
+		if (available(context, "combineCheck") && options.innerGap() != (Double.isNaN(p.getBarrierInnerGap()) ? INNER_GAP : p.getBarrierInnerGap()))
 		{
 			p.setBarrierInnerGap(options.innerGap() == INNER_GAP ? Double.NaN : options.innerGap());
 			changed = true;
@@ -4714,16 +4943,34 @@ public final class FeaturesImport
 	{
 		String downloads = downloadsReport();
 		// what Check finds now, and what the import changed in it: the count shown too
+		long checking = System.nanoTime();
 		utils.Reports.Found checked = host.during("Checking the track as it is now...", () -> utils.Reports.found(context));
 		utils.Reports.Changes changed = checkedBefore != null ? utils.Reports.changes(checkedBefore, checked) : null;
-		String changes = changed != null ? changed.lines("the import") : "";
+		// (the stages since the last count, counted with it)
+		if (stages != null)
+			stages.counted(checked, checking);
+		utils.Reports.stepChecked("OSM features import", checked.messages);
+		String changes = (changed != null ? changed.lines("the import") : "") + (stages != null ? stages.lines() : "");
+		// what failed or was left unfinished: Apply's, the fits that weren't done, the downloads that failed
+		List<String> notDone = new ArrayList<String>(unfinished);
+		for (String fit : fits)
+			if (fit.contains("not done"))
+				notDone.add("the track wasn't fitted again (" + fit + ")");
+		for (String download : downloadLog)
+			if (download.contains("\n    failed"))
+				notDone.add("download: " + download.replaceAll("\\s*\\n\\s*", ": "));
 		String shown = message + "\n\nCheck: " + checked.messages.size() + (checked.messages.size() == 1 ? " message" : " messages")
 			+ (changed != null ? String.format(Locale.US, ", %s new since the import, %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
 				changed.gone.isEmpty() ? "none" : changed.gone.size() + "") : "")
-			+ " (Save report lists them).";
+			+ " (Save report lists them)." + (notDone.isEmpty() ? "" : "\nFailed or left unfinished: " + notDone.size() + " (Save report lists them, with where).");
+		utils.Reports.Figures figures = new utils.Reports.Figures().track(context);
+		if (applied != null)
+			figures.addAll(applied);
+		figures.add("failed or unfinished", notDone.size()).check(checked.messages, changed);
 		// (side heights are CSR's, experimental: no section for a track that can't have them)
 		String ground = view.shown("heightsCheck") ? "\n\nHeights\n" + heightsReport(withHeights).replaceAll("(?m)^", "  ") : "\n";
-		return new Report(shown, shown + "\n\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + ground
+		return new Report(shown, shown + "\n\n" + utils.Reports.unfinished(notDone) + "\n" + figures.lines() + "\nDownloads\n"
+			+ downloads.replaceAll("(?m)^(?! )", "  ") + ground
 			+ "\nCheck: " + utils.Reports.check(checked.messages) + changes + "\nHow it was imported\n" + settings.replaceAll("(?m)^", "  ")
 			+ "\nTo run it again (a command file's section)\n\n" + parameters);
 	}

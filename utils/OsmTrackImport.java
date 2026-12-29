@@ -145,6 +145,7 @@ public final class OsmTrackImport
 						return OK;
 					case "--version":
 						out.println("Track editor " + Properties.getInstance().version);
+						out.println("Build: " + EditorJar.stamp().line());
 						return OK;
 					default:
 						return usage(command, err, "Unknown option: " + arg);
@@ -330,17 +331,26 @@ public final class OsmTrackImport
 			}
 			else if (pitsValues != null)
 				settings.notes.add(file + ": the [" + PitsJob.SECTION + "] section is left out: then pits = no");
-			// Portugal's LIDAR terrain's account, when a download needs one (DgtLogin)
+			// Portugal's LIDAR terrain's account, when a download needs one (DgtLogin); an
+			// image source's key (KeyLogin)
 			Dgt.Login before = Dgt.login;
 			if (before == null)
 				Dgt.login = new DgtLogin(out, DgtLogin.terminal(), EDITOR_PREFERENCES);
+			Imagery.Key.Asker keysBefore = Imagery.Key.asker;
+			if (keysBefore == null)
+				Imagery.Key.asker = new KeyLogin(out, DgtLogin.terminal(), EDITOR_PREFERENCES);
+			// every report of the import and the steps after it says this run
+			Reports.Run run = Reports.beginChain("OSM track import");
+			out.println("Run: " + run.line());
 			try
 			{
 				return importTrack(settings, features, pits, image, map, out, err);
 			}
 			finally
 			{
+				Reports.endChain(run);
 				Dgt.login = before;
+				Imagery.Key.asker = keysBefore;
 			}
 		}
 		catch (RuntimeException | Error e)
@@ -779,8 +789,11 @@ public final class OsmTrackImport
 	 * heights are read from; the side heights' source; the answer about the plan
 	 * borders with no run-off beside them; and whether the track is fitted again. An
 	 * option the dialog doesn't show for the track (CSR's experimental ones without
-	 * the experimental preference and a version 4 file, marshal posts without
-	 * objects), and a game or preference other than the import's, are mistakes.
+	 * the experimental preference and a version 4 file, and without the preference the
+	 * guard rails' fences, the barriers in front of another, the segment ends at
+	 * barriers and the run-offs; no barrier where there's none in TORCS; marshal posts
+	 * without objects), and a game or preference other than the import's, are
+	 * mistakes.
 	 */
 	static final class FeaturesSettings extends Values
 	{
@@ -877,13 +890,14 @@ public final class OsmTrackImport
 				"ground heights", "split off the ground", "off the ground", "track widths", "zipped corners", "zipped tolerance" })
 				if (!variable && given.containsKey(name))
 					problem(name, "only for csr with csr experimental = yes and project version = 4");
-			for (String name : new String[] { "run-offs", "clear stale run-off borders" })
+			for (String name : new String[] { "guard rail fences", "in front of another", "in front within", "segment ends at barriers", "run-offs",
+				"clear stale run-off borders" })
 				if (!context.getCsrExperimental() && given.containsKey(name))
 					problem(name, "only for csr with csr experimental = yes");
 			if (!context.hasGraphicObjects() && given.containsKey("marshal posts"))
 				problem("marshal posts", "only for a game with objects: sd, or csr with csr experimental = yes");
-			if (options.gaps && BarrierSides.gapStyle(context) == null)
-				problem("gaps", "yes isn't for torcs: it builds every barrier style but a fence as a wall, and a fence is a barrier too");
+			if (BarrierSides.gapStyle(context) == null && given.containsKey("gaps"))
+				problem("gaps", "not for torcs: it builds every barrier style but a fence as a wall, and a fence is a barrier too");
 			sortProblems();
 		}
 	}
@@ -1381,7 +1395,7 @@ public final class OsmTrackImport
 			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.pits ? "the pits" : "no pits") + ", "
 				+ (s.backgroundImage ? "a background image" : "no background image") + ", "
 				+ (s.elevationMap ? "an elevation map" : "no elevation map");
-			Properties.getInstance().setOsmImport(imp.describe(options, layout, s.leaveOut, s.kerbEnds, then, EditorJar.created(), result));
+			Properties.getInstance().setOsmImport(imp.describe(options, layout, s.leaveOut, s.kerbEnds, then, EditorJar.editor(), result));
 			List<String> kept = new ArrayList<String>(imp.saveDownloads(SourceFolder.of(project.path), project.name));
 			NewTrack.shapes(track);
 			if (NewTrack.keepImportRecord(track.getTrackData(), project.path, imp.importRecord(), result))
@@ -1398,12 +1412,20 @@ public final class OsmTrackImport
 			// it then)
 			String osm = imp.osmTimestamp();
 			String downloads = imp.downloadsReport();
+			// what failed or was left unfinished: the fit's warnings, and the messages (a download that
+			// failed among them, with what came of it: the downloads list it again)
+			List<String> notDone = new ArrayList<String>(result.warnings);
+			notDone.addAll(said);
+			List<utils.check.CheckMessage> checked = Reports.messages(track);
+			Reports.stepChecked("OSM track import", checked);
+			Reports.Figures figures = new Reports.Figures().track(track).fit(result).add("failed or unfinished", notDone.size()).check(checked, null);
 			String report = "Imported " + name + ":\n" + result.summary() + (osm != null ? "\nOpenStreetMap's data as of " + osm + "." : "")
 				+ (kept.isEmpty() ? "" : "\n\nKept in the track's " + SourceFolder.NAME + " folder: " + String.join(", ", kept) + ".")
 				+ (said.isEmpty() ? "" : "\n\nMessages\n" + String.join("\n", said).replaceAll("(?m)^", "  "))
-				+ "\n\nDownloads\n" + (downloads != null ? downloads : "none").replaceAll("(?m)^(?! )", "  ")
+				+ "\n\n" + Reports.unfinished(notDone) + "\n" + figures.lines()
+				+ "\nDownloads\n" + (downloads != null ? downloads : "none").replaceAll("(?m)^(?! )", "  ")
 				+ "\n\nElevations\n" + imp.elevationReport(sectionSource, plain(sectionSpacing)).replaceAll("(?m)^", "  ")
-				+ "\nCheck: " + Reports.check(track)
+				+ "\nCheck: " + Reports.check(checked)
 				+ "\nHow it was imported\n" + Properties.getInstance().getOsmImport().replaceAll("(?m)^", "  ") + "\n"
 				+ "\nTo run it again (a command file's section)\n\n"
 				+ section(s, imp, layout, options, sectionSource, sectionSpacing, name);
@@ -1450,6 +1472,8 @@ public final class OsmTrackImport
 			ProjectFile.storeGeoreference(Properties.getInstance(), track);
 			ProjectFile.storeGame(Properties.getInstance(), s.game, s.csrExperimental, track.getTrackData());
 			File projectFile = new File(folder, file + ".prj.xml"), trackFile = new File(folder, file + ".xml");
+			// the files this run replaces, kept as they were (the replaced folder) and named in its report
+			List<String> replaced = replace(folder, projectFile, trackFile, messages);
 			try
 			{
 				ProjectFile.write(Properties.getInstance(), projectFile.toPath(), null);
@@ -1477,6 +1501,15 @@ public final class OsmTrackImport
 			out.println("Imported " + name + ": " + trackFile + ", " + projectFile.getName());
 			for (String line : fitted.summary().split("\\R"))
 				out.println("  " + line);
+			// what the file has, read back, beside what the section asked for: a report of its own, of this run
+			try
+			{
+				out.println("Report: " + Reports.save(project.path, WRITTEN, name, written(s, trackFile, projectFile, imaged, replaced)));
+			}
+			catch (IOException e)
+			{
+				messages.add("the report of what was written can't be saved: " + e.getMessage());
+			}
 			if (!kept.isEmpty())
 				out.println("Kept in its " + SourceFolder.NAME + " folder: " + String.join(", ", kept));
 			for (String m : messages)
@@ -1498,6 +1531,158 @@ public final class OsmTrackImport
 			err.println("Not imported: " + e);
 			return FAILED;
 		}
+	}
+
+	/** the report of what an import wrote, beside what it was asked for (written), as its file's name has it */
+	static final String	WRITTEN	= "OSM import written";
+	/** the track's folder where the files an import replaces are kept, in a folder named for when its run started (replace) */
+	static final String	REPLACED	= "replaced";
+
+	/**
+	 * Keeps the files an import is about to write over, as they are, in the track's
+	 * replaced folder, in a folder named for when this run started (as the folders
+	 * there are named): what it replaced can be compared, or put back.
+	 *
+	 * @param folder the track's folder
+	 * @param projectFile the project's file it's about to write
+	 * @param trackFile the track's file it's about to write
+	 * @param messages where it says a file couldn't be kept
+	 * @return a line for each file that was there: its name, what it was, and where it's kept
+	 */
+	static List<String> replace(File folder, File projectFile, File trackFile, List<String> messages)
+	{
+		List<String> lines = new ArrayList<String>();
+		File kept = new File(new File(folder, REPLACED), Reports.run(WRITTEN).folderName());
+		for (File f : new File[] { trackFile, projectFile })
+		{
+			if (!f.isFile())
+				continue;
+			String was = Reports.identity(f, null);
+			File copy = new File(kept, f.getName());
+			try
+			{
+				java.nio.file.Files.createDirectories(kept.toPath());
+				java.nio.file.Files.copy(f.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+					java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+				lines.add(f.getName() + ": " + was + "; kept as " + REPLACED + File.separator + kept.getName() + File.separator + f.getName());
+			}
+			catch (IOException e)
+			{
+				lines.add(f.getName() + ": " + was + "; not kept: " + e.getMessage());
+				messages.add("the " + f.getName() + " this import replaces can't be kept in " + kept + ": " + e.getMessage());
+			}
+		}
+		return lines;
+	}
+
+	/**
+	 * What an import wrote, beside what its section asked for, for a report: the
+	 * track's file and the project's read back (as the editor or the checker reads
+	 * them). A value that isn't as asked says so; how many aren't is the report's
+	 * first line, and in its figures.
+	 *
+	 * @param s the section's values
+	 * @param trackFile the track's file, written
+	 * @param projectFile the project's file, written
+	 * @param imaged whether the background image was got
+	 * @param replaced the files it replaced (replace), a line each
+	 * @return the report's text
+	 */
+	static String written(Settings s, File trackFile, File projectFile, boolean imaged, List<String> replaced)
+	{
+		List<String> lines = new ArrayList<String>();
+		int[] differ = { 0 };
+		// (asked, what the file has, whether the two should be the same)
+		java.util.function.BiConsumer<String, String[]> line = (what, v) -> {
+			boolean as = v[2] == null || v[0].equals(v[1]);
+			if (!as)
+				differ[0]++;
+			lines.add(what + ": " + v[0] + "; written: " + v[1] + (as ? "" : "  (not as asked)"));
+		};
+		utils.check.LoadedTrack read;
+		try
+		{
+			read = new utils.check.LoadedTrack(s.game, "", "");
+			read.setVariableBorderWidthPreference(s.csrExperimental);
+			read = utils.check.TrackLoader.load(trackFile, read, (title, message, error) -> {});
+		}
+		catch (Exception e)
+		{
+			return "The track's file can't be read back: " + e + "\n";
+		}
+		Properties kept;
+		try
+		{
+			kept = ProjectFile.read(projectFile);
+		}
+		catch (IOException e)
+		{
+			return "The project's file can't be read back: " + e + "\n";
+		}
+		utils.circuit.Header header = read.getTrackData().getHeader();
+		utils.circuit.MainTrack main = read.getTrackData().getMainTrack();
+		utils.circuit.TerrainGeneration terrain = read.getTrackData().getTerrainGeneration();
+		java.util.function.Function<String, String> none = v -> v == null || v.trim().isEmpty() || v.trim().equals("none") ? "none" : v.trim();
+		java.util.function.DoubleFunction<String> m = v -> Double.isNaN(v) ? "not set" : plain(v) + " m";
+		line.accept("project name (the track's name in the file)", new String[] { s.project.name, String.valueOf(header.getName()), "" });
+		line.accept("project category", new String[] { none.apply(s.project.category), none.apply(header.getCategory()), "" });
+		line.accept("project subcategory", new String[] { none.apply(s.project.subcategory), none.apply(header.getSubcategory()), "" });
+		line.accept("project version", new String[] { String.valueOf(s.project.version), String.valueOf(header.getVersion()), "" });
+		GameType game = null;
+		try
+		{
+			game = GameType.valueOf(kept.getGameType());
+		}
+		catch (RuntimeException e)
+		{
+			// (not known: said as it is)
+		}
+		line.accept("game (the project's)", new String[] { s.game.getName(), game != null ? game.getName() : String.valueOf(kept.getGameType()), "" });
+		line.accept("track step (Main Track's profil steps length)", new String[] { m.apply(s.options.trackStep), m.apply(main.getProfilStepsLength()), "" });
+		line.accept("track step (Terrain Generation's track step)", new String[] { m.apply(s.options.trackStep), m.apply(terrain.getTrackStep()), "" });
+		line.accept("width, where the data has none", new String[] { m.apply(s.width), "Main Track width " + m.apply(main.getWidth()) + " (the typical width)", null });
+		line.accept("border margin", new String[] { Double.isNaN(s.borderMargin) ? "not given (the default)" : m.apply(s.borderMargin),
+			m.apply(terrain.getBorderMargin()), Double.isNaN(s.borderMargin) ? null : "" });
+		int barriers = 0;
+		for (utils.circuit.Segment segment : read.getTrackData().getSegments())
+			for (utils.circuit.SegmentSide side : new utils.circuit.SegmentSide[] { segment.getLeft(), segment.getRight() })
+				if (side.getBarrierStyle() != null && !side.getBarrierStyle().isEmpty())
+					barriers++;
+		line.accept("barriers", new String[] { yesNo(s.barriers), barriers > 0 ? "yes" : "no", "" });
+		lines.set(lines.size() - 1, lines.get(lines.size() - 1).replaceFirst("written: (yes|no)", "written: $1 (" + barriers + " segment sides with a barrier style)"));
+		utils.circuit.Pits pits = main.getPits();
+		boolean hasPits = pits != null && pits.getEntry() != null && !pits.getEntry().isEmpty();
+		line.accept("pits", new String[] { yesNo(s.pits), yesNo(hasPits), "" });
+		line.accept("background image", new String[] { yesNo(s.backgroundImage), yesNo(imaged) + ", the project's image: " + none.apply(kept.getImage()),
+			null });
+		if (s.backgroundImage != imaged)
+		{
+			differ[0]++;
+			lines.set(lines.size() - 1, lines.get(lines.size() - 1) + "  (not as asked)");
+		}
+		String map = terrain.getElevationMap();
+		boolean hasMap = map != null && !map.isEmpty();
+		line.accept("elevation map", new String[] { yesNo(s.elevationMap), yesNo(hasMap) + (hasMap ? " (" + map + ", " + m.apply(terrain.getMinimumAltitude()) + " to "
+			+ m.apply(terrain.getMaximumAltitude()) + ")" : ""), null });
+		if (s.elevationMap != hasMap)
+		{
+			differ[0]++;
+			lines.set(lines.size() - 1, lines.get(lines.size() - 1) + "  (not as asked)");
+		}
+		if (s.game == GameType.CARS_SPORTS_RACING)
+			line.accept("CSR experimental", new String[] { yesNo(s.csrExperimental), "the project's " + yesNo(Boolean.TRUE.equals(kept.getVariableBorderWidth()))
+				+ ", the file's loader precision " + none.apply(header.getLoaderPrecision()) + ", wall width "
+				+ none.apply(header.getWallWidth()), null });
+		StringBuilder b = new StringBuilder("What was written, beside what the section asked for: " + (differ[0] == 0 ? "all as asked" : differ[0]
+			+ (differ[0] == 1 ? " value isn't" : " values aren't") + " as asked") + "\n");
+		b.append("(the track's file read back: ").append(trackFile).append(")\n");
+		for (String l : lines)
+			b.append("  ").append(l).append('\n');
+		b.append("\nReplaced: ").append(replaced.isEmpty() ? "nothing (the files are new)" : String.valueOf(replaced.size())).append('\n');
+		for (String r : replaced)
+			b.append("  ").append(r).append('\n');
+		b.append('\n').append(new Reports.Figures().track(read).add("not as asked", differ[0]).lines());
+		return b.toString();
 	}
 
 	/**
@@ -1551,6 +1736,8 @@ public final class OsmTrackImport
 		String barriersName = !features.isFile() ? null : settings.barriers != null ? settings.barriers : SourceFolder.NAME + "/" + FeaturesImport.SAVED;
 		String unusable = PitsJob.unusable(p), fitted, parameters;
 		Reports.Found before = null;
+		// what Check found after each stage of the fit
+		Reports.Stages stages = null;
 		if (unusable != null)
 		{
 			messages.add("the pits aren't fitted: " + unusable);
@@ -1577,7 +1764,8 @@ public final class OsmTrackImport
 			{
 				if (features.isFile())
 					barriers = new String(java.nio.file.Files.readAllBytes(features.toPath()), "UTF-8");
-				r = PitLaneFit.fit(track, p, PitsJob.frame(track), barriers);
+				stages = new Reports.Stages(checked);
+				r = PitLaneFit.fit(track, p, PitsJob.frame(track), barriers, stages);
 			}
 			catch (Exception e)
 			{
@@ -1587,6 +1775,7 @@ public final class OsmTrackImport
 			if (r.problem != null)
 			{
 				undo.undo();
+				stages = null;
 				fitted = "Fit the Lane didn't change the track: " + r.problem;
 				messages.add("the pits aren't fitted: " + r.problem);
 			}
@@ -1608,7 +1797,10 @@ public final class OsmTrackImport
 			}
 		}
 		Reports.Found now = Reports.found(track);
-		String[] report = PitsJob.report(status, pitsValues(p), fitted, now, before != null ? Reports.changes(before, now) : null, p.report(), parameters);
+		if (stages != null)
+			stages.counted(now);
+		String[] report = PitsJob.report(status, pitsValues(p), fitted, now, before != null ? Reports.changes(before, now) : null, p.report(), parameters,
+			stages, PitsJob.unfinished(p, fitted, features.isFile()));
 		try
 		{
 			out.println("Report: " + Reports.save(path, PitsJob.REPORT, name, report[1]));
@@ -2456,15 +2648,7 @@ public final class OsmTrackImport
 		 */
 		private SavedLogin saved(boolean make)
 		{
-			try
-			{
-				java.util.prefs.Preferences root = java.util.prefs.Preferences.userRoot();
-				return make || root.nodeExists(node) ? new SavedLogin(root.node(node), Dgt.SAVED_AS) : null;
-			}
-			catch (java.util.prefs.BackingStoreException | SecurityException | IllegalStateException e)
-			{
-				return null;
-			}
+			return savedLogin(node, Dgt.SAVED_AS, make);
 		}
 
 		/**
@@ -2472,7 +2656,7 @@ public final class OsmTrackImport
 		 *
 		 * @return whether it is
 		 */
-		private static boolean windows()
+		static boolean windows()
 		{
 			return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 		}
@@ -2512,6 +2696,139 @@ public final class OsmTrackImport
 					return console.readPassword("%s", prompt);
 				}
 			};
+		}
+	}
+
+	/**
+	 * What's saved on this computer for a service (the DGT's account, an image
+	 * source's key), in the preferences' node.
+	 *
+	 * @param node the node: EDITOR_PREFERENCES
+	 * @param service what it's saved as (Dgt.SAVED_AS, Imagery.Key.savedAs)
+	 * @param make whether to make the node when it isn't there (to save in it)
+	 * @return what's saved, null when the node isn't there (looked up without making
+	 *         it, as on a CI computer) or can't be read
+	 */
+	static SavedLogin savedLogin(String node, String service, boolean make)
+	{
+		try
+		{
+			java.util.prefs.Preferences root = java.util.prefs.Preferences.userRoot();
+			return make || root.nodeExists(node) ? new SavedLogin(root.node(node), service) : null;
+		}
+		catch (java.util.prefs.BackingStoreException | SecurityException | IllegalStateException e)
+		{
+			return null;
+		}
+	}
+
+	/**
+	 * The free key an image source needs (Imagery.Key.asker: Finland's NLS's), for
+	 * the command: the one saved on this computer when there is one (the editor saves
+	 * it when asked, utils.SavedLogin), else asked for on the terminal, unseen as it's
+	 * typed, with the choice to save it the same way once the service accepts it.
+	 * Without a terminal to ask on (see DgtLogin) only a saved key will do: it says
+	 * how to get one. Imagery keeps the key in memory for the rest of the run, and
+	 * it's written nowhere else.
+	 */
+	static final class KeyLogin implements Imagery.Key.Asker
+	{
+		/** where it says what it does */
+		private final PrintStream			out;
+		/** where it asks, or null for nowhere */
+		private final DgtLogin.Terminal		terminal;
+		/** the preferences' node keys are saved in (EDITOR_PREFERENCES) */
+		private final String				node;
+		/** the keys (by what they're saved as) to save once their service accepts them */
+		private final java.util.Set<String>	save		= java.util.concurrent.ConcurrentHashMap.newKeySet();
+		/** the keys (by what they're saved as) being tried that are the saved ones */
+		private final java.util.Set<String>	usingSaved	= java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+		/**
+		 * The keys' asker for the command.
+		 *
+		 * @param out where it says what it does
+		 * @param terminal where it asks, or null for nowhere (DgtLogin.terminal())
+		 * @param node the preferences' node keys are saved in: EDITOR_PREFERENCES
+		 */
+		KeyLogin(PrintStream out, DgtLogin.Terminal terminal, String node)
+		{
+			this.out = out;
+			this.terminal = terminal;
+			this.node = node;
+		}
+
+		@Override
+		public String ask(Imagery.Key key, String problem)
+		{
+			save.remove(key.savedAs);
+			boolean wasSaved = usingSaved.remove(key.savedAs);
+			if (problem != null)
+				out.println("  " + key.service + ": " + problem + (wasSaved ? " (the key saved on this computer)" : ""));
+			SavedLogin saved = savedLogin(node, key.savedAs, false);
+			if (problem == null && saved != null && saved.saved())
+			{
+				String[] account = saved.load();
+				if (account != null)
+				{
+					out.println("  " + key.service + ": using the key saved on this computer");
+					usingSaved.add(key.savedAs);
+					return account[1];
+				}
+				out.println("  " + key.service + ": the key saved on this computer can't be read");
+			}
+			if (terminal == null)
+			{
+				out.println("  " + key.service + ": "
+					+ (wasSaved ? "no terminal to ask for another key on" : "no key is saved on this computer, and there's no terminal to ask for one on")
+					+ ". Give it once in the editor (getting a background image from it) and let it save the key, or run this where it can ask: "
+					+ (DgtLogin.windows() ? "in cmd, PowerShell or Windows Terminal (in Git Bash, through winpty: winpty java ...)"
+						: "in a terminal, its input and output not redirected")
+					+ ".");
+				return null;
+			}
+			out.println("  " + key.service + ": its images need a free key: make one at " + key.register
+				+ ". The key is sent only to its own address, and kept only while this runs unless you save it.");
+			out.flush();
+			char[] typed = terminal.readPassword("  " + key.service + " key: ");
+			if (typed == null)
+				return null;
+			String value = new String(typed).trim();
+			Arrays.fill(typed, ' ');
+			if (value.isEmpty())
+				return null;
+			if (SavedLogin.available())
+			{
+				String answer = terminal.readLine("  Save the key on this computer, so you aren't asked again (" + SavedLogin.where()
+					+ ", once it's accepted)? [y/N]: ");
+				if (answer != null && answer.trim().toLowerCase(Locale.ROOT).startsWith("y"))
+					save.add(key.savedAs);
+			}
+			return value;
+		}
+
+		@Override
+		public void accepted(Imagery.Key key, String value)
+		{
+			if (!save.remove(key.savedAs))
+				return;
+			SavedLogin saved = savedLogin(node, key.savedAs, true);
+			if (saved != null && saved.save(Imagery.Key.SAVED_ACCOUNT, value))
+				out.println("  " + key.service + ": the key is saved on this computer");
+			else
+				out.println("  " + key.service + ": the key couldn't be saved on this computer: you'll be asked for it again next time");
+		}
+
+		/**
+		 * Whether a key is saved on this computer.
+		 *
+		 * @param key the service's key
+		 * @return whether one is
+		 */
+		boolean hasSaved(Imagery.Key key)
+		{
+			SavedLogin saved = savedLogin(node, key.savedAs, false);
+			return saved != null && saved.saved();
 		}
 	}
 
@@ -2579,6 +2896,12 @@ public final class OsmTrackImport
 			+ "command), else asks for it on the terminal, the password unseen. Without a" + n
 			+ "terminal to ask on (the input or output redirected; Git Bash's own window: run" + n
 			+ "it through winpty) only a saved account will do." + n
+			+ n
+			+ "Finland's orthophotos (NLS) need a free key, made as" + n
+			+ Imagery.NLS_KEY.register + " says. It uses the one saved on" + n
+			+ "this computer when there is one (the editor saves it when asked, and so does" + n
+			+ "this command), else asks for it on the terminal, unseen; without a terminal" + n
+			+ "only a saved key will do." + n
 			+ n
 			+ "The file (UTF-8, with or without a byte order mark; CRLF or LF line ends):" + n
 			+ "  [osm track import]   starts the section the import uses, up to the next" + n

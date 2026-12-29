@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front: on the right, its side's outer edge comes 0.20 m from back's (at 3.8, -49.9), without meeting it: nearer than 0.3 m. Trackgen's terrain goes round the track along the sides' outer edges as one outline, and between two that near it has a sliver it can't fill. Import features keeps them 0.3 m apart: pull one side in.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

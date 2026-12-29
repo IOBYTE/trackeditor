@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks how a step's report finds what the step changed in what Check finds (see
+# Checks how a step's report finds what the step changed in what Check finds, and
+# what the reports' headings say of their run and the editor's build (see
 # ReportsCheck.java and README.md).
-#   run.sh path/to/trackeditor.jar
+#   run.sh path/to/trackeditor.jar [path/to/track.xml]
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,5 +21,5 @@ done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
 javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/ReportsCheck.java")" || exit 2
-java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.ReportsCheck 2>&1 | grep -v "^Picked up "
+java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.ReportsCheck ${2:+"$(native "$2")"} 2>&1 | grep -v "^Picked up "
 exit "${PIPESTATUS[0]}"

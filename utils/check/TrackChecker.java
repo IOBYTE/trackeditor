@@ -101,6 +101,9 @@ public class TrackChecker
 	{
 		messages.clear();
 		report.reset();
+		// (the game's track, built again for this check)
+		trackBuilt = false;
+		builtTrack = null;
 		trackData = trackContext.getTrackData();
 		if (trackData == null)
 			return new java.util.ArrayList<CheckMessage>();
@@ -109,9 +112,9 @@ public class TrackChecker
 		defaultObjects = trackData.getHasObjectsReference() ? trackContext.getDefaultObjects() : new Vector<TrackObject>();
 
 		// what the messages of each check are about, unless they say
-		check(null, this::checkSharedFiles);
-		check(null, this::checkSectionNames);
-		check(null, () ->
+		check(null, "files", this::checkSharedFiles);
+		check(null, "sections", this::checkSectionNames);
+		check(null, "heights", () ->
 		{
 			int before = messages.size();
 			checkTrackHeight();
@@ -123,35 +126,40 @@ public class TrackChecker
 					heightProblems.add(segment.getName());
 			}
 		});
-		check(null, this::checkSurfaces);
-		check(properties("Objects"), this::checkObjects);
-		check(properties("Terrain"), this::checkTerrainGeneration);
-		check(properties("Env Map"), this::checkEnvironmentMapping);
+		check(null, "surfaces", this::checkSurfaces);
+		check(properties("Objects"), "objects", this::checkObjects);
+		check(properties("Terrain"), "terrain", this::checkTerrainGeneration);
+		check(properties("Env Map"), "env-map", this::checkEnvironmentMapping);
 		if (trackContext.getGameType().hasSpeedDreamsExtensions())
-			check(properties("Lights"), this::checkTrackLights);
-		check(properties("Graphic"), this::checkGraphic);
-		check(properties("Graphic 3D"), this::checkGraphic3D);
-		check(null, this::checkMenuImages);
-		check(properties("Pit"), this::checkPits);
-		check(properties("Cameras"), this::checkCameras);
-		check(null, this::checkTrack);
-		check(null, this::checkVariableBorders);
-		check(null, this::checkVariableTrackWidth);
-		check(null, this::checkWidthJumps);
-		check(null, this::checkTaperedCurbs);
-		check(null, this::checkBorderStrips);
-		check(null, this::checkCrossings);
-		check(null, this::checkTerrainEdges);
-		check(null, this::checkSideCracks);
-		check(null, this::checkSeamSteps);
-		check(null, this::checkSideOverlaps);
-		check(null, this::checkProfile);
-		check(properties("General"), this::checkHeader);
-		check(properties("Georeference"), this::checkGeoreference);
+			check(properties("Lights"), "lights", this::checkTrackLights);
+		check(properties("Graphic"), "graphic", this::checkGraphic);
+		check(properties("Graphic 3D"), "graphic-3d", this::checkGraphic3D);
+		check(null, "menu-images", this::checkMenuImages);
+		check(properties("Pit"), "pits", this::checkPits);
+		check(properties("Cameras"), "cameras", this::checkCameras);
+		check(null, "segments", this::checkTrack);
+		check(null, "borders", this::checkVariableBorders);
+		check(null, "track-width", this::checkVariableTrackWidth);
+		check(null, "width-jumps", this::checkWidthJumps);
+		check(null, "curb-tapers", this::checkTaperedCurbs);
+		check(null, "strips", this::checkBorderStrips);
+		check(null, "crossings", this::checkCrossings);
+		check(null, "terrain-edges", this::checkTerrainEdges);
+		check(null, "cracks", this::checkSideCracks);
+		check(null, "seam-steps", this::checkSeamSteps);
+		check(null, "overlaps", this::checkSideOverlaps);
+		check(null, "short-segments", this::checkShortSegments);
+		check(null, "side-slopes", this::checkSideSlopes);
+		check(null, "side-widths", this::checkSideWidths);
+		check(null, "sides-too-near", this::checkSidesTooNear);
+		check(null, "border-widths", this::checkBorderWidths);
+		check(null, "profile", this::checkProfile);
+		check(properties("General"), "header", this::checkHeader);
+		check(properties("Georeference"), "georeference", this::checkGeoreference);
 		// lines of the file: what saving drops isn't in the editor to show
-		check(null, this::checkUnusedKeys);
+		check(null, "unused-keys", this::checkUnusedKeys);
 		// last: the values no other check has reported
-		check(null, this::checkNumbers);
+		check(null, "numbers", this::checkNumbers);
 
 		report.append("Checking complete!\n");
 		return new java.util.ArrayList<CheckMessage>(messages);
@@ -205,6 +213,10 @@ public class TrackChecker
 		// whether the messages are about an object's model: its AC3D file or textures
 		boolean						objectFile;
 		private boolean				lineObjectFile;
+		// the check running: its messages' group (check), and their kind where the line doesn't say (kind)
+		String						tag;
+		// the kind of message the next append starts (kind), and the kind of the line being built
+		private String				nextKind, lineKind;
 
 		/**
 		 * The target of the messages that don't give one, until it is set again.
@@ -223,6 +235,22 @@ public class TrackChecker
 			append(text, null);
 		}
 
+		/**
+		 * The kind of message the next append starts (or the line it carries on, if that
+		 * has none yet): a short fixed tag for each kind of message, as a report sorts
+		 * and counts them (CheckMessage.getTag). A message without one has its check's.
+		 *
+		 * @param kind the kind, like crack or radius-missing
+		 * @return this, to append with
+		 */
+		Report kind(String kind)
+		{
+			nextKind = kind;
+			if (lineStarted && lineKind == null)
+				lineKind = kind;
+			return this;
+		}
+
 		void append(String text, Subject target)
 		{
 			for (int i = 0; i < text.length(); i++)
@@ -232,6 +260,7 @@ public class TrackChecker
 					lineTarget = target != null ? target : context;
 					lineObjectFile = objectFile;
 					lineStarted = true;
+					lineKind = nextKind;
 				}
 				char c = text.charAt(i);
 				if (c != '\n')
@@ -239,10 +268,13 @@ public class TrackChecker
 					line.append(c);
 					continue;
 				}
-				messages.add(new CheckMessage(line.toString(), lineTarget == NONE ? null : lineTarget, lineObjectFile));
+				messages.add(new CheckMessage(line.toString(), lineTarget == NONE ? null : lineTarget, lineObjectFile, lineKind != null ? lineKind : tag,
+					tag));
 				line.setLength(0);
 				lineStarted = false;
+				lineKind = null;
 			}
+			nextKind = null;
 		}
 
 		void reset()
@@ -251,13 +283,22 @@ public class TrackChecker
 			lineStarted = false;
 			context = null;
 			objectFile = false;
+			tag = null;
+			nextKind = null;
+			lineKind = null;
 		}
 	}
 
-	/** Runs a check whose messages are about the target unless they say otherwise */
-	private void check(Subject about, Runnable check)
+	/**
+	 * Runs a check whose messages are about the target unless they say otherwise.
+	 *
+	 * @param tag its messages' tag (CheckMessage.getTag): short, fixed, one for each
+	 *            check, for a report to sort and count them by
+	 */
+	private void check(Subject about, String tag, Runnable check)
 	{
 		report.about(about);
+		report.tag = tag;
 		try
 		{
 			check.run();
@@ -265,6 +306,7 @@ public class TrackChecker
 		finally
 		{
 			report.about(null);
+			report.tag = null;
 		}
 	}
 
@@ -304,7 +346,7 @@ public class TrackChecker
 
 		if (segments.isEmpty())
 		{
-			report.append("The track has no segments\n");
+			report.kind("no-segments").append("The track has no segments\n");
 		}
 
 		checkTrackCloses(segments);
@@ -317,18 +359,18 @@ public class TrackChecker
 		}
 		double trackSteps = Segment.getTrackSteps(trackContext);
 		if (trackSteps > Segment.MAX_TRACK_STEPS)
-			report.append(String.format(java.util.Locale.US, "The track needs %,.0f steps, more than the editor's limit of %,d. "
+			report.kind("too-many-steps").append(String.format(java.util.Locale.US, "The track needs %,.0f steps, more than the editor's limit of %,d. "
 				+ "The editor draws each segment with fewer steps, and the game may be slow to load it.\n", trackSteps, Segment.MAX_TRACK_STEPS), NONE);
 		report.about(properties("Track"));
 		double mainWidth = trackData.getMainTrack().getWidth();
 		if (!Double.isNaN(mainWidth) && mainWidth <= 0)
-			report.append("Main Track: width is " + format(mainWidth) + " m. It must be greater than 0.\n");
+			report.kind("main-width").append("Main Track: width is " + format(mainWidth) + " m. It must be greater than 0.\n");
 		double mainStepsLength = trackData.getMainTrack().getProfilStepsLength();
 		if (mainStepsLength > 0 && mainStepsLength < Segment.MIN_PROFIL_STEPS_LENGTH)
-			report.append("Main Track: profil steps length " + format(mainStepsLength) + " m is shorter than the editor allows ("
+			report.kind("profil-steps-short").append("Main Track: profil steps length " + format(mainStepsLength) + " m is shorter than the editor allows ("
 				+ format(Segment.MIN_PROFIL_STEPS_LENGTH) + " m), so segments that use it need a very large number of steps\n");
 		else if (mainStepsLength < 0)
-			report.append("Main Track: profil steps length " + format(mainStepsLength) + " m is negative. It must be 0 (none) or at least "
+			report.kind("profil-steps-negative").append("Main Track: profil steps length " + format(mainStepsLength) + " m is negative. It must be 0 (none) or at least "
 				+ format(Segment.MIN_PROFIL_STEPS_LENGTH) + " m. Segments that use it are built in one step.\n");
 		report.about(null);
 
@@ -368,34 +410,34 @@ public class TrackChecker
 		{
 			length = segment.getLength();
 			if (length > Segment.MAX_LENGTH)
-				report.append(name + "length " + format(length) + " m is longer than the editor allows (" + format(Segment.MAX_LENGTH) + " m)\n");
+				report.kind("length-too-long").append(name + "length " + format(length) + " m is longer than the editor allows (" + format(Segment.MAX_LENGTH) + " m)\n");
 		}
 		else
 		{
 			Curve curve = (Curve) segment;
 			if (curve.getRadiusStart() > Segment.MAX_RADIUS)
-				report.append(name + "radius " + format(curve.getRadiusStart()) + " m is larger than the editor allows (" + format(Segment.MAX_RADIUS) + " m)\n");
+				report.kind("radius-too-large").append(name + "radius " + format(curve.getRadiusStart()) + " m is larger than the editor allows (" + format(Segment.MAX_RADIUS) + " m)\n");
 			else if (curve.getRadiusStart() > LARGE_RADIUS)
-				report.append(name + "radius " + format(curve.getRadiusStart()) + LARGE_RADIUS_MESSAGE);
+				report.kind("radius-large").append(name + "radius " + format(curve.getRadiusStart()) + LARGE_RADIUS_MESSAGE);
 			if (curve.getValidRadiusEnd() > Segment.MAX_RADIUS && curve.getValidRadiusEnd() != curve.getRadiusStart())
-				report.append(name + "end radius " + format(curve.getValidRadiusEnd()) + " m is larger than the editor allows (" + format(Segment.MAX_RADIUS) + " m)\n");
+				report.kind("radius-too-large").append(name + "end radius " + format(curve.getValidRadiusEnd()) + " m is larger than the editor allows (" + format(Segment.MAX_RADIUS) + " m)\n");
 			else if (curve.getValidRadiusEnd() > LARGE_RADIUS && curve.getValidRadiusEnd() != curve.getRadiusStart())
-				report.append(name + "end radius " + format(curve.getValidRadiusEnd()) + LARGE_RADIUS_MESSAGE);
+				report.kind("radius-large").append(name + "end radius " + format(curve.getValidRadiusEnd()) + LARGE_RADIUS_MESSAGE);
 			if (curve.getArcDeg() > Segment.MAX_ARC)
-				report.append(name + "arc " + format(curve.getArcDeg()) + " deg is more than the editor allows (" + format(Segment.MAX_ARC) + " deg, five turns)\n");
+				report.kind("arc-too-large").append(name + "arc " + format(curve.getArcDeg()) + " deg is more than the editor allows (" + format(Segment.MAX_ARC) + " deg, five turns)\n");
 			length = curve.getArcRad() * (curve.getRadiusStart() + curve.getValidRadiusEnd()) / 2;
 		}
 		if (segment.hasProfilSteps() && segment.getProfilSteps() > Segment.MAX_PROFIL_STEPS)
-			report.append(name + "steps " + segment.getProfilSteps() + " is more than the editor allows (" + Segment.MAX_PROFIL_STEPS + ")\n");
+			report.kind("steps-too-many").append(name + "steps " + segment.getProfilSteps() + " is more than the editor allows (" + Segment.MAX_PROFIL_STEPS + ")\n");
 		if (segment.hasProfilStepsLength() && segment.getProfilStepsLength() > 0 && segment.getProfilStepsLength() < Segment.MIN_PROFIL_STEPS_LENGTH)
-			report.append(name + "steps length " + format(segment.getProfilStepsLength()) + " m is shorter than the editor allows ("
+			report.kind("steps-length-short").append(name + "steps length " + format(segment.getProfilStepsLength()) + " m is shorter than the editor allows ("
 				+ format(Segment.MIN_PROFIL_STEPS_LENGTH) + " m)\n");
 		else if (segment.hasProfilStepsLength() && segment.getProfilStepsLength() < 0)
-			report.append(name + "steps length " + format(segment.getProfilStepsLength()) + " m is negative. It must be 0 (none) or at least "
+			report.kind("steps-length-negative").append(name + "steps length " + format(segment.getProfilStepsLength()) + " m is negative. It must be 0 (none) or at least "
 				+ format(Segment.MIN_PROFIL_STEPS_LENGTH) + " m. The segment is built in one step.\n");
 		double steps = segment.getGameSteps(trackContext, length);
 		if (steps > Segment.MAX_STEPS)
-			report.append(name + String.format(java.util.Locale.US, "the game builds it in %,.0f steps, more than the editor's limit of %,d. "
+			report.kind("segment-too-many-steps").append(name + String.format(java.util.Locale.US, "the game builds it in %,.0f steps, more than the editor's limit of %,d. "
 				+ "The editor draws it in %,d, and the game may be slow to load it.\n", steps, Segment.MAX_STEPS, Segment.MAX_STEPS));
 	}
 
@@ -413,11 +455,11 @@ public class TrackChecker
 		{
 			double length = segment.getLength();
 			if (Double.isNaN(length))
-				report.append(name + "length is missing. The game reads it as 0, so the straight has no length.\n");
+				report.kind("length-missing").append(name + "length is missing. The game reads it as 0, so the straight has no length.\n");
 			else if (length == 0)
-				report.append(name + "length 0: the straight has no length\n");
+				report.kind("length-zero").append(name + "length 0: the straight has no length\n");
 			else if (length < 0)
-				report.append(name + "length " + format(length) + " m: a straight needs a length greater than 0. "
+				report.kind("length-negative").append(name + "length " + format(length) + " m: a straight needs a length greater than 0. "
 					+ "The game builds this one backward or not at all.\n");
 			return;
 		}
@@ -425,16 +467,16 @@ public class TrackChecker
 		Curve curve = (Curve) segment;
 		double radius = curve.getRadiusStart();
 		if (Double.isNaN(radius))
-			report.append(name + "radius is missing. The game reads it as 0, so the curve turns in place.\n");
+			report.kind("radius-missing").append(name + "radius is missing. The game reads it as 0, so the curve turns in place.\n");
 		else if (radius == 0)
-			report.append(name + "radius is 0, so the curve turns in place\n");
+			report.kind("radius-zero").append(name + "radius is 0, so the curve turns in place\n");
 		else if (radius < 0)
-			report.append(name + "radius " + format(radius) + " m: a curve needs a radius greater than 0\n");
+			report.kind("radius-negative").append(name + "radius " + format(radius) + " m: a curve needs a radius greater than 0\n");
 
 		// an end radius that isn't set is the start radius
 		double end = curve.getValidRadiusEnd();
 		if (!Double.isNaN(end) && end <= 0 && end != radius)
-			report.append(name + "end radius " + format(end) + " m: a curve needs a radius greater than 0\n");
+			report.kind("radius-negative").append(name + "end radius " + format(end) + " m: a curve needs a radius greater than 0\n");
 
 		// less than half the width: the road's inside edge crosses the curve's centre
 		// (the segment dialog doesn't allow it)
@@ -446,24 +488,24 @@ public class TrackChecker
 		String halfName = trackContext.getVariableTrackWidth() && trackData.hasVariableWidth() ? "the track's inside half width" : "half the track's width";
 		if (radius > 0 && radius < half)
 		{
-			report.append(name + "radius " + format(radius) + " m is less than " + halfName + " (" + format(half)
+			report.kind("radius-inside-center").append(name + "radius " + format(radius) + " m is less than " + halfName + " (" + format(half)
 				+ " m): the inside edge of the road crosses the curve's center\n");
 			foldedSegments.add(curve.getName());
 		}
 		if (end > 0 && end < halfEnd && (end != radius || halfEnd != half))
 		{
-			report.append(name + "end radius " + format(end) + " m is less than " + halfName + " (" + format(halfEnd)
+			report.kind("radius-inside-center").append(name + "end radius " + format(end) + " m is less than " + halfName + " (" + format(halfEnd)
 				+ " m): the inside edge of the road crosses the curve's center\n");
 			foldedSegments.add(curve.getName());
 		}
 
 		double arc = curve.getArcDeg();
 		if (Double.isNaN(arc))
-			report.append(name + "arc is missing. The game reads it as 0, so the curve has no length and doesn't turn.\n");
+			report.kind("arc-missing").append(name + "arc is missing. The game reads it as 0, so the curve has no length and doesn't turn.\n");
 		else if (arc == 0)
-			report.append(name + "arc 0: the curve has no length and doesn't turn\n");
+			report.kind("arc-zero").append(name + "arc 0: the curve has no length and doesn't turn\n");
 		else if (arc < 0)
-			report.append(name + "arc " + format(arc) + " deg: a curve needs an arc greater than 0. "
+			report.kind("arc-negative").append(name + "arc " + format(arc) + " deg: a curve needs an arc greater than 0. "
 				+ "The game builds this one backward or not at all.\n");
 		else if (arc > 360)
 			checkFullTurns(curve, name);
@@ -502,7 +544,7 @@ public class TrackChecker
 		double perTurn = Math.abs(rise) / turns;
 		if (!(perTurn >= MIN_CLEARANCE))
 		{
-			report.append(name + "arc is " + format(curve.getArcDeg()) + " deg, more than a full turn (360 deg), and the curve's height changes only "
+			report.kind("full-turn").append(name + "arc is " + format(curve.getArcDeg()) + " deg, more than a full turn (360 deg), and the curve's height changes only "
 				+ (Double.isNaN(perTurn) ? "0" : format(perTurn)) + " m per turn (less than " + format(MIN_CLEARANCE)
 				+ " m), so the road passes through itself\n");
 			foldedSegments.add(curve.getName());
@@ -576,13 +618,13 @@ public class TrackChecker
 				continue;
 			if (overlap.roadsOverlap())
 			{
-				report.append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
+				report.kind("roads-overlap").append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
 					+ ") with their roads only " + format(overlap.heightDifference) + " m apart in height (less than " + format(MIN_CLEARANCE)
 					+ " m), so the road passes through itself\n", segment(second));
 				continue;
 			}
 			// only their sides (with their borders and barriers) overlap, or a side and a road
-			report.append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
+			report.kind("edges-overlap").append("Segments " + first + " and " + second + " overlap around (" + format(overlap.x) + ", " + format(overlap.y)
 				+ "): " + overlappingParts(overlap) + ", only " + format(overlap.heightDifference) + " m apart in height (less than "
 				+ format(MIN_CLEARANCE) + " m), though their roads don't overlap. Trackgen can't build the terrain where the track's edges cross:"
 				+ " narrow those sides or their borders, or move the segments apart\n", segment(second));
@@ -607,11 +649,11 @@ public class TrackChecker
 			String where = "TORCS's trackgen builds no bridge where segment " + upper + " crosses over segment " + lower + " around ("
 				+ format(geometry.crossingX) + ", " + format(geometry.crossingY) + "), so the upper road has nothing under it";
 			if (geometry.tooLow)
-				report.append(where + ". The upper road is only " + format(geometry.minimumUpperZ - geometry.lowerBarrierTopZ)
+				report.kind("bridge-too-low").append(where + ". The upper road is only " + format(geometry.minimumUpperZ - geometry.lowerBarrierTopZ)
 					+ " m above the lower one's barriers, and the bridge is " + format(crossing.thickness)
 					+ " m thick (Terrain Generation): raise the upper road or make the bridge thinner.\n", segment(upper));
 			else
-				report.append(where + ": the roads cross too close to parallel, or too near another part of the track, for trackgen to fit one\n", segment(upper));
+				report.kind("no-bridge").append(where + ": the roads cross too close to parallel, or too near another part of the track, for trackgen to fit one\n", segment(upper));
 		}
 	}
 
@@ -744,23 +786,23 @@ public class TrackChecker
 			Subject where = segment(segment);
 			Double grade = grades.get(name);
 			if (grade != null && grade > maxGrade)
-				report.append("Segment " + name + ": the road is as steep as " + Math.round(grade * 100) + "% (more than "
+				report.kind("too-steep").append("Segment " + name + ": the road is as steep as " + Math.round(grade * 100) + "% (more than "
 					+ Math.round(maxGrade * 100) + "%" + (dirt ? " on a dirt track" : "") + "), steeper than real tracks get\n", where);
 			Double bank = banking.get(name);
 			if (bank != null && bank > MAX_BANKING_DEG)
-				report.append("Segment " + name + ": the road is banked as much as " + Math.round(bank) + " deg (more than "
+				report.kind("banking").append("Segment " + name + ": the road is banked as much as " + Math.round(bank) + " deg (more than "
 					+ Math.round(MAX_BANKING_DEG) + " deg), more than real tracks are\n", where);
 			Double bankingChange = bankingChanges.get(name);
 			if (bankingChange != null && bankingChange > MAX_BANKING_CHANGE)
-				report.append("Segment " + name + ": the banking changes by as much as " + Math.round(bankingChange * 10) + " deg in 10 m (more than "
+				report.kind("banking-change").append("Segment " + name + ": the banking changes by as much as " + Math.round(bankingChange * 10) + " deg in 10 m (more than "
 					+ Math.round(MAX_BANKING_CHANGE * 10) + " deg), so it rolls cars over more sharply than real tracks do\n", where);
 			Double crest = crests.get(name);
 			if (crest != null && crest < MIN_VERTICAL_RADIUS)
-				report.append("Segment " + name + ": a crest with a radius of only " + Math.round(crest) + " m (less than "
+				report.kind("crest").append("Segment " + name + ": a crest with a radius of only " + Math.round(crest) + " m (less than "
 					+ Math.round(MIN_VERTICAL_RADIUS) + " m) throws cars into the air above " + kmh(crest) + " km/h\n", where);
 			Double dip = dips.get(name);
 			if (dip != null && dip < MIN_VERTICAL_RADIUS)
-				report.append("Segment " + name + ": a dip with a radius of only " + Math.round(dip) + " m (less than "
+				report.kind("dip").append("Segment " + name + ": a dip with a radius of only " + Math.round(dip) + " m (less than "
 					+ Math.round(MIN_VERTICAL_RADIUS) + " m) doubles the load on cars' suspension above " + kmh(dip)
 					+ " km/h, so they bottom out\n", where);
 		}
@@ -799,6 +841,8 @@ public class TrackChecker
 
 	/** the pairs of segments checkCrossings reported (see pair), so checkTerrainEdges doesn't again */
 	private final java.util.Set<String>	crossingPairs	= new java.util.HashSet<String>();
+	/** the pairs of segments whose sides checkTerrainEdges reported reaching past each other (see pair), so checkSidesTooNear doesn't again */
+	private final java.util.Set<String>	terrainEdgePairs	= new java.util.HashSet<String>();
 
 	/**
 	 * Where a side of the terrain's edge crosses itself, as trackgen makes it (CSR's
@@ -873,7 +917,7 @@ public class TrackChecker
 				if (apart < SIDE_STEP_MIN || apart > SIDE_STEP_MAX || steps.get(k + 1) != steps.get(k) + 1 || first.equals(second))
 					continue;
 				String which = side == 0 ? "right" : "left";
-				report.append("The " + which + " side's outer edge steps " + String.format(java.util.Locale.US, "%.1f mm", apart * 1000)
+				report.kind("terrain-edge-step").append("The " + which + " side's outer edge steps " + String.format(java.util.Locale.US, "%.1f mm", apart * 1000)
 					+ " where " + first + " ends and " + second + " starts, at trackgen's (" + format(end[0] - origin[0]) + ", " + format(end[1] - origin[1])
 					+ "): trackgen can fail to build the terrain there (\"EasyMesh cannot recover the boundary side\"). Make the sides'"
 					+ " widths (with their borders) the same there\n", segment(second));
@@ -906,8 +950,9 @@ public class TrackChecker
 					String first = owners.get(a), second = owners.get(c);
 					if (first.equals(second) || folded.contains(first) || folded.contains(second) || !reported.add(pair(first, second)))
 						continue;
+					terrainEdgePairs.add(pair(first, second));
 					String which = side == 0 ? "right" : "left";
-					report.append("The terrain's " + which + " edge crosses itself around (" + format(at[0]) + ", " + format(at[1])
+					report.kind("terrain-edge-crosses").append("The terrain's " + which + " edge crosses itself around (" + format(at[0]) + ", " + format(at[1])
 						+ "), trackgen's (" + format(at[0] - origin[0]) + ", " + format(at[1] - origin[1]) + "): " + first + "'s and " + second
 						+ "'s " + which + " sides reach past each other, so trackgen can't build the terrain (\"EasyMesh cannot recover the"
 						+ " boundary side\"). Narrow one of those sides or its border so they don't meet\n", segment(second));
@@ -1092,7 +1137,7 @@ public class TrackChecker
 				if (other[0] < 0)
 				{
 					String which = other[0] == -1 ? "right" : "left";
-					report.append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what + " crosses the terrain's " + which
+					report.kind("relief-crosses-edge").append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what + " crosses the terrain's " + which
 						+ " edge " + place + ", the outer edge of " + edgeOwner + "'s " + which + " side, so trackgen can't build the terrain (\"EasyMesh cannot recover"
 						+ " the boundary side\"). Move the line off the track's side"
 						+ (relief.name != null && relief.name.startsWith(utils.circuit.Reliefs.BUILDING_PREFIX)
@@ -1104,7 +1149,7 @@ public class TrackChecker
 				{
 					ReliefLine second = reliefs.get(other[0]);
 					reported.add(other[0]);
-					report.append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what
+					report.kind("relief-crosses-itself").append("Terrain Generation relief file " + reliefFile + " line " + relief.linenum + ": " + what
 						+ (other[0] == line[0] ? " crosses itself " : " and " + (second.name != null ? "\"" + second.name + "\"" : "the line") + " (line " + second.linenum + ") cross ")
 						+ place + ", so trackgen can't build the terrain (\"EasyMesh cannot recover the boundary side\"). Move or remove one of them\n",
 						properties("Terrain"));
@@ -1163,7 +1208,7 @@ public class TrackChecker
 		// a segment with no shape, like a curve with radius 0, leaves no end to measure from
 		if (!Double.isFinite(gap) || !Double.isFinite(turn))
 		{
-			report.append("Can't tell whether the track closes: where segment " + last.getName()
+			report.kind("closure-unknown").append("Can't tell whether the track closes: where segment " + last.getName()
 				+ " ends can't be calculated. Fix the segments reported first.\n", segment(last));
 			return;
 		}
@@ -1172,7 +1217,7 @@ public class TrackChecker
 			Closure closure = Closure.last(trackContext);
 			if (closure == null)
 			{
-				report.append("Closure hasn't been checked against trackgen's targets. Double-click to run Calc in the Delta dialog.\n",
+				report.kind("closure-not-checked").append("Closure hasn't been checked against trackgen's targets. Double-click to run Calc in the Delta dialog.\n",
 					Subject.calculateClosure());
 				return;
 			}
@@ -1188,7 +1233,7 @@ public class TrackChecker
 				off.add("Delta Ang " + Closure.plain(closure.angle) + " (target \u00b1" + Closure.plain(Closure.TARGET_ANGLE) + " degrees)");
 			if (off.isEmpty())
 				return;
-			report.append("The track doesn't close exactly (trackgen's " + String.join(", ", off)
+			report.kind("closure-not-exact").append("The track doesn't close exactly (trackgen's " + String.join(", ", off)
 				+ "). Auto in the Delta dialog will close it.\n", Subject.lastClosure());
 			return;
 		}
@@ -1206,7 +1251,7 @@ public class TrackChecker
 		}
 		if (Math.abs(turn) >= 0.01)
 			message += String.format(", heading %.2f degrees to the %s of it", Math.abs(turn), turn >= 0 ? "left" : "right");
-		report.append(message + "\n", segment(last));
+		report.kind("closure-gap").append(message + "\n", segment(last));
 	}
 
 	/**
@@ -1224,12 +1269,12 @@ public class TrackChecker
 		String borderStyle = main.getBorderStyle();
 		if (hasText(borderStyle) && !borderStyle.equals("plan") && !borderStyle.equals("curb") && !borderStyle.equals("wall"))
 		{
-			report.append(prefix + " border style \"" + borderStyle + "\" isn't valid, so the game treats it as a wall\n");
+			report.kind("border-style-invalid").append(prefix + " border style \"" + borderStyle + "\" isn't valid, so the game treats it as a wall\n");
 		}
 		if (trackContext.getGameType().planBorderResetsHeight() && (!hasText(borderStyle) || borderStyle.equals("plan")) &&
 			!Double.isNaN(main.getBorderHeight()) && main.getBorderHeight() != 0)
 		{
-			report.append(prefix + " border style is plan, but a height of " + main.getBorderHeight() + " is set. The game ignores it and uses 0. Set the border style to curb or wall, or remove the height.\n");
+			report.kind("border-plan-height").append(prefix + " border style is plan, but a height of " + main.getBorderHeight() + " is set. The game ignores it and uses 0. Set the border style to curb or wall, or remove the height.\n");
 		}
 
 		// barrier (fence when it isn't set)
@@ -1239,16 +1284,16 @@ public class TrackChecker
 			(fence1Fence2 && (barrierStyle.equals("fence1") || barrierStyle.equals("fence2")));
 		if (!fence && !barrierStyle.equals("wall"))
 		{
-			report.append(prefix + " barrier style \"" + barrierStyle + "\" isn't " + (fence1Fence2 ? "fence, fence1, fence2" : "fence") +
+			report.kind("barrier-style-invalid").append(prefix + " barrier style \"" + barrierStyle + "\" isn't " + (fence1Fence2 ? "fence, fence1, fence2" : "fence") +
 				" or wall" + (version3 ? " in a version 3 track" : "") + ", so the game treats it as a wall" +
 				(barrierStyle.equals("no barrier") ? " (only a segment can have no barrier)" : "") + "\n");
 		}
 		// widths less than 0
 		for (GameSides.Problem problem : GameSides.negativeWidths(main, fence ? "fence" : "wall"))
-			report.append(prefix + " " + problem.text + ".\n");
+			report.kind("width-negative").append(prefix + " " + problem.text + ".\n");
 		if (fence && !Double.isNaN(main.getBarrierWidth()) && main.getBarrierWidth() != 0)
 		{
-			report.append(prefix + " barrier style is " + (hasText(barrierStyle) ? barrierStyle : "fence") + ", but a width of " + main.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width.\n");
+			report.kind("barrier-fence-width").append(prefix + " barrier style is " + (hasText(barrierStyle) ? barrierStyle : "fence") + ", but a width of " + main.getBarrierWidth() + " is set. The game ignores it and uses 0. Set the barrier style to wall, or remove the width.\n");
 		}
 	}
 
@@ -1258,7 +1303,7 @@ public class TrackChecker
 		String prefix = "Segment " + segment.getName() + " " + name;
 		for (GameSides.Problem problem : GameSides.problems(segment, previousSegment, right, trackContext))
 		{
-			report.append(prefix + " " + sentences(problem.text) + "\n");
+			report.kind(problem.kind).append(prefix + " " + sentences(problem.text) + "\n");
 			if (problem.folds)
 				foldedSegments.add(segment.getName());
 		}
@@ -1286,16 +1331,16 @@ public class TrackChecker
 			utils.circuit.SideStrip strip = strips.get(k);
 			String which = prefix + " strip " + (k + 1);
 			if (!strip.hasWidth() && k < strips.size() - 1)
-				report.append(which + " has no width. Only the last strip can go without one (it then reaches the side's outer edge),"
+				report.kind("strip-no-width").append(which + " has no width. Only the last strip can go without one (it then reaches the side's outer edge),"
 					+ " so the strips after it are squeezed out. Give it a start width, an end width or both.\n", where);
 			else if (strip.hasWidth() && (strip.getStartWidth() < 0 || strip.getEndWidth() < 0))
-				report.append(which + " has a negative width (" + number(strip.getStartWidth()) + " m to " + number(strip.getEndWidth())
+				report.kind("strip-width-negative").append(which + " has a negative width (" + number(strip.getStartWidth()) + " m to " + number(strip.getEndWidth())
 					+ " m). A strip is a slice across the side, so a width can't be less than 0.\n", where);
 			if (strip.hasDistance() && (strip.getStartDistance() < 0 || strip.getEndDistance() < 0))
-				report.append(which + " has a negative distance (" + number(strip.getStartDistance()) + " m to " + number(strip.getEndDistance())
+				report.kind("strip-distance-negative").append(which + " has a negative distance (" + number(strip.getStartDistance()) + " m to " + number(strip.getEndDistance())
 					+ " m). Distances are measured out from the side's inner edge, so they can't be less than 0.\n", where);
 			if (strip.getSurface() == null)
-				report.append(which + " has no surface. Give it one, or remove the strip.\n", where);
+				report.kind("strip-no-surface").append(which + " has no surface. Give it one, or remove the strip.\n", where);
 		}
 		// where they'd be at the segment's ends, not cut off
 		double[] widths = segment.sideWidthsAtEnds(right);
@@ -1310,20 +1355,20 @@ public class TrackChecker
 				String which = prefix + " strip " + (k + 1);
 				double in = strip.hasDistance() ? strip.distanceAt(t) : after;
 				if (k > 0 && strip.hasDistance() && in < after - slack)
-					report.append(which + " starts " + number(in) + " m out at the segment's " + at + ", inside strip " + k + ", which ends "
+					report.kind("strip-overlaps").append(which + " starts " + number(in) + " m out at the segment's " + at + ", inside strip " + k + ", which ends "
 						+ number(after) + " m out. It's cut off where strip " + k + " ends. Move it out or narrow strip " + k + ".\n", where);
 				in = Math.max(in, after);
 				double out = strip.hasWidth() ? in + Math.max(0, strip.widthAt(t)) : Math.max(in, w);
 				if (in > w + slack)
-					report.append(which + " starts " + number(in) + " m out at the segment's " + at + ", past the side's outer edge ("
+					report.kind("strip-past-edge").append(which + " starts " + number(in) + " m out at the segment's " + at + ", past the side's outer edge ("
 						+ number(w) + " m), so it isn't there. Move it in or make the side wider.\n", where);
 				else if (out > w + slack)
-					report.append(which + " reaches " + number(out) + " m out at the segment's " + at + ", past the side's outer edge ("
+					report.kind("strip-cut-off").append(which + " reaches " + number(out) + " m out at the segment's " + at + ", past the side's outer edge ("
 						+ number(w) + " m), and is cut off there. Make it narrower or the side wider.\n", where);
 				after = out;
 			}
 			if (widths != null && side.isBarrierLocked() && after < w - slack && strips.get(strips.size() - 1).hasWidth())
-				report.append(prefix + "'s strips end " + number(after) + " m out at the segment's " + at + ", short of the side's outer edge ("
+				report.kind("strips-short").append(prefix + "'s strips end " + number(after) + " m out at the segment's " + at + ", short of the side's outer edge ("
 					+ number(w) + " m), so its own surface shows between them and the barrier. End them with a strip without widths, which reaches the outer edge.\n", where);
 		}
 	}
@@ -1381,14 +1426,14 @@ public class TrackChecker
 				}
 			}
 			String[] kind = sectionKind(parent);
-			report.append(kind[0] + " name \"" + name + "\" is used " + entry.getValue()
+			report.kind("section-twice").append(kind[0] + " name \"" + name + "\" is used " + entry.getValue()
 				+ " times. The game can't load a track file that has two sections with the same name (" + path
 				+ "). Rename all but one.\n", sectionTarget(parent, name));
 		}
 		for (String[] slash : slashes)
 		{
 			String[] kind = sectionKind(slash[0]);
-			report.append(kind[0] + " name \"" + slash[1] + "\" contains a slash (/). The game reads it as a section nested inside "
+			report.kind("section-slash").append(kind[0] + " name \"" + slash[1] + "\" contains a slash (/). The game reads it as a section nested inside "
 				+ "another, so the " + kind[1] + " is lost.\n", sectionTarget(slash[0], slash[1]));
 		}
 	}
@@ -1411,7 +1456,7 @@ public class TrackChecker
 			}
 		if (first == null)
 			return;
-		report.append((count == 1 ? "Segment " + first.getName() + "'s side has" : count + " segments' sides have, from " + first.getName() + ",")
+		report.kind("strips-hidden").append((count == 1 ? "Segment " + first.getName() + "'s side has" : count + " segments' sides have, from " + first.getName() + ",")
 			+ " strips with surfaces of their own, which the editor draws, checks and saves only with "
 			+ "\"CSR: variable-width track and borders (experimental)\" on in Preferences. Saving without it drops them.\n", segment(first));
 	}
@@ -1446,7 +1491,7 @@ public class TrackChecker
 		reportHiddenStrips();
 		if (first == null)
 			return;
-		report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
+		report.kind("borders-hidden").append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
 			+ " a start or end width or height, which CSR uses, but the editor draws and checks the track with one width and one height for each border. "
 			+ "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
 	}
@@ -1482,7 +1527,7 @@ public class TrackChecker
 		else
 			what += "Only CSR's version 4 track, with the experimental preference on, is built with them"
 				+ (trackContext.getCarsSportsRacing() ? " (this track is version " + trackData.getHeader().getVersion() + ")." : ".");
-		report.append(what + "\n", segment(first));
+		report.kind("track-width-hidden").append(what + "\n", segment(first));
 	}
 
 	/**
@@ -1535,7 +1580,7 @@ public class TrackChecker
 			String advice = i > 0 ? "Leave its " + key + " unset to carry on from " + previous.getName() + "'s end, or set " + them + " to match."
 				: (set ? "Set " : "Its start is half the Main Track width, as " + key + (keys.size() == 2 ? " aren't" : " isn't") + " set: set ")
 					+ them + " to " + previous.getName() + "'s end, or end " + previous.getName() + " as wide.";
-			report.append("Segment " + segment.getName() + ": the track's " + String.join(" and ", jumps)
+			report.kind("width-jump").append("Segment " + segment.getName() + ": the track's " + String.join(" and ", jumps)
 				+ (i == 0 ? " at the start line, from the last segment " + previous.getName() + "'s end"
 					: " where it starts, from " + previous.getName() + "'s end")
 				+ ", so the road's edge has a step. " + advice + "\n", segment(segment));
@@ -1608,7 +1653,7 @@ public class TrackChecker
 				String from = before.get(e.getKey());
 				boolean within = from != null && from.equals(e.getKey());
 				double apart = e.getValue()[0];
-				report.append("Segment " + e.getKey() + ": on the " + hand + ", the border and side " + (within ? "of one step and the next" : "where it starts and where " + from + " ends")
+				report.kind("crack").append("Segment " + e.getKey() + ": on the " + hand + ", the border and side " + (within ? "of one step and the next" : "where it starts and where " + from + " ends")
 					+ " don't meet: they're " + (apart < 0.01 ? String.format(java.util.Locale.US, "%.0f mm", apart * 1000) : String.format(java.util.Locale.US, "%.0f cm", apart * 100))
 					+ " apart in height " + metres(e.getValue()[1]) + " out from the road's edge, and the sky shows through the crack between them. "
 					+ "Their inner edges should be as far out and as high where they meet (a border tapering to the one beside it, as the import's grass taper does), or their heights the same across"
@@ -1717,7 +1762,7 @@ public class TrackChecker
 				Object[] w = e.getValue();
 				double dz = (Double) w[0], d = (Double) w[1];
 				Segment segment = trackData.getSegments().getSegmentFromName(e.getKey());
-				report.append("Segment " + e.getKey() + ": on the " + hand + ", its side's outer corner " + (d <= 0.01 ? "is " + w[4] + "'s too" : "is " + metres(d) + " from " + w[4] + "'s")
+				report.kind(d <= 0.01 ? "seam-step" : "nose-step").append("Segment " + e.getKey() + ": on the " + hand + ", its side's outer corner " + (d <= 0.01 ? "is " + w[4] + "'s too" : "is " + metres(d) + " from " + w[4] + "'s")
 					+ String.format(java.util.Locale.US, " (at %.1f, %.1f)", Math.round((Double) w[2] * 10) / 10.0 + 0.0, Math.round((Double) w[3] * 10) / 10.0 + 0.0) + ", but " + String.format(java.util.Locale.US, "%.2f m", dz)
 					+ " apart in height: where a hairpin's zipper has its two legs' sides meet, each builds its corners from its own road's edge, so the game builds "
 					+ (d <= 0.01 ? "a wall between them, and the sky shows through it from the other side" : "a step between them")
@@ -1836,12 +1881,286 @@ public class TrackChecker
 			double dz = (Double) w[0];
 			boolean right = key[1].equals("0");
 			Segment segment = trackData.getSegments().getSegmentFromName(key[0]);
-			report.append("Segment " + key[0] + ": on the " + (right ? "right" : "left") + ", its side's outer edge runs " + String.format(java.util.Locale.US, "%.2f m", Math.abs(dz))
+			report.kind("side-overlap").append("Segment " + key[0] + ": on the " + (right ? "right" : "left") + ", its side's outer edge runs " + String.format(java.util.Locale.US, "%.2f m", Math.abs(dz))
 				+ (dz > 0 ? " above " : " below ") + w[3] + "'s side, which it overlaps"
 				+ String.format(java.util.Locale.US, " (at %.1f, %.1f)", Math.round((Double) w[1] * 10) / 10.0 + 0.0, Math.round((Double) w[2] * 10) / 10.0 + 0.0)
 				+ ", so the game shows a step across that side: a hairpin's zipper overlapping its two legs' sides at its nose. The two sides shouldn't overlap.\n",
 				segment(segment, right ? "Right" : "Left"));
 		}
+	}
+
+	// ========= checks for geometry that an import or an edit gets wrong: regressions
+
+	/** the game's track as it builds it, for the checks below that measure it (gameTrack): built once a check */
+	private utils.circuit.GameTrack	builtTrack;
+	/** whether builtTrack has been built this check */
+	private boolean					trackBuilt;
+
+	/** @return the game's track as it builds it (GameTrack.build), once a check; null when it can't be built */
+	private utils.circuit.GameTrack gameTrack()
+	{
+		if (!trackBuilt)
+		{
+			trackBuilt = true;
+			try
+			{
+				builtTrack = utils.circuit.GameTrack.build(trackContext);
+			}
+			catch (RuntimeException e)
+			{
+				builtTrack = null;
+			}
+		}
+		return builtTrack;
+	}
+
+	/** a segment shorter than this is a split or a join gone wrong (a cut a few centimetres from a segment end), m */
+	static final double	SHORT_SEGMENT	= 0.05;
+
+	/**
+	 * Segments so short they're left by a split or a join gone wrong (an import's cut
+	 * a hair from a segment end, say): the game builds each as one step whose ends
+	 * are nearly on top of each other.
+	 */
+	private void checkShortSegments()
+	{
+		for (Segment s : trackData.getSegments())
+		{
+			double length = utils.circuit.SegmentKind.length(s);
+			if (length > 0 && length < SHORT_SEGMENT)
+				report.kind("segment-too-short").append("Segment " + s.getName() + ": only " + metres(length) + " long. A segment that short is left by"
+					+ " a split or a join gone wrong: the game builds it as one step with its ends nearly on top of each other, its widths and heights"
+					+ " changing across almost nothing. Join it to the segment before or after it.\n", segment(s));
+		}
+	}
+
+	/** how steep a side may be across, its height change over its width (1: 45 degrees) */
+	static final double	SIDE_SLOPE		= 1;
+	/** how narrow a side's end may be and its slope not be measured, m */
+	static final double	SIDE_SLOPE_MIN	= 0.25;
+
+	/**
+	 * Sides steeper than 45 degrees across, from the road's side to their outer edge,
+	 * as the game builds them: ground that steep is a wall or a cliff, which cars climb
+	 * or flip on, and no import's heights make it but by mistake (the ground's height
+	 * at a barrier far below or above the road, a side height from the wrong place).
+	 * The steepest end once for each segment and hand.
+	 */
+	private void checkSideSlopes()
+	{
+		utils.circuit.GameTrack track = gameTrack();
+		if (track == null)
+			return;
+		// the steepest for each segment and hand: slope, rise, width, how far along the segment
+		java.util.Map<String, double[]> worst = new java.util.LinkedHashMap<String, double[]>();
+		// where each segment starts along the lap (its first step's start), m
+		java.util.Map<String, Double> starts = new java.util.HashMap<String, Double>();
+		for (utils.circuit.GameTrack.Seg m : track.segs)
+			starts.putIfAbsent(m.name, (double) m.lgfromstart);
+		for (utils.circuit.GameTrack.Seg m : track.segs)
+			for (int hand = 0; hand < 2; hand++)
+				for (utils.circuit.GameTrack.Seg x = m.side(hand); x != null; x = x.side(hand))
+				{
+					if (x.type2 != (hand == 0 ? utils.circuit.GameTrack.TR_RSIDE : utils.circuit.GameTrack.TR_LSIDE))
+						continue;
+					for (int end = 0; end < 2; end++)
+					{
+						// (the right side's inner edge is its left; the left side's its right)
+						float[] in = x.vertex[hand == 0 ? (end == 0 ? utils.circuit.GameTrack.TR_SL : utils.circuit.GameTrack.TR_EL)
+							: (end == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_ER)];
+						float[] out = x.vertex[hand == 0 ? (end == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_ER)
+							: (end == 0 ? utils.circuit.GameTrack.TR_SL : utils.circuit.GameTrack.TR_EL)];
+						double width = Math.hypot(out[0] - in[0], out[1] - in[1]), rise = out[2] - in[2];
+						if (!(width >= SIDE_SLOPE_MIN) || !(Math.abs(rise) > SIDE_SLOPE * width))
+							continue;
+						String key = m.name + "\t" + hand;
+						double[] was = worst.get(key);
+						// (the first of those as steep, to a thousandth: the game's corners are floats)
+						if (was == null || Math.abs(rise) / width > was[0] * 1.001)
+							worst.put(key, new double[] { Math.abs(rise) / width, rise, width, m.lgfromstart + end * m.length - starts.get(m.name) });
+					}
+				}
+		for (java.util.Map.Entry<String, double[]> e : worst.entrySet())
+		{
+			String[] key = e.getKey().split("\t");
+			double[] w = e.getValue();
+			boolean right = key[1].equals("0");
+			report.kind("side-too-steep").append(String.format(java.util.Locale.US, "Segment %s: on the %s, its side %s %.2f m over %.2f m across, %.0f m along"
+				+ " it (%.0f degrees): steeper than 45 degrees. Ground that steep is a wall or a cliff, which cars climb or flip on: its height at the outer edge"
+				+ " is likely wrong (the ground's at a barrier far %s the road), or the side is too narrow for it.\n", key[0], right ? "right" : "left",
+				w[1] > 0 ? "rises" : "drops", Math.abs(w[1]), w[2], Math.abs(w[3]) + 0.0, Math.toDegrees(Math.atan(w[0])), w[1] > 0 ? "above" : "below"),
+				segment(trackData.getSegments().getSegmentFromName(key[0]), right ? "Right" : "Left"));
+		}
+	}
+
+	/** a side wider than this is wider than any barrier an import looks for, m */
+	static final double	SIDE_WIDE	= 100;
+
+	/** Sides wider than any barrier an import looks for: a width measured to the wrong barrier, or none. */
+	private void checkSideWidths()
+	{
+		for (Segment segment : trackData.getSegments())
+			for (int hand = 0; hand < 2; hand++)
+			{
+				boolean right = hand == 1;
+				GameSides.State s = GameSides.of(segment, right, trackContext);
+				double widest = Math.max(Double.isNaN(s.sideStartWidth) ? 0 : s.sideStartWidth, Double.isNaN(s.sideEndWidth) ? 0 : s.sideEndWidth);
+				if (widest > SIDE_WIDE)
+					report.kind("side-too-wide").append("Segment " + segment.getName() + ": on the " + (right ? "right" : "left") + ", its side is "
+						+ metres(widest) + " wide, wider than any barrier an import looks for (" + metres(SIDE_WIDE) + "): its width is likely measured to the"
+						+ " wrong barrier, or none.\n", segment(segment, right ? "Right" : "Left"));
+			}
+	}
+
+	/** how much nearer than BarrierSides.EDGE_GAP two outer edges may be: the saved widths' rounding, and the game's steps against the import's, m */
+	static final double	NEAR_SLACK	= 0.04;
+	/** how far apart along the lap two steps must be to be different parts of the track, m */
+	static final double	NEAR_ALONG	= 1;
+
+	/** @return how far apart along the lap two steps are, between their nearer ends, m (0 when they meet) */
+	private static double alongApart(utils.circuit.GameTrack.Seg a, utils.circuit.GameTrack.Seg b, double lap)
+	{
+		double best = Double.MAX_VALUE;
+		for (double shift : new double[] { -lap, 0, lap })
+		{
+			double from = b.lgfromstart + shift, to = from + b.length;
+			best = Math.min(best, Math.max(0, Math.max(a.lgfromstart, from) - Math.min(a.lgfromstart + a.length, to)));
+		}
+		return best;
+	}
+
+	/**
+	 * Where two parts of the track's sides' outer edges, as the game builds them, come
+	 * nearer than BarrierSides.EDGE_GAP without meeting, every side with a barrier (an
+	 * invisible one too): trackgen's terrain goes round the track along those edges as
+	 * one outline, and between two that near it has a sliver it can't fill. Import
+	 * features keeps them that far apart (BarrierSides.untangle); where they cross is
+	 * an overlap (checkCrossings, checkSideOverlaps), and where the track folds over or
+	 * passes through itself (checkFullTurns, checkCrossings) is reported as that. The
+	 * nearest once for each pair of segments and hand.
+	 */
+	private void checkSidesTooNear()
+	{
+		utils.circuit.GameTrack track = gameTrack();
+		if (track == null || track.segs.size() < 3)
+			return;
+		utils.circuit.GameTrack.Seg last = track.segs.get(track.segs.size() - 1);
+		double lap = last.lgfromstart + last.length;
+		// the nearest for each pair of segments and hand: how near, where
+		java.util.Map<String, double[]> nearest = new java.util.LinkedHashMap<String, double[]>();
+		java.util.Map<String, utils.circuit.BarrierSides.Tangle> pairs = new java.util.HashMap<String, utils.circuit.BarrierSides.Tangle>();
+		for (utils.circuit.BarrierSides.Tangle t : utils.circuit.BarrierSides.tangles(track))
+		{
+			// (where the track folds over or passes through itself, two parts overlap or their
+			// sides reach past each other: already reported)
+			String both = pair(t.first.name, t.second.name);
+			if (t.crossing() || foldedSegments.contains(t.first.name) || foldedSegments.contains(t.second.name) || crossingPairs.contains(both)
+				|| terrainEdgePairs.contains(both))
+				continue;
+			// steps close together along the lap are one part of the track (very short
+			// steps are more than BarrierSides' 3 apart there)
+			if (alongApart(t.first, t.second, lap) < NEAR_ALONG)
+				continue;
+			double apart = t.apart();
+			if (!(apart > 0) || apart >= utils.circuit.BarrierSides.EDGE_GAP - NEAR_SLACK)
+				continue;
+			// the corner that comes nearest the other edge
+			double[][] a = t.firstEdge, b = t.secondEdge;
+			double[] where = a[0];
+			double best = Double.MAX_VALUE;
+			for (double[][] pair : new double[][][] { { a[0], b[0], b[1] }, { a[1], b[0], b[1] }, { b[0], a[0], a[1] }, { b[1], a[0], a[1] } })
+			{
+				double d = java.awt.geom.Line2D.ptSegDist(pair[1][0], pair[1][1], pair[2][0], pair[2][1], pair[0][0], pair[0][1]);
+				if (d < best)
+				{
+					best = d;
+					where = pair[0];
+				}
+			}
+			String key = t.first.name + "\t" + t.second.name + "\t" + t.hand;
+			double[] was = nearest.get(key);
+			if (was == null || apart < was[0])
+			{
+				nearest.put(key, new double[] { apart, where[0], where[1] });
+				pairs.put(key, t);
+			}
+		}
+		for (java.util.Map.Entry<String, double[]> e : nearest.entrySet())
+		{
+			utils.circuit.BarrierSides.Tangle t = pairs.get(e.getKey());
+			double[] w = e.getValue();
+			boolean right = t.hand == 0;
+			report.kind("sides-too-near").append(String.format(java.util.Locale.US, "Segment %s: on the %s, its side's outer edge comes %.2f m from %s's"
+				+ " (at %.1f, %.1f), without meeting it: nearer than %.1f m. Trackgen's terrain goes round the track along the sides' outer edges as one"
+				+ " outline, and between two that near it has a sliver it can't fill. Import features keeps them %.1f m apart: pull one side in.\n",
+				t.first.name, right ? "right" : "left", w[0], t.second.name, Math.round(w[1] * 10) / 10.0 + 0.0, Math.round(w[2] * 10) / 10.0 + 0.0,
+				utils.circuit.BarrierSides.EDGE_GAP, utils.circuit.BarrierSides.EDGE_GAP),
+				segment(trackData.getSegments().getSegmentFromName(t.first.name), right ? "Right" : "Left"));
+		}
+	}
+
+	/** CSR, experimental: how wide a border may be, but along the pits, m; and how wide a run-off border may be that isn't paved (a car's width), m */
+	static final double	BORDER_WIDE	= 5, RUNOFF_WIDE = 2;
+
+	/**
+	 * CSR, experimental: borders are level with the road, so they're only a few metres
+	 * wide (but the pit side from the pit entry to the exit); ground wider than that is
+	 * a side, where the heights can follow the ground. And a plan border (a run-off)
+	 * wider than a car that isn't asphalt or concrete should be a side.
+	 */
+	private void checkBorderWidths()
+	{
+		if (!trackContext.getCsrExperimental())
+			return;
+		SegmentVector segments = trackData.getSegments();
+		java.util.Set<String> pitSide = pitSideSegments(segments);
+		utils.circuit.Pits pits = trackData.getMainTrack().getPits();
+		boolean pitRight = pits != null && !"left".equals(pits.getSide());
+		for (Segment segment : segments)
+			for (int hand = 0; hand < 2; hand++)
+			{
+				boolean right = hand == 1;
+				if (right == pitRight && pitSide.contains(segment.getName()))
+					continue;
+				GameSides.State s = GameSides.of(segment, right, trackContext);
+				double wide = Math.max(Double.isNaN(s.borderStartWidth) ? s.borderWidth : s.borderStartWidth,
+					Double.isNaN(s.borderEndWidth) ? s.borderWidth : s.borderEndWidth);
+				if (!(wide > 0) || !("plan".equals(s.borderStyle) || "curb".equals(s.borderStyle)))
+					continue;
+				String surface = s.borderSurface == null ? "" : s.borderSurface.toLowerCase(java.util.Locale.ROOT);
+				// (asphalt or concrete, and their variants: asphalt-lines, concrete2...; tarmac is asphalt)
+				boolean paved = surface.startsWith("asphalt") || surface.startsWith("tarmac") || surface.startsWith("concrete");
+				String where = "Segment " + segment.getName() + ": on the " + (right ? "right" : "left") + ", its border is " + metres(wide) + " wide";
+				if (wide > BORDER_WIDE)
+					report.kind("border-too-wide").append(where + ": a border is level with the road, so it's only a few metres wide (the pit side from"
+						+ " the pit entry to the exit aside). Ground wider than " + metres(BORDER_WIDE) + " is a side, where its heights can follow the"
+						+ " ground.\n", segment(segment, right ? "Right" : "Left"));
+				else if ("plan".equals(s.borderStyle) && !paved && wide > RUNOFF_WIDE)
+					report.kind("runoff-border-not-paved").append(where + " of " + (surface.isEmpty() ? "no surface" : s.borderSurface)
+						+ ": a run-off wider than a car (" + metres(RUNOFF_WIDE) + ") that isn't asphalt or concrete should be a side.\n",
+						segment(segment, right ? "Right" : "Left"));
+			}
+	}
+
+	/** @return the names of the segments from the pit entry to the pit exit, the pit side's exception; none without pits */
+	private java.util.Set<String> pitSideSegments(SegmentVector segments)
+	{
+		java.util.Set<String> names = new java.util.HashSet<String>();
+		utils.circuit.Pits pits = trackData.getMainTrack().getPits();
+		if (pits == null || !hasText(pits.getEntry()) || !hasText(pits.getExit()))
+			return names;
+		Segment entry = segments.getSegmentFromName(pits.getEntry()), exit = segments.getSegmentFromName(pits.getExit());
+		if (entry == null || exit == null)
+			return names;
+		int i = segments.indexOf(entry), end = segments.indexOf(exit);
+		for (int k = 0; k <= segments.size(); k++)
+		{
+			names.add(segments.get(i).getName());
+			if (i == end)
+				break;
+			i = (i + 1) % segments.size();
+		}
+		return names;
 	}
 
 	/** @return the triangle's height at (x, y) when it's inside it, away from its edges; NaN otherwise */
@@ -1987,11 +2306,14 @@ public class TrackChecker
 			{
 				boolean right = j == 1;
 				String name = right ? "Right" : "Left";
-				String text = GameSides.borderStep(segment, next, right, trackContext);
+				String text = GameSides.borderStep(segment, next, right, trackContext), kind = "border-step";
 				if (text == null)
+				{
 					text = GameSides.curbSlopeMismatch(segment, next, right, trackContext);
+					kind = "curb-slope";
+				}
 				if (text != null)
-					report.append("Segment " + segment.getName() + " " + name + " " + sentences(text) + "\n", segment(segment, name));
+					report.kind(kind).append("Segment " + segment.getName() + " " + name + " " + sentences(text) + "\n", segment(segment, name));
 			}
 		}
 	}
@@ -2024,7 +2346,7 @@ public class TrackChecker
 					count++;
 				}
 			if (first != null)
-				report.append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
+				report.kind("border-strips-hidden").append((count == 1 ? "Segment " + first.getName() + "'s border has" : count + " segments' borders have, from " + first.getName() + ",")
 					+ " strips (curbs, walls, fences, plans), which the editor doesn't show, and saving drops. "
 					+ "Turn on \"CSR: variable-width track and borders (experimental)\" in Preferences to edit and see them.\n", segment(first));
 			return;
@@ -2049,23 +2371,23 @@ public class TrackChecker
 					String which = prefix + " strip " + (k + 1);
 					wallOrFence |= s.isWall() || s.hasFence();
 					if (!s.knownStyle())
-						report.append(which + "'s style \"" + s.getStyle() + "\" isn't plan, curb, wall or fence: it's built as a plan.\n", where);
+						report.kind("border-strip-style").append(which + "'s style \"" + s.getStyle() + "\" isn't plan, curb, wall or fence: it's built as a plan.\n", where);
 					if (s.hasDistance() && k > 0)
-						report.append(which + " has distances, but only the first strip takes them: it starts where strip " + k
+						report.kind("border-strip-distances").append(which + " has distances, but only the first strip takes them: it starts where strip " + k
 							+ " ends. Remove its distances.\n", where);
 					if (!s.isFence() && !s.hasWidth() && k < strips.size() - 1)
-						report.append(which + " has no width. Only the last strip goes without one (it reaches the border's outer edge),"
+						report.kind("border-strip-no-width").append(which + " has no width. Only the last strip goes without one (it reaches the border's outer edge),"
 							+ " so the strips after it are squeezed out. Give it a start width, an end width or both.\n", where);
 					if (k == strips.size() - 1 && s.hasWidth())
-						report.append(which + " is the last and " + (s.isFence() ? "is a fence" : "has widths")
+						report.kind("border-strip-last").append(which + " is the last and " + (s.isFence() ? "is a fence" : "has widths")
 							+ ", so the strips don't reach the border's outer edge. End them with a strip without widths.\n", where);
 					if (s.hasDistance() && (s.getStartDistance() < 0 || s.getEndDistance() < 0))
-						report.append(which + " has a negative distance (" + format(s.getStartDistance()) + " m to " + format(s.getEndDistance())
+						report.kind("border-strip-distance-negative").append(which + " has a negative distance (" + format(s.getStartDistance()) + " m to " + format(s.getEndDistance())
 							+ " m). Distances are measured out from the road's edge, so they can't be less than 0.\n", where);
 					if (!s.isFence() && s.hasWidth() && (s.getStartWidth() < 0 || s.getEndWidth() < 0))
-						report.append(which + " has a negative width (" + format(s.getStartWidth()) + " m to " + format(s.getEndWidth()) + " m).\n", where);
+						report.kind("border-strip-width-negative").append(which + " has a negative width (" + format(s.getStartWidth()) + " m to " + format(s.getEndWidth()) + " m).\n", where);
 					if (s.hasHeight() && (s.getStartHeight() < 0 || s.getEndHeight() < 0))
-						report.append(which + " has a negative height (" + format(s.getStartHeight()) + " m to " + format(s.getEndHeight()) + " m).\n", where);
+						report.kind("border-strip-height-negative").append(which + " has a negative height (" + format(s.getStartHeight()) + " m to " + format(s.getEndHeight()) + " m).\n", where);
 					// keys its style doesn't use
 					List<String> unused = new ArrayList<String>();
 					if (!s.hasHeight() && !Double.isNaN(s.getStartHeight()))
@@ -2080,18 +2402,18 @@ public class TrackChecker
 					if (!s.isWall() && s.getFencePosition() != null)
 						unused.add("fence position");
 					if (!unused.isEmpty())
-						report.append(which + " is a " + s.style() + ", which doesn't use its " + String.join(", ", unused) + ": they do nothing.\n", where);
+						report.kind("border-strip-keys-unused").append(which + " is a " + s.style() + ", which doesn't use its " + String.join(", ", unused) + ": they do nothing.\n", where);
 					if (s.isWall() && !s.hasFence() && (s.getFenceStyle() != null || s.getFenceSurface() != null || s.getFencePosition() != null))
-						report.append(which + " sets fence keys, but its fence height is " + (Double.isNaN(s.getFenceHeight()) ? "not set" : format(s.getFenceHeight()) + " m")
+						report.kind("border-strip-fence-no-height").append(which + " sets fence keys, but its fence height is " + (Double.isNaN(s.getFenceHeight()) ? "not set" : format(s.getFenceHeight()) + " m")
 							+ ": the wall has no fence.\n", where);
 					if (s.hasFence() && s.fenceHeight() < 0)
-						report.append(which + "'s fence is " + format(s.fenceHeight()) + " m high: the game builds none.\n", where);
+						report.kind("border-strip-fence-low").append(which + "'s fence is " + format(s.fenceHeight()) + " m high: the game builds none.\n", where);
 					String style = s.getFenceStyle();
 					if (style != null && !java.util.Arrays.asList(utils.circuit.BorderStrip.FENCE_STYLES).contains(style))
-						report.append(which + "'s fence style \"" + style + "\" isn't fence, fence1 or fence2: the game draws it as a fence.\n", where);
+						report.kind("border-strip-fence-style").append(which + "'s fence style \"" + style + "\" isn't fence, fence1 or fence2: the game draws it as a fence.\n", where);
 					String position = s.getFencePosition();
 					if (position != null && !java.util.Arrays.asList(utils.circuit.BorderStrip.FENCE_POSITIONS).contains(position))
-						report.append(which + "'s fence position \"" + position + "\" isn't front, middle or rear: it stands in the middle.\n", where);
+						report.kind("border-strip-fence-position").append(which + "'s fence position \"" + position + "\" isn't front, middle or rear: it stands in the middle.\n", where);
 				}
 				// past the border's outer edge, where they'd be at the segment's ends
 				for (int end = 0; end < 2; end++)
@@ -2105,13 +2427,13 @@ public class TrackChecker
 						double out = s.isFence() ? in : s.hasWidth() ? in + s.widthAt(t) : Math.max(in, w);
 						if (in > w + slack)
 						{
-							report.append(prefix + " strip " + (k + 1) + " starts " + format(in) + " m out at the segment's " + at
+							report.kind("border-strip-past-edge").append(prefix + " strip " + (k + 1) + " starts " + format(in) + " m out at the segment's " + at
 								+ ", past the border's outer edge (" + format(w) + " m), so it isn't there. Make the strips before it narrower or the border wider.\n", where);
 							break;
 						}
 						if (out > w + slack)
 						{
-							report.append(prefix + " strip " + (k + 1) + " reaches " + format(out) + " m out at the segment's " + at
+							report.kind("border-strip-cut-off").append(prefix + " strip " + (k + 1) + " reaches " + format(out) + " m out at the segment's " + at
 								+ ", past the border's outer edge (" + format(w) + " m), and is cut off there. Make it narrower or the border wider.\n", where);
 							break;
 						}
@@ -2119,7 +2441,7 @@ public class TrackChecker
 					}
 				}
 				if (wallOrFence && state.sideStartWidth <= 0 && state.sideEndWidth <= 0)
-					report.append(prefix + " has a wall or fence strip, but no side beyond it: the game builds the barrier there instead.\n", where);
+					report.kind("border-strip-no-side").append(prefix + " has a wall or fence strip, but no side beyond it: the game builds the barrier there instead.\n", where);
 			}
 		}
 	}
@@ -2162,7 +2484,7 @@ public class TrackChecker
 			if (known)
 				continue;
 
-			report.append(placeOf(section) + ": " + key + " is " + shown
+			report.kind("value-too-large").append(placeOf(section) + ": " + key + " is " + shown
 				+ (Double.isInfinite(number) ? ", too large to be a number, so the game can't use it"
 					: ", more than the largest number the game keeps (about 3.4e38), so it reads it as infinite")
 				+ ". Set a real value.\n", target == null ? NONE : target);
@@ -2314,7 +2636,37 @@ public class TrackChecker
 	private void checkUnusedKeys()
 	{
 		for (String message : trackData.getUnusedKeys())
-			report.append(message + "\n", keyTarget(trackData.getUnusedKeyPath(message), trackData.getUnusedKeyItem(message)));
+			report.kind(unusedKeyKind(message)).append(message + "\n", keyTarget(trackData.getUnusedKeyPath(message), trackData.getUnusedKeyItem(message)));
+	}
+
+	/**
+	 * The kind of an unused key's message (TrackLoader), as a short fixed tag: what
+	 * saving does with the key or section, and whether the game reads it.
+	 *
+	 * @param message the message
+	 * @return its kind
+	 */
+	private static String unusedKeyKind(String message)
+	{
+		if (message.contains("saving keeps"))
+			return "key-not-read";
+		if (message.contains("reads that name"))
+			return "key-removed-game-reads";
+		if (message.contains("saving removes"))
+			return "key-removed";
+		if (message.contains("more than once"))
+			return "key-twice";
+		if (message.contains("which the game reads as"))
+			return "value-as-text";
+		if (message.contains("isn't a number"))
+			return "value-not-a-number";
+		if (message.contains("uses the unit"))
+			return "unit-unknown";
+		if (message.contains("too large to be a number"))
+			return "value-too-large";
+		if (message.contains("should be a whole number"))
+			return "value-not-whole";
+		return "saving-changes";
 	}
 
 	// how the paths of the keys outside the editor's lists start, and the Properties
@@ -2385,7 +2737,7 @@ public class TrackChecker
 		boolean torcs = trackContext.getGameType() == utils.GameType.TORCS;
 		String problem = trackData.getGeoreference().problem(torcs);
 		if (problem != null)
-			report.append("Georeference: " + problem + ": " + (torcs ? "TORCS ignores" : "the tools that read it ignore")
+			report.kind("georeference-ignored").append("Georeference: " + problem + ": " + (torcs ? "TORCS ignores" : "the tools that read it ignore")
 				+ " the latitude and longitude\n");
 	}
 
@@ -2394,14 +2746,14 @@ public class TrackChecker
 		// where the track is: the games list <tracks folder>/<category>/<name>
 		String placement = trackContext.getTrackPlacementProblem();
 		if (placement != null)
-			report.append(placement + "\n");
+			report.kind("track-placement").append(placement + "\n");
 
 		// TORCS reads no subcategory
 		if (trackContext.getGameType().hasSpeedDreamsExtensions() && trackData.getHeader().getSubcategory() != null)
 		{
 			if (!"speedway".equals(trackData.getHeader().getCategory()))
 			{
-				report.append("Subcategory " + trackData.getHeader().getSubcategory() + " should only be used with the speedway category\n");
+				report.kind("subcategory").append("Subcategory " + trackData.getHeader().getSubcategory() + " should only be used with the speedway category\n");
 			}
 		}
 	}
@@ -2412,7 +2764,7 @@ public class TrackChecker
 		for (utils.circuit.Camera camera : cameras)
 			for (String problem : CameraProblems.segmentProblems(trackData.getSegments(), camera.getName(),
 				camera.getSegment(), camera.getFovStart(), camera.getFovEnd()))
-				report.append(sentences(problem) + "\n", properties("Cameras", camera.getName()));
+				report.kind("camera-segment").append(sentences(problem) + "\n", properties("Cameras", camera.getName()));
 
 		SegmentVector segments = trackData.getSegments();
 		int count = segments.size();
@@ -2425,9 +2777,9 @@ public class TrackChecker
 			checkCameraPlace(camera, segments);
 			double height = camera.getHeight();
 			if (Double.isNaN(height) || height == 0)
-				report.append("Camera " + camera.getName() + ": height is missing, so the game places it on the ground\n");
+				report.kind("camera-no-height").append("Camera " + camera.getName() + ": height is missing, so the game places it on the ground\n");
 			else if (height < 0)
-				report.append("Camera " + camera.getName() + ": a height of " + format(height) + " m places it below the ground\n");
+				report.kind("camera-below-ground").append("Camera " + camera.getName() + ": a height of " + format(height) + " m places it below the ground\n");
 		}
 		report.about(cameraTab);
 
@@ -2452,20 +2804,20 @@ public class TrackChecker
 		for (utils.circuit.Camera camera : cameras)
 			if (hasText(camera.getSegment()) && hasText(camera.getFovStart()) && hasText(camera.getFovEnd())
 				&& !filming.contains(camera.getName()))
-				report.append("Camera " + camera.getName() + " is never used, because cameras later in the list cover its entire range ("
+				report.kind("camera-never-used").append("Camera " + camera.getName() + " is never used, because cameras later in the list cover its entire range ("
 					+ camera.getFovStart() + " to " + camera.getFovEnd() + ")\n", properties("Cameras", camera.getName()));
 
 		// the stretches no camera films, from the first segment of each
 		if (cameras.isEmpty())
 		{
-			report.append("No cameras. The game's TV views will show the cars from 120 m above the track.\n");
+			report.kind("no-cameras").append("No cameras. The game's TV views will show the cars from 120 m above the track.\n");
 			return;
 		}
 		if (!filming.contains(null))
 			return;
 		if (filming.size() == 1)
 		{
-			report.append("No camera covers any segment. The game's TV views will show the cars from 120 m above the track.\n");
+			report.kind("no-camera-covers").append("No camera covers any segment. The game's TV views will show the cars from 120 m above the track.\n");
 			return;
 		}
 		for (int i = 0; i < count; i++)
@@ -2476,7 +2828,7 @@ public class TrackChecker
 			while (owners[(last + 1) % count] == null)
 				last = (last + 1) % count;
 			String from = segments.get(i).getName(), to = segments.get(last).getName();
-			report.append("No camera covers " + (i == last ? "segment " + from : "segments " + from + " to " + to)
+			report.kind("camera-gap").append("No camera covers " + (i == last ? "segment " + from : "segments " + from + " to " + to)
 				+ ". The game's TV views will show the cars from 120 m above the track there.\n", segment(segments.get(i)));
 		}
 	}
@@ -2496,7 +2848,7 @@ public class TrackChecker
 		String units = camera.isToStartUnitsKnown() ? camera.getToStartUnits() : curve ? "deg" : null;
 		String problem = CameraProblems.toStartProblem(segment, value, units, trackContext.getGameType());
 		if (problem != null)
-			report.append("Camera " + camera.getName() + ": " + sentences(problem) + "\n");
+			report.kind("camera-to-start").append("Camera " + camera.getName() + ": " + sentences(problem) + "\n");
 	}
 
 	/**
@@ -2521,7 +2873,7 @@ public class TrackChecker
 			return;
 		String where = TrackFolders.isLocalTrack(trackContext.getLocalDirectory(), trackPath) ? "the data folder's data" + sep + "tracks"
 			: "the data" + sep + "tracks folder three folders up from the track";
-		report.append("The track includes the game's default " + (missing.size() == 2 ? "surfaces and objects" : missing.get(0).replace(".xml", ""))
+		report.kind("default-files-missing").append("The track includes the game's default " + (missing.size() == 2 ? "surfaces and objects" : missing.get(0).replace(".xml", ""))
 			+ ", but there's no " + String.join(" or ", missing) + " in " + where
 			+ ", so the game can't read the track. Restore " + (missing.size() == 2 ? "them" : "it") + " from the game's files.\n");
 	}
@@ -2552,7 +2904,7 @@ public class TrackChecker
 		// version 3 tracks only have pits with the pit type "track side"
 		if (!noSegments && trackData.getHeader().getVersion() == 3 && pits.getStyle() != 1)
 		{
-			report.append("Pit segments are set, but a version 3 track only has pits when the pit type is \"track side\", so the game ignores them\n");
+			report.kind("pits-ignored").append("Pit segments are set, but a version 3 track only has pits when the pit type is \"track side\", so the game ignores them\n");
 			return;
 		}
 
@@ -2561,44 +2913,44 @@ public class TrackChecker
 			SegmentVector segments = trackData.getSegments();
 
 			if (!hasText(pits.getEntry()))
-				report.append("Pit entry is missing. Without it, the game has no pits.\n");
+				report.kind("pit-missing").append("Pit entry is missing. Without it, the game has no pits.\n");
 			else if (segments.getSegmentFromName(pits.getEntry()) == null)
-				report.append("Invalid pit entry: " + pits.getEntry() + " isn't a segment, so the game has no pits\n");
+				report.kind("pit-invalid").append("Invalid pit entry: " + pits.getEntry() + " isn't a segment, so the game has no pits\n");
 
 			if (!hasText(pits.getStart()))
-				report.append("Pit start is missing. Without it, the game has no pits.\n");
+				report.kind("pit-missing").append("Pit start is missing. Without it, the game has no pits.\n");
 			else if (segments.getSegmentFromName(pits.getStart()) == null)
-				report.append("Invalid pit start: " + pits.getStart() + " isn't a segment, so the game has no pits\n");
+				report.kind("pit-invalid").append("Invalid pit start: " + pits.getStart() + " isn't a segment, so the game has no pits\n");
 
 			if (!hasText(pits.getEnd()))
-				report.append("Pit end is missing. Without it, the game has no pits.\n");
+				report.kind("pit-missing").append("Pit end is missing. Without it, the game has no pits.\n");
 			else if (segments.getSegmentFromName(pits.getEnd()) == null)
-				report.append("Invalid pit end: " + pits.getEnd() + " isn't a segment, so the game has no pits\n");
+				report.kind("pit-invalid").append("Invalid pit end: " + pits.getEnd() + " isn't a segment, so the game has no pits\n");
 
 			if (!hasText(pits.getExit()))
-				report.append("Pit exit is missing. Without it, the game has no pits.\n");
+				report.kind("pit-missing").append("Pit exit is missing. Without it, the game has no pits.\n");
 			else if (segments.getSegmentFromName(pits.getExit()) == null)
-				report.append("Invalid pit exit: " + pits.getExit() + " isn't a segment, so the game has no pits\n");
+				report.kind("pit-invalid").append("Invalid pit exit: " + pits.getExit() + " isn't a segment, so the game has no pits\n");
 
 			String order = Pits.orderProblem(segments, pits.getEntry(), pits.getStart(), pits.getStartBuildings(),
 				pits.getStopBuildings(), pits.getEnd(), pits.getExit(), trackContext.getGameType().hasPitOptions());
 			if (order != null)
-				report.append(order + "\n");
+				report.kind("pit-order").append(order + "\n");
 
 			// Speed Dreams and CSR: a buildings segment that isn't found is the pit start or end
 			if (trackContext.getGameType().hasPitOptions())
 			{
 				if (hasText(pits.getStartBuildings()) && segments.getSegmentFromName(pits.getStartBuildings()) == null)
-					report.append("Invalid pit start buildings: " + pits.getStartBuildings() + " isn't a segment, so the game uses the pit start\n");
+					report.kind("pit-buildings-invalid").append("Invalid pit start buildings: " + pits.getStartBuildings() + " isn't a segment, so the game uses the pit start\n");
 				if (hasText(pits.getStopBuildings()) && segments.getSegmentFromName(pits.getStopBuildings()) == null)
-					report.append("Invalid pit stop buildings: " + pits.getStopBuildings() + " isn't a segment, so the game uses the pit end\n");
+					report.kind("pit-buildings-invalid").append("Invalid pit stop buildings: " + pits.getStopBuildings() + " isn't a segment, so the game uses the pit end\n");
 			}
 
 			// the games read any side but "right" as left
 			if (!hasText(pits.getSide()))
-				report.append("Pit side is missing. The game uses the right side.\n");
+				report.kind("pit-side-missing").append("Pit side is missing. The game uses the right side.\n");
 			else if (!(pits.getSide().equals("left") || pits.getSide().equals("right")))
-				report.append("Pit side \"" + pits.getSide() + "\" isn't valid (the game uses the left side)\n");
+				report.kind("pit-side-invalid").append("Pit side \"" + pits.getSide() + "\" isn't valid (the game uses the left side)\n");
 		}
 
 		// the games only show a pit indicator with the pit type "no building"
@@ -2608,9 +2960,9 @@ public class TrackChecker
 		{
 			int style = pits.getStyle() == Integer.MAX_VALUE ? 1 : pits.getStyle();
 			if (indicator < 1)
-				report.append("Pit indicator " + indicator + " isn't valid. The game shows an indicator only for 1 (pit_indicator.ac) or higher (normal_pit_indicator.ac).\n");
+				report.kind("pit-indicator-invalid").append("Pit indicator " + indicator + " isn't valid. The game shows an indicator only for 1 (pit_indicator.ac) or higher (normal_pit_indicator.ac).\n");
 			else if (style != 3)
-				report.append("Pit indicator is set, but the game only shows it when the pit type is \"no building\"\n");
+				report.kind("pit-indicator-ignored").append("Pit indicator is set, but the game only shows it when the pit type is \"no building\"\n");
 		}
 
 		if (!noSegments)
@@ -2643,7 +2995,7 @@ public class TrackChecker
 			return;
 		}
 		if (problem != null)
-			report.append(problem + ": Fit Segments in the Pit properties moves the start of the pits (Apply and Ok also offer this)\n");
+			report.kind("pits-not-fitted").append(problem + ": Fit Segments in the Pit properties moves the start of the pits (Apply and Ok also offer this)\n");
 	}
 
 	/**
@@ -2664,7 +3016,7 @@ public class TrackChecker
 		}
 		if (layout == null || layout.fits <= utils.circuit.GameTrack.MAX_PITS)
 			return;
-		report.append(String.format(java.util.Locale.US, "The game places %,d pits, each %s m long. That's more than the editor shows (%,d). "
+		report.kind("pit-count").append(String.format(java.util.Locale.US, "The game places %,d pits, each %s m long. That's more than the editor shows (%,d). "
 			+ "The pit length is too short for the pit lane, or the pit lane is too long.\n",
 			layout.fits, Float.toString(layout.len), utils.circuit.GameTrack.MAX_PITS));
 	}
@@ -2684,7 +3036,7 @@ public class TrackChecker
 			return;
 		}
 		if (problem != null)
-			report.append(problem + ": Fit Segments in the Pit properties fits the segments to the pits (Apply and Ok also offer this)\n");
+			report.kind("pits-not-fitted").append(problem + ": Fit Segments in the Pit properties fits the segments to the pits (Apply and Ok also offer this)\n");
 	}
 
 	/**
@@ -2726,7 +3078,7 @@ public class TrackChecker
 			int first = numbers.get(0), last = numbers.get(numbers.size() - 1);
 			list.append(curve.getKey()).append(first == last ? ": pit " + first : ": pits " + first + "-" + last);
 		}
-		report.append("Pits on a curve (" + list + "): the game reads a pit's position along a curve as an angle, so it draws "
+		report.kind("pits-on-curve").append("Pits on a curve (" + list + "): the game reads a pit's position along a curve as an angle, so it draws "
 			+ "the buildings, doors, low walls, or indicators in the wrong place (pit stops still work)\n", segment(curves.keySet().iterator().next()));
 	}
 
@@ -2814,7 +3166,7 @@ public class TrackChecker
 			list.append(segment.getKey()).append(first == last ? ": pit " + first : ": pits " + first + "-" + last);
 		}
 		String range = Math.abs(max - min) <= PIT_PARALLEL_TOLERANCE ? format(min) : format(min) + "-" + format(max);
-		report.append("Pits not parallel to the track (" + list + "): the pit side (border and side) is " + format(reference)
+		report.kind("pits-not-parallel").append("Pits not parallel to the track (" + list + "): the pit side (border and side) is " + format(reference)
 			+ " m wide at the first pit but " + range + " m at these pits. The games assume the pits are parallel to the track, "
 			+ "so these pits don't line up with the pit lane's edge.\n",
 			segment(trackData.getSegments().getSegmentFromName(segmentsWithPits.keySet().iterator().next()),
@@ -2881,7 +3233,7 @@ public class TrackChecker
 				break;
 		}
 		if (list.length() > 0)
-			report.append("Pit lane on the inside of curves (" + list + "): with the pit type \"no building\" the game doesn't "
+			report.kind("pit-lane-cutting").append("Pit lane on the inside of curves (" + list + "): with the pit type \"no building\" the game doesn't "
 				+ "exempt the pit lane from the cutting rule, so cars using the pits there can be penalized for cutting\n", segment(first));
 	}
 
@@ -2923,7 +3275,7 @@ public class TrackChecker
 
 			if (hasHeightStart && (hasHeightStartLeft || hasHeightStartRight))
 			{
-				report.append(segmentInfo + "sets Height Start together with Height Start Left or Right. Use one or the other.\n");
+				report.kind("height-twice").append(segmentInfo + "sets Height Start together with Height Start Left or Right. Use one or the other.\n");
 			}
 
 			// Track should start at an elevation of 0.0.
@@ -2941,20 +3293,20 @@ public class TrackChecker
 					{
 						// disabled because many tracks don't start at 0 because of banking
 						// or because they use the actual elevation
-						//report.append(segmentInfo + "Track height at start should be 0. Actual height: " + centerHeight +"\n");
+						//report.kind("height-start").append(segmentInfo + "Track height at start should be 0. Actual height: " + centerHeight +"\n");
 					}
 				}
 			}
 
 			if (hasBankingStart && hasBankingStartFromHeights)
 			{
-				report.append(segmentInfo + "sets a banking start angle, and its left and right start heights also define a banking\n");
+				report.kind("banking-twice").append(segmentInfo + "sets a banking start angle, and its left and right start heights also define a banking\n");
 
 				double bankingFromHeights = Math.toDegrees(Math.atan2(heightStartLeft - heightStartRight, width));
 
 				if (bankingStart != bankingFromHeights)
 				{
-					report.append(segmentInfo + "Banking start (" + bankingStart + ") doesn't match the banking from the heights (" + bankingFromHeights + ")\n");
+					report.kind("banking-mismatch").append(segmentInfo + "Banking start (" + bankingStart + ") doesn't match the banking from the heights (" + bankingFromHeights + ")\n");
 				}
 			}
 
@@ -2975,18 +3327,18 @@ public class TrackChecker
 
 			if (hasHeightEnd && (hasHeightEndLeft || hasHeightEndRight))
 			{
-				report.append(segmentInfo + "sets Height End together with Height End Left or Right. Use one or the other.\n");
+				report.kind("height-twice").append(segmentInfo + "sets Height End together with Height End Left or Right. Use one or the other.\n");
 			}
 
 			if (hasBankingEnd && hasBankingEndFromHeights)
 			{
-				report.append(segmentInfo + "sets a banking end angle, and its left and right end heights also define a banking\n");
+				report.kind("banking-twice").append(segmentInfo + "sets a banking end angle, and its left and right end heights also define a banking\n");
 
 				double bankingFromHeights = Math.toDegrees(Math.atan2(heightEndLeft - heightEndRight, width));
 
 				if (bankingEnd != bankingFromHeights)
 				{
-					report.append(segmentInfo + "Banking end (" + bankingEnd + ") doesn't match the banking from the heights (" + bankingFromHeights + ")\n");
+					report.kind("banking-mismatch").append(segmentInfo + "Banking end (" + bankingEnd + ") doesn't match the banking from the heights (" + bankingFromHeights + ")\n");
 				}
 			}
 
@@ -2997,11 +3349,11 @@ public class TrackChecker
 			{
 				if (hasBankingEndFromHeights)
 				{
-					report.append(segmentInfo + "sets a grade, and its left and right end heights also define the end height and banking\n");
+					report.kind("grade-and-heights").append(segmentInfo + "sets a grade, and its left and right end heights also define the end height and banking\n");
 				}
 				else
 				{
-					report.append(segmentInfo + "sets both a grade and left and right end heights\n");
+					report.kind("grade-and-heights").append(segmentInfo + "sets both a grade and left and right end heights\n");
 				}
 			}
 
@@ -3012,78 +3364,78 @@ public class TrackChecker
 			{
 				if (!Double.isNaN(previousHeightEndLeft) && previousHeightEndLeft != heightStartLeft)
 				{
-					report.append(segmentInfo + "Previous segment's left end height (" + previousHeightEndLeft + ") doesn't match this segment's left start height (" + heightStartLeft + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's left end height (" + previousHeightEndLeft + ") doesn't match this segment's left start height (" + heightStartLeft + ")\n");
 				}
 
 				if (!Double.isNaN(previousHeightEnd) && previousHeightEnd != heightStartLeft)
 				{
-					report.append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's left start height (" + heightStartLeft + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's left start height (" + heightStartLeft + ")\n");
 				}
 
 				if (!Double.isNaN(previousHeightEndRight) && previousHeightEndRight != heightStartRight)
 				{
-					report.append(segmentInfo + "Previous segment's right end height (" + previousHeightEndRight + ") doesn't match this segment's right start height (" + heightStartRight + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's right end height (" + previousHeightEndRight + ") doesn't match this segment's right start height (" + heightStartRight + ")\n");
 				}
 
 				if (!Double.isNaN(previousHeightEnd) && previousHeightEnd != heightStartRight)
 				{
-					report.append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's right start height (" + heightStartRight + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's right start height (" + heightStartRight + ")\n");
 				}
 			}
 			else if (previous != null && hasHeightStart)
 			{
 				if (!Double.isNaN(previousHeightEndLeft) && previousHeightEndLeft != heightStart)
 				{
-					report.append(segmentInfo + "Previous segment's left end height (" + previousHeightEndLeft + ") doesn't match this segment's start height (" + heightStart + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's left end height (" + previousHeightEndLeft + ") doesn't match this segment's start height (" + heightStart + ")\n");
 				}
 
 				if (!Double.isNaN(previousHeightEndRight) && previousHeightEndRight != heightStart)
 				{
-					report.append(segmentInfo + "Previous segment's right end height (" + previousHeightEndRight + ") doesn't match this segment's start height (" + heightStart + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's right end height (" + previousHeightEndRight + ") doesn't match this segment's start height (" + heightStart + ")\n");
 				}
 
 				if (!Double.isNaN(previousHeightEnd) && previousHeightEnd != heightStart)
 				{
-					report.append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's start height (" + heightStart + ")\n");
+					report.kind("height-mismatch").append(segmentInfo + "Previous segment's end height (" + previousHeightEnd + ") doesn't match this segment's start height (" + heightStart + ")\n");
 				}
 			}
 			else if (next == null && hasHeightEndLeftRight)
 			{
 				if (!Double.isNaN(firstHeightStartLeft) && firstHeightStartLeft != heightEndLeft)
 				{
-					report.append(segmentInfo + "Left end height (" + heightEndLeft + ") doesn't match the first segment's left start height (" + firstHeightStartLeft + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "Left end height (" + heightEndLeft + ") doesn't match the first segment's left start height (" + firstHeightStartLeft + ")\n");
 				}
 
 				if (!Double.isNaN(firstHeightStart) && firstHeightStart != heightEndLeft)
 				{
-					report.append(segmentInfo + "Left end height (" + heightEndLeft + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "Left end height (" + heightEndLeft + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
 				}
 
 				if (!Double.isNaN(firstHeightStartRight) && firstHeightStartRight != heightEndRight)
 				{
-					report.append(segmentInfo + "Right end height (" + heightEndRight + ") doesn't match the first segment's right start height (" + firstHeightStartRight + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "Right end height (" + heightEndRight + ") doesn't match the first segment's right start height (" + firstHeightStartRight + ")\n");
 				}
 
 				if (!Double.isNaN(firstHeightStart) && firstHeightStart != heightEndRight)
 				{
-					report.append(segmentInfo + "Right end height (" + heightEndRight + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "Right end height (" + heightEndRight + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
 				}
 			}
 			else if (next == null && hasHeightEnd)
 			{
 				if (!Double.isNaN(firstHeightStartLeft) && firstHeightStartLeft != heightEnd)
 				{
-					report.append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's left start height (" + firstHeightStartLeft + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's left start height (" + firstHeightStartLeft + ")\n");
 				}
 
 				if (!Double.isNaN(firstHeightStartRight) && firstHeightStartRight != heightEnd)
 				{
-					report.append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's right start height (" + firstHeightStartRight + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's right start height (" + firstHeightStartRight + ")\n");
 				}
 
 				if (!Double.isNaN(firstHeightStart) && firstHeightStart != heightEnd)
 				{
-					report.append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
+					report.kind("height-lap-mismatch").append(segmentInfo + "End height (" + heightEnd + ") doesn't match the first segment's start height (" + firstHeightStart + ")\n");
 				}
 			}
 
@@ -3122,7 +3474,7 @@ public class TrackChecker
 			|| (Math.abs(endLeft - startLeft) <= tolerance && Math.abs(endRight - startRight) <= tolerance))
 			return;
 
-		report.append("Segment " + last.getName() + " : end height " + heights(endLeft, endRight)
+		report.kind("height-end-mismatch").append("Segment " + last.getName() + " : end height " + heights(endLeft, endRight)
 			+ (lastGiven ? "" : " (calculated, because none is set)") + " doesn't match the start of the first segment "
 			+ first.getName() + " " + heights(startLeft, startRight)
 			+ (firstGiven ? "" : " (no start height is set, so it starts at 0)") + "\n", segment(last));
@@ -3173,7 +3525,7 @@ public class TrackChecker
 		else if (png.exists())
 			checkMenuImage(png, "Menu preview", game + " track menu shows a placeholder picture");
 		else
-			report.append("Menu preview " + jpg.getName() + " or " + png.getName() + " isn't in the track's folder, so " + game
+			report.kind("menu-image-missing").append("Menu preview " + jpg.getName() + " or " + png.getName() + " isn't in the track's folder, so " + game
 				+ " track menu shows a placeholder picture\n");
 	}
 
@@ -3182,7 +3534,7 @@ public class TrackChecker
 	{
 		if (!file.isFile())
 		{
-			report.append(what + " " + file.getName() + " isn't in the track's folder, so " + without + "\n");
+			report.kind("menu-image-missing").append(what + " " + file.getName() + " isn't in the track's folder, so " + without + "\n");
 			return;
 		}
 		BufferedImage image = null;
@@ -3196,7 +3548,7 @@ public class TrackChecker
 		if (image == null)
 		{
 			String type = file.getName().endsWith(".jpg") ? "jpg" : "png";
-			report.append(what + " " + file.getName() + " can't be read: it isn't a valid " + type + " image, so " + without + "\n");
+			report.kind("menu-image-invalid").append(what + " " + file.getName() + " can't be read: it isn't a valid " + type + " image, so " + without + "\n");
 		}
 	}
 
@@ -3234,7 +3586,7 @@ public class TrackChecker
 	{
 		if (hasText(file) && !reportFullPath("Graphic 3D " + what + " file", file, "the track's folder", false, trackContext.getTrackFolders())
 			&& findFile(file, trackContext.getTrackFolders()) == null)
-			report.append("Graphic 3D " + what + " file " + file + " not found\n");
+			report.kind("graphic-3d-missing").append("Graphic 3D " + what + " file " + file + " not found\n");
 	}
 
 	private void checkTrackLights()
@@ -3262,7 +3614,7 @@ public class TrackChecker
 		if (hasText(texture) && !isFullPath(texture) && (dataDirectory == null || dataDirectory.isEmpty())
 			&& findFile(texture, Properties.getInstance().getPath()) == null)
 		{
-			report.append(description + " texture " + texture
+			report.kind("texture-not-in-folder").append(description + " texture " + texture
 				+ " isn't in the track's folder (set the game's data folder in Preferences to look in data/textures too)\n");
 		}
 	}
@@ -3290,25 +3642,25 @@ public class TrackChecker
 		{
 			// the game loads it from where it is: on this computer only
 			String use = nameIn(texture, dataDirectory);
-			report.append(description + " texture " + texture + " is a full path, so the track only works on this computer. "
+			report.kind("texture-full-path").append(description + " texture " + texture + " is a full path, so the track only works on this computer. "
 				+ "The game loads light textures from the data folder. " + (use != null ? "Use " + use + " instead."
 					: "Put the file in its data" + sep + "textures folder and use data/textures/" + new File(texture).getName() + ".") + "\n");
 		}
 		// the game loads it from its data folder; without it, it can't be found
 		else if (hasText(dataDirectory) && TrackFolders.findLightTexture(trackContext, texture) == null)
 		{
-			report.append(description + " texture " + texture + " not found\n");
+			report.kind("texture-missing").append(description + " texture " + texture + " not found\n");
 		}
 
 		if (texture.endsWith(".rgb") && wantsPng())
 		{
-			report.append(description + " texture " + texture + PNG_MESSAGE + "\n");
+			report.kind("texture-to-png").append(description + " texture " + texture + PNG_MESSAGE + "\n");
 		}
 
 		String format = trackContext.getGameType().textureFormatProblem(texture);
 		if (format != null)
 		{
-			report.append(description + " texture " + texture + ": " + format + "\n");
+			report.kind("texture-format").append(description + " texture " + texture + ": " + format + "\n");
 		}
 	}
 	private void checkEnvironmentMapping()
@@ -3388,27 +3740,27 @@ public class TrackChecker
 		String spacing = terrain.getStepSpacing();
 		if (spacing != null && !spacing.equals(utils.circuit.TerrainGeneration.STEP_SPACING_OUTSIDE)
 			&& !spacing.equals(utils.circuit.TerrainGeneration.STEP_SPACING_EACH_LINE))
-			report.append("Terrain Generation step spacing \"" + spacing + "\" isn't \"outside\" or \"each line\": the 3D view uses outside.\n", where);
+			report.kind("road-step-spacing").append("Terrain Generation step spacing \"" + spacing + "\" isn't \"outside\" or \"each line\": the 3D view uses outside.\n", where);
 		String along = terrain.getTextureAlong();
 		if (along != null && !along.equals(utils.circuit.TerrainGeneration.TEXTURE_ALONG_CENTER_LINE)
 			&& !along.equals(utils.circuit.TerrainGeneration.TEXTURE_ALONG_EACH_LINE))
-			report.append("Terrain Generation texture along \"" + along + "\" isn't \"center line\" or \"each line\": the 3D view uses center line.\n", where);
+			report.kind("road-texture-along").append("Terrain Generation texture along \"" + along + "\" isn't \"center line\" or \"each line\": the 3D view uses center line.\n", where);
 		double minStep = terrain.getMinStep();
 		if (!Double.isNaN(minStep) && !(minStep > 0))
-			report.append("Terrain Generation min step " + minStep + " must be greater than 0: the 3D view uses no minimum.\n", where);
+			report.kind("road-min-step").append("Terrain Generation min step " + minStep + " must be greater than 0: the 3D view uses no minimum.\n", where);
 		int lanes = terrain.getRoadLanes();
 		if (lanes == Integer.MAX_VALUE)
 			return;
 		if (lanes < 1)
 		{
-			report.append("Terrain Generation road lanes " + lanes + " must be 1 or more: the 3D view builds the road between its edges.\n", where);
+			report.kind("road-lanes").append("Terrain Generation road lanes " + lanes + " must be 1 or more: the 3D view builds the road between its edges.\n", where);
 			return;
 		}
 		int most = utils.circuit.TerrainGeneration.MAX_ROAD_LANES;
 		if (lanes > most)
-			report.append("Terrain Generation road lanes " + lanes + " is more than " + most + ": the 3D view builds " + most + ".\n", where);
+			report.kind("road-lanes").append("Terrain Generation road lanes " + lanes + " is more than " + most + ": the 3D view builds " + most + ".\n", where);
 		if (lanes > 1 && lanes % 2 != 0)
-			report.append("Terrain Generation road lanes " + lanes + " is odd: the middle of the road isn't on a line between two lanes, "
+			report.kind("road-lanes").append("Terrain Generation road lanes " + lanes + " is odd: the middle of the road isn't on a line between two lanes, "
 				+ "so a line painted down the middle bends where the road's width changes. Make it even.\n", where);
 		if (lanes > 1)
 		{
@@ -3429,7 +3781,7 @@ public class TrackChecker
 				narrowest = Math.min(narrowest, Math.min(seg.startWidth, seg.endWidth));
 			float lane = narrowest / Math.min(lanes, most);
 			if (lane < 1.0f)
-				report.append(String.format(java.util.Locale.ROOT, "Terrain Generation road lanes %d makes lanes %.2f m wide where the road is "
+				report.kind("road-lanes").append(String.format(java.util.Locale.ROOT, "Terrain Generation road lanes %d makes lanes %.2f m wide where the road is "
 					+ "narrowest (%.1f m): that many lanes add triangles for no gain. A lane of 1 to 3 m is plenty.\n", lanes, lane, narrowest), where);
 		}
 	}
@@ -3441,7 +3793,7 @@ public class TrackChecker
 		// accc's -d1, -d2 and -d3 (Export ACC)
 		String groups = trackData.getGraphic().getTerrainGeneration().getAccGroupDistanceProblem();
 		if (groups != null)
-			report.append("Terrain Generation ACC " + groups + ". Export ACC won't run accc until they rise from group 1 to group 3.\n",
+			report.kind("acc-groups").append("Terrain Generation ACC " + groups + ". Export ACC won't run accc until they rise from group 1 to group 3.\n",
 				properties("Terrain", "ACC"));
 
 		// TORCS trackgen stops with an error for these
@@ -3450,9 +3802,9 @@ public class TrackChecker
 			double gap = trackData.getGraphic().getTerrainGeneration().getCrossingBridgeSocketGap();
 			double thickness = trackData.getGraphic().getTerrainGeneration().getCrossingBridgeThickness();
 			if (!Double.isNaN(gap) && (Double.isInfinite(gap) || gap < 0))
-				report.append("Terrain Generation crossing bridge socket gap " + gap + " can't be negative. Trackgen will stop.\n", properties("Terrain", "Bridges"));
+				report.kind("bridge-socket-gap").append("Terrain Generation crossing bridge socket gap " + gap + " can't be negative. Trackgen will stop.\n", properties("Terrain", "Bridges"));
 			if (!Double.isNaN(thickness) && (Double.isInfinite(thickness) || thickness <= 0))
-				report.append("Terrain Generation crossing bridge thickness " + thickness + " must be greater than 0. Trackgen will stop.\n", properties("Terrain", "Bridges"));
+				report.kind("bridge-thickness").append("Terrain Generation crossing bridge thickness " + thickness + " must be greater than 0. Trackgen will stop.\n", properties("Terrain", "Bridges"));
 		}
 
 		String reliefFile = trackData.getGraphic().getTerrainGeneration().getReliefFile();
@@ -3472,7 +3824,7 @@ public class TrackChecker
 
 			if (file == null || !file.exists())
 			{
-				report.append("Terrain Generation relief file " + reliefFile + " not found" + notFoundReason(reliefFile, false) + "\n");
+				report.kind("relief-missing").append("Terrain Generation relief file " + reliefFile + " not found" + notFoundReason(reliefFile, false) + "\n");
 			}
 			else
 			{
@@ -3489,7 +3841,7 @@ public class TrackChecker
 						// only TORCS's AC3D loader can't read a quoted name with a space (see SPACE_PROBLEM)
 						if (name != null && name.contains(" ") && trackContext.getGameType() == GameType.TORCS)
 						{
-							report.append("Terrain Generation relief file " + reliefFile + " has a material, \"" + name + "\", " + SPACE_PROBLEM + "\n");
+							report.kind("relief-material").append("Terrain Generation relief file " + reliefFile + " has a material, \"" + name + "\", " + SPACE_PROBLEM + "\n");
 						}
 					}
 
@@ -3498,7 +3850,7 @@ public class TrackChecker
 
 					if (root == null || countReliefLines(root, false, torcs) == 0)
 					{
-						report.append("Terrain Generation relief file " + reliefFile + " : no interior or exterior lines\n");
+						report.kind("relief-no-lines").append("Terrain Generation relief file " + reliefFile + " : no interior or exterior lines\n");
 					}
 
 					// the lines trackgen uses, for where they cross the terrain's edge or each other
@@ -3519,14 +3871,14 @@ public class TrackChecker
 
 								if (data == null)
 								{
-									report.append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : missing interior or exterior data\n");
+									report.kind("relief-line").append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : missing interior or exterior data\n");
 								}
 								else if (!isReliefData(data))
 								{
 									// TORCS trackgen puts everything that isn't interior in the exterior list
 									String result = torcs ? "treated as exterior by" : "ignored by";
 
-									report.append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : expected interior or exterior data but found " + data + ", " + result + " " + trackContext.getGameType().getShortName() + " trackgen\n");
+									report.kind("relief-line").append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : expected interior or exterior data but found " + data + ", " + result + " " + trackContext.getGameType().getShortName() + " trackgen\n");
 								}
 
 								// sd2-trackgen expects borders and holes to be closed line and generates bad terrain when using line and duplicate vertices
@@ -3541,7 +3893,7 @@ public class TrackChecker
 
 										if (firstVertex[0] == lastVertex[0] && firstVertex[1] == lastVertex[1] && firstVertex[2] == lastVertex[2])
 										{
-											report.append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : a line whose first and last vertices are the same\n");
+											report.kind("relief-line").append("Terrain Generation relief file " + reliefFile + " line " + object.getLinenum() + " : a line whose first and last vertices are the same\n");
 										}
 									}
 								}
@@ -3553,11 +3905,11 @@ public class TrackChecker
 				}
 				catch (Ac3dException e)
 				{
-					report.append("Terrain Generation relief file " + reliefFile + " line " + e.getLineNumber() + " : " + e.getLocalizedMessage() + "\n");
+					report.kind("relief-line").append("Terrain Generation relief file " + reliefFile + " line " + e.getLineNumber() + " : " + e.getLocalizedMessage() + "\n");
 				}
 				catch (Exception e)
 				{
-					report.append("Terrain Generation relief file " + utils.circuit.Reliefs.problem(reliefFile, e) + "\n");
+					report.kind("relief-unreadable").append("Terrain Generation relief file " + utils.circuit.Reliefs.problem(reliefFile, e) + "\n");
 				}
 			}
 		}
@@ -3568,7 +3920,7 @@ public class TrackChecker
 		{
 			if (findFile(elevationFile, Properties.getInstance().getPath()) == null)
 			{
-				report.append("Terrain Generation elevation file " + elevationFile + " not found" + notFoundReason(elevationFile, false) + "\n");
+				report.kind("elevation-map-missing").append("Terrain Generation elevation file " + elevationFile + " not found" + notFoundReason(elevationFile, false) + "\n");
 			}
 		}
 
@@ -3579,7 +3931,7 @@ public class TrackChecker
 		{
 			if (findFile(tiledFile, Properties.getInstance().getPath()) == null)
 			{
-				report.append("Terrain Generation tiled file " + tiledFile + " not found" + notFoundReason(tiledFile, false) + "\n");
+				report.kind("tiled-map-missing").append("Terrain Generation tiled file " + tiledFile + " not found" + notFoundReason(tiledFile, false) + "\n");
 			}
 		}
 
@@ -3596,13 +3948,13 @@ public class TrackChecker
 
 			if (!hasText(objectMapName))
 			{
-				report.append("Terrain Generation object map " + (i + 1) + " is missing a name\n");
+				report.kind("object-map-no-name").append("Terrain Generation object map " + (i + 1) + " is missing a name\n");
 				objectMapName = (i + 1) + "";
 			}
 
 			if (!hasText(objectMapFile))
 			{
-				report.append("Terrain Generation object map " + objectMapName + " is missing a file name\n");
+				report.kind("object-map-no-file").append("Terrain Generation object map " + objectMapName + " is missing a file name\n");
 			}
 			else
 			{
@@ -3616,13 +3968,13 @@ public class TrackChecker
 				catch (java.nio.file.InvalidPathException e)
 				{
 					// a name with characters the file system doesn't allow
-					report.append("Terrain Generation object map " + objectMapName + " file " + objectMapFile + " isn't a valid file name\n");
+					report.kind("object-map-file-name").append("Terrain Generation object map " + objectMapName + " file " + objectMapFile + " isn't a valid file name\n");
 					continue;
 				}
 
 				if (file == null || !file.exists())
 				{
-					report.append("Terrain Generation object map file " + objectMapFile + " not found" + notFoundReason(objectMapFile, false) + "\n");
+					report.kind("object-map-missing").append("Terrain Generation object map file " + objectMapFile + " not found" + notFoundReason(objectMapFile, false) + "\n");
 				}
 				else
 				{
@@ -3631,12 +3983,12 @@ public class TrackChecker
 					// trackgen spreads an image of any size over the terrain, but only reads PNG
 					if (!isPng(file))
 					{
-						report.append("Terrain Generation object map " + objectMapName + " file " + objectMapFile
+						report.kind("object-map-not-png").append("Terrain Generation object map " + objectMapName + " file " + objectMapFile
 							+ " isn't a PNG image: trackgen only reads PNG object maps, so it places none of its objects\n");
 					}
 					else if (objectMap.getImageWidth() <= 0 || objectMap.getImageHeight() <= 0)
 					{
-						report.append("Terrain Generation object map " + objectMapName + " file " + objectMapFile
+						report.kind("object-map-unreadable").append("Terrain Generation object map " + objectMapName + " file " + objectMapFile
 							+ " couldn't be read when the track was opened, so the map has no objects and saving won't overwrite the file\n");
 					}
 				}
@@ -3656,7 +4008,7 @@ public class TrackChecker
 
 			if (color == Integer.MAX_VALUE)
 			{
-				report.append("Track object " + (i + 1) + " is missing a color\n", properties("Objects", trackData.getObjects().get(i).getName()));
+				report.kind("object-no-color").append("Track object " + (i + 1) + " is missing a color\n", properties("Objects", trackData.getObjects().get(i).getName()));
 			}
 			else
 			{
@@ -3672,7 +4024,7 @@ public class TrackChecker
 
 			if (color == Integer.MAX_VALUE)
 			{
-				report.append("Default object " + (i + 1) + " is missing a color\n", NONE);
+				report.kind("object-no-color").append("Default object " + (i + 1) + " is missing a color\n", NONE);
 			}
 			else
 			{
@@ -3690,7 +4042,7 @@ public class TrackChecker
 
 			if (!definedColors.contains(color))
 			{
-				report.append("No object is defined for color " + String.format("0x%06X", color) + "\n", properties("Objects"));
+				report.kind("object-color-undefined").append("No object is defined for color " + String.format("0x%06X", color) + "\n", properties("Objects"));
 			}
 		}
 
@@ -3719,7 +4071,7 @@ public class TrackChecker
 
 						if (pixels.contains(pixel))
 						{
-							report.append("Duplicate objects for color " + String.format("0x%06X", color) +
+							report.kind("object-color-twice").append("Duplicate objects for color " + String.format("0x%06X", color) +
 									" at " + object.getImageX() + ", " + object.getImageY() + "\n", properties("Terrain", "Object Maps"));
 						}
 						else
@@ -3750,7 +4102,7 @@ public class TrackChecker
 			if (adjacent > 0)
 			{
 				String name = colorNames.get(color);
-				report.append("Adjacent pixels for object color " + String.format("0x%06X", color) + (name == null ? "" : " (" + name + ")")
+				report.kind("object-pixels-adjacent").append("Adjacent pixels for object color " + String.format("0x%06X", color) + (name == null ? "" : " (" + name + ")")
 					+ ": " + adjacent + (adjacent == 1 ? " pixel touches" : " pixels touch") + " another pixel of the same color (the first at "
 					+ first.x + ", " + first.y + "). Trackgen places an object on every pixel, so these form a cluster of objects.\n",
 					properties("Terrain", "Object Maps"));
@@ -3811,13 +4163,13 @@ public class TrackChecker
 
 				if (!terrainRectangle.contains(location))
 				{
-					report.append("Object map " + objectMaps.get(i).getName() + " object " + object.getName() + " is outside the terrain boundary\n", properties("Terrain", "Object Maps", objectMaps.get(i).getName()));
+					report.kind("object-outside-terrain").append("Object map " + objectMaps.get(i).getName() + " object " + object.getName() + " is outside the terrain boundary\n", properties("Terrain", "Object Maps", objectMaps.get(i).getName()));
 				}
 				else
 				{
 					String place = placeText(terrainShape, location.x, location.y);
 					if (place != null)
-						report.append("Object map " + objectMaps.get(i).getName() + " object " + object.getName() + " " + place + "\n", properties("Terrain", "Object Maps", objectMaps.get(i).getName()));
+						report.kind("object-place").append("Object map " + objectMaps.get(i).getName() + " object " + object.getName() + " " + place + "\n", properties("Terrain", "Object Maps", objectMaps.get(i).getName()));
 				}
 			}
 		}
@@ -3831,7 +4183,7 @@ public class TrackChecker
 			{
 				String place = placeText(terrainShape, graphicObject.getX(), graphicObject.getY());
 				if (place != null)
-					report.append("Graphic Object " + graphicObject.getName() + " " + place + "\n", properties("Terrain", "Objects"));
+					report.kind("object-place").append("Graphic Object " + graphicObject.getName() + " " + place + "\n", properties("Terrain", "Objects"));
 			}
 		}
 
@@ -3931,7 +4283,7 @@ public class TrackChecker
 		String use = nameIn(name, folders);
 		if (nameOnly && use != null && use.contains("/"))
 			use = null;
-		report.append(description + " " + name + " is a full path, so the track only works on this computer, if it works at all. "
+		report.kind("full-path").append(description + " " + name + " is a full path, so the track only works on this computer, if it works at all. "
 			+ "The game looks for it in " + where + ". " + (use != null ? "Use " + use + " instead." : "Put the file there and use its name.") + "\n");
 		return true;
 	}
@@ -4045,12 +4397,12 @@ public class TrackChecker
 		String object = trackObject.getObject();
 		if (!hasText(object))
 		{
-			report.append(type + " object " + trackObject.getName() + " has no model\n");
+			report.kind("object-no-model").append(type + " object " + trackObject.getName() + " has no model\n");
 			return false;
 		}
 		if (findObjectFile(object) == null)
 		{
-			report.append(type + " object " + trackObject.getName() + " model " + object + " not found" + notFoundReason(object, true) + "\n");
+			report.kind("object-model-missing").append(type + " object " + trackObject.getName() + " model " + object + " not found" + notFoundReason(object, true) + "\n");
 			return false;
 		}
 		return true;
@@ -4099,7 +4451,7 @@ public class TrackChecker
 				// only TORCS's AC3D loader can't read a quoted name with a space (see SPACE_PROBLEM)
 				if (name != null && name.contains(" ") && trackContext.getGameType() == GameType.TORCS)
 				{
-					report.append("Object file " + objectFileName(file) + " has a material, \"" + name + "\", " + SPACE_PROBLEM + "\n");
+					report.kind("model-material").append("Object file " + objectFileName(file) + " has a material, \"" + name + "\", " + SPACE_PROBLEM + "\n");
 				}
 			}
 
@@ -4115,12 +4467,12 @@ public class TrackChecker
 
 			if (doubleSided)
 			{
-				report.append("Object file " + objectFileName(file) + " has a double-sided surface\n");
+				report.kind("model-double-sided").append("Object file " + objectFileName(file) + " has a double-sided surface\n");
 			}
 
 			if (flatShaded)
 			{
-				report.append("Object file " + objectFileName(file) + " has a flat-shaded surface\n");
+				report.kind("model-flat-shaded").append("Object file " + objectFileName(file) + " has a flat-shaded surface\n");
 			}
 
 			if (textures.size() > 1)
@@ -4156,13 +4508,13 @@ public class TrackChecker
 				}
 				else if (hasAlpha == 0 || hasAlpha == textures.size() || (textures.size() - hasAlpha > 1) || hasAlpha > 1)
 				{
-					report.append("Object file " + objectFileName(file) + " : has multiple textures\n");
+					report.kind("model-textures").append("Object file " + objectFileName(file) + " : has multiple textures\n");
 				}
 			}
 		}
 		catch (Exception e)
 		{
-			report.append("Object file " + utils.FileProblem.describe(objectFileName(file), e, file.toPath()) + "\n");
+			report.kind("model-unreadable").append("Object file " + utils.FileProblem.describe(objectFileName(file), e, file.toPath()) + "\n");
 		}
 	}
 
@@ -4172,12 +4524,12 @@ public class TrackChecker
 		{
 			if (object.getTexture() == null || object.getTexture().isEmpty())
 			{
-				report.append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : an object has no texture\n");
+				report.kind("model-no-texture").append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : an object has no texture\n");
 			}
 
 			if (object.getSurfaces().isEmpty())
 			{
-				report.append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : an object has no surfaces\n");
+				report.kind("model-no-surfaces").append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : an object has no surfaces\n");
 				return;
 			}
 
@@ -4196,7 +4548,7 @@ public class TrackChecker
 
 				if (surface.getRefs().size() != 3)
 				{
-					report.append("Object file " + objectFileName(file) + " line " + surface.getLinenum() + " : surface with " +  surface.getRefs().size() + " vertices\n");
+					report.kind("model-surface-vertices").append("Object file " + objectFileName(file) + " line " + surface.getLinenum() + " : surface with " +  surface.getRefs().size() + " vertices\n");
 				}
 
 				types.add(surface.getSurf());
@@ -4232,12 +4584,12 @@ public class TrackChecker
 
 			if (types.size() > 1)
 			{
-				report.append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : object with " + types.size() + " surface types\n");
+				report.kind("model-surface-types").append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : object with " + types.size() + " surface types\n");
 			}
 
 			if (mats.size() > 1)
 			{
-				report.append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : object with " + mats.size() + " materials\n");
+				report.kind("model-materials").append("Object file " + objectFileName(file) + " line " + object.getLinenum() + " : object with " + mats.size() + " materials\n");
 			}
 		}
 		else
@@ -4295,7 +4647,9 @@ public class TrackChecker
 		}
 		for (int i = 0; i < messages.size(); i++)
 		{
-			report.append(description + messages.get(i));
+			String m = messages.get(i);
+			report.kind(m.endsWith(PNG_MESSAGE + "\n") ? "texture-to-png" : m.contains(" not found") ? "texture-missing"
+				: m.startsWith(" missing texture") ? "texture-not-set" : "texture-format").append(description + m);
 		}
 	}
 	private void checkObjects()
@@ -4307,7 +4661,7 @@ public class TrackChecker
 
 			if (name == null || name.isEmpty())
 			{
-				report.append("Track object " + (i + 1) + " is missing a name\n", properties("Objects"));
+				report.kind("object-no-name").append("Track object " + (i + 1) + " is missing a name\n", properties("Objects"));
 			}
 			else
 			{
@@ -4317,7 +4671,7 @@ public class TrackChecker
 				{
 					if (name.equals(defaultObjects.get(j).getName()))
 					{
-						report.append("Track object " + (i + 1) + " " + name + " has the same name as default object " + (j + 1)
+						report.kind("object-name-default").append("Track object " + (i + 1) + " " + name + " has the same name as default object " + (j + 1)
 							+ ": the track includes the default objects, and the game can't load a track file with two sections of the same name\n", properties("Objects", name));
 					}
 				}
@@ -4332,7 +4686,7 @@ public class TrackChecker
 
 			if (color == Integer.MAX_VALUE)
 			{
-				report.append("Track object " + (i + 1) + " is missing a color\n", properties("Objects", trackData.getObjects().get(i).getName()));
+				report.kind("object-no-color").append("Track object " + (i + 1) + " is missing a color\n", properties("Objects", trackData.getObjects().get(i).getName()));
 			}
 			else
 			{
@@ -4340,7 +4694,7 @@ public class TrackChecker
 				{
 					if (color == trackData.getObjects().get(j).getColor())
 					{
-						report.append("Track object " + (i + 1) + " " + name + " has the same color as track object " + (j + 1) + " " + trackData.getObjects().get(j).getName() + "\n", properties("Objects", name));
+						report.kind("object-color-twice").append("Track object " + (i + 1) + " " + name + " has the same color as track object " + (j + 1) + " " + trackData.getObjects().get(j).getName() + "\n", properties("Objects", name));
 					}
 				}
 
@@ -4348,7 +4702,7 @@ public class TrackChecker
 				{
 					if (color == defaultObjects.get(j).getColor())
 					{
-						report.append("Track object " + (i + 1) + " " + name + " has the same color as default object " + (j + 1) + " " + defaultObjects.get(j).getName() + "\n", properties("Objects", name));
+						report.kind("object-color-default").append("Track object " + (i + 1) + " " + name + " has the same color as default object " + (j + 1) + " " + defaultObjects.get(j).getName() + "\n", properties("Objects", name));
 					}
 				}
 			}
@@ -4428,7 +4782,7 @@ public class TrackChecker
 			{
 			}
 			if (alpha == null)
-				report.append("Object file " + objectFileName(objectFile) + " : texture " + textureFile.getName()
+				report.kind("model-texture-invalid").append("Object file " + objectFileName(objectFile) + " : texture " + textureFile.getName()
 					+ " can't be read: it isn't a valid png image\n");
 			imageHasAlpha.put(path, alpha);
 		}
@@ -4503,7 +4857,7 @@ public class TrackChecker
 			}
 		}
 
-		report.append(message + " not found\n");
+		report.kind("surface-not-found").append(message + " not found\n");
 		return false;
 	}
 	private void checkSurfaces()
@@ -4515,7 +4869,7 @@ public class TrackChecker
 
 			if (!hasText(name))
 			{
-				report.append("Track surface " + (i + 1) + " is missing a name\n", properties("Surfaces"));
+				report.kind("surface-no-name").append("Track surface " + (i + 1) + " is missing a name\n", properties("Surfaces"));
 			}
 			else
 			{
@@ -4525,7 +4879,7 @@ public class TrackChecker
 				{
 					if (name.equals(defaultSurfaces.get(j).getName()))
 					{
-						report.append("Track surface " + (i + 1) + " " + name + " has the same name as default surface " + (j + 1)
+						report.kind("surface-name-default").append("Track surface " + (i + 1) + " " + name + " has the same name as default surface " + (j + 1)
 							+ ": the track includes the default surfaces, and the game can't load a track file with two sections of the same name\n", properties("Surfaces", name));
 					}
 				}
@@ -4536,7 +4890,7 @@ public class TrackChecker
 			if (trackContext.getGameType().hasTorcsTrackgenKeys() && !Double.isNaN(sizeV) && !(sizeV > 0))
 			{
 				String what = hasText(name) ? " " + name : "";
-				report.append("Track surface " + (i + 1) + what + ": Texture Size V (" + format(sizeV)
+				report.kind("surface-texture-size").append("Track surface " + (i + 1) + what + ": Texture Size V (" + format(sizeV)
 					+ " m) must be greater than 0. Crossing bridges will use the texture size instead.\n",
 					hasText(name) ? properties("Surfaces", name) : properties("Surfaces"));
 			}
@@ -4666,36 +5020,36 @@ public class TrackChecker
 			double	rollingResistance	= surface.getRollingResistance();
 
 			if (Double.isNaN(friction) && Double.isNaN(rollingResistance))
-				report.append(what + " has no friction and no rolling resistance, so the game uses " + format(DEFAULT_FRICTION)
+				report.kind("no-friction").append(what + " has no friction and no rolling resistance, so the game uses " + format(DEFAULT_FRICTION)
 					+ " and " + formatSmall(DEFAULT_ROLLING_RESISTANCE) + ", whatever the surface is." + usedBy, target);
 			else if (Double.isNaN(friction))
-				report.append(what + " has no friction, so the game uses " + format(DEFAULT_FRICTION) + ", whatever the surface is." + usedBy, target);
+				report.kind("no-friction").append(what + " has no friction, so the game uses " + format(DEFAULT_FRICTION) + ", whatever the surface is." + usedBy, target);
 			else if (Double.isNaN(rollingResistance))
-				report.append(what + " has no rolling resistance, so the game uses " + formatSmall(DEFAULT_ROLLING_RESISTANCE)
+				report.kind("no-rolling-resistance").append(what + " has no rolling resistance, so the game uses " + formatSmall(DEFAULT_ROLLING_RESISTANCE)
 					+ ", whatever the surface is." + usedBy, target);
 
 			if (!Double.isNaN(friction) && !(friction > 0 && !Double.isInfinite(friction)))
-				report.append(what + " has no grip: its friction is " + formatSmall(friction)
+				report.kind("no-grip").append(what + " has no grip: its friction is " + formatSmall(friction)
 					+ ", so cars on it can't steer, brake or accelerate." + (isDefault ? "" : " Friction must be greater than 0.") + usedBy, target);
 			else if (friction < LOW_FRICTION)
-				report.append(what + ": friction " + formatSmall(friction) + " is less than " + format(LOW_FRICTION)
+				report.kind("low-friction").append(what + ": friction " + formatSmall(friction) + " is less than " + format(LOW_FRICTION)
 					+ ", so cars on it slide as if on ice (about 0.1). The least that the default surfaces cars drive on have is "
 					+ format(LEAST_DEFAULT_FRICTION) + " (sand and gravel)." + usedBy, target);
 
 			if (rollingResistance < 0)
-				report.append(what + ": rolling resistance " + formatSmall(rollingResistance)
+				report.kind("rolling-resistance-negative").append(what + ": rolling resistance " + formatSmall(rollingResistance)
 					+ " is less than 0, so it would push cars forward." + usedBy, target);
 			else if (rollingResistance > ABSURD_ROLLING_RESISTANCE)
-				report.append(what + ": rolling resistance " + formatSmall(rollingResistance) + " would hold back a car rolling on it by more than "
+				report.kind("rolling-resistance-high").append(what + ": rolling resistance " + formatSmall(rollingResistance) + " would hold back a car rolling on it by more than "
 					+ "half its weight. The most that the default surfaces have is " + format(MOST_ROLLING_RESISTANCE) + " (gravel)." + usedBy, target);
 
 			double	roughness	= surface.getRoughness();
 			double	wavelength	= surface.getRoughnessWavelength();
 
 			if (roughness < 0 || Double.isInfinite(roughness))
-				report.append(what + ": roughness " + formatSmall(roughness) + " m must be 0 or more." + usedBy, target);
+				report.kind("roughness-negative").append(what + ": roughness " + formatSmall(roughness) + " m must be 0 or more." + usedBy, target);
 			if (!Double.isNaN(wavelength) && !(wavelength > 0 && !Double.isInfinite(wavelength)))
-				report.append(what + ": roughness wavelength " + formatSmall(wavelength)
+				report.kind("roughness-wavelength").append(what + ": roughness wavelength " + formatSmall(wavelength)
 					+ " m must be greater than 0, because the game divides by it." + usedBy, target);
 		}
 	}

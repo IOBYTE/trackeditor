@@ -450,9 +450,7 @@ public class ProjectFile
 		properties.setVariableBorderWidth(variableBorderWidth);
 		if (trackData != null && trackData.getHeader() != null)
 			properties.setTrackVersion(trackData.getHeader().getVersion());
-		String built = EditorJar.created();
-		if (built != null)
-			properties.setEditorJarCreated(built);
+		properties.setEditorJarCreated(EditorJar.editor());
 	}
 
 	/**

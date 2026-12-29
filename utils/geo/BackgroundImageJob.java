@@ -162,13 +162,12 @@ public final class BackgroundImageJob
 	 * The file the image is saved as at first.
 	 *
 	 * @param s the source, null for the user's own image
-	 * @return background-sentinel2.jpg for the world's source, else background.jpg
+	 * @return background-sentinel2.jpg for the world's sources (Sentinel-2's years),
+	 *         else background.jpg
 	 */
 	public static String fileName(Imagery.Source s)
 	{
-		// (the world's source, the last: sources() makes them anew each time, so by name)
-		List<Imagery.Source> all = Imagery.sources();
-		boolean world = s != null && s.name.equals(all.get(all.size() - 1).name);
+		boolean world = s != null && s.name.startsWith("Sentinel-2 ");
 		return world ? "background-sentinel2.jpg" : "background.jpg";
 	}
 
@@ -457,6 +456,8 @@ public final class BackgroundImageJob
 		public volatile String				sourcesUsed, creditsUsed;
 		/** what the download says of where its source had no image, and what filled it; empty for nothing */
 		public volatile String				holesNote	= "";
+		/** where the image is gray, none of the sources having it there, for what was left unfinished; null where it isn't */
+		public volatile String				grayWhere;
 
 		/**
 		 * A Get image, as asked for.
@@ -490,7 +491,9 @@ public final class BackgroundImageJob
 		/**
 		 * Gets the image and saves it in the track's folder: the user's own, turned to
 		 * the track; or the source's, each piece turned to the track as it comes in,
-		 * then the sources after it (the next best) asked in turn where it has no image.
+		 * then the sources after it (the next best) asked in turn where it has no image
+		 * (or all of it, from a source that falls back when its server doesn't answer:
+		 * Imagery.fetch).
 		 *
 		 * @param watch told how it's going, and asked whether to stop
 		 * @return the image saved; null when it was stopped before it was saved
@@ -544,9 +547,12 @@ public final class BackgroundImageJob
 					}
 				};
 				start(now[0]);
+				// (when the source falls back and its server doesn't answer: why, and what it
+				// hasn't given left as holes)
+				IOException fellBack;
 				try
 				{
-					source.fetch(warp.outline(), res, piece -> {
+					fellBack = Imagery.fetch(source, warp, res, piece -> {
 						if (!Double.isNaN(piece.sourcePixels) && !(piece.sourcePixels <= coarsest[0]))
 							coarsest[0] = piece.sourcePixels;
 						warp.piece(piece);
@@ -558,26 +564,35 @@ public final class BackgroundImageJob
 					throw e;
 				}
 				sourcePixels = coarsest[0];
-				// where the source has only its placeholder for having no image: from the
-				// sources after it (the next best) that cover the place, in turn
+				// where the source has only its placeholder for having no image, or didn't
+				// answer: from the sources after it (the next best) that cover the place, in turn
 				int holes = warp.holes(), all = width * height;
-				end(now[0], "came in" + (Double.isNaN(coarsest[0]) ? "" : String.format(Locale.US, ", its pixels %.2f m", coarsest[0]))
-					+ (holes == 0 ? "" : ", with no image for " + percent(holes, all) + " of it"));
-				// (each source asked where it has none: what it filled is noted when the next is asked, or at the end)
+				if (fellBack != null)
+					end(now[0], failure(fellBack, false) + (holes == all ? "" : ", after " + percent(all - holes, all) + " of the image came")
+						+ ": the rest is to come from the sources after it");
+				else
+					end(now[0], "came in" + (Double.isNaN(coarsest[0]) ? "" : String.format(Locale.US, ", its pixels %.2f m", coarsest[0]))
+						+ (holes == 0 ? "" : ", with no image for " + percent(holes, all) + " of it"));
+				// (each source asked where it has none: what it filled is noted when the next is
+				// asked, or at the end; a source whose server didn't answer, when it's passed over)
 				int[] before = { holes };
 				boolean[] asking = { false };
+				String where = fellBack != null ? " where " + source.name + " didn't answer" : " where " + source.name + " has no image";
 				List<Imagery.Source> filled;
 				try
 				{
 					filled = Imagery.fillHoles(warp, source, Imagery.sources(), res, next -> {
 						if (asking[0])
 							end(now[0], filledBy(before[0], warp.holes(), all));
-						from[0] = next.name + " where " + source.name + " has no image";
+						from[0] = next.name + where;
 						watch.source(from[0]);
 						now[0] = new Download(from[0]);
 						start(now[0]);
 						asking[0] = true;
 						before[0] = warp.holes();
+					}, (next, e) -> {
+						end(now[0], failure(e, false) + ": the sources after it are asked");
+						asking[0] = false;
 					}, progress);
 				}
 				catch (IOException | RuntimeException e)
@@ -588,20 +603,35 @@ public final class BackgroundImageJob
 				}
 				if (asking[0])
 					end(now[0], filledBy(before[0], warp.holes(), all));
-				String names = source.name, credits = source.credit, fillers = "";
+				// none of the image came (the source didn't answer, nor did any after it that has the place)
+				if (fellBack != null && warp.holes() == all)
+					throw fellBack;
+				// (a source whose server didn't answer, and gave none of the image, isn't one it's from)
+				boolean gave = fellBack == null || holes < all;
+				String names = gave ? source.name : "", credits = gave ? source.credit : "", fillers = "";
 				for (Imagery.Source next : filled)
 				{
-					names += ", and " + next.name + " where it has none";
-					credits += "; " + next.credit;
+					names += names.isEmpty() ? next.name : ", and " + next.name + " where it has none";
+					credits += (credits.isEmpty() ? "" : "; ") + next.credit;
 					fillers += (fillers.isEmpty() ? "" : " and then ") + next.name;
 				}
 				sourcesUsed = names;
 				creditsUsed = credits;
-				holesNote = holes == 0 ? ""
-					: " " + source.name + " has no image for " + percent(holes, all) + " of it"
-						+ (fillers.isEmpty() ? "" : ": that's from " + fillers) + (warp.holes() == 0 ? "."
-							: (fillers.isEmpty() ? ", and none of the other sources has it: it's gray." : ", but for " + percent(warp.holes(), all)
-								+ ", which none has: it's gray."));
+				String gray = warp.holes() == 0 ? "." : ", but for " + percent(warp.holes(), all) + ", which none has: it's gray.";
+				// where it's gray, in the track's frame (the image's top row is its top)
+				int[] box = warp.holesBox();
+				if (box != null)
+					grayWhere = String.format(Locale.US, "%s of the image is gray, no source having an image there: within x %.0f to %.0f m, y %.0f to %.0f m in the track's frame",
+						percent(warp.holes(), all), left + box[0] * (right - left) / width, left + (box[2] + 1) * (right - left) / width,
+						top - (box[3] + 1) * (top - bottom) / height, top - box[1] * (top - bottom) / height);
+				if (fellBack != null)
+					holesNote = " " + source.name + " didn't answer (" + said(fellBack) + ")"
+						+ (gave ? " after " + percent(all - holes, all) + " of the image came" : "")
+						+ (fillers.isEmpty() ? ", and none of the other sources has the rest: it's gray." : ": the rest is from " + fillers + gray);
+				else
+					holesNote = holes == 0 ? ""
+						: " " + source.name + " has no image for " + percent(holes, all) + " of it"
+							+ (fillers.isEmpty() ? ", and none of the other sources has it: it's gray." : ": that's from " + fillers + gray);
 				made = warp.image(credits);
 			}
 			if (watch.stopped())
@@ -732,10 +762,18 @@ public final class BackgroundImageJob
 		 */
 		public Report report(List<CheckMessage> checked)
 		{
+			Reports.stepChecked(SECTION, checked);
 			String shown = result + "\n\nCheck: " + checked.size() + (checked.size() == 1 ? " message" : " messages") + " (Save report lists them).";
 			String downloads = downloads();
 			String made = image != null ? image : "none saved\n";
-			String text = shown + "\n\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nImage\n" + made.replaceAll("(?m)^", "  ") + "\nCheck: "
+			List<String> failed = new ArrayList<String>();
+			if (this.failed)
+				failed.add("the image wasn't made: " + result);
+			if (grayWhere != null)
+				failed.add(grayWhere);
+			failed.addAll(Reports.failedDownloads(downloads));
+			String text = shown + "\n\n" + Reports.unfinished(failed) + "\n" + new Reports.Figures().add("failed or unfinished", failed.size()).check(checked, null).lines()
+				+ "\nDownloads\n" + downloads.replaceAll("(?m)^(?! )", "  ") + "\n\nImage\n" + made.replaceAll("(?m)^", "  ") + "\nCheck: "
 				+ Reports.check(checked) + "\nHow it was got\n" + settings.replaceAll("(?m)^", "  ") + "\nTo run it again (a command file's section)\n\n"
 				+ parameters;
 			return new Report(shown, text);
@@ -876,7 +914,18 @@ public final class BackgroundImageJob
 	{
 		if (cancelled || Web.isCancelled(e))
 			return "stopped";
-		return "failed: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+		return "failed: " + said(e);
+	}
+
+	/**
+	 * What went wrong, for the report.
+	 *
+	 * @param e what went wrong
+	 * @return its message, or itself when it has none
+	 */
+	private static String said(Exception e)
+	{
+		return e.getMessage() == null ? e.toString() : e.getMessage();
 	}
 
 	/**

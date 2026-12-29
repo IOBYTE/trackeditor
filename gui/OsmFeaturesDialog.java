@@ -171,6 +171,19 @@ public final class OsmFeaturesDialog extends JDialog
 		options.add(wallOptions, c);
 		// (with the side heights it sets: CSR's experimental variable widths)
 		wallRow.setVisible(editorFrame.getVariableBorderWidth());
+		// experimental: not shown without CSR's experimental preference
+		if (!available(guardRailFenceCheck))
+		{
+			guardRailFenceCheck.setSelected(false);
+			guardRailFenceCheck.setVisible(false);
+		}
+		if (!available(combineCheck))
+		{
+			combineCheck.setSelected(false);
+			innerRow.setVisible(false);
+		}
+		// (none of the walls' options shown: no room kept for them)
+		wallOptions.setVisible(guardRailFenceCheck.isVisible() || innerRow.isVisible() || wallRow.isVisible());
 		c.insets = new Insets(2, 0, 2, 8);
 		guardRailFenceCheck.setToolTipText("<html>Builds OpenStreetMap's guard rails as the catch fence on them, " + FeaturesImport.format(Barriers.profile(Barriers.GUARD_RAIL_FENCE).height).replaceFirst("\\.0$", "")
 			+ " m high,<br>for a track where OpenStreetMap has the rail but not the fence. Kept in the project.</html>");
@@ -181,9 +194,10 @@ public final class OsmFeaturesDialog extends JDialog
 		String gapStyle = BarrierSides.gapStyle(editorFrame);
 		if (gapStyle == null)
 		{
+			// not shown: TORCS builds every barrier style but a fence as a wall, and a
+			// fence is a barrier too, so the sides keep their barriers
 			gapsCheck.setSelected(false);
-			gapsCheck.setEnabled(false);
-			gapsCheck.setToolTipText("TORCS builds every barrier style but a fence as a wall, and a fence is a barrier too: its sides keep their barriers");
+			gapsCheck.setVisible(false);
 		}
 		else
 		{
@@ -213,6 +227,12 @@ public final class OsmFeaturesDialog extends JDialog
 		});
 		endsCheck.setToolTipText("<html>Splits segments where the barrier nearest the track ends or starts, so the side's width steps there,<br>"
 			+ "across the track, with no barrier along the step (where two overlap, an opening to get on and off the track)</html>");
+		// experimental: not shown without CSR's experimental preference
+		if (!available(endsCheck))
+		{
+			endsCheck.setSelected(false);
+			endsCheck.setVisible(false);
+		}
 		c.gridy = 6;
 		options.add(heightsCheck, c);
 		if (!editorFrame.getVariableBorderWidth())
@@ -539,8 +559,8 @@ public final class OsmFeaturesDialog extends JDialog
 
 	/**
 	 * The options as the project has them (Properties), the ones it doesn't have
-	 * staying as they are. One the track can't have (not shown, or TORCS's gaps) is
-	 * left off, and what's kept for it stays for when it can.
+	 * staying as they are. One the track can't have (not shown) is left off, and
+	 * what's kept for it stays for when it can.
 	 */
 	private void loadOptions()
 	{

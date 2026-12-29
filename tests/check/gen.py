@@ -383,6 +383,38 @@ CASES = [
     # the same, with no barrier on front's right side: trackgen leaves that side out of the terrain's edge
     ('terrain-edge-no-barrier-csr', '--game csr oval/oval.xml', track('oval', raised_oval(
         front_right=side('Right', start=48, end=48, barrier=[text('style', 'no barrier')]), back_right=side('Right', start=30, end=65)))),
+    # geometry an import or an edit gets wrong (regressions): a segment left a few centimetres long by a split
+    ('segment-too-short', SD, track('oval', [straight('front', length=99.98), straight('tiny', length=0.02), curve('turn 1'),
+        straight('back'), curve('turn 2')])),
+    # a side whose outer edge is 6 m above the road 4 m out, all round: a cliff
+    ('side-too-steep-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(*[kind(name, left=crack_side(rise=6))
+        for kind, name in ((straight, 'front'), (curve, 'turn 1'), (straight, 'back'), (curve, 'turn 2'))]))),
+    # a side's width measured to the wrong barrier, or none
+    ('side-too-wide', SD, track('oval', oval(front=straight('front', left=side('Left', 150, 150))))),
+    # front's and back's sides in the infield 0.2 m apart (fences, with no width): trackgen's terrain goes round both
+    # edges as one outline, with a sliver between them it can't fill (an import keeps them 0.3 m apart)
+    ('sides-too-near', SD, track('oval', oval(front=straight('front', right=side('Right', 44.4, 44.4, barrier=[text('style', 'fence')])),
+        back=straight('back', right=side('Right', 44.4, 44.4, barrier=[text('style', 'fence')]))))),
+    # 0.3 m apart
+    ('sides-near-enough', SD, track('oval', oval(front=straight('front', right=side('Right', 44.35, 44.35, barrier=[text('style', 'fence')])),
+        back=straight('back', right=side('Right', 44.35, 44.35, barrier=[text('style', 'fence')]))))),
+    # their sides meeting, as a hairpin's zipper's do (no barrier: trackgen leaves them out of the terrain's outline): not too near
+    ('sides-zipped-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(
+        front=straight('front', right=side('Right', 44.5, 44.5, barrier=[text('style', 'no barrier')])),
+        back=straight('back', right=side('Right', 44.5, 44.5, barrier=[text('style', 'no barrier')]))))),
+    # CSR, experimental: a border is a few metres wide, a run-off wider than a car paved
+    ('border-too-wide-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
+        left=side('Left', border=[num('width', 8, 'm'), text('surface', 'asphalt'), text('style', 'plan')]))),
+        surfaces=[surface('road', 'road.png'), surface('grass', 'grass.png'), surface('curb', 'curb.png'), surface('wall', 'wall.png'),
+            surface('asphalt', 'road.png')])),
+    ('runoff-border-not-paved-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
+        left=side('Left', border=[num('width', 3, 'm'), text('surface', 'grass'), text('style', 'plan')]))))),
+    # the pit side from the pit entry to the exit is the exception; a paved run-off may be wider than a car
+    ('border-wide-pit-side-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front',
+        left=side('Left', border=[num('width', 3, 'm'), text('surface', 'asphalt'), text('style', 'plan')]),
+        right=side('Right', border=[num('width', 8, 'm'), text('surface', 'grass'), text('style', 'plan')]))),
+        surfaces=[surface('road', 'road.png'), surface('grass', 'grass.png'), surface('curb', 'curb.png'), surface('wall', 'wall.png'),
+            surface('asphalt', 'road.png')], pits=pit_section())),
     # grip: a barrier with no grip isn't reported, a road with none is
     ('surface-no-grip', SD, track('oval', surfaces=[grip('road', 'road.png', friction=0), surface('grass', 'grass.png'),
         surface('curb', 'curb.png'), grip('wall', 'wall.png', friction=0)])),

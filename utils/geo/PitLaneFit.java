@@ -199,6 +199,28 @@ public final class PitLaneFit
 	 */
 	public static Result fit(TrackContext context, OsmPits.Proposal p, Imagery.Frame frame, String barriersJson) throws java.io.IOException
 	{
+		return fit(context, p, frame, barriersJson, null);
+	}
+
+	/**
+	 * As fit, with what Check finds after each stage counted for the report: where the
+	 * fit works out the track's shapes anyway (reshape), so counting changes nothing.
+	 *
+	 * @param stages gets the stages and Check's counts (utils.Reports.Stages), or null
+	 */
+	public static Result fit(TrackContext context, OsmPits.Proposal p, Imagery.Frame frame, String barriersJson, utils.Reports.Stages stages)
+		throws java.io.IOException
+	{
+		// a stage done, counted (the track's shapes just worked out)
+		java.util.function.Consumer<String> stage = what -> {
+			if (stages != null)
+			{
+				stages.done(what);
+				stages.count(() -> utils.Reports.found(context));
+			}
+		};
+		if (stages != null)
+			stages.clock();
 		Result r = new Result();
 		if (!context.getVariableBorderWidth())
 			return problem(r, "Fitting the lane needs borders whose width changes along a segment: CSR, with the experimental preference on.");
@@ -224,6 +246,7 @@ public final class PitLaneFit
 			return problem(r, "The segments couldn't be split where the pit buildings start and end.");
 		endPiece.setProfilStepsLength(Math.ceil(formulaLength(endPiece)) + 1);
 		reshape(context);
+		stage.accept("the segments split where the pit buildings start and end");
 		segs = context.getTrackData().getSegments();
 		double[] st = starts(segs);
 		int n = segs.size();
@@ -557,6 +580,7 @@ public final class PitLaneFit
 				r.cuts++;
 			}
 		}
+		stage.accept("the lane, its entry and exit, the pit wall and the rails fitted" + (r.cuts > 0 ? " (sides cut back " + r.cuts + " times so their edges don't cross)" : ""));
 		// away from the stalls, a barrier the side had that the fit moved off where it stood (a wall 20 m out at the foot of a
 		// slope, now at the lane's edge), with no rail at the lane's edge, isn't the lane's: none there (the barriers' import's
 		// own for a side with no barrier beside it), so it isn't built where nothing is
@@ -582,7 +606,10 @@ public final class PitLaneFit
 			r.barriersCleared++;
 		}
 		if (r.barriersCleared > 0)
+		{
 			reshape(context);
+			stage.accept(r.barriersCleared + (r.barriersCleared == 1 ? " barrier" : " barriers") + " the fit moved off where they stood taken out");
+		}
 
 		// the surfaces across the sides fitted, from the ground they're on (OpenStreetMap's surface areas and run-offs, as Import
 		// features gives them): along the stalls the lane's asphalt is the pits', and ground no area covers keeps the side's surface
@@ -614,6 +641,7 @@ public final class PitLaneFit
 				if (!side.strips.isEmpty())
 					r.stripped++;
 			reshape(context);
+			stage.accept("the sides fitted given the ground's surfaces");
 		}
 
 		// the pits
@@ -679,6 +707,7 @@ public final class PitLaneFit
 		if (!Double.isNaN(p.speedLimit))
 			pits.setSpeedLimitValue(p.speedLimit);
 		reshape(context);
+		stage.accept("the pits set (" + count + (count == 1 ? " pit)" : " pits)"));
 
 		r.entry = segs.get(entry).getName();
 		r.exit = segs.get(exit).getName();

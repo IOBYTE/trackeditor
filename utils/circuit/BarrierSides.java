@@ -3276,10 +3276,30 @@ public class BarrierSides
 	 */
 	public static UndoInterface sideHeights(TrackContext trackContext, List<SideRef> sides, Ground ground, int[] count)
 	{
+		return sideHeights(trackContext, sides, java.util.Collections.<SegmentSide> emptySet(), ground, count);
+	}
+
+	/**
+	 * The side heights of the sides, as sideHeights above, the kept sides left as
+	 * they are: not sloped to the runs' heights (taper) even when theirs match the
+	 * sides beyond at both ends, as a hairpin's zipped sides' do (every corner shared).
+	 * The sides beyond them slope to their heights.
+	 *
+	 * @param trackContext the track
+	 * @param sides the sides to give heights, and whether each follows a barrier
+	 * @param kept the sides to leave as they are (not among sides)
+	 * @param ground the ground's height at a place
+	 * @param count gets how many heights were set
+	 * @return the undo step
+	 */
+	public static UndoInterface sideHeights(TrackContext trackContext, List<SideRef> sides, java.util.Collection<SegmentSide> kept, Ground ground,
+		int[] count)
+	{
 		Values.Step step = new Values.Step(trackContext.getTrackData().getSegments(), "giving the sides the ground's heights at the barriers");
 		count[0] = 0;
 		// the sides that may slope to the runs' heights (taper), before any changes
 		java.util.Set<SegmentSide> loose = loose(trackContext);
+		loose.removeAll(kept);
 		// the sides as they are without side heights
 		List<Values> before = new ArrayList<Values>();
 		for (SideRef r : sides)
@@ -3613,6 +3633,134 @@ public class BarrierSides
 	private static final int	UNTANGLE_ROUNDS	= 6;
 
 	/**
+	 * Two parts of the track whose sides' outer edges, as the game builds them, are
+	 * nearer than EDGE_GAP or cross (see tangles): trackgen's terrain goes round them
+	 * as one outline.
+	 */
+	public static final class Tangle
+	{
+		/** which hand: 0 right, 1 left (the game's) */
+		public final int		hand;
+		/** the steps on the road, the first along the lap and the second */
+		public final GameTrack.Seg	first, second;
+		/** their outermost sides' edges: outer start, outer end, inner start, inner end ({x, y} each) */
+		public final double[][]	firstEdge, secondEdge;
+
+		Tangle(int hand, GameTrack.Seg first, GameTrack.Seg second, double[][] firstEdge, double[][] secondEdge)
+		{
+			this.hand = hand;
+			this.first = first;
+			this.second = second;
+			this.firstEdge = firstEdge;
+			this.secondEdge = secondEdge;
+		}
+
+		/** @return whether the two outer edges cross */
+		public boolean crossing()
+		{
+			return java.awt.geom.Line2D.linesIntersect(firstEdge[0][0], firstEdge[0][1], firstEdge[1][0], firstEdge[1][1], secondEdge[0][0], secondEdge[0][1],
+				secondEdge[1][0], secondEdge[1][1]);
+		}
+
+		/** @return how near the two outer edges come (each one's ends to the other), m: 0 when they cross */
+		public double apart()
+		{
+			if (crossing())
+				return 0;
+			double[][] a = firstEdge, b = secondEdge;
+			return Math.min(Math.min(java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1]),
+				java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1])),
+				Math.min(java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[0][0], a[0][1]),
+					java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[1][0], a[1][1])));
+		}
+	}
+
+	/**
+	 * The parts of the track whose sides' outer edges, as the game builds them, are
+	 * nearer than EDGE_GAP or cross, every side with a barrier (an invisible one too)
+	 * but the pit buildings': what untangle pulls apart, and what's left after it.
+	 * Steps fewer than 3 apart, steps in a row whose edges run on about straight,
+	 * and edges going on from one another at a corner they share (a hairpin's zipper
+	 * closed at its mouth) are one part of the outline, not two.
+	 *
+	 * @param g the game's track, as it builds it
+	 * @return the pairs, each hand's in turn (right, then left), along the lap
+	 */
+	public static List<Tangle> tangles(GameTrack g)
+	{
+		List<Tangle> found = new ArrayList<Tangle>();
+		// each hand's sides' outer edges, step by step: outer start, outer end, inner start, inner end
+		for (int hand = 0; hand < 2; hand++)
+		{
+			int side = hand == 1 ? GameTrack.TR_SIDE_LFT : GameTrack.TR_SIDE_RGT;
+			List<double[][]> edges = new ArrayList<double[][]>();
+			List<GameTrack.Seg> mains = new ArrayList<GameTrack.Seg>();
+			List<Integer> at = new ArrayList<Integer>();
+			for (int i = 0; i < g.segs.size(); i++)
+			{
+				GameTrack.Seg m = g.segs.get(i);
+				if (m.barrier[side] == null || m.barrier[side].style == GameTrack.TR_NO_BARRIER || (m.raceInfo & GameTrack.TR_PITBUILD) != 0)
+					continue;
+				GameTrack.Seg o = m;
+				for (int k = 0; k < 4 && o.side(side) != null && o.side(side) != m; k++)
+					o = o.side(side);
+				if (o == m)
+					continue;
+				int os = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SR : GameTrack.TR_SL, oe = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_ER : GameTrack.TR_EL;
+				int is = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SL : GameTrack.TR_SR, ie = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_EL : GameTrack.TR_ER;
+				// (an edge the game can't build, its corners not numbers, is near nothing: none could be pulled for it)
+				if (!(Float.isFinite(o.vertex[os][0]) && Float.isFinite(o.vertex[os][1]) && Float.isFinite(o.vertex[oe][0]) && Float.isFinite(o.vertex[oe][1])))
+					continue;
+				edges.add(new double[][] { { o.vertex[os][0], o.vertex[os][1] }, { o.vertex[oe][0], o.vertex[oe][1] }, { o.vertex[is][0], o.vertex[is][1] },
+					{ o.vertex[ie][0], o.vertex[ie][1] } });
+				mains.add(m);
+				at.add(i);
+			}
+			// each outer edge's box: min x, min y, max x, max y
+			double[][] box = new double[edges.size()][];
+			for (int p = 0; p < edges.size(); p++)
+			{
+				double[][] e = edges.get(p);
+				box[p] = new double[] { Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1]) };
+			}
+			int n = g.segs.size();
+			for (int p = 0; p < edges.size(); p++)
+				for (int q = p + 1; q < edges.size(); q++)
+				{
+					int apart = Math.abs(at.get(p) - at.get(q));
+					if (Math.min(apart, n - apart) < 3)
+						continue;
+					// boxes EDGE_GAP or more apart: the edges are too, and don't cross (quicker than the tests below, which find the same)
+					double dx = Math.max(0, Math.max(box[p][0], box[q][0]) - Math.min(box[p][2], box[q][2]));
+					double dy = Math.max(0, Math.max(box[p][1], box[q][1]) - Math.min(box[p][3], box[q][3]));
+					if (Math.hypot(dx, dy) >= EDGE_GAP)
+						continue;
+					double[][] a = edges.get(p), b = edges.get(q);
+					// steps in a row whose outer edges run on from one to the other about
+					// straight (very short ones, where the track widens all at once, say):
+					// one part of the outline, not two
+					if (at.get(q) - at.get(p) == q - p && runsOn(edges, p, q)
+						&& !java.awt.geom.Line2D.linesIntersect(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1], b[1][0], b[1][1]))
+						continue;
+					// one edge going on from the other's end at a corner they share (a
+					// hairpin's zipper closed at its mouth, the sides in between with no
+					// barrier, which trackgen leaves out of the outline): one part of the
+					// outline too, as long as neither edge comes back near the other
+					if (runsOnAt(a, b) || runsOnAt(b, a))
+						continue;
+					if (java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1]) >= EDGE_GAP
+						&& java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1]) >= EDGE_GAP
+						&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[0][0], a[0][1]) >= EDGE_GAP
+						&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[1][0], a[1][1]) >= EDGE_GAP
+						&& !java.awt.geom.Line2D.linesIntersect(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1], b[1][0], b[1][1]))
+						continue;
+					found.add(new Tangle(hand, mains.get(p), mains.get(q), a, b));
+				}
+		}
+		return found;
+	}
+
+	/**
 	 * CSR (and any game whose trackgen builds terrain): trackgen's terrain goes round
 	 * the track along the sides' outer edges, every side with a barrier (an invisible
 	 * one too), as one outline that mustn't cross itself. Where two parts of the track
@@ -3639,68 +3787,21 @@ public class BarrierSides
 			// the shapes as the sides are now (the game's edges are built from them)
 			reshape(trackContext);
 			GameTrack g = GameTrack.build(trackContext);
-			// each hand's sides' outer edges, step by step: outer start, outer end, inner start, inner end
+			// each pair of parts whose outer edges are too near or cross: the one pulled in
 			Map<String, double[]> pull = new java.util.LinkedHashMap<String, double[]>();
-			for (int hand = 0; hand < 2; hand++)
+			for (Tangle t : tangles(g))
 			{
-				int side = hand == 1 ? GameTrack.TR_SIDE_LFT : GameTrack.TR_SIDE_RGT;
-				List<double[][]> edges = new ArrayList<double[][]>();
-				List<GameTrack.Seg> mains = new ArrayList<GameTrack.Seg>();
-				List<Integer> at = new ArrayList<Integer>();
-				for (int i = 0; i < g.segs.size(); i++)
-				{
-					GameTrack.Seg m = g.segs.get(i);
-					if (m.barrier[side] == null || m.barrier[side].style == GameTrack.TR_NO_BARRIER || (m.raceInfo & GameTrack.TR_PITBUILD) != 0)
-						continue;
-					GameTrack.Seg o = m;
-					for (int k = 0; k < 4 && o.side(side) != null && o.side(side) != m; k++)
-						o = o.side(side);
-					if (o == m)
-						continue;
-					int os = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SR : GameTrack.TR_SL, oe = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_ER : GameTrack.TR_EL;
-					int is = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_SL : GameTrack.TR_SR, ie = side == GameTrack.TR_SIDE_RGT ? GameTrack.TR_EL : GameTrack.TR_ER;
-					edges.add(new double[][] { { o.vertex[os][0], o.vertex[os][1] }, { o.vertex[oe][0], o.vertex[oe][1] }, { o.vertex[is][0], o.vertex[is][1] },
-						{ o.vertex[ie][0], o.vertex[ie][1] } });
-					mains.add(m);
-					at.add(i);
-				}
-				int n = g.segs.size();
-				for (int p = 0; p < edges.size(); p++)
-					for (int q = p + 1; q < edges.size(); q++)
-					{
-						int apart = Math.abs(at.get(p) - at.get(q));
-						if (Math.min(apart, n - apart) < 3)
-							continue;
-						double[][] a = edges.get(p), b = edges.get(q);
-						// steps in a row whose outer edges run on from one to the other about
-						// straight (very short ones, where the track widens all at once, say):
-						// one part of the outline, not two
-						if (at.get(q) - at.get(p) == q - p && runsOn(edges, p, q)
-							&& !java.awt.geom.Line2D.linesIntersect(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1], b[1][0], b[1][1]))
-							continue;
-						// one edge going on from the other's end at a corner they share (a
-						// hairpin's zipper closed at its mouth, the sides in between with no
-						// barrier, which trackgen leaves out of the outline): one part of the
-						// outline too, as long as neither edge comes back near the other
-						if (runsOnAt(a, b) || runsOnAt(b, a))
-							continue;
-						if (java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1]) >= EDGE_GAP
-							&& java.awt.geom.Line2D.ptSegDist(a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1]) >= EDGE_GAP
-							&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[0][0], a[0][1]) >= EDGE_GAP
-							&& java.awt.geom.Line2D.ptSegDist(b[0][0], b[0][1], b[1][0], b[1][1], a[1][0], a[1][1]) >= EDGE_GAP
-							&& !java.awt.geom.Line2D.linesIntersect(a[0][0], a[0][1], a[1][0], a[1][1], b[0][0], b[0][1], b[1][0], b[1][1]))
-							continue;
-						// the one pulled in: an invisible barrier's, else the later
-						boolean pInvisible = mains.get(p).barrier[side].style == GameTrack.TR_INVISIBLE;
-						boolean qInvisible = mains.get(q).barrier[side].style == GameTrack.TR_INVISIBLE;
-						boolean pullP = pInvisible && !qInvisible;
-						double[][] v = pullP ? a : b, o = pullP ? b : a;
-						String key = (pullP ? mains.get(p) : mains.get(q)).name + (hand == 1 ? "|L" : "|R");
-						double need = pullNeeded(v, o);
-						double[] was = pull.get(key);
-						if (need > 0 && (was == null || was[0] < need))
-							pull.put(key, new double[] { need });
-					}
+				int side = t.hand == 1 ? GameTrack.TR_SIDE_LFT : GameTrack.TR_SIDE_RGT;
+				// the one pulled in: an invisible barrier's, else the later
+				boolean pInvisible = t.first.barrier[side].style == GameTrack.TR_INVISIBLE;
+				boolean qInvisible = t.second.barrier[side].style == GameTrack.TR_INVISIBLE;
+				boolean pullP = pInvisible && !qInvisible;
+				double[][] v = pullP ? t.firstEdge : t.secondEdge, o = pullP ? t.secondEdge : t.firstEdge;
+				String key = (pullP ? t.first : t.second).name + (t.hand == 1 ? "|L" : "|R");
+				double need = pullNeeded(v, o);
+				double[] was = pull.get(key);
+				if (need > 0 && (was == null || was[0] < need))
+					pull.put(key, new double[] { need });
 			}
 			if (pull.isEmpty())
 				break;

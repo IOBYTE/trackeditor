@@ -121,9 +121,8 @@ public class TrackEditor
 	}
 
 	/**
-	 * @return when the editor's jar file was created (UTC, ISO 8601, to the second):
-	 *         which build of the editor this is; null when it runs from a class folder
-	 *         or the date can't be read
+	 * @return when the editor was built (UTC, ISO 8601, to the second: EditorJar.created,
+	 *         EditorJar.stamp has the rest of its build stamp); null when it can't be read
 	 */
 	public static String jarCreated()
 	{
@@ -160,6 +159,7 @@ public class TrackEditor
 			// tooltips stay until the mouse leaves: some, like file paths, take a while to read
 			ToolTipManager.sharedInstance().setDismissDelay(Integer.MAX_VALUE);
 			System.out.println("Track editor    : "+Properties.getInstance().version);
+			System.out.println("Build           : "+EditorJar.stamp().line());
 			System.out.println("Java version    : "+System.getProperty("java.version"));
 			System.out.println("OS              : "+System.getProperty("os.name"));
 			System.out.println("OS architecture : "+System.getProperty("os.arch"));
@@ -191,6 +191,8 @@ public class TrackEditor
 			System.setProperty("java.awt.headless", "true");
 
 		File jarFile = codeSource();
+		// run from a class folder (Eclipse): the build stamp is of the sources as they are now
+		EditorJar.startStamp();
 
 		// only relaunch when running from a jar (not from a class directory)
 		if (jarFile.isFile())
@@ -213,6 +215,7 @@ public class TrackEditor
 		if (args.length > 0 && args[0].equals("--version"))
 		{
 			System.out.println("Track editor " + Properties.getInstance().version);
+			System.out.println("Build: " + EditorJar.stamp().line());
 			return;
 		}
 

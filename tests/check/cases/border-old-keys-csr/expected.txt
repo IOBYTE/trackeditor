@@ -1,3 +1,4 @@
+oval/oval.xml: Segment front: on the right, its border is 4.00 m wide of road: a run-off wider than a car (2.00 m) that isn't asphalt or concrete should be a side.
 oval/oval.xml:6: Surfaces/road/color R1, color G1 and color B1 (12 keys in all): Cars Sports Racing doesn't read them; saving keeps them
 oval/oval.xml:135: Main Track/Track Segments/front/Right Border/curb start width: neither the editor nor Cars Sports Racing reads it, so saving removes it
 oval/oval.xml:136: Main Track/Track Segments/front/Right Border/wall start width: neither the editor nor Cars Sports Racing reads it, so saving removes it
@@ -5,5 +6,5 @@ oval/oval.xml:137: Main Track/Track Segments/front/Right Border/wall height: nei
 oval/oval.xml:138: Main Track/Track Segments/front/Right Border/wall start distance: neither the editor nor Cars Sports Racing reads it, so saving removes it
 oval/oval.xml:139: Main Track/Track Segments/front/Right Border/fence height: the editor doesn't read it, so saving removes it, though Cars Sports Racing reads that name
 oval/oval.xml:140: Main Track/Track Segments/front/Right Border/fence start distance: neither the editor nor Cars Sports Racing reads it, so saving removes it
-1 track checked: 7 messages (closure not checked: add --trackgen)
+1 track checked: 8 messages (closure not checked: add --trackgen)
 exit 1

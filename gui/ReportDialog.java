@@ -47,6 +47,8 @@ public final class ReportDialog
 	public static void show(Component parent, String title, Object message, int messageType, String trackPath, String step, String track,
 		Supplier<String> report)
 	{
+		// the run of the chain it's of, as the step ends (Save report may be pressed after the chain)
+		utils.Reports.Run run = utils.Reports.run(step);
 		JLabel saved = new JLabel(" ");
 		saved.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
 		JPanel body = new JPanel(new BorderLayout());
@@ -71,7 +73,7 @@ public final class ReportDialog
 		save.addActionListener(e -> {
 			try
 			{
-				File file = utils.Reports.save(trackPath, step, track, report.get());
+				File file = utils.Reports.save(trackPath, step, track, run, report.get());
 				saved.setText("Saved: " + utils.Reports.NAME + File.separator + file.getName());
 				saved.setToolTipText(file.getAbsolutePath());
 				save.setEnabled(false);
