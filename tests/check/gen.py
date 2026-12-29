@@ -106,6 +106,32 @@ def crack_side(border=None, width=4, rise=1):
         section('Left Border', *(border or [num('width', 0.5, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')])),
         section('Left Barrier', num('width', 0.25, 'm'), num('height', 1, 'm'), text('surface', 'wall'), text('style', 'wall'))]
 
+def raised_side(which, start=None, end=None, start_width=4, end_width=4):
+    """a side 4 m wide (or as wide as given at its ends), its outer edge start and end m up at its ends (None: no height there)"""
+    heights = ([num('start height', start, 'm')] if start is not None else []) + ([num('end height', end, 'm')] if end is not None else [])
+    return [section(which + ' Side', num('start width', start_width, 'm'), num('end width', end_width, 'm'), *heights, text('surface', 'grass')),
+        section(which + ' Border', num('width', 0.5, 'm'), num('height', 0.05, 'm'), text('surface', 'curb'), text('style', 'curb')),
+        section(which + ' Barrier', num('width', 0.25, 'm'), num('height', 1, 'm'), text('surface', 'wall'), text('style', 'wall'))]
+
+# the oval on the earth: its start at 30 N, 97 W, its x axis east (y north), as Imagery.Frame has it
+GEO = section('Georeference', num('latitude', 30, 'deg'), num('longitude', -97, 'deg'), num('altitude', 100, 'm'), num('heading', 90, 'deg'))
+
+def kept_ground(ground=-2):
+    """an import's kept files (the track's source folder): the ground 100 m up under the road (the track's road is at
+    0, so its heights are 100 m lower), and the wall along front's left side's outer edge (y 9.5) from x 10 to 90 with
+    the ground at it ground m off the road's level"""
+    import math
+    ky = 6378137 * math.pi / 180
+    kx = ky * math.cos(math.radians(30))
+    at = lambda x, y: (30 + y / ky, -97 + x / kx)
+    road = ', '.join('[%.7f, %.7f, 100.000]' % at(x, 0) for x in range(5, 100, 10))
+    wall = [at(x, 9.5) for x in range(10, 91, 2)]
+    heights = '{\n"source": "test",\n"credit": "made up for the checker\'s tests",\n"spacing": 2.000,\n"road": [%s],\n"ways": [{"id": 1, "points": [%s]}]\n}\n' % (
+        road, ', '.join('[%.7f, %.7f, %.3f]' % (lat, lon, 100 + ground) for lat, lon in wall))
+    barriers = '{"elements": [{"type": "way", "id": 1, "tags": {"barrier": "wall"}, "geometry": [%s]}]}\n' % ', '.join(
+        '{"lat": %.7f, "lon": %.7f}' % p for p in wall)
+    return {'oval/source/osm_elevations.json': heights, 'oval/source/osm_barriers.json': barriers}
+
 def oval(front=None, turn1=None, back=None, turn2=None):
     return [front or straight('front'), turn1 or curve('turn 1'), back or straight('back'), turn2 or curve('turn 2')]
 
@@ -246,6 +272,40 @@ CASES = [
     ('side-step-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.003, end=4.003))))),
     # a step of 2 cm is meant (a side meeting a barrier, say): not reported
     ('side-step-large-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front', left=side('Left', start=4.02, end=4.02))))),
+    # CSR, experimental: the ground's heights an import kept (Import features with side heights), 2 m below the road
+    # along front's left wall; front's left side is flat, its outer edge at the road's level, 2 m above the ground there
+    ('sides-off-ground-csr', '--game csr --experimental oval/oval.xml', track('oval', root_extra=[GEO]), {'top': kept_ground()}),
+    # the left sides 2 m down at their outer edge, as the import gives them: on the ground
+    ('sides-on-ground-csr', '--game csr --experimental oval/oval.xml', track('oval', oval(front=straight('front', left=raised_side('Left', -2, -2)),
+        turn1=curve('turn 1', left=raised_side('Left', -2, -2)), back=straight('back', left=raised_side('Left', -2, -2)),
+        turn2=curve('turn 2', left=raised_side('Left', -2, -2))), root_extra=[GEO]), {'top': kept_ground()}),
+    # the same as the first without the experimental preference: CSR's side heights aren't checked
+    ('sides-off-ground-not-experimental-csr', '--game csr oval/oval.xml', track('oval', root_extra=[GEO]), {'top': kept_ground()}),
+    # CSR, experimental: the left sides 1.5 m down at their outer edge, but turn 1's three pieces flat where they meet, the
+    # middle one with none: the shape the import's side heights gave a hairpin's zipped sides when it split segments off
+    # the ground before it kept them (a hump in the barrier), and give sides it finds no ground's heights for
+    ('sides-flattened-csr', '--game csr --experimental oval/oval.xml', track('oval', [straight('front', left=raised_side('Left', -1.5, -1.5)),
+        curve('turn 1', arc=60, left=raised_side('Left', -1.5, 0)), curve('turn 1b', arc=60, left=raised_side('Left')),
+        curve('turn 1c', arc=60, left=raised_side('Left', 0, -1.5)), straight('back', left=raised_side('Left', -1.5, -1.5)),
+        curve('turn 2', left=raised_side('Left', -1.5, -1.5))])),
+    # two pieces flat where they meet and no more: the ground can be there (a wall at the road's level); not reported
+    ('sides-flat-where-two-meet-csr', '--game csr --experimental oval/oval.xml', track('oval', [straight('front', left=raised_side('Left', -1.5, -1.5)),
+        curve('turn 1', arc=90, left=raised_side('Left', -1.5, 0)), curve('turn 1b', arc=90, left=raised_side('Left', 0, -1.5)),
+        straight('back', left=raised_side('Left', -1.5, -1.5)), curve('turn 2', left=raised_side('Left', -1.5, -1.5))])),
+    # the same at a hairpin's zipper: its widths there kept to a tenth of a millimetre, as the zipper keeps them
+    ('sides-flat-zipped-csr', '--game csr --experimental oval/oval.xml', track('oval', [straight('front', left=raised_side('Left', -1.5, -1.5)),
+        curve('turn 1', arc=90, left=raised_side('Left', -1.5, 0, end_width=4.0015)), curve('turn 1b', arc=90, left=raised_side('Left', 0, -1.5, start_width=4.0015)),
+        straight('back', left=raised_side('Left', -1.5, -1.5)), curve('turn 2', left=raised_side('Left', -1.5, -1.5))])),
+    # front in three pieces flattened so along its left wall, the ground an import kept 2 m below the road all along
+    ('sides-flattened-off-ground-csr', '--game csr --experimental oval/oval.xml', track('oval', [straight('front', 40, left=raised_side('Left', -2, 0)),
+        straight('front b', 20, left=raised_side('Left')), straight('front c', 40, left=raised_side('Left', 0, -2)),
+        curve('turn 1', left=raised_side('Left', -2, -2)), straight('back', left=raised_side('Left', -2, -2)), curve('turn 2', left=raised_side('Left', -2, -2))],
+        root_extra=[GEO]), {'top': kept_ground()}),
+    # the ground at the road's level all along: flat is where it is (only the pieces' slopes down to front's ends are off it)
+    ('sides-flattened-on-ground-csr', '--game csr --experimental oval/oval.xml', track('oval', [straight('front', 40, left=raised_side('Left', -2, 0)),
+        straight('front b', 20, left=raised_side('Left')), straight('front c', 40, left=raised_side('Left', 0, -2)),
+        curve('turn 1', left=raised_side('Left', -2, -2)), straight('back', left=raised_side('Left', -2, -2)), curve('turn 2', left=raised_side('Left', -2, -2))],
+        root_extra=[GEO]), {'top': kept_ground(0)}),
     # CSR builds a track in doubles when its header asks for it: saving keeps it with the experimental preference on
     ('loader-precision-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     # and without it: the game builds the track with it, so saving keeps it whenever a track has it

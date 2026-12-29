@@ -1,0 +1,3 @@
+oval/oval.xml: Segment front: on the left, its side's outer edge is 2.00 m above the ground at its barrier (at 11.5, 9.5), 11.54 m from the segment's start: the ground as the last Import features with side heights had it (source/osm_elevations.json, as high as the track's road). The import gives a side the ground's heights where it meets its barrier, so the barrier stands on the ground; importing features again with side heights gives this one them where it can (CSR's side heights, experimental).
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

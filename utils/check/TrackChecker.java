@@ -104,6 +104,8 @@ public class TrackChecker
 		// (the game's track, built again for this check)
 		trackBuilt = false;
 		builtTrack = null;
+		keptGroundRead = false;
+		keptGround = null;
 		trackData = trackContext.getTrackData();
 		if (trackData == null)
 			return new java.util.ArrayList<CheckMessage>();
@@ -153,6 +155,8 @@ public class TrackChecker
 		check(null, "side-widths", this::checkSideWidths);
 		check(null, "sides-too-near", this::checkSidesTooNear);
 		check(null, "border-widths", this::checkBorderWidths);
+		check(null, "sides-off-ground", this::checkSidesOffGround);
+		check(null, "flattened-sides", this::checkFlattenedSides);
 		check(null, "profile", this::checkProfile);
 		check(properties("General"), "header", this::checkHeader);
 		check(properties("Georeference"), "georeference", this::checkGeoreference);
@@ -1895,6 +1899,10 @@ public class TrackChecker
 	private utils.circuit.GameTrack	builtTrack;
 	/** whether builtTrack has been built this check */
 	private boolean					trackBuilt;
+	/** the ground's heights at the barriers as the last Import features with side heights had them, for the checks below (keptGround) */
+	private utils.circuit.BarrierSides.Ground	keptGround;
+	/** whether keptGround has been read this check */
+	private boolean					keptGroundRead;
 
 	/** @return the game's track as it builds it (GameTrack.build), once a check; null when it can't be built */
 	private utils.circuit.GameTrack gameTrack()
@@ -1912,6 +1920,29 @@ public class TrackChecker
 			}
 		}
 		return builtTrack;
+	}
+
+	/**
+	 * The ground's heights at the barriers as the last Import features with side
+	 * heights had them (FeaturesImport.keptGround), read once a check.
+	 *
+	 * @return the ground's height at a place; null when there are none
+	 */
+	private utils.circuit.BarrierSides.Ground keptGround()
+	{
+		if (!keptGroundRead)
+		{
+			keptGroundRead = true;
+			try
+			{
+				keptGround = utils.geo.FeaturesImport.keptGround(trackContext);
+			}
+			catch (RuntimeException e)
+			{
+				keptGround = null;
+			}
+		}
+		return keptGround;
 	}
 
 	/** a segment shorter than this is a split or a join gone wrong (a cut a few centimetres from a segment end), m */
@@ -2161,6 +2192,224 @@ public class TrackChecker
 			i = (i + 1) % segments.size();
 		}
 		return names;
+	}
+
+	/** how far a side's outer edge may be above or below the ground at its barrier, m (checkSidesOffGround) */
+	private static final double	SIDE_OFF_GROUND	= 1;
+
+	/**
+	 * CSR, experimental: the sides' outer edges where they meet a barrier one can see,
+	 * against the ground's heights there as the last Import features with side heights
+	 * had them (FeaturesImport.keptGround: the heights it kept in the track's source
+	 * folder, made as high as the track's road is now). The import gives each side the
+	 * ground's heights at its ends, and splits a segment where its side's edge leaves
+	 * the ground between them, so the barrier stands on the ground; a side's edge far
+	 * off it leaves the barrier above the ground or sunk into it. Reported for each
+	 * segment whose outermost side has a step's outer corner more than SIDE_OFF_GROUND
+	 * off the ground: the furthest off once per hand.
+	 */
+	private void checkSidesOffGround()
+	{
+		if (!trackContext.getVariableBorderWidth())
+			return;
+		utils.circuit.BarrierSides.Ground ground = keptGround();
+		utils.circuit.GameTrack track = ground == null ? null : gameTrack();
+		if (track == null || track.segs.isEmpty())
+			return;
+		int n = track.segs.size();
+		// where each segment starts along the track: its first step's start
+		java.util.Map<String, Double> starts = new java.util.HashMap<String, Double>();
+		for (int i = 0; i < n; i++)
+		{
+			String name = String.valueOf(track.segs.get(i).name);
+			if (!starts.containsKey(name) || !name.equals(String.valueOf(track.segs.get((i + n - 1) % n).name)))
+				starts.put(name, (double) track.segs.get(i).lgfromstart);
+		}
+		for (int side = 0; side < 2; side++)
+		{
+			// the furthest off corner of each segment's: how far above the ground, where, how far along the segment
+			java.util.Map<String, double[]> worst = new java.util.LinkedHashMap<String, double[]>();
+			for (utils.circuit.GameTrack.Seg m : track.segs)
+			{
+				utils.circuit.GameTrack.Barrier barrier = m.barrier[side];
+				if (barrier == null || barrier.style == utils.circuit.GameTrack.TR_NO_BARRIER || barrier.style == utils.circuit.GameTrack.TR_INVISIBLE
+					|| !(barrier.height > 0))
+					continue;
+				utils.circuit.GameTrack.Seg o = m;
+				while (o.side(side) != null)
+					o = o.side(side);
+				if (o == m || o.type2 != utils.circuit.GameTrack.TR_RSIDE && o.type2 != utils.circuit.GameTrack.TR_LSIDE)
+					continue;
+				String name = String.valueOf(m.name);
+				for (int e = 0; e < 2; e++)
+				{
+					float[] v = o.vertex[side == 0 ? (e == 0 ? utils.circuit.GameTrack.TR_SR : utils.circuit.GameTrack.TR_ER)
+						: (e == 0 ? utils.circuit.GameTrack.TR_SL : utils.circuit.GameTrack.TR_EL)];
+					if (!Float.isFinite(v[0]) || !Float.isFinite(v[1]) || !Float.isFinite(v[2]))
+						continue;
+					double z = ground.height(v[0], v[1]);
+					if (Double.isNaN(z) || Math.abs(v[2] - z) <= SIDE_OFF_GROUND)
+						continue;
+					double[] was = worst.get(name);
+					if (was == null || Math.abs(v[2] - z) > Math.abs(was[0]))
+						worst.put(name, new double[] { v[2] - z, v[0], v[1], m.lgfromstart + (e == 0 ? 0 : m.length) - starts.get(name) });
+				}
+			}
+			String hand = side == 0 ? "right" : "left";
+			for (java.util.Map.Entry<String, double[]> e : worst.entrySet())
+			{
+				double[] w = e.getValue();
+				Segment segment = trackData.getSegments().getSegmentFromName(e.getKey());
+				report.kind("side-off-ground").append("Segment " + e.getKey() + ": on the " + hand + ", its side's outer edge is " + metres(Math.abs(w[0])) + (w[0] > 0 ? " above" : " below")
+					+ " the ground at its barrier" + String.format(java.util.Locale.US, " (at %.1f, %.1f)", Math.round(w[1] * 10) / 10.0 + 0.0, Math.round(w[2] * 10) / 10.0 + 0.0)
+					+ ", " + metres(Math.max(0, w[3])) + " from the segment's start: the ground as the last Import features with side heights had it ("
+					+ utils.SourceFolder.NAME + "/" + utils.geo.BarrierHeights.SAVED + ", as high as the track's road). The import gives a side the ground's heights where it meets its barrier,"
+					+ " so the barrier stands on the ground; importing features again with side heights gives this one them where it can (CSR's side heights, experimental).\n",
+					segment(segment, side == 0 ? "Right" : "Left"));
+			}
+		}
+	}
+
+	/**
+	 * how far a run of flat sides may be off the line between the sides' heights either
+	 * end of it, and off the ground where they're flat, m (checkFlattenedSides)
+	 */
+	private static final double	FLAT_SIDES	= 0.5;
+
+	/**
+	 * CSR, experimental: a run of segments' sides along a barrier one can see that are
+	 * flat where they meet (their side heights 0 there), the sides either end of it
+	 * raised or lowered: the shape the import's side heights give sides they slope to
+	 * the heights of the sides either way along (BarrierSides.sideHeights' taper), flat
+	 * where they meet and none in the ones between. Raised or lowered at both ends, the
+	 * barrier humps up or dips down to the road's level in between, where the ground
+	 * doesn't. The import gives it sides where it found the ground's heights at neither
+	 * end, and older versions gave it a hairpin's zipped sides when they split segments
+	 * off the ground: told from the file alone by the sides between with none, or by
+	 * the sides' widths where they're flat being a zipper's (zipperWidth). Two sides
+	 * flat where they meet and no more can be the ground's height there (a wall or a
+	 * retaining wall at the road's level), and aren't reported but at a zipper; nor is
+	 * a run whose flat corners are all within FLAT_SIDES of the ground the last Import
+	 * features with side heights had there (keptGround), where there's one. Reported
+	 * for each run whose flat corners are more than FLAT_SIDES off the line between its
+	 * ends' heights (along the track), where its side is wider than nothing.
+	 */
+	private void checkFlattenedSides()
+	{
+		if (!trackContext.getVariableBorderWidth())
+			return;
+		utils.SegmentVector segments = trackData.getSegments();
+		int n = segments.size();
+		if (n < 3)
+			return;
+		// the ground's heights an import kept, and the track as the game builds it for its sides' corners there
+		utils.circuit.BarrierSides.Ground ground = keptGround();
+		utils.circuit.GameTrack track = ground == null ? null : gameTrack();
+		for (int side = 0; side < 2; side++)
+		{
+			boolean right = side == 0;
+			// each segment's outermost side's outer corner where it ends
+			java.util.Map<String, float[]> ends = new java.util.HashMap<String, float[]>();
+			if (track != null)
+				for (utils.circuit.GameTrack.Seg m : track.segs)
+				{
+					utils.circuit.GameTrack.Seg o = m;
+					while (o.side(side) != null)
+						o = o.side(side);
+					if (o != m)
+						ends.put(String.valueOf(m.name), o.vertex[right ? utils.circuit.GameTrack.TR_ER : utils.circuit.GameTrack.TR_EL]);
+				}
+			utils.circuit.GameSides.State[] states = new utils.circuit.GameSides.State[n];
+			utils.circuit.SegmentSide[] sides = new utils.circuit.SegmentSide[n];
+			boolean[] visible = new boolean[n];
+			for (int s = 0; s < n; s++)
+			{
+				Segment segment = segments.get(s);
+				sides[s] = right ? segment.getRight() : segment.getLeft();
+				try
+				{
+					states[s] = utils.circuit.GameSides.of(segment, right, trackContext);
+				}
+				catch (RuntimeException e)
+				{
+					return;
+				}
+				String style = states[s].barrierStyle;
+				visible[s] = style != null && !style.equals("no barrier") && !style.equals(utils.circuit.GameSides.INVISIBLE) && states[s].barrierHeight > 0;
+			}
+			for (int s = 0; s < n; s++)
+			{
+				double a = sides[s].getSideStartHeight();
+				if (!visible[s] || Double.isNaN(a) || a == 0 || sides[s].getSideEndHeight() != 0)
+					continue;
+				// the sides after it flat at their start: none at all, till one that's raised or lowered at its end
+				int last = -1;
+				for (int k = 1; k < n; k++)
+				{
+					int q = (s + k) % n;
+					double start = sides[q].getSideStartHeight(), end = sides[q].getSideEndHeight();
+					if (!visible[q] || !(Double.isNaN(start) || start == 0))
+						break;
+					if (!Double.isNaN(end) && end != 0)
+					{
+						last = q;
+						break;
+					}
+					if (start == 0 || !Double.isNaN(end))
+						break;
+				}
+				if (last < 0)
+					continue;
+				double b = sides[last].getSideEndHeight();
+				int count = (last - s + n) % n + 1;
+				// how far along the run each corner is, the flat ones' height off the line between its
+				// ends, whether its side is wider than nothing at one, its width a zipper's, and the
+				// furthest one's height off the ground (NaN where it isn't known at one)
+				double[] along = new double[count + 1];
+				double off = 0, offGround = 0;
+				boolean wide = false, zipped = false;
+				for (int k = 0; k < count; k++)
+					along[k + 1] = along[k] + Math.max(0, states[(s + k) % n].length);
+				for (int k = 1; k < count; k++)
+				{
+					off = Math.max(off, Math.abs(a + (b - a) * along[k] / Math.max(along[count], 1e-9)));
+					utils.circuit.GameSides.State before = states[(s + k - 1) % n], after = states[(s + k) % n];
+					wide |= before.sideEndWidth > 0.01 || after.sideStartWidth > 0.01;
+					zipped |= zipperWidth(before.sideEndWidth) || zipperWidth(after.sideStartWidth);
+					float[] corner = ends.get(segments.get((s + k - 1) % n).getName());
+					double z = corner == null ? Double.NaN : ground.height(corner[0], corner[1]) - corner[2];
+					offGround = Double.isNaN(z) || Double.isNaN(offGround) ? Double.NaN : Math.abs(z) > Math.abs(offGround) ? z : offGround;
+				}
+				if (off <= FLAT_SIDES || !wide || count < 3 && !zipped || track != null && Math.abs(offGround) <= FLAT_SIDES)
+					continue;
+				String first = segments.get(s).getName(), end = segments.get(last).getName();
+				String flat = count == 2 ? "where " + first + " meets " + end : "from where " + first + " ends to where " + end + " starts";
+				String shape = a < 0 && b < 0 ? ": a hump in the barrier" : a > 0 && b > 0 ? ": a dip in the barrier" : "";
+				report.kind(zipped ? "zipped-sides-flattened" : "sides-flattened").append((count == 2 ? "Segments " + first + " and " + end : "Segments " + first + " to " + end) + ": on the " + (right ? "right" : "left")
+					+ ", the sides along the barrier are flat (side height 0" + (count > 2 ? ", or none" : "") + ") " + flat + ", though " + first + "'s side height at its start is "
+					+ metres(a) + " and " + end + "'s at its end " + metres(b) + ": " + metres(off) + " off the line between them there" + shape
+					+ (track != null && !Double.isNaN(offGround) ? ", " + metres(Math.abs(offGround)) + (offGround > 0 ? " below" : " above") + " the ground as the last Import features with side heights had it ("
+						+ utils.SourceFolder.NAME + "/" + utils.geo.BarrierHeights.SAVED + ")" : "") + ". "
+					+ (zipped ? "They're a hairpin's zipped sides (their widths there a zipper's, to a tenth of a millimetre), as older versions of Import features left them when they split segments off the ground"
+						: "Import features gives sides this shape where it finds none of the ground's heights at the barrier (and older versions did a hairpin's zipped sides when they split segments off the ground)")
+					+ "; importing features again with side heights gives them the ground's heights" + (zipped ? "" : " where it has them") + " (CSR's side heights, experimental).\n",
+					segment(segments.get(s), right ? "Right" : "Left"));
+			}
+		}
+	}
+
+	/**
+	 * Whether a side's width is a hairpin's zipper's: kept to a tenth of a millimetre,
+	 * where the features import keeps every other side's to a centimetre
+	 * (BarrierSides.Change.exact).
+	 *
+	 * @param width the width, m
+	 * @return whether it's a zipper's
+	 */
+	private static boolean zipperWidth(double width)
+	{
+		double cm = width * 100;
+		return !Double.isNaN(cm) && !Double.isInfinite(cm) && Math.abs(cm - Math.rint(cm)) > 1e-6;
 	}
 
 	/** @return the triangle's height at (x, y) when it's inside it, away from its edges; NaN otherwise */

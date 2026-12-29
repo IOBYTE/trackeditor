@@ -2990,6 +2990,171 @@ public final class FeaturesImport
 		}
 	}
 
+	/** how far a kept point under the road may be from the middle of the road as the track has it now, m (keptRoad) */
+	private static final double	KEPT_ROAD_NEAR	= 5;
+
+	/**
+	 * The road's height at each of the kept heights' points under the road (the ones
+	 * roadPoints chose at the import that kept them), as the track has it now: at the
+	 * middle of the road nearest the point, along the step there as the game builds it
+	 * (from the middle of its start to the middle of its end); NaN for a point further
+	 * than KEPT_ROAD_NEAR from it, which ground leaves out.
+	 */
+	private void keptRoad()
+	{
+		int n = heights.road.size();
+		roadZ = new double[n];
+		java.util.Arrays.fill(roadZ, Double.NaN);
+		utils.circuit.GameTrack track = utils.circuit.GameTrack.build(context);
+		if (track == null)
+			return;
+		for (int i = 0; i < n; i++)
+		{
+			double[] xy = frame.xy(heights.road.get(i)[0], heights.road.get(i)[1]);
+			double best = KEPT_ROAD_NEAR * KEPT_ROAD_NEAR;
+			for (utils.circuit.GameTrack.Seg m : track.segs)
+			{
+				float[] sl = m.vertex[utils.circuit.GameTrack.TR_SL], sr = m.vertex[utils.circuit.GameTrack.TR_SR];
+				float[] el = m.vertex[utils.circuit.GameTrack.TR_EL], er = m.vertex[utils.circuit.GameTrack.TR_ER];
+				double ax = (sl[0] + sr[0]) / 2.0, ay = (sl[1] + sr[1]) / 2.0, az = (sl[2] + sr[2]) / 2.0;
+				double dx = (el[0] + er[0]) / 2.0 - ax, dy = (el[1] + er[1]) / 2.0 - ay, dz = (el[2] + er[2]) / 2.0 - az, lg = dx * dx + dy * dy;
+				double t = lg > 0 ? Math.max(0, Math.min(1, ((xy[0] - ax) * dx + (xy[1] - ay) * dy) / lg)) : 0;
+				double ex = ax + dx * t - xy[0], ey = ay + dy * t - xy[1], d = ex * ex + ey * ey;
+				if (d < best)
+				{
+					best = d;
+					roadZ[i] = az + dz * t;
+				}
+			}
+		}
+	}
+
+	/**
+	 * The ground's heights at the barriers as the last import with side heights had
+	 * them, for the track checker (the sides' outer edges against them): the heights
+	 * it kept in the track's source folder (BarrierHeights.SAVED) along the barriers
+	 * it kept there (SAVED; read again only when they've changed: Kept), the walls
+	 * near the road at its level as the project's options have them (Properties, as
+	 * the dialog loads them; where the project keeps none, the dialog's first ones),
+	 * made as high as the track is now (ground, with the road's height at the kept
+	 * points under it as the track has it now: keptRoad).
+	 *
+	 * @param context the track
+	 * @return the ground's height at a place in the editor's frame, NaN where no
+	 *         barrier with heights is near; null when the track can't have side
+	 *         heights (CSR, experimental), isn't placed on the earth (its
+	 *         Georeference), or the heights or the barriers aren't kept
+	 */
+	public static BarrierSides.Ground keptGround(TrackContext context)
+	{
+		Georeference geo = context.getTrackData().getGeoreference();
+		if (!context.getVariableBorderWidth() || Double.isNaN(geo.getLatitude()) || Double.isNaN(geo.getLongitude()) || Double.isNaN(geo.getHeading()))
+			return null;
+		Settings settings = new Settings(context);
+		// (the sides have the ground's heights: the import that kept them had side heights on)
+		settings.heights = true;
+		Properties p = Properties.getInstance();
+		if (p.getBarrierWalls() != null)
+			settings.walls = p.getBarrierWalls();
+		if (p.getBarrierWallLevel() != null)
+			settings.wallLevel = p.getBarrierWallLevel();
+		if (!Double.isNaN(p.getBarrierWallLevelNear()))
+			settings.wallNear = p.getBarrierWallLevelNear();
+		if (!Double.isNaN(p.getBarrierWallLevelOff()))
+			settings.wallOff = p.getBarrierWallLevelOff();
+		// (no host: reading the kept files and working out the ground tell it nothing)
+		FeaturesImport features = new FeaturesImport(context, null, settings);
+		Kept files = Kept.read(features.heightsFile(), features.savedFile(), features);
+		if (files == null)
+			return null;
+		features.heights = files.heights;
+		features.barriers = files.barriers;
+		features.structures = files.structures;
+		features.keptRoad();
+		return features.ground();
+	}
+
+	/**
+	 * The kept files keptGround read last: the ground's heights along the barriers,
+	 * and the barriers' download's barriers and structures (what ground works the
+	 * ground out from), and which files they were. Check reads them after each stage
+	 * of an import, the same files each time but when the import writes them again.
+	 */
+	private static final class Kept
+	{
+		/** the last read (read) */
+		private static Kept					last;
+		/** the lock for last */
+		private static final Object			LOCK	= new Object();
+
+		/** the files: each one's path, length and when it was written */
+		private final String				files;
+		/** the ground's heights along the barriers */
+		private final BarrierHeights		heights;
+		/** the download's barriers */
+		private final List<Barriers.Barrier>	barriers;
+		/** the download's tunnels and bridges */
+		private final List<Barriers.Structure>	structures;
+
+		/**
+		 * What the kept files have.
+		 *
+		 * @param files the files: each one's path, length and when it was written
+		 * @param heights the ground's heights along the barriers
+		 * @param barriers the download's barriers
+		 * @param structures the download's tunnels and bridges
+		 */
+		private Kept(String files, BarrierHeights heights, List<Barriers.Barrier> barriers, List<Barriers.Structure> structures)
+		{
+			this.files = files;
+			this.heights = heights;
+			this.barriers = barriers;
+			this.structures = structures;
+		}
+
+		/**
+		 * Reads the kept files, or gives the last read when they're the same.
+		 *
+		 * @param heightsFile the ground's heights along the barriers (BarrierHeights.SAVED)
+		 * @param barriersFile the barriers' download (SAVED)
+		 * @param features the import, for your barrier types (barrierTypes)
+		 * @return what they have, read again only when one of them (or your barrier
+		 *         types' file) has changed since the last; null when one isn't there or
+		 *         can't be read
+		 */
+		static Kept read(File heightsFile, File barriersFile, FeaturesImport features)
+		{
+			if (heightsFile == null || !heightsFile.isFile() || barriersFile == null || !barriersFile.isFile())
+				return null;
+			File types = utils.SourceFolder.file(Properties.getInstance().getPath(), utils.geo.BarrierTypes.SAVED);
+			StringBuilder key = new StringBuilder();
+			for (File f : new File[] { heightsFile, barriersFile, types })
+				key.append(f == null ? "-" : f.getAbsolutePath() + "\t" + f.length() + "\t" + f.lastModified()).append('\n');
+			synchronized (LOCK)
+			{
+				if (last != null && last.files.equals(key.toString()))
+					return last;
+			}
+			BarrierHeights heights = BarrierHeights.read(heightsFile);
+			if (heights == null)
+				return null;
+			try
+			{
+				String json = new String(Files.readAllBytes(barriersFile.toPath()), StandardCharsets.UTF_8);
+				Kept read = new Kept(key.toString(), heights, Barriers.parse(json, features.barrierTypes()), Barriers.parseStructures(json));
+				synchronized (LOCK)
+				{
+					last = read;
+				}
+				return read;
+			}
+			catch (IOException | RuntimeException e)
+			{
+				return null;
+			}
+		}
+	}
+
 	/** how far the ground's heights were moved to be the track's, m, and from how many road points (see ground) */
 	private double	groundOffset	= Double.NaN;
 	private int		groundPoints;
@@ -3059,7 +3224,7 @@ public final class FeaturesImport
 		List<Double> differences = new ArrayList<Double>();
 		if (roadZ != null && heights.road.size() == roadZ.length)
 			for (int i = 0; i < roadZ.length; i++)
-				if (!Double.isNaN(heights.road.get(i)[2]))
+				if (!Double.isNaN(heights.road.get(i)[2]) && !Double.isNaN(roadZ[i]))
 					differences.add(roadZ[i] - heights.road.get(i)[2]);
 		double offset;
 		if (!differences.isEmpty())

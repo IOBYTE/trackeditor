@@ -1,0 +1,3 @@
+oval/oval.xml: Segments turn 1 to turn 1c: on the left, the sides along the barrier are flat (side height 0, or none) from where turn 1 ends to where turn 1c starts, though turn 1's side height at its start is -1.50 m and turn 1c's at its end -1.50 m: 1.50 m off the line between them there: a hump in the barrier. Import features gives sides this shape where it finds none of the ground's heights at the barrier (and older versions did a hairpin's zipped sides when they split segments off the ground); importing features again with side heights gives them the ground's heights where it has them (CSR's side heights, experimental).
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

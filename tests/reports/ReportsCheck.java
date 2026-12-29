@@ -174,7 +174,7 @@ public class ReportsCheck
 		java.util.Set<String> groups = new java.util.HashSet<String>(java.util.Arrays.asList("files", "sections", "heights", "surfaces", "objects", "terrain",
 			"env-map", "lights", "graphic", "graphic-3d", "menu-images", "pits", "cameras", "segments", "borders", "track-width", "width-jumps",
 			"curb-tapers", "strips", "crossings", "terrain-edges", "cracks", "seam-steps", "overlaps", "short-segments", "side-slopes", "side-widths",
-			"sides-too-near", "no-barrier", "border-widths", "profile", "header", "georeference", "unused-keys", "numbers"));
+			"sides-too-near", "no-barrier", "border-widths", "sides-off-ground", "flattened-sides", "profile", "header", "georeference", "unused-keys", "numbers"));
 		java.util.regex.Pattern kind = java.util.regex.Pattern.compile("[a-z0-9]+(-[a-z0-9]+){0,4}");
 		try
 		{
