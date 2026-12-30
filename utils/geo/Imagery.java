@@ -1635,6 +1635,16 @@ public final class Imagery
 
 	/** the addresses used (a test can point them elsewhere) */
 	public static String	usgsNaip	= "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
+	/**
+	 * USDA's own service of its NAIP orthophotos: each state's latest flight, a year
+	 * or more before USGS's has it; none outside the contiguous states
+	 */
+	public static String	usdaNaip		= "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/exportImage";
+	/**
+	 * Sonoma County's 2025 orthophotos by EagleView, 6 inch (CC BY-SA 3.0 US: credited,
+	 * and what's made from them shared under the same license)
+	 */
+	public static String	sonomaCounty2025	= "https://socogis.sonomacounty.ca.gov/image2/rest/services/Rasters/Ortho_SoCo_EagleView_2025_WM/ImageServer/exportImage";
 	public static String	stratMapCentralTexas	= "https://imagery.geographic.texas.gov/server/rest/services/StratMap/StratMap21_NCCIR_CapArea_Brazos_Kerr/ImageServer/exportImage";
 	public static String	pdokTiles	= "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=Actueel_orthoHR"
 		+ "&STYLE=&FORMAT=image/jpeg&tileMatrixSet=EPSG:3857&tileMatrix={z}&tileRow={y}&tileCol={x}";
@@ -1755,10 +1765,18 @@ public final class Imagery
 			ohioOsip, (lat, lon) -> ElevationSource.inside(lat, lon, OHIO)).clears());
 		list.add(new Export("VBMP orthophoto, most recent, 15 to 30 cm (Virginia)", "Virginia Geographic Information Network (VGIN): VBMP orthoimagery",
 			0.15, virginiaVbmp, (lat, lon) -> ElevationSource.inside(lat, lon, VIRGINIA)).clears());
-		// NAIP is flown at 30 cm in some states (Connecticut, Massachusetts, Ohio, Oregon,
-		// Florida: Lime Rock, Palmer, Mid-Ohio, Portland, Daytona, Sebring) and 60 cm in
-		// others; its catalog says which, but takes seconds to answer, or fails. So 30
-		// cm everywhere: 60 cm imagery comes at twice its pixels across, no more detail
+		// a county's own, finer than NAIP: Sonoma (Sonoma Raceway)
+		list.add(new Export("Sonoma County orthophoto 2025, 15 cm (California)", "EagleView, County of Sonoma: 2025 aerial imagery (CC BY-SA 3.0 US)",
+			0.15, sonomaCounty2025, "&bandIds=0,1,2", (lat, lon) -> ElevationSource.inside(lat, lon, SONOMA_COUNTY)).clears());
+		// NAIP is flown at 30 cm in some states and years and 60 cm in others; its catalogs
+		// say which, but USGS's takes seconds to answer, or fails. So 30 cm everywhere: 60
+		// cm imagery comes at twice its pixels across, no more detail.
+		// USDA's own service first: its flights are newer (2024 and 2025, when USGS's were
+		// 2019 to 2023), and in Georgia (Road Atlanta, Atlanta Motorsports Park, Roebling
+		// Road) 30 cm where USGS's are 60. In Oregon (Portland) it's the other way round
+		list.add(new Export("USDA NAIP, latest, 30 to 60 cm (contiguous United States)", "USDA Farm Production and Conservation: NAIP imagery (public domain)",
+			0.3, usdaNaip, "&bandIds=0,1,2", (lat, lon) -> EdgeHeights.covers(lat, lon) && lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66)
+				.clears().fallsBack());
 		list.add(new Export("USGS NAIP, 30 to 60 cm (United States)", "USDA NAIP / USGS The National Map: Orthoimagery (public domain)", 0.3, usgsNaip,
 			(lat, lon) -> EdgeHeights.covers(lat, lon)).formerly("USGS NAIP, about 1 m (United States)"));
 		// Belgium's regions, before the Netherlands (whose rough box takes in Flanders)
@@ -1892,6 +1910,12 @@ public final class Imagery
 	private static final double[][]	NEW_YORK	= { { 42.00, -79.77 }, { 42.00, -75.35 }, { 41.35, -74.70 }, { 41.00, -73.90 }, { 40.50, -74.26 },
 		{ 40.48, -73.90 }, { 40.55, -71.85 }, { 41.20, -71.85 }, { 41.10, -73.73 }, { 42.05, -73.49 }, { 42.75, -73.27 }, { 43.60, -73.25 },
 		{ 45.02, -73.34 }, { 45.02, -74.70 }, { 44.00, -76.40 }, { 43.60, -79.10 }, { 42.80, -79.00 }, { 42.50, -79.77 } };
+
+	/** Sonoma County, California, roughly (latitude, longitude) */
+	private static final double[][]	SONOMA_COUNTY	= { { 38.77, -123.54 }, { 38.80, -123.36 }, { 38.85, -123.08 }, { 38.85, -122.82 },
+		{ 38.67, -122.63 }, { 38.52, -122.55 }, { 38.35, -122.45 }, { 38.25, -122.38 }, { 38.16, -122.35 }, { 38.07, -122.40 },
+		{ 38.10, -122.50 }, { 38.18, -122.58 }, { 38.25, -122.73 }, { 38.32, -122.90 }, { 38.24, -122.98 }, { 38.30, -123.07 },
+		{ 38.50, -123.27 } };
 
 	/** Ohio, roughly (latitude, longitude) */
 	private static final double[][]	OHIO	= { { 41.98, -84.82 }, { 41.72, -83.45 }, { 41.50, -82.70 }, { 41.50, -81.70 }, { 41.98, -80.52 },

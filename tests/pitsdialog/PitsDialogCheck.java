@@ -146,10 +146,12 @@ public class PitsDialogCheck
 			step(step);
 		}
 		dump("end");
-		Files.write(out.toPath(), output.toString().getBytes(StandardCharsets.UTF_8));
+		// the dialog's messages have the system's line ends (on Windows, \r\n): the same everywhere
+		String written = output.toString().replace("\r", "");
+		Files.write(out.toPath(), written.getBytes(StandardCharsets.UTF_8));
 		int result = 0;
 		if (args.length > 3 && new File(args[3]).isFile())
-			result = compare(new String(Files.readAllBytes(new File(args[3]).toPath()), StandardCharsets.UTF_8), output.toString(), name);
+			result = compare(new String(Files.readAllBytes(new File(args[3]).toPath()), StandardCharsets.UTF_8), written, name);
 		delete(data);
 		System.exit(result);
 	}

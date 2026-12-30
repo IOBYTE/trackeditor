@@ -69,7 +69,7 @@ public class ImageSectionCheck
 				"NAIP: its finest pixels 0.3 m, asked for at first; a command file naming it as it was (about 1 m) still finds it",
 				naip == null ? "no NAIP" : naip.resolution + " m, " + job.resolution(naip, 50) + " m at first; " + old.problems + " " + old.source);
 			// the regions' own sources: each the first at a track in it, before the wider ones
-			// round it (NAIP, France's, Sentinel-2's newest year); Misano's from AGEA's where
+			// round it (USDA's NAIP, France's, Sentinel-2's newest year); Misano's from AGEA's where
 			// Emilia-Romagna's own 2022 flight has none (the sources after it, in turn)
 			String firsts = "";
 			Object[][] tracks = { { 49.32971, 8.57428, "LGL DOP20" }, { 50.33083, 6.94206, "LVermGeo DOP20" }, { 51.53432, 13.93212, "LGB DOP20" },
@@ -77,7 +77,8 @@ public class ImageSectionCheck
 				{ 43.99938, 11.37236, "Regione Toscana" }, { 41.92672, -73.37983, "CT ECO" }, { 42.23609, -72.24402, "MassGIS" },
 				{ 42.33638, -76.92505, "NYS orthophoto" }, { 40.68901, -82.63636, "OSIP" }, { 36.56245, -79.20635, "VBMP" },
 				{ 45.30431, -76.67128, "Ontario Imagery" }, { 46.18757, -74.61144, "MRNF" }, { 45.50485, -73.52991, "MRNF" },
-				{ 48.58, 7.75, "IGN BD ORTHO" }, { 34.14594, -83.81493, "USGS NAIP" }, { 51.79863, 9.05485, "Geobasis NRW" },
+				{ 48.58, 7.75, "IGN BD ORTHO" }, { 34.14594, -83.81493, "USDA NAIP" }, { 38.16155, -122.45535, "Sonoma County" },
+				{ 38.29714, -122.28553, "USDA NAIP" }, { 21.30694, -157.85833, "USGS NAIP" }, { 51.79863, 9.05485, "Geobasis NRW" },
 				{ 48.05462, 17.56486, "GK\u00da orthophotomosaic" }, { 60.88101, 26.47908, "NLS orthophoto" }, { -23.70182, -46.69692, "PMSP" },
 				{ -34.69025, -58.45303, "GCBA" }, { 50.43693, 5.97013, "SPW" }, { 47.22213, 14.76432, "basemap.at" },
 				{ 47.58677, 19.25355, "Sentinel-2 cloudless 2025" }, { 52.83058, -1.37479, "Sentinel-2 cloudless 2025" } };
@@ -95,6 +96,10 @@ public class ImageSectionCheck
 			if (agea < 0 || !all.get(agea).name.contains("AGEA 2023"))
 				firsts += " Misano's next: " + (agea < 0 ? "none" : all.get(agea).name);
 			check(firsts.isEmpty(), "the regions' own sources first at their tracks (" + tracks.length + "), Misano's next AGEA's 2023", firsts);
+			// USGS's NAIP next after USDA's: it's what fills in where that has none, or doesn't answer
+			int usda = all.indexOf(Imagery.best(34.14594, -83.81493));
+			check(usda >= 0 && usda + 1 < all.size() && all.get(usda + 1).equals(naip),
+				"USGS's NAIP is the next source after USDA's", usda < 0 ? "none" : all.get(usda).name + ", then " + all.get(usda + 1).name);
 			// the world's sources (Sentinel-2's years) saved as background-sentinel2.jpg, the others as background.jpg
 			String files = "";
 			for (Imagery.Source s : all)

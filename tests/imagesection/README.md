@@ -16,17 +16,21 @@ user's own image with each of its coordinates. It fails when:
   coordinates with another source, a margin or pixels out of range, or a name it
   doesn't know;
 - a section with no values doesn't leave them as the dialog has them at first;
-- NAIP's finest pixels aren't 0.3 m, or aren't what Get image asks for at first (NAIP
-  is flown at 30 cm in some states, 60 cm in others), or a section naming it as it
-  was before ("USGS NAIP, about 1 m (United States)") doesn't find it.
+- USGS's NAIP isn't the next source after USDA's (it's what fills in where USDA's
+  has none, or doesn't answer);
+- USGS's NAIP's finest pixels aren't 0.3 m, or aren't what Get image asks for at
+  first (NAIP is flown at 30 cm in some states, 60 cm in others), or a section
+  naming it as it was before ("USGS NAIP, about 1 m (United States)") doesn't find
+  it.
 - A region's own source isn't the first at a track in it (Hockenheim, the
   Nuerburgring, the Lausitzring, the Sachsenring, Imola, Mugello, Lime Rock, Palmer,
-  Watkins Glen, Mid-Ohio, VIR, Calabogie, Mont-Tremblant, Gilles Villeneuve, Bilster
-  Berg, the Slovakia Ring, the KymiRing, Interlagos, the Autodromo Oscar y Juan
-  Galvez, Spa, the Red Bull Ring), before the wider sources round it; or a place
-  outside them (Strasbourg, Road Atlanta, the Hungaroring, Donington) gets one other
-  than France's, NAIP and Sentinel-2's newest year; or at Misano, where
-  Emilia-Romagna's own 2022 flight has no image, the next source isn't AGEA's 2023.
+  Watkins Glen, Mid-Ohio, VIR, Sonoma, Calabogie, Mont-Tremblant, Gilles Villeneuve,
+  Bilster Berg, the Slovakia Ring, the KymiRing, Interlagos, the Autodromo Oscar y
+  Juan Galvez, Spa, the Red Bull Ring), before the wider sources round it; or a place
+  outside them (Strasbourg, Road Atlanta, Napa, Honolulu, the Hungaroring, Donington)
+  gets one other than France's, USDA's NAIP (USGS's in Hawaii, where USDA's has none)
+  and Sentinel-2's newest year; or at Misano, where Emilia-Romagna's own 2022 flight
+  has no image, the next source isn't AGEA's 2023.
 - The world's sources (Sentinel-2's years, two of them) aren't saved as
   `background-sentinel2.jpg` at first, or another source isn't saved as
   `background.jpg`.
