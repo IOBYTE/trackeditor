@@ -2,9 +2,20 @@
 
 `run.sh path/to/trackeditor.jar path/to/track-folder` runs the import's hairpin
 zippers on a track, as importing OpenStreetMap's features does (zip, split and join
-segments, until the zippers need no more), and checks what they give:
+segments, until the zippers need no more), and checks what they give. It splits the
+segments as the import does (`SegmentCuts.split`, the largest cut first): split any
+other way, the segment ends land where the import's don't, and a track the import
+saved needs cuts again here that it never needed there.
 
 - the zippers settle within the import's rounds, and none fails;
+- with `--settled`, the track as it is needs nothing from them: the first round asks
+  for no cut and no join. A track an import has just saved must pass this. One that
+  doesn't shows the zippers giving another answer on the track they made than they
+  gave while making it (they don't come out the same when the import is run again),
+  or the import stopping before they settled;
+- no side in a zipped hairpin narrowed where it reaches its curve's centre by the
+  import's last step (`RoadSurface.capSidesAtCentres`): that would move a corner the
+  other leg shares, leaving a gap between them;
 - in each zipped hairpin, no hole in its sides (closed on a 5 cm grid: a hole joined
   to the outside by a crack is still one), no two sides overlapping by more than
   0.01 m², and no T joint (a side's corner on another side's edge, more than 1 cm
@@ -20,7 +31,8 @@ segments, until the zippers need no more), and checks what they give:
   (splitting and joining change the steps, not the curves);
 - no checker warning more than `expected/<track folder>.txt` lists. That list leaves
   out places, numbers and segment names, which change, and the "not found" messages
-  for surfaces and textures, which come from running outside the game's folders.
+  for surfaces and textures, which come from running outside the game's folders. A
+  track with no list has its warnings not compared.
 
 The track folder needs the track's XML (named as the folder) and
 `source/osm_barriers.json`, and `source/invisible_barriers.json` if it has drawn
@@ -28,7 +40,10 @@ invisible barriers. The import's other steps (road widths, kerbs, run-off, side
 heights fitted along the barriers, untangling) aren't run: only the barrier plan, the
 zippers and the sides' heights, on the track as it is. The sides' heights are given as
 the import gives them (the ground's at the barriers and seams), then the corners where
-the sides meet are levelled (`BarrierSides.levelSharedCorners`). Last, the seams are
+the sides meet are levelled (`BarrierSides.levelSharedCorners`), and the sides that
+reach past their curves' centres are stopped short of them, as the import's last step
+does (`RoadSurface.capSidesAtCentres`: the zippers' corners must come through it
+unmoved). Last, the seams are
 checked again without the ground's heights: every side's heights cleared and the
 corners levelled again, as the import does with its side heights option off or no
 elevation data (with the old 3 m levelling limit, the Algarve's seams failed this by up
@@ -36,6 +51,14 @@ to 9 m).
 
 `run.sh ... --update` writes the expected warnings again from this run. Review the
 change first: a warning that wasn't expected is what the test is for.
+
+`settled.sh path/to/trackeditor.jar path/to/project-folder [path/to/import.txt]`
+imports a track project again from its `source` folder, as its `import.txt` has it
+(or the one given, with its project folder replaced: one that doesn't download the
+heights, say, to run it with no network), into a folder of its own, then runs
+`run.sh ... --settled` on the track that import saved. It shows what the import's
+zippers did, from its features report. The project's own files aren't changed. The
+import takes a few minutes.
 
 `expected/aut-dromo-internacional-do-algarve.txt` is the Algarve circuit's warnings
 with the seams aligned, before their sides were given the ground's heights

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Runs the hairpin zippers on a track as the import does and checks their seams
 # (see SeamCheck.java and README.md).
-#   run.sh path/to/trackeditor.jar path/to/track-folder            check it
-#   run.sh path/to/trackeditor.jar path/to/track-folder --update   write its expected warnings again
+#   run.sh path/to/trackeditor.jar path/to/track-folder             check it
+#   run.sh path/to/trackeditor.jar path/to/track-folder --update    write its expected warnings again
+#   run.sh path/to/trackeditor.jar path/to/track-folder --settled   and check the zippers need nothing
+#                                                                   (a track an import saved)
+# A track with no expected/<track folder>.txt has its warnings not compared.
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 track=$(cd "$2" && pwd)
-update=${3:-}
+shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 # the editor's jar and the libraries next to it
 sep=":"
@@ -24,5 +27,9 @@ classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
 javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/SeamCheck.java")" || exit 2
 expected="$here/expected/$(basename "$track").txt"
-java -cp "$(native "$classes")$sep$cp" utils.circuit.SeamCheck "$(native "$track")" "$(native "$expected")" $update 2>&1 | grep -v "^Picked up "
+case " $* " in
+*" --update "*) expected=$(native "$expected") ;;
+*) if [ -f "$expected" ]; then expected=$(native "$expected"); else expected=-; fi ;;
+esac
+java -cp "$(native "$classes")$sep$cp" utils.circuit.SeamCheck "$(native "$track")" "$expected" "$@" 2>&1 | grep -v "^Picked up "
 exit "${PIPESTATUS[0]}"

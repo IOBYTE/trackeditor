@@ -1687,7 +1687,7 @@ public class BarrierSides
 			for (int step = 0; step < segment.nbSteps; step++)
 			{
 				int o = step * stride;
-				double lg = stepLength(p, o), middle = along + lg / 2;
+				double lg = Segment.stepLength(p, o), middle = along + lg / 2;
 				edges.add(new double[] { p[o + Segment.TRACK_START_LEFT].x, p[o + Segment.TRACK_START_LEFT].y, p[o + Segment.TRACK_END_LEFT].x,
 					p[o + Segment.TRACK_END_LEFT].y, middle, 0, (p[o + Segment.TRACK_START_LEFT].z + p[o + Segment.TRACK_END_LEFT].z) / 2 });
 				edges.add(new double[] { p[o + Segment.TRACK_START_RIGHT].x, p[o + Segment.TRACK_START_RIGHT].y, p[o + Segment.TRACK_END_RIGHT].x,
@@ -1697,16 +1697,6 @@ public class BarrierSides
 		}
 		alongStart[segments.size()] = along;
 		return edges.toArray(new double[0][]);
-	}
-
-	/** @return how long the step from point o is, along the road's middle, m */
-	private static double stepLength(Point3D[] p, int o)
-	{
-		double sx = (p[o + Segment.TRACK_START_LEFT].x + p[o + Segment.TRACK_START_RIGHT].x) / 2;
-		double sy = (p[o + Segment.TRACK_START_LEFT].y + p[o + Segment.TRACK_START_RIGHT].y) / 2;
-		double ex = (p[o + Segment.TRACK_END_LEFT].x + p[o + Segment.TRACK_END_RIGHT].x) / 2;
-		double ey = (p[o + Segment.TRACK_END_LEFT].y + p[o + Segment.TRACK_END_RIGHT].y) / 2;
-		return Math.hypot(ex - sx, ey - sy);
 	}
 
 	/** how far along the track a barrier may be from the side looking for it and still be its, besides its distance out, m */
@@ -1892,7 +1882,7 @@ public class BarrierSides
 		{
 			double[] a = xy(p[step * stride + INNER_START[hand]]), b = xy(p[step * stride + INNER_END[hand]]);
 			double dx = b[0] - a[0], dy = b[1] - a[1], lg = Math.hypot(dx, dy);
-			double middle = stepLength(p, step * stride);
+			double middle = Segment.stepLength(p, step * stride);
 			if (lg < 1e-9)
 			{
 				along += middle;
@@ -3766,14 +3756,18 @@ public class BarrierSides
 	 * one too), as one outline that mustn't cross itself. Where two parts of the track
 	 * end on one barrier from either side, or on barriers that close, their edges can
 	 * cross or touch (each side's width is fitted to the barrier on its own): one of
-	 * them is pulled in till they're EDGE_GAP apart, an invisible barrier's side (the
-	 * other part has the wall there, see shared) before one with a barrier, else the
-	 * one later along the lap. The edges are the game's (GameTrack), as trackgen has them.
+	 * them is pulled in till they're EDGE_GAP apart: a hairpin zipper's side last (its
+	 * corners are the other leg's too: pulled in, it leaves a sliver between them),
+	 * then an invisible barrier's side (the other part has the wall there, see shared)
+	 * before one with a barrier, else the one later along the lap. The edges are the
+	 * game's (GameTrack), as trackgen has them.
 	 *
 	 * @param count set to how many sides were pulled in, and (count[1]) the most, cm
+	 * @param zipped the sides a hairpin's zipper gave their widths (Zipper.Result.zipped):
+	 *            segment name, then |L or |R
 	 * @return the undo step, or null when none was pulled in
 	 */
-	public static UndoInterface untangle(TrackContext trackContext, int[] count)
+	public static UndoInterface untangle(TrackContext trackContext, int[] count, java.util.Set<String> zipped)
 	{
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		Values.Step step = new Values.Step(segments, "keeping two parts of the track's sides apart for trackgen's terrain");
@@ -3792,10 +3786,13 @@ public class BarrierSides
 			for (Tangle t : tangles(g))
 			{
 				int side = t.hand == 1 ? GameTrack.TR_SIDE_LFT : GameTrack.TR_SIDE_RGT;
-				// the one pulled in: an invisible barrier's, else the later
+				// the one pulled in: one a zipper didn't give its widths, then an invisible
+				// barrier's, else the later
+				String suffix = t.hand == 1 ? "|L" : "|R";
+				boolean pZipped = zipped.contains(t.first.name + suffix), qZipped = zipped.contains(t.second.name + suffix);
 				boolean pInvisible = t.first.barrier[side].style == GameTrack.TR_INVISIBLE;
 				boolean qInvisible = t.second.barrier[side].style == GameTrack.TR_INVISIBLE;
-				boolean pullP = pInvisible && !qInvisible;
+				boolean pullP = pZipped != qZipped ? qZipped : pInvisible && !qInvisible;
 				double[][] v = pullP ? t.firstEdge : t.secondEdge, o = pullP ? t.secondEdge : t.firstEdge;
 				String key = (pullP ? t.first : t.second).name + (t.hand == 1 ? "|L" : "|R");
 				double need = pullNeeded(v, o);

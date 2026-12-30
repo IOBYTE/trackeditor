@@ -115,6 +115,15 @@ public class SegmentCuts
 	 * segment across that (SegmentJoiner), so no short segment is left; the lap's
 	 * start stays, and an end this split made.
 	 *
+	 * Where along a segment a cut is: the track is measured along the middle of the
+	 * road, step by step (BarrierSides' and Zipper's along), which runs off the centre
+	 * line wherever the road's two half widths change unevenly, while the segment is
+	 * split by how far along its centre line (SegmentSplitter). So the cut is found in
+	 * the step it's in, and that far through the step, as the game's steps are even
+	 * along the centre line: on an arc whose left half widens 4 m, measured as a
+	 * fraction of the whole segment it lands up to a quarter of a metre off the line
+	 * the zipper put it on.
+	 *
 	 * @param cuts where, m along the track, largest first (see cuts)
 	 * @param starts where along the track each segment starts, as the cuts were
 	 *        measured (the plan they're from)
@@ -131,6 +140,10 @@ public class SegmentCuts
 		// them; a segment split already ends at that cut now
 		int lastSegment = -1;
 		double lastCut = 0;
+		// the segment being cut's steps as the cuts were measured on them (before its first
+		// split), and how far along its centre line the last cut in it was (0 to 1)
+		double[] steps = null;
+		double lastT = 1;
 		for (int c = 0; c < cuts.size(); c++)
 		{
 			double a = cuts.get(c);
@@ -139,7 +152,13 @@ public class SegmentCuts
 				s = -s - 2;
 			Segment shape = segments.get(s);
 			double end = s == lastSegment ? lastCut : starts[s + 1];
-			double t = (a - starts[s]) / (end - starts[s]);
+			if (s != lastSegment)
+			{
+				steps = steps(shape);
+				lastT = 1;
+			}
+			// (by its steps; with none known, by the along measure, as before)
+			double t = steps != null ? centreFraction(steps, a - starts[s]) / lastT : (a - starts[s]) / (end - starts[s]);
 			int moveEnd = 0;
 			if (features.contains(a))
 			{
@@ -161,6 +180,8 @@ public class SegmentCuts
 			result.split++;
 			lastSegment = s;
 			lastCut = a;
+			if (steps != null)
+				lastT *= t;
 			if (moveEnd > 0)
 			{
 				// the piece from the feature to the old end joins the segment after
@@ -190,7 +211,9 @@ public class SegmentCuts
 					undo.add(rename);
 					result.moved++;
 					// the joined segment is where the one before was, and ends at the feature
+					// (its steps not the ones the cuts were measured on)
 					lastSegment = s - 1;
+					steps = null;
 				}
 			}
 		}
@@ -199,5 +222,49 @@ public class SegmentCuts
 			// what's measured on them is what importing again measures; undone with them
 			undo.add(plugin.torcs.RoundTrip.normalizeStep(trackContext));
 		return result;
+	}
+
+	/**
+	 * @return how far along the road's middle each of the segment's steps ends, m (as
+	 *         the along measure has them: Segment.stepLength); null when its steps aren't
+	 *         worked out
+	 */
+	private static double[] steps(Segment segment)
+	{
+		Point3D[] p = segment.getPoints();
+		int n = segment.nbSteps;
+		if (p == null || n <= 0 || p.length % n != 0 || p.length / n <= Segment.TRACK_START_RIGHT)
+			return null;
+		int stride = p.length / n;
+		double[] ends = new double[n];
+		double along = 0;
+		for (int k = 0; k < n; k++)
+		{
+			along += Segment.stepLength(p, k * stride);
+			ends[k] = along;
+		}
+		return ends;
+	}
+
+	/**
+	 * @param steps how far along the road's middle each step ends (see steps)
+	 * @param along how far along the road's middle from the segment's start
+	 * @return how far along its centre line that is, 0 to 1: the step it's in, and as
+	 *         far through it
+	 */
+	private static double centreFraction(double[] steps, double along)
+	{
+		int n = steps.length;
+		for (int k = 0; k < n; k++)
+		{
+			double from = k == 0 ? 0 : steps[k - 1];
+			if (along <= steps[k] || k == n - 1)
+			{
+				double lg = steps[k] - from;
+				double f = lg > 0 ? Math.max(0, Math.min(1, (along - from) / lg)) : 0;
+				return (k + f) / n;
+			}
+		}
+		return 1;
 	}
 }

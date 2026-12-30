@@ -3861,6 +3861,8 @@ public final class FeaturesImport
 		// segment ends, the sides matched again, until they need none, then their sides
 		// given the zippers' widths
 		int zipped = 0, zips = 0, zipSplits = 0, zipJoins = 0;
+		// the sides the zippers gave their widths (for untangle: pulled in last)
+		java.util.Set<String> zippedSides = new java.util.HashSet<String>();
 		if (context.getVariableBorderWidth() && options.positions())
 		{
 			utils.circuit.Zipper.Result zip = null;
@@ -3910,6 +3912,7 @@ public final class FeaturesImport
 			{
 				// the zippers that need no more cuts (the others' sides as matched)
 				zipped = utils.circuit.Zipper.apply(context, plan, zip);
+				zippedSides.addAll(zip.zipped);
 				zips = zip.ready;
 				for (double[] f : zip.failed)
 					unfinished.add("the hairpin " + hand(f[0]) + " " + stretch(f[1], f[2])
@@ -3967,7 +3970,7 @@ public final class FeaturesImport
 			host.refresh();
 			count();
 			host.progress("Keeping the sides of two parts of the track apart for trackgen's terrain...");
-			utils.undo.UndoInterface step = BarrierSides.untangle(context, untangled);
+			utils.undo.UndoInterface step = BarrierSides.untangle(context, untangled, zippedSides);
 			if (step != null)
 				undo.add(step);
 			if (step != null && untangled[0] > 0)

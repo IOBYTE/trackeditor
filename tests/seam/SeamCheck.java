@@ -34,15 +34,27 @@ import utils.geo.InvisibleBarriers;
  * heights, one for each leg (the sides' heights given as the import gives them, the
  * ground taken as the road's heights spread round it, and the corners where the
  * sides meet levelled; and again with no ground heights, only levelled); and a checker warning more than
- * expected (as the zippers left it last time: see --update).
+ * expected (as the zippers left it last time: see --update). With --settled, also on
+ * the zippers needing anything at all the first time round: a track an import saved is
+ * as its zippers left it, and importing it again, or zipping it again, must change
+ * nothing (a corner worked out from segment ends a zipper made, not from the road, moves
+ * the next time).
+ *
+ * The segments are split as the import splits them (SegmentCuts.split: the step a cut
+ * is in, and as far through it; the pieces as the file has them), so the zippers here
+ * settle where the import's do: split its own way, a cut landed a few mm off the line
+ * it was for, and the zipper asked for it again, a cut too near an end to be made.
  *
  * The import's other steps (road widths, kerbs, run-off) aren't run: only the
- * barrier plan and the zippers, on the track as it is.
+ * barrier plan and the zippers, on the track as it is, then the sides stopped at
+ * their curves' centres as the import's last step stops them (so a zipper's corners
+ * it moves are caught too).
  *
  * Arguments: the track's folder (its XML, and source/osm_barriers.json, with
  * source/invisible_barriers.json if there is one), the file of the checker's
  * warnings expected after (each with how many, its places and segments' names left
- * out), and --update to write that file again instead of comparing with it.
+ * out; - for none: the warnings aren't compared), then --update to write that file
+ * again instead of comparing with it, or --settled.
  */
 public class SeamCheck
 {
@@ -94,14 +106,19 @@ public class SeamCheck
 		// the ground, as the track was built on it: its road's and sides' corners' heights
 		BarrierSides.Ground ground = ground(t);
 		List<String> steepBefore = steep(t);
-		File expected = new File(args[1]);
-		boolean update = args.length > 2 && args[2].equals("--update");
+		File expected = args[1].equals("-") ? null : new File(args[1]);
+		List<String> options = Arrays.asList(args).subList(2, args.length);
+		boolean update = options.contains("--update"), wantSettled = options.contains("--settled");
+		if (update && expected == null)
+			throw new IllegalArgumentException("--update needs the expected warnings' file, not -");
 
 		// the zippers' rounds
 		BarrierSides.Plan plan = plan(t);
 		Zipper.Result zip = null;
 		int splits = 0, joins = 0, segments = t.getTrackData().getSegments().size(), rounds = 0;
 		boolean settled = false;
+		// (what the zippers asked for the first time round)
+		List<Double> firstCuts = null, firstJoins = null;
 		for (int round = 0; round < ROUNDS; round++)
 		{
 			rounds = round + 1;
@@ -112,6 +129,11 @@ public class SeamCheck
 				if (p.length >= 2)
 					zl.add(new BarrierSides.Line(BarrierSides.gapStyle(t), BarrierSides.INVISIBLE_KIND, Double.NaN, 0, p));
 			zip = Zipper.zip(t, plan, zl, zip, round == ROUNDS - 1);
+			if (firstCuts == null)
+			{
+				firstCuts = new ArrayList<Double>(zip.cuts);
+				firstJoins = new ArrayList<Double>(zip.joins);
+			}
 			if (zip.cuts.isEmpty() && zip.joins.isEmpty())
 			{
 				settled = true;
@@ -135,9 +157,46 @@ public class SeamCheck
 		// and the corners where the sides meet at one height, as the import then does
 		BarrierSides.levelSharedCorners(t, new int[1]);
 		refresh(t);
-		System.out.printf(Locale.US, "%d zippers, %d sides zipped; segments %d -> %d (%d split, %d joined), %d round%s%n", zip.regions.size(), zipped, segments,
-			t.getTrackData().getSegments().size(), splits, joins, rounds, rounds == 1 ? "" : "s");
-		check(settled && zip.failed.isEmpty(), "the zippers settle", settled ? zip.failed.size() + " failed" : "still cutting or joining after " + ROUNDS + " rounds");
+		// and the sides that reach past their curves' centres stopped short of them, as the
+		// import's last step does: none of the zippers' (it would move a corner the other
+		// leg shares)
+		SegmentVector segs = t.getTrackData().getSegments();
+		double[][] widthsBefore = new double[segs.size()][];
+		for (int s = 0; s < segs.size(); s++)
+		{
+			Segment segment = segs.get(s);
+			widthsBefore[s] = new double[] { GameSides.of(segment, false, t).sideStartWidth, GameSides.of(segment, false, t).sideEndWidth,
+				GameSides.of(segment, true, t).sideStartWidth, GameSides.of(segment, true, t).sideEndWidth };
+		}
+		int[] capped = new int[1];
+		RoadSurface.capSidesAtCentres(t, capped);
+		refresh(t);
+		double[] alongCapped = alongs(t);
+		List<String> zippedCapped = new ArrayList<String>();
+		for (int s = 0; s < segs.size(); s++)
+			for (int hand = 0; hand < 2; hand++)
+			{
+				GameSides.State st = GameSides.of(segs.get(s), hand == 1, t);
+				if (st.sideStartWidth == widthsBefore[s][hand * 2] && st.sideEndWidth == widthsBefore[s][hand * 2 + 1])
+					continue;
+				for (double[] region : zip.regions)
+					if ((int) region[0] == hand && alongCapped[s] < region[2] - 1e-6 && alongCapped[s + 1] > region[1] + 1e-6)
+					{
+						zippedCapped.add(String.format(Locale.US, "%s %s %.2f..%.2f m wide, was %.2f..%.2f", segs.get(s).getName(), hand == 1 ? "right" : "left", st.sideStartWidth,
+							st.sideEndWidth, widthsBefore[s][hand * 2], widthsBefore[s][hand * 2 + 1]));
+						break;
+					}
+			}
+		System.out.printf(Locale.US, "%d zippers, %d sides zipped; segments %d -> %d (%d split, %d joined), %d round%s; %d side%s stopped at %s curve's centre%n", zip.regions.size(), zipped,
+			segments, t.getTrackData().getSegments().size(), splits, joins, rounds, rounds == 1 ? "" : "s", capped[0], capped[0] == 1 ? "" : "s", capped[0] == 1 ? "its" : "their");
+		List<String> failedAt = new ArrayList<String>();
+		for (double[] f : zip.failed)
+			failedAt.add(String.format(Locale.US, "the %s one %.0f-%.0f m", f[0] == 1 ? "right" : "left", f[1], f[2]));
+		check(settled && zip.failed.isEmpty(), "the zippers settle", settled ? zip.failed.size() + " failed: " + String.join(", ", failedAt) : "still cutting or joining after " + ROUNDS + " rounds");
+		if (wantSettled)
+			check(firstCuts.isEmpty() && firstJoins.isEmpty(), "the track as saved needs nothing from the zippers",
+				firstCuts.size() + " cut" + (firstCuts.size() == 1 ? "" : "s") + " at " + places(firstCuts) + ", " + firstJoins.size() + " join" + (firstJoins.size() == 1 ? "" : "s") + " at " + places(firstJoins));
+		check(zippedCapped.isEmpty(), "no zipped side narrowed at its curve's centre", zippedCapped.size() + ": " + String.join("; ", zippedCapped));
 
 		// the zipped hairpins' sides
 		double[] along = alongs(t);
@@ -151,7 +210,9 @@ public class SeamCheck
 		check(steepAfter.isEmpty(), "no side steeper than " + Math.round(STEEP * 100) + "% that wasn't before", String.join("; ", steepAfter));
 
 		Map<String, Integer> after = warnings(t);
-		if (update)
+		if (expected == null)
+			System.out.println("--      the checker's warnings not compared (no expected file)");
+		else if (update)
 		{
 			List<String> out = new ArrayList<String>();
 			for (Map.Entry<String, Integer> e : new java.util.TreeMap<String, Integer>(after).entrySet())
@@ -247,23 +308,9 @@ public class SeamCheck
 				continue;
 			cuts.add(x);
 		}
+		// (largest first, split as the import splits them)
 		Collections.reverse(cuts);
-		utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(t);
-		int split = 0, lastS = -1;
-		double lastCut = 0;
-		for (double c : cuts)
-		{
-			int k = Arrays.binarySearch(st, c);
-			if (k < 0)
-				k = -k - 2;
-			double end = k == lastS ? lastCut : st[k + 1];
-			if (splitter.splitAtFraction(sv.get(k), (c - st[k]) / (end - st[k])) != null)
-			{
-				split++;
-				lastS = k;
-				lastCut = c;
-			}
-		}
+		int split = SegmentCuts.split(t, cuts, st, new ArrayList<Double>(), new utils.undo.UndoGroup()).split;
 		refresh(t);
 		int joined = 0;
 		for (Segment next : after)
@@ -273,6 +320,17 @@ public class SeamCheck
 				joined++;
 		}
 		return new int[] { split, joined };
+	}
+
+	/** @return where along the track, m: the first few, and how many more */
+	static String places(List<Double> along)
+	{
+		List<String> out = new ArrayList<String>();
+		for (int i = 0; i < along.size() && i < 8; i++)
+			out.add(String.format(Locale.US, "%.2f", along.get(i)));
+		if (along.size() > 8)
+			out.add("and " + (along.size() - 8) + " more");
+		return along.isEmpty() ? "-" : String.join(", ", out);
 	}
 
 	/** @return how far along the track each segment starts, as the plan measures it */

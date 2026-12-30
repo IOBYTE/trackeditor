@@ -470,6 +470,32 @@ public class Segment implements Cloneable
 		return false;
 	}
 
+	/**
+	 * @return how long the step from point o is along the road's middle, m: the measure
+	 *         along the track the barrier plan, the road's surfaces, the zippers and the
+	 *         cuts share. From its two ends' middles round the arc the road turns through
+	 *         there (the angle between its two ends' lines across), not straight between
+	 *         them: a straight line is shorter, by more the longer the step, so a segment
+	 *         split into more steps measured longer than it did whole, and the track after
+	 *         each split moved along by up to a few mm (2 cm past an Algarve import's
+	 *         zippers), one round's distances not the next's. On an arc the road's middle
+	 *         is (its half widths the same along it), the pieces' steps now add up to the
+	 *         whole's exactly.
+	 */
+	public static double stepLength(Point3D[] p, int o)
+	{
+		double sx = (p[o + TRACK_START_LEFT].x + p[o + TRACK_START_RIGHT].x) / 2;
+		double sy = (p[o + TRACK_START_LEFT].y + p[o + TRACK_START_RIGHT].y) / 2;
+		double ex = (p[o + TRACK_END_LEFT].x + p[o + TRACK_END_RIGHT].x) / 2;
+		double ey = (p[o + TRACK_END_LEFT].y + p[o + TRACK_END_RIGHT].y) / 2;
+		double chord = Math.hypot(ex - sx, ey - sy);
+		// the turn: between the lines across at the step's two ends
+		double ax = p[o + TRACK_START_LEFT].x - p[o + TRACK_START_RIGHT].x, ay = p[o + TRACK_START_LEFT].y - p[o + TRACK_START_RIGHT].y;
+		double bx = p[o + TRACK_END_LEFT].x - p[o + TRACK_END_RIGHT].x, by = p[o + TRACK_END_LEFT].y - p[o + TRACK_END_RIGHT].y;
+		double half = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) / 2;
+		return half > 1e-9 && half < Math.PI / 2 ? chord * half / Math.sin(half) : chord;
+	}
+
 	public static double trackSpline(double p0, double p1, double t0, double t1, double t)
 	{
 	    double t2, t3;

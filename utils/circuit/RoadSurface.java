@@ -386,7 +386,7 @@ public final class RoadSurface
 				continue;
 			int stride = p.length / steps;
 			for (int k = 0; k < steps; k++)
-				along += stepLength(p, k * stride);
+				along += Segment.stepLength(p, k * stride);
 		}
 		plan.alongStart[count] = along;
 		plan.hasKerbOutline = kerbOutline != null && !kerbOutline.isEmpty() || edgeSplines != null;
@@ -448,7 +448,7 @@ public final class RoadSurface
 				Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
 				Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
 				Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
-				double middle = stepLength(p, o);
+				double middle = Segment.stepLength(p, o);
 				double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
 				int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
 				// the samples along the step, and at the segment's very start and end
@@ -871,15 +871,53 @@ public final class RoadSurface
 	}
 
 	/** how far short of a curve's centre a border on its inside ends, m */
-	private static final double	CENTRE_GAP	= 0.1;
+	private static final double	CENTRE_GAP		= 0.1;
+	/**
+	 * how far short of a curve's centre a side on its inside ends (its barrier, if it has
+	 * a width, inside that), m: as far short as a hairpin zipper's sides end round its
+	 * nose (Zipper's TIP_SHORT), so the corners they share there stay shared
+	 */
+	public static final double	SIDE_CENTRE_GAP	= 0.02;
+	/** how much wider than its room a side may be and be left as it is, m: the widths a zipper writes are rounded to a tenth of a millimetre */
+	private static final double	ROOM_SLACK		= 0.0001;
 
 	/**
-	 * Sides on the inside of a curve made no wider than to reach CENTRE_GAP short of
-	 * its centre (with the border inside them and the barrier's width): past it the
-	 * game folds the side and its barrier over. At an end two segments share, the
-	 * least room of both, so the corner stays one. The last step of the barrier
-	 * import, whatever made the side that wide (a barrier beyond the centre, a
-	 * zipper's lines meeting past it).
+	 * How wide a side may be, at a place along its segment, before it reaches its
+	 * curve's centre (where the game folds it over): the curve's radius there less the
+	 * road's half width, the border and the barrier's width, each straight between the
+	 * segment's ends; unlimited where the segment isn't a curve to the side's hand.
+	 *
+	 * @param segment the segment
+	 * @param state its side's state there (GameSides.of)
+	 * @param right whether the side is the right one
+	 * @param frac how far along the segment, 0 (its start) to 1 (its end)
+	 * @return how wide, m (not rounded; it may be less than 0); infinite where the
+	 *         segment isn't a curve to that hand
+	 */
+	private static double sideRoom(TrackContext trackContext, Segment segment, GameSides.State state, boolean right, double frac)
+	{
+		if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
+			return Double.POSITIVE_INFINITY;
+		Curve curve = (Curve) segment;
+		double[] widths = segment.getValidMainWidths(trackContext);
+		double half = widths[right ? 1 : 0] + (widths[right ? 3 : 2] - widths[right ? 1 : 0]) * frac;
+		double radius = curve.getRadiusStart() + (curve.getValidRadiusEnd() - curve.getRadiusStart()) * frac;
+		double startBorder = Double.isNaN(state.borderStartWidth) ? 0 : state.borderStartWidth;
+		double endBorder = Double.isNaN(state.borderEndWidth) ? 0 : state.borderEndWidth;
+		double barrier = Double.isNaN(state.barrierWidth) ? 0 : state.barrierWidth;
+		return radius - half - (startBorder + (endBorder - startBorder) * frac) - barrier;
+	}
+
+	/**
+	 * Sides on the inside of a curve made no wider than their room (sideRoom) less
+	 * SIDE_CENTRE_GAP: past the centre the game folds the side and its barrier over.
+	 * At an end where two segments' sides share their corner (as wide there), the
+	 * least room of both, so the corner stays one; where they step, each its own. A
+	 * side as wide as that, or a hair wider (ROOM_SLACK: a zipper's corners round a
+	 * hairpin's nose), is left as it is, so the corners a zipper shares with the other
+	 * leg stay shared; one narrowed is made it rounded down to the centimetre. The
+	 * last step of the barrier import, whatever made the side that wide (a barrier
+	 * beyond the centre).
 	 *
 	 * @param count set to how many sides were narrowed
 	 * @return the undo step, null when nothing changed
@@ -896,40 +934,34 @@ public final class RoadSurface
 			GameSides.State state = GameSides.first(right, trackContext);
 			for (int s = 0; s < n; s++)
 				states[s] = state = GameSides.next(state, segments.get(s), right, trackContext);
-			// the room at each segment's start (the end of the one before)
-			double[] room = new double[n];
-			for (int c = 0; c < n; c++)
+			// each side's room at its start and end, not rounded
+			double[] startRoom = new double[n], endRoom = new double[n];
+			for (int s = 0; s < n; s++)
 			{
-				room[c] = Double.POSITIVE_INFINITY;
-				for (int k = 0; k < 2; k++)
-				{
-					int s = k == 0 ? c : (c - 1 + n) % n;
-					Segment segment = segments.get(s);
-					if (!(segment instanceof Curve) || right != segment.getType().equals("rgt"))
-						continue;
-					Curve curve = (Curve) segment;
-					double[] widths = segment.getValidMainWidths(trackContext);
-					GameSides.State st = states[s];
-					double half = k == 0 ? widths[right ? 1 : 0] : widths[right ? 3 : 2];
-					double radius = k == 0 ? curve.getRadiusStart() : curve.getValidRadiusEnd();
-					double border = k == 0 ? st.borderStartWidth : st.borderEndWidth;
-					double barrier = Double.isNaN(st.barrierWidth) ? 0 : st.barrierWidth;
-					double r = radius - half - (Double.isNaN(border) ? 0 : border) - barrier - CENTRE_GAP;
-					room[c] = Math.min(room[c], Math.max(0, Math.floor(r * 100) / 100));
-				}
+				GameSides.State st = states[s];
+				startRoom[s] = sideRoom(trackContext, segments.get(s), st, right, 0) - SIDE_CENTRE_GAP;
+				endRoom[s] = sideRoom(trackContext, segments.get(s), st, right, 1) - SIDE_CENTRE_GAP;
 			}
+			// at each segment's start, whether its side shares its corner with the one
+			// before's end (as wide there): then both the least room of the two
+			boolean[] shared = new boolean[n];
+			for (int c = 0; c < n; c++)
+				shared[c] = Math.abs(states[c].sideStartWidth - states[(c - 1 + n) % n].sideEndWidth) <= ROOM_SLACK;
 			for (int s = 0; s < n; s++)
 			{
 				GameSides.State st = states[s];
 				double start = st.sideStartWidth, end = st.sideEndWidth;
-				double capStart = room[s], capEnd = room[(s + 1) % n];
-				if (!(start > capStart) && !(end > capEnd))
+				int next = (s + 1) % n;
+				double capStart = shared[s] ? Math.min(startRoom[s], endRoom[(s - 1 + n) % n]) : startRoom[s];
+				double capEnd = shared[next] ? Math.min(endRoom[s], startRoom[next]) : endRoom[s];
+				boolean narrowStart = start > capStart + ROOM_SLACK, narrowEnd = end > capEnd + ROOM_SLACK;
+				if (!narrowStart && !narrowEnd)
 					continue;
 				Segment segment = segments.get(s);
 				SegmentSide side = right ? segment.getRight() : segment.getLeft();
 				step.before(segment);
-				side.setSideStartWidth(Math.min(start, capStart));
-				side.setSideEndWidth(Math.min(end, capEnd));
+				side.setSideStartWidth(narrowStart ? Math.max(0, Math.floor(capStart * 100) / 100) : start);
+				side.setSideEndWidth(narrowEnd ? Math.max(0, Math.floor(capEnd * 100) / 100) : end);
 				count[0]++;
 			}
 		}
@@ -1254,7 +1286,7 @@ public final class RoadSurface
 				Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
 				Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
 				Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
-				double middle = stepLength(p, o);
+				double middle = Segment.stepLength(p, o);
 				double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
 				int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
 				for (int j = 0; j < n; j++)
@@ -1328,16 +1360,6 @@ public final class RoadSurface
 			if (best != null)
 				plan.runoffs.add(new SideSurface(segments.get(s), right, best, with / (double) all));
 		}
-	}
-
-	/** @return how long the step from point o is, along the road's middle, m */
-	private static double stepLength(Point3D[] p, int o)
-	{
-		double sx = (p[o + Segment.TRACK_START_LEFT].x + p[o + Segment.TRACK_START_RIGHT].x) / 2;
-		double sy = (p[o + Segment.TRACK_START_LEFT].y + p[o + Segment.TRACK_START_RIGHT].y) / 2;
-		double ex = (p[o + Segment.TRACK_END_LEFT].x + p[o + Segment.TRACK_END_RIGHT].x) / 2;
-		double ey = (p[o + Segment.TRACK_END_LEFT].y + p[o + Segment.TRACK_END_RIGHT].y) / 2;
-		return Math.hypot(ex - sx, ey - sy);
 	}
 
 	/**
@@ -1528,7 +1550,7 @@ public final class RoadSurface
 				Point3D b = p[o + (right ? Segment.TRACK_END_RIGHT : Segment.TRACK_END_LEFT)];
 				Point3D oa = p[o + (right ? Segment.TRACK_START_LEFT : Segment.TRACK_START_RIGHT)];
 				Point3D ob = p[o + (right ? Segment.TRACK_END_LEFT : Segment.TRACK_END_RIGHT)];
-				double middle = stepLength(p, o);
+				double middle = Segment.stepLength(p, o);
 				double dx = b.x - a.x, dy = b.y - a.y, lg = Math.hypot(dx, dy);
 				int n = (int) Math.max(1, Math.ceil(lg / SAMPLE));
 				for (int j = 0; j < n; j++)
