@@ -206,6 +206,7 @@ set(_JAVA_SRC
       utils/circuit/ObjShapeTerrain.java
       utils/circuit/ObjectData.java
       utils/circuit/ObjectMap.java
+      utils/circuit/PitGenerator.java
       utils/circuit/PitLengths.java
       utils/circuit/Pits.java
       utils/circuit/Point3D.java

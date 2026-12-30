@@ -144,6 +144,64 @@ public class PitLengths
 			wrap(offset + pitsLength, trackLength), wrap(offset + pitsLength + exitLength, trackLength), count);
 	}
 
+	/**
+	 * Where the start line is in the pits, when the pit boxes after it wouldn't
+	 * line up with the pits: trackgen starts the pit side's texture again at the
+	 * line, so they only do when it's a whole number of pits from the first pit (of
+	 * the buildings; of the pits in TORCS). The buildings (the pits in TORCS) can be
+	 * moved earlier or later by what's left over, whichever moves them less and
+	 * still fits: the buildings in the pits, before the pit end.
+	 *
+	 * @param positions where the lengths put the pits' parts (positions)
+	 * @param torcs whether the game is TORCS
+	 * @param pitLength how long a pit is, m
+	 * @param trackLength how long the track is, m
+	 * @return where the line is, and how far to move the buildings (the pits in
+	 *         TORCS); null when the line isn't in the pits or the boxes line up
+	 */
+	public LineUp lineUp(Positions positions, boolean torcs, double pitLength, double trackLength)
+	{
+		// the first pit, and how far the start line is from it
+		double first = torcs ? positions.pitStart : positions.buildingsStart;
+		double toLine = first == 0 ? 0 : trackLength - first;
+		double rest = toLine % pitLength;
+		if (toLine >= positions.count * pitLength - 0.005 || rest < 0.005 || pitLength - rest < 0.005)
+			return null;
+
+		// earlier or later, whichever moves them less and still fits
+		double earlier = pitLength - rest, later = rest;
+		double buildings = buildings(torcs);
+		boolean canEarlier = torcs || buildings - earlier >= -0.005;
+		boolean canLater = torcs || buildings + later + positions.count * pitLength <= pitsLength - 0.01;
+		double shift = canLater && (later <= earlier || !canEarlier) ? later : canEarlier ? -earlier : Double.NaN;
+		return new LineUp(toLine, rest, shift);
+	}
+
+	/** Where the start line is in the pits, when the pit boxes after it wouldn't line up (lineUp) */
+	public static class LineUp
+	{
+		/** how far the start line is from the first pit, m */
+		public final double	toLine;
+		/** how far it is past a whole number of pits, m */
+		public final double	rest;
+		/** how far to move the buildings (the pits in TORCS) so it's a whole number of pits, m: earlier when less than 0; NaN when they can't move either way */
+		public final double	shift;
+
+		/**
+		 * Where the line is.
+		 *
+		 * @param toLine how far the start line is from the first pit, m
+		 * @param rest how far it is past a whole number of pits, m
+		 * @param shift how far to move the buildings, m, or NaN
+		 */
+		private LineUp(double toLine, double rest, double shift)
+		{
+			this.toLine = toLine;
+			this.rest = rest;
+			this.shift = shift;
+		}
+	}
+
 	/** Where the pits' parts start and end, along the track from the start line, m */
 	public static class Positions
 	{

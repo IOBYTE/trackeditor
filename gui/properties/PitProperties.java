@@ -24,7 +24,6 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.Vector;
 
 import javax.swing.JButton;
@@ -45,11 +44,11 @@ import utils.MutableInteger;
 import utils.MutableString;
 import utils.SegmentVector;
 import utils.SurfaceComboBox;
+import utils.circuit.PitGenerator;
 import utils.circuit.PitLengths;
 import utils.circuit.Pits;
 import utils.circuit.Segment;
 import utils.circuit.SegmentSide;
-import utils.circuit.Surface;
 
 /**
  * @author babis
@@ -468,12 +467,6 @@ public final class PitProperties extends PropertyPanel
 		return items;
 	}
 
-	/** @return whether the pits are on the left: the games take any side but "right" as left, and right when there's none */
-	private static boolean onLeft(Pits pits)
-	{
-		return pits.getSide() != null && !pits.getSide().equals("right");
-	}
-
 	private static int rowY(int row)
 	{
 		return 10 + row * 27;
@@ -756,15 +749,13 @@ public final class PitProperties extends PropertyPanel
 	/** @return where the game places the pits, or null */
 	private utils.circuit.GameTrack.PitLayout pitLayout()
 	{
-		try
-		{
-			utils.circuit.GameTrack track = utils.circuit.GameTrack.build(getEditorFrame());
-			return track == null ? null : track.pitPlaces();
-		}
-		catch (RuntimeException e)
-		{
-			return null;
-		}
+		return generator().pitLayout();
+	}
+
+	/** @return the pit generator, for the track: the view is redrawn when it changes the segments */
+	private PitGenerator generator()
+	{
+		return new PitGenerator(getEditorFrame(), this::refreshView);
 	}
 
 	/** The stop buildings segment (the pit end in TORCS): its name as the dialog calls it */
@@ -846,141 +837,6 @@ public final class PitProperties extends PropertyPanel
 		JOptionPane.showMessageDialog(parent, "<html><body style='width: 400px'>" + problem + ".</body></html>", "Pit Segments",
 			JOptionPane.ERROR_MESSAGE);
 		return false;
-	}
-
-	/**
-	 * Tapers the pit side of segments evenly along their length: the outer edge
-	 * (border and side) goes from one width at the start of the first segment to
-	 * another at the end of the last, so the side is that less the border.
-	 */
-	private static void taper(java.util.List<Segment> segments, boolean left, double from, double to, double border)
-	{
-		if (Double.isNaN(border))
-			border = 0;
-		double total = 0;
-		for (Segment segment : segments)
-			total += utils.circuit.SegmentSplitter.formulaLength(segment);
-		if (!(total > 0))
-			return;
-		double along = 0;
-		for (Segment segment : segments)
-		{
-			SegmentSide side = left ? segment.getLeft() : segment.getRight();
-			double startWidth = from + (to - from) * along / total - border;
-			along += utils.circuit.SegmentSplitter.formulaLength(segment);
-			double endWidth = from + (to - from) * along / total - border;
-			side.setSideStartWidth(Math.max(0, startWidth));
-			side.setSideEndWidth(Math.max(0, endWidth));
-		}
-	}
-
-	/**
-	 * With variable-width borders (CSR, see TrackContext.getVariableBorderWidth):
-	 * tapers the pit side's border and side evenly along the segments, each from
-	 * one width at the start of the first segment to another at the end of the
-	 * last, so the pit entry's drivable border opens out into the pits, and the
-	 * exit's closes back to the track's border.
-	 */
-	private static void taperBorder(java.util.List<Segment> segments, boolean left, double borderFrom, double borderTo,
-		double sideFrom, double sideTo)
-	{
-		borderFrom = Double.isNaN(borderFrom) ? 0 : borderFrom;
-		sideFrom = Double.isNaN(sideFrom) ? 0 : sideFrom;
-		double total = 0;
-		for (Segment segment : segments)
-			total += utils.circuit.SegmentSplitter.formulaLength(segment);
-		if (!(total > 0))
-			return;
-		double along = 0;
-		for (Segment segment : segments)
-		{
-			SegmentSide side = left ? segment.getLeft() : segment.getRight();
-			double start = along / total;
-			along += utils.circuit.SegmentSplitter.formulaLength(segment);
-			double end = along / total;
-			side.setBorderStartWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * start));
-			side.setBorderEndWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * end));
-			side.setSideStartWidth(Math.max(0, sideFrom + (sideTo - sideFrom) * start));
-			side.setSideEndWidth(Math.max(0, sideFrom + (sideTo - sideFrom) * end));
-		}
-	}
-
-	/**
-	 * With variable-width borders (CSR, experimental): the pits aren't generated
-	 * where the pit side's border, from the entry to the exit, has a strip that's a
-	 * wall or fence (BorderStrip): it would stand in the pit lane.
-	 *
-	 * @return which segments have one, and what to do, or null
-	 */
-	private String runoffWallProblem(SegmentVector data, int entry, int exit, boolean right)
-	{
-		if (!getEditorFrame().getVariableBorderWidth() || entry < 0 || exit < 0 || data.isEmpty())
-			return null;
-		java.util.List<String> found = new java.util.ArrayList<String>();
-		int count = Math.floorMod(exit - entry, data.size()) + 1;
-		for (int i = 0; i < count; i++)
-		{
-			Segment segment = data.get((entry + i) % data.size());
-			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, right, getEditorFrame());
-			boolean wall = state.hasBorderWall();
-			boolean fence = state.hasBorderFence();
-			if (wall || fence)
-				found.add(segment.getName() + " (" + (wall && fence ? "a wall and a fence" : wall ? "a wall" : "a fence") + ")");
-		}
-		if (found.isEmpty())
-			return null;
-		int shown = Math.min(found.size(), 5);
-		String list = String.join(", ", found.subList(0, shown)) + (found.size() > shown ? " and " + (found.size() - shown) + " more" : "");
-		return String.format("The pits can't be generated: on the %s, %s a border strip that's a wall or fence, "
-			+ "which would stand in the pit lane: %s. Remove those strips in the segments' Border tabs, then generate again.",
-			right ? "right" : "left", found.size() == 1 ? "a segment from the entry to the exit has" : found.size() + " segments from the entry to the exit have",
-			list);
-	}
-
-	/**
-	 * Sets the border height the game uses on the segment's pit side, before the
-	 * generator changes the segments next to it: with variable-width borders (CSR)
-	 * its start and end heights when they differ, as a start height not set is the
-	 * previous segment's end height, or when its widths differ, as CSR makes a curb
-	 * with a "height" taper with its width. A curb whose "height" tapers with its
-	 * width keeps that height: its widths, kept too, give its heights again.
-	 */
-	private void keepBorderHeight(Segment segment, boolean right)
-	{
-		SegmentSide side = right ? segment.getRight() : segment.getLeft();
-		utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, right, getEditorFrame());
-		if (getEditorFrame().getVariableBorderWidth() && !state.borderHeightsFromWidths
-			&& (state.borderStartHeight != state.borderEndHeight || state.borderStartWidth != state.borderEndWidth))
-		{
-			side.setBorderHeight(Double.NaN);
-			side.setBorderStartHeight(state.borderStartHeight);
-			side.setBorderEndHeight(state.borderEndHeight);
-			return;
-		}
-		side.setBorderHeight(state.borderHeight);
-	}
-
-	/**
-	 * Sets the border width the game uses on the segment's pit side, and its height
-	 * (keepBorderHeight), before the generator changes the segments next to it; with
-	 * variable-width borders (CSR) its start and end widths when they differ, so it
-	 * keeps its taper
-	 */
-	private void keepBorderWidth(Segment segment, boolean right)
-	{
-		SegmentSide side = right ? segment.getRight() : segment.getLeft();
-		keepBorderHeight(segment, right);
-		if (getEditorFrame().getVariableBorderWidth())
-		{
-			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, right, getEditorFrame());
-			if (state.borderStartWidth != state.borderEndWidth)
-			{
-				side.setBorderStartWidth(state.borderStartWidth);
-				side.setBorderEndWidth(state.borderEndWidth);
-				return;
-			}
-		}
-		side.setBorderWidth(right ? segment.getValidRightBorderWidth(getEditorFrame()) : segment.getValidLeftBorderWidth(getEditorFrame()));
 	}
 
 	/**
@@ -1525,89 +1381,21 @@ public final class PitProperties extends PropertyPanel
 		refreshFromTrack();
 	}
 
-	/** @return where each segment starts along the track from the start line, and at the end the track's length */
-	private static double[] positions(SegmentVector data)
-	{
-		double[] pos = new double[data.size() + 1];
-		for (int i = 0; i < data.size(); i++)
-			pos[i + 1] = pos[i] + utils.circuit.SegmentSplitter.formulaLength(data.get(i));
-		return pos;
-	}
-
 	/**
 	 * Fills the lengths from the track's pits, when it has them, otherwise with
-	 * defaults: the pits centered on the start line.
+	 * defaults: the pits centered on the start line (PitGenerator.lengthsOfPits).
 	 */
 	private void fillLengthFields()
 	{
-		Pits pits = getEditorFrame().getPits();
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		double entryLength = 120, offset = Double.NaN, pitsLength = 300, buildingsOffset = 15, exitLength = 120;
-		int count = 10;
-		double[] pos = positions(data);
-		double trackLength = pos[data.size()];
-		int start = indexOf(data, pits.getStart()), end = indexOf(data, pits.getEnd());
-		if (trackLength > 0 && start >= 0 && end >= 0)
-		{
-			double from = pos[start], to = pos[end + 1];
-			pitsLength = PitLengths.wrap(to - from, trackLength);
-			offset = from > trackLength / 2 ? from - trackLength : from;
-			int entry = indexOf(data, pits.getEntry()), exit = indexOf(data, pits.getExit());
-			if (entry >= 0)
-				entryLength = PitLengths.wrap(from - pos[entry], trackLength);
-			if (exit >= 0)
-				exitLength = PitLengths.wrap(pos[exit + 1] - to, trackLength);
-			// without a start buildings segment the game starts the buildings at the pit start
-			int startBuildings = indexOf(data, pits.getStartBuildings());
-			buildingsOffset = startBuildings >= 0 ? PitLengths.wrap(pos[startBuildings] - from, trackLength) : 0;
-			if (buildingsOffset >= pitsLength)
-				buildingsOffset = 0;
-			// as many pits as the game places; when it places none, a number the
-			// pits can be generated with
-			int placed = placedPits();
-			int stopBuildings = indexOf(data, pits.getStopBuildings());
-			if (placed > 0)
-				count = placed;
-			else if (pits.getMaxPits() != Integer.MAX_VALUE && pits.getMaxPits() > 0)
-				count = pits.getMaxPits();
-			else if (stopBuildings >= 0)
-			{
-				int between = (int) Math.floor(PitLengths.wrap(pos[stopBuildings] - from - buildingsOffset, trackLength) / pitLength() + 1e-6);
-				if (between > 0)
-					count = between;
-			}
-		}
-		entryLengthTextField.setText(meters(entryLength));
-		pitsLengthTextField.setText(meters(pitsLength));
-		buildingsOffsetTextField.setText(meters(buildingsOffset));
-		pitCountTextField.setText(count + "");
-		exitLengthTextField.setText(meters(exitLength));
-		boolean center = Double.isNaN(offset) || Math.abs(offset + pitsLength / 2) < 0.01;
-		getPitsOffsetComboBox().setSelectedItem(center ? CENTER_ON_LINE : OFFSET_FROM_LINE);
-		if (!center)
-			pitsOffsetTextField.setText(meters(offset));
-	}
-
-	/** @return how many pits the game places with the track's pits, 0 when it can't tell */
-	private int placedPits()
-	{
-		try
-		{
-			utils.circuit.GameTrack.PitLayout layout = pitLayout();
-			return layout == null ? 0 : layout.pits.size();
-		}
-		catch (RuntimeException e)
-		{
-			return 0;
-		}
-	}
-
-	private static int indexOf(SegmentVector data, String name)
-	{
-		if (name == null || name.trim().isEmpty())
-			return -1;
-		Segment segment = data.getSegmentFromName(name.trim());
-		return segment == null ? -1 : data.indexOf(segment);
+		PitLengths lengths = generator().lengthsOfPits(pitLength());
+		entryLengthTextField.setText(meters(lengths.entryLength));
+		pitsLengthTextField.setText(meters(lengths.pitsLength));
+		buildingsOffsetTextField.setText(meters(lengths.buildingsOffset));
+		pitCountTextField.setText(lengths.pitCount + "");
+		exitLengthTextField.setText(meters(lengths.exitLength));
+		getPitsOffsetComboBox().setSelectedItem(lengths.centered ? CENTER_ON_LINE : OFFSET_FROM_LINE);
+		if (!lengths.centered)
+			pitsOffsetTextField.setText(meters(lengths.pitsOffset));
 	}
 
 	/** @return the lengths typed in the dialog, as they are */
@@ -1645,22 +1433,13 @@ public final class PitProperties extends PropertyPanel
 	private boolean checkLengthsLine(PitLengths.Positions lengths, boolean torcs, double trackLength)
 	{
 		double pitLength = pitLength();
-		// the first pit, and how far the start line is from it
-		double first = torcs ? lengths.pitStart : lengths.buildingsStart;
-		double toLine = first == 0 ? 0 : trackLength - first;
-		double rest = toLine % pitLength;
-		if (toLine >= lengths.count * pitLength - 0.005 || rest < 0.005 || pitLength - rest < 0.005)
-			return true;
-
-		// earlier or later, whichever moves them less and still fits
-		double earlier = pitLength - rest, later = rest;
 		PitLengths typed = typedLengths();
-		double pitsLength = typed.pitsLength;
+		PitLengths.LineUp lineUp = typed.lineUp(lengths, torcs, pitLength, trackLength);
+		if (lineUp == null)
+			return true;
+		double toLine = lineUp.toLine, rest = lineUp.rest, shift = lineUp.shift;
 		double offset = typed.offset();
 		double buildings = typed.buildings(torcs);
-		boolean canEarlier = torcs || buildings - earlier >= -0.005;
-		boolean canLater = torcs || buildings + later + lengths.count * pitLength <= pitsLength - 0.01;
-		double shift = canLater && (later <= earlier || !canEarlier) ? later : canEarlier ? -earlier : Double.NaN;
 
 		String message = String.format("The start line is %s m into the pits (%d pits and %s m): trackgen starts the pit box "
 			+ "texture again at the line, so the boxes after it won't line up with the pits.", meters(toLine),
@@ -1695,248 +1474,29 @@ public final class PitProperties extends PropertyPanel
 	}
 
 	/**
-	 * Makes a segment start where given: uses a segment boundary that's already
-	 * there, or moves one between two straights when it's near (so the track still
-	 * closes), or splits the segment there.
-	 *
-	 * @param keep where boundaries are wanted: these aren't moved
-	 * @return what was done, or null when nothing, and a problem or null
-	 */
-	private String[] placeBoundary(double at, java.util.List<Double> keep)
-	{
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		int n = data.size();
-		double[] pos = positions(data);
-		for (int i = 0; i <= n; i++)
-			if (Math.abs(pos[i] - at) < 0.01)
-				return new String[] { null, null };
-
-		int i = 0;
-		while (i < n - 1 && pos[i + 1] <= at)
-			i++;
-		// the nearer end of the segment first; not the start line
-		int[] ends = at - pos[i] <= pos[i + 1] - at ? new int[] { i, i + 1 } : new int[] { i + 1, i };
-		for (int b : ends)
-		{
-			if (b == 0 || b == n || Math.abs(pos[b] - at) > pitLength() / 2)
-				continue;
-			boolean kept = false;
-			for (double k : keep)
-				kept |= Math.abs(pos[b] - k) < 0.01;
-			Segment before = data.get(b - 1), after = data.get(b);
-			if (kept || before instanceof utils.circuit.Curve || after instanceof utils.circuit.Curve)
-				continue;
-			double shift = at - pos[b];
-			double lengthBefore = pos[b] - pos[b - 1] + shift, lengthAfter = pos[b + 1] - pos[b] - shift;
-			if (lengthBefore < 1 || lengthAfter < 1)
-				continue;
-			before.setLength(lengthBefore);
-			after.setLength(lengthAfter);
-			getEditorFrame().getTrackData().calculateSegmentValues(getEditorFrame());
-			return new String[] { String.format("The end of %s was moved %s m %s, so it's %s m long and %s %s m.", before.getName(),
-				meters(Math.abs(shift)), shift < 0 ? "earlier" : "later", meters(lengthBefore), after.getName(), meters(lengthAfter)), null };
-		}
-
-		Segment segment = data.get(i);
-		String name = segment.getName();
-		utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
-		Segment piece2 = splitter.splitAtFraction(segment, (at - pos[i]) / (pos[i + 1] - pos[i]));
-		if (piece2 == null)
-			return new String[] { null, String.format("%s couldn't be split %s m from its start: %s", name, meters(at - pos[i]),
-				splitter.getProblem()) };
-		double actual = pos[i] + utils.circuit.SegmentSplitter.formulaLength(segment);
-		if (Math.abs(actual - at) >= 0.01)
-			return new String[] { null, String.format("%s is a spiral, which the game builds in steps, so it can only be split "
-				+ "where a step ends: %s m from where it's needed. Change the lengths so the pits' segments start elsewhere", name,
-				meters(Math.abs(actual - at))) };
-		return new String[] { String.format("%s was split %s m from its start, and %s is its second piece.", name,
-			meters(at - pos[i]), piece2.getName()), null };
-	}
-
-	/** @return the name of the segment that starts there, or ends there, or null */
-	private String segmentAt(double at, boolean starts)
-	{
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		int n = data.size();
-		double[] pos = positions(data);
-		for (int i = 0; i < n; i++)
-		{
-			double boundary = starts ? pos[i] : pos[i + 1];
-			if (Math.abs(boundary - at) < 0.01 || Math.abs(boundary - at - pos[n]) < 0.01 || Math.abs(boundary + pos[n] - at) < 0.01)
-				return data.get(i).getName();
-		}
-		return null;
-	}
-
-	/**
-	 * Makes the pit segments from the lengths: makes segments start where the
-	 * pits' zones do, and fills in the pit segments' names.
+	 * Makes the pit segments from the lengths (PitGenerator.placePitSegments), with
+	 * the pits as they are in the dialog, and shows the pit segments made in the
+	 * fields.
 	 *
 	 * @return what was done, and a problem or null
 	 */
 	private String[] placePitSegments(PitLengths.Positions lengths, boolean torcs)
 	{
-		StringBuilder done = new StringBuilder();
-		java.util.List<Double> keep = new java.util.ArrayList<Double>(java.util.Arrays.asList(lengths.entryStart, lengths.pitStart,
-			lengths.pitEnd, lengths.exitEnd));
+		applyFields();
+		String[] result = generator().placePitSegments(lengths, torcs, pitLength(), showMaxPitsAndIndicator());
+		Pits pits = getEditorFrame().getPits();
+		entryTextField.setText(pits.getEntry());
+		startTextField.setText(pits.getStart());
 		if (!torcs)
 		{
-			keep.add(lengths.buildingsStart);
-			keep.add(lengths.buildingsEnd);
-		}
-		for (double at : keep)
-		{
-			String[] result = placeBoundary(at, keep);
-			if (result[1] != null)
-				return new String[] { done.toString(), result[1] };
-			if (result[0] != null)
-				done.append(result[0]).append("\n");
-		}
-
-		String[] names = { segmentAt(lengths.entryStart, true), segmentAt(lengths.pitStart, true),
-			torcs ? "" : segmentAt(lengths.buildingsStart, true), torcs ? "" : segmentAt(lengths.buildingsEnd, true),
-			segmentAt(lengths.pitEnd, false), segmentAt(lengths.exitEnd, false) };
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		for (String name : names)
-		{
-			if (name == null)
-				return new String[] { done.toString(), "A pit segment wasn't where it should be" };
-			int uses = 0;
-			for (int i = 0; i < data.size(); i++)
-				if (name.equals(data.get(i).getName()))
-					uses++;
-			if (uses > 1)
-				return new String[] { done.toString(), "More than one segment is called " + name
-					+ ", so the game can't tell which is a pit segment: rename one of them" };
-		}
-		entryTextField.setText(names[0]);
-		startTextField.setText(names[1]);
-		if (!torcs)
-		{
-			startBuildingsTextField.setText(names[2]);
-			stopBuildingsTextField.setText(names[3]);
+			startBuildingsTextField.setText(pits.getStartBuildings());
+			stopBuildingsTextField.setText(pits.getStopBuildings());
 			if (showMaxPitsAndIndicator())
-				maxPitsTextField.setText(lengths.count + "");
+				maxPitsTextField.setText(pits.getMaxPits() + "");
 		}
-		endTextField.setText(names[4]);
-		exitTextField.setText(names[5]);
-		applyFields();
-
-		// Speed Dreams and CSR leave out the barrier along all but the last step of
-		// the stop buildings segment: make it one step long, where the pits end
-		if (!torcs)
-		{
-			refreshView();
-			utils.circuit.GameTrack.PitLayout now = pitLayout();
-			if (now != null && now.endsOnStopSegment() && now.stopSteps > 1)
-			{
-				Segment stop = data.getSegmentFromName(now.stopName);
-				double length = stop == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(stop);
-				utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
-				Segment piece2 = stop == null || !(length > 0) ? null : splitter.splitAtFraction(stop, now.stopStepLength / length);
-				if (piece2 == null)
-					return new String[] { done.toString(), now.stopName + " couldn't be split to make the stop buildings segment one step long: "
-						+ (stop == null ? "it wasn't found" : splitter.getProblem()) };
-				// the pit lane keeps its end
-				if (now.stopName.equals(endTextField.getText().trim()))
-					endTextField.setText(piece2.getName());
-				done.append(String.format("%s was split %s m from its start, and %s is its second piece: the stop buildings segment "
-					+ "is one step long, as the game leaves out the barrier along all but its last step.%n", now.stopName,
-					meters(now.stopStepLength), piece2.getName()));
-				applyFields();
-			}
-		}
-		renamePitSegments(torcs, done);
-
-		refreshView();
-		utils.circuit.GameTrack.PitLayout layout = pitLayout();
-		if (layout == null || layout.pits.isEmpty())
-			return new String[] { done.toString(), "The game wouldn't place any pits: check the Type and Side" };
-		if (layout.endProblem() != null)
-			return new String[] { done.toString(), layout.endProblem() };
-		if (!torcs && layout.pits.size() != lengths.count)
-			return new String[] { done.toString(), String.format("The game would place %d pits, not %d", layout.pits.size(), lengths.count) };
-		return new String[] { done.toString(), null };
-	}
-
-	/** The names the pit segments get, in the order of the dialog's fields */
-	private static final String[]	PIT_SEGMENT_NAMES	= { "pit entry", "pit start", "start buildings", "stop buildings", "pit end",
-		"pit exit" };
-
-	/**
-	 * Names the pit segments the dialog's fields name after what they are (pit
-	 * entry, pit start...); a segment that is two of them keeps the first name.
-	 * Another segment with one of these names gets a new one, and the pits and
-	 * cameras that use a renamed segment follow it.
-	 */
-	private void renamePitSegments(boolean torcs, StringBuilder done)
-	{
-		JTextField[] fields = { entryTextField, startTextField, startBuildingsTextField, stopBuildingsTextField, endTextField,
-			exitTextField };
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		Segment[] segments = new Segment[fields.length];
-		java.util.List<Segment> renamed = new java.util.ArrayList<Segment>();
-		java.util.List<String> wanted = new java.util.ArrayList<String>();
-		for (int i = 0; i < fields.length; i++)
-		{
-			if (torcs && (i == 2 || i == 3))
-				continue;
-			segments[i] = data.getSegmentFromName(fields[i].getText().trim());
-			if (segments[i] != null && !renamed.contains(segments[i]))
-			{
-				renamed.add(segments[i]);
-				wanted.add(PIT_SEGMENT_NAMES[i]);
-			}
-		}
-
-		// the other segments with these names make way
-		for (int i = 0; i < data.size(); i++)
-		{
-			Segment other = data.get(i);
-			if (renamed.contains(other) || !wanted.contains(other.getName()))
-				continue;
-			String old = other.getName();
-			renameSegment(other, data.newSegmentName(other instanceof utils.circuit.Curve));
-			done.append(String.format("%s is now called %s, so a pit segment can have its name.%n", old, other.getName()));
-		}
-
-		// through names no segment has, so two pit segments can swap theirs
-		String[] old = new String[renamed.size()];
-		for (int i = 0; i < renamed.size(); i++)
-		{
-			old[i] = renamed.get(i).getName();
-			if (!old[i].equals(wanted.get(i)))
-				renameSegment(renamed.get(i), unusedName("pit segment " + (i + 1)));
-		}
-		for (int i = 0; i < renamed.size(); i++)
-		{
-			if (old[i].equals(wanted.get(i)))
-				continue;
-			renameSegment(renamed.get(i), wanted.get(i));
-			done.append(String.format("%s is now called %s.%n", old[i], wanted.get(i)));
-		}
-
-		for (int i = 0; i < fields.length; i++)
-			if (segments[i] != null)
-				fields[i].setText(segments[i].getName());
-		applyFields();
-	}
-
-	/** Renames a segment, and the pits and cameras that use it follow. */
-	private void renameSegment(Segment segment, String name)
-	{
-		getEditorFrame().getTrackData().renameSegmentReferences(segment.getName(), name);
-		segment.setName(name);
-	}
-
-	/** @return the name, or it with a number after it, that no segment has */
-	private String unusedName(String name)
-	{
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		String unused = name;
-		for (int n = 2; data.getSegmentFromName(unused) != null; n++)
-			unused = name + " " + n;
-		return unused;
+		endTextField.setText(pits.getEnd());
+		exitTextField.setText(pits.getExit());
+		return result;
 	}
 
 	/**
@@ -1946,7 +1506,7 @@ public final class PitProperties extends PropertyPanel
 	private void doGenerateFromLengths()
 	{
 		boolean torcs = !getEditorFrame().getGameType().hasPitOptions();
-		double trackLength = positions(getEditorFrame().getTrackData().getSegments())[getEditorFrame().getTrackData().getSegments().size()];
+		double trackLength = PitGenerator.positions(getEditorFrame().getTrackData().getSegments())[getEditorFrame().getTrackData().getSegments().size()];
 		if (!(trackLength > 0))
 			return;
 		PitLengths.Positions lengths = readLengths(torcs, trackLength);
@@ -2163,243 +1723,19 @@ public final class PitProperties extends PropertyPanel
 	/**
 	 * Fills the generator tabs' settings: the generator's last settings when the
 	 * track's pits or its project have them, otherwise what the pit segments
-	 * have, or defaults.
+	 * have, or defaults (PitGenerator.defaultParts).
 	 */
 	private void readPitInfos()
 	{
-		// the start and end widths are only kept with the generator's settings
-		for (PitInfo info : new PitInfo[] {entryPitInfo, exitPitInfo})
-		{
-			info.borderStartWidth = Double.NaN;
-			info.borderEndWidth = Double.NaN;
-			info.sideStartWidth = Double.NaN;
-			info.sideEndWidth = Double.NaN;
-		}
-		{
-			Pits pits = getEditorFrame().getPits();
-			Pits.Generator generator = pits.getGenerator();
-			if (generator == null)
-				generator = utils.Properties.getInstance().getPitGenerator();
-			// not when the pit segments were changed after it made them
-			if (generator != null && generator.isComplete()
-				&& (generator.getSegmentsKey() == null || generator.getSegmentsKey() == pitSegmentsKey()))
-			{
-				fromPart(generator.getEntry(), entryPitInfo);
-				fromPart(generator.getPits(), pitsPitInfo);
-				fromPart(generator.getExit(), exitPitInfo);
-				pavePitInfos();
-				// the entry's and exit's sides go on from the track's, not the one
-				// the generator had last (see refreshSideSurfaces)
-				entryPitInfo.surface = null;
-				exitPitInfo.surface = null;
-				return;
-			}
-			SegmentVector data = getEditorFrame().getTrackData().getSegments();
-			Segment pitEntry = null;
-			Segment pitStart = null;
-			Segment pitEnd = null;
-			Segment pitExit = null;
-
-			Iterator<Segment> it = data.iterator();
-			while (it.hasNext())
-			{
-				Segment obj = it.next();
-				String name = obj.getName();
-				if (name.equals(pits.getEntry()))
-				{
-					pitEntry = obj;
-				}
-				if (name.equals(pits.getStart()))
-				{
-					pitStart = obj;
-				}
-				if (name.equals(pits.getEnd()))
-				{
-					pitEnd = obj;
-				}
-				if (name.equals(pits.getExit()))
-				{
-					pitExit = obj;
-				}
-			}
-
-			if (pitEntry != null)
-			{
-				// pits already exists so use it
-				SegmentSide nextSide = null;
-				Segment next = pitEntry.getNextShape();
-				if (onLeft(pits))
-				{
-					if (next == null)
-						next = data.elementAt(0);
-					nextSide = next.getLeft();
-				}
-				else
-				{
-					if (next == null)
-						next = data.elementAt(0);
-					nextSide = next.getRight();
-				}
-
-				if (next != pitStart && nextSide.getHasBorder())
-				{
-					readBorderValues(nextSide, entryPitInfo);
-				}
-				else
-				{
-					entryPitInfo.borderType = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_STYLE;
-					entryPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_SURFACE;
-					entryPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_HEIGHT;
-					entryPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_WIDTH;
-				}
-				// the surface the game uses there: often it is inherited, not set on the segment
-				entryPitInfo.surface = onLeft(pits) ? pitEntry.getValidLeftSideSurface(getEditorFrame()) : pitEntry.getValidRightSideSurface(getEditorFrame());
-			}
-			else
-			{
-				// set default values
-				entryPitInfo.surface = SegmentSide.DEFAULT_PIT_ENTRY_SURFACE;
-				entryPitInfo.borderType = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_STYLE;
-				entryPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_SURFACE;
-				entryPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_HEIGHT;
-				entryPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_WIDTH;
-			}
-
-			if (pitStart != null)
-			{
-				SegmentSide side = null;
-				if (onLeft(pits))
-				{
-					side = pitStart.getLeft();
-				}
-				else
-				{
-					side = pitStart.getRight();
-				}
-
-				if (side.getHasBorder())
-				{
-					readBorderValues(side, pitsPitInfo);
-					// a border without a width is none
-					if (pitsPitInfo.borderWidth == 0)
-						pitsPitInfo.borderType = "none";
-				}
-				else
-				{
-					pitsPitInfo.borderType = SegmentSide.DEFAULT_PIT_PITS_BORDER_STYLE;
-					pitsPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_PITS_BORDER_SURFACE;
-					pitsPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_PITS_BORDER_HEIGHT;
-					pitsPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_PITS_BORDER_WIDTH;
-				}
-				// the surface the game uses there: often it is inherited, not set on the segment
-				pitsPitInfo.surface = onLeft(pits) ? pitStart.getValidLeftSideSurface(getEditorFrame()) : pitStart.getValidRightSideSurface(getEditorFrame());
-			}
-			else
-			{
-				// set default values
-				pitsPitInfo.surface = SegmentSide.DEFAULT_PIT_PITS_SURFACE;
-				pitsPitInfo.borderType = SegmentSide.DEFAULT_PIT_PITS_BORDER_STYLE;
-				pitsPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_PITS_BORDER_SURFACE;
-				pitsPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_PITS_BORDER_HEIGHT;
-				pitsPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_PITS_BORDER_WIDTH;
-			}
-
-			if (pitExit != null)
-			{
-				// exit already exists so use it
-				SegmentSide previousSide = null;
-				Segment previous = pitExit.getPreviousShape();
-				if (onLeft(pits))
-				{
-					if (previous == null)
-						previous = data.elementAt(data.size() - 1);
-					previousSide = previous.getLeft();
-				}
-				else
-				{
-					if (previous == null)
-						previous = data.elementAt(data.size() - 1);
-					previousSide = previous.getRight();
-				}
-
-				if (previous != pitEnd && previousSide.getHasBorder())
-				{
-					readBorderValues(previousSide, exitPitInfo);
-				}
-				else
-				{
-					exitPitInfo.borderType = SegmentSide.DEFAULT_PIT_EXIT_BORDER_STYLE;
-					exitPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_EXIT_BORDER_SURFACE;
-					exitPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_EXIT_BORDER_HEIGHT;
-					exitPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_EXIT_BORDER_WIDTH;
-				}
-				// the surface the game uses there: often it is inherited, not set on the segment
-				exitPitInfo.surface = onLeft(pits) ? pitExit.getValidLeftSideSurface(getEditorFrame()) : pitExit.getValidRightSideSurface(getEditorFrame());
-			}
-			else
-			{
-				exitPitInfo.surface = SegmentSide.DEFAULT_PIT_EXIT_SURFACE;
-				exitPitInfo.borderType = SegmentSide.DEFAULT_PIT_EXIT_BORDER_STYLE;
-				exitPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_EXIT_BORDER_SURFACE;
-				exitPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_EXIT_BORDER_HEIGHT;
-				exitPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_EXIT_BORDER_WIDTH;
-			}
-
-			// the pit segments often only have the sides of the track around them,
-			// which aren't a pit lane's
-			pavePitInfos();
-			// the entry's and exit's sides go on from the track's (see refreshSideSurfaces)
-			entryPitInfo.surface = null;
-			exitPitInfo.surface = null;
-			if (pitEntry != null)
-			{
-				Segment outside = pitEntry.getPreviousShape();
-				if (outside == null)
-					outside = data.elementAt(data.size() - 1);
-				notTrackBorders(outside, onLeft(pits));
-			}
-		}
-	}
-
-	/**
-	 * @return the names of the segments the pits are in, as the game places them,
-	 *         or null when it places none (a separate pit path, or no pits)
-	 */
-	private java.util.Set<String> pitBoxSegments()
-	{
-		utils.circuit.GameTrack.PitLayout layout = pitLayout();
-		if (layout == null)
-			return null;
-		java.util.Set<String> names = new java.util.HashSet<String>();
-		for (utils.circuit.GameTrack.LocalPos pit : layout.pits)
-			names.add(pit.seg.name);
-		if (layout.endName != null)
-			names.add(layout.endName);
-		return names;
-	}
-
-	/**
-	 * @return the pit lane's surface where there are no pits: the pit surface
-	 *         without its pit box markings ("asphalt" for "asphalt-pits"), or else
-	 *         the entry's surface
-	 */
-	private String laneSurface(String boxSurface, String entrySurface)
-	{
-		if (boxSurface != null && boxSurface.endsWith("-pits"))
-		{
-			String plain = boxSurface.substring(0, boxSurface.length() - "-pits".length());
-			if (utils.circuit.RoadTexture.findSurface(getEditorFrame(), plain) != null)
-				return plain;
-		}
-		return entrySurface;
+		Pits.Generator parts = generator().defaultParts();
+		fromPart(parts.getEntry(), entryPitInfo);
+		fromPart(parts.getPits(), pitsPitInfo);
+		fromPart(parts.getExit(), exitPitInfo);
 	}
 
 	/**
 	 * With variable-width borders: the widths the generator uses for the entry
-	 * and the exit, for the pits typed in the dialog: the entry's go from the end
-	 * of the segment before it to the pit lane (the border 3 times the pit width,
-	 * no side), and the exit's from the pit lane to the start of the segment
-	 * after it
+	 * and the exit, for the pits typed in the dialog (PitGenerator.taperWidths)
 	 *
 	 * @return the entry's border start and end widths and side start and end
 	 *         widths, then the exit's; NaN for those of a segment that isn't
@@ -2407,33 +1743,7 @@ public final class PitProperties extends PropertyPanel
 	 */
 	private double[] taperWidths()
 	{
-		double[] widths = new double[8];
-		java.util.Arrays.fill(widths, Double.NaN);
-		Pits pits = getEditorFrame().getPits();
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		double pitWidth = getDouble(widthTextField.getText().trim());
-		double lane = width((Double.isNaN(pitWidth) ? pits.getValidWidth() : pitWidth) * 3);
-		widths[1] = lane;
-		widths[3] = 0;
-		widths[4] = lane;
-		widths[6] = 0;
-		if (data.isEmpty())
-			return widths;
-		boolean right = dialogRight();
-		Segment[] neighbors = neighbors();
-		if (neighbors[0] != null)
-		{
-			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(neighbors[0], right, getEditorFrame());
-			widths[0] = width(state.borderEndWidth);
-			widths[2] = width(state.sideEndWidth);
-		}
-		if (neighbors[1] != null)
-		{
-			utils.circuit.GameSides.State state = utils.circuit.GameSides.of(neighbors[1], right, getEditorFrame());
-			widths[5] = width(state.borderStartWidth);
-			widths[7] = width(state.sideStartWidth);
-		}
-		return widths;
+		return generator().taperWidths(getDouble(widthTextField.getText().trim()), dialogRight(), neighbors());
 	}
 
 	/**
@@ -2444,7 +1754,7 @@ public final class PitProperties extends PropertyPanel
 	{
 		int index = getSideComboBox().getSelectedIndex();
 		if (index < 0)
-			return !onLeft(getEditorFrame().getPits());
+			return !PitGenerator.onLeft(getEditorFrame().getPits());
 		return index == 0 || "right".equals(getSideComboBox().getSelectedItem());
 	}
 
@@ -2456,52 +1766,8 @@ public final class PitProperties extends PropertyPanel
 	 */
 	private Segment[] neighbors()
 	{
-		Segment[] neighbors = new Segment[2];
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		int n = data.size();
-		if (n == 0)
-			return neighbors;
-		if (getLengthsCheckBox().isSelected())
-		{
-			double[] pos = positions(data);
-			double trackLength = pos[n];
-			PitLengths typed = typedLengths();
-			double entry = typed.entryLength;
-			double pitsLength = typed.pitsLength;
-			double offset = typed.offset();
-			double exit = typed.exitLength;
-			if (!(trackLength > 0) || !(entry > 0) || !(pitsLength > 0) || !(exit > 0) || Double.isNaN(offset))
-				return neighbors;
-			// just before the entry and just after the exit
-			neighbors[0] = segmentOver(PitLengths.wrap(offset - entry - 0.02, trackLength), pos);
-			neighbors[1] = segmentOver(PitLengths.wrap(offset + pitsLength + exit + 0.02, trackLength), pos);
-			return neighbors;
-		}
-		Segment pitEntry = data.getSegmentFromName(entryTextField.getText().trim());
-		if (pitEntry != null)
-		{
-			neighbors[0] = pitEntry.getPreviousShape();
-			if (neighbors[0] == null)
-				neighbors[0] = data.get(n - 1);
-		}
-		Segment pitExit = data.getSegmentFromName(exitTextField.getText().trim());
-		if (pitExit != null)
-		{
-			neighbors[1] = pitExit.getNextShape();
-			if (neighbors[1] == null)
-				neighbors[1] = data.get(0);
-		}
-		return neighbors;
-	}
-
-	/** @return the segment over a distance along the track, given where the segments start */
-	private Segment segmentOver(double at, double[] pos)
-	{
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		for (int i = 0; i < data.size(); i++)
-			if (at >= pos[i] && at < pos[i + 1])
-				return data.get(i);
-		return data.isEmpty() ? null : data.get(data.size() - 1);
+		return generator().neighbors(getLengthsCheckBox().isSelected() ? typedLengths() : null, entryTextField.getText(),
+			exitTextField.getText());
 	}
 
 	/**
@@ -2539,20 +1805,7 @@ public final class PitProperties extends PropertyPanel
 	 */
 	private String[] neighborSideSurfaces()
 	{
-		String[] surfaces = new String[2];
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		if (data.isEmpty())
-			return surfaces;
-		// using lengths without variable-width borders, the entry and exit are paved
-		if (pavedByDefault())
-			return new String[] {SegmentSide.DEFAULT_PIT_ENTRY_SURFACE, SegmentSide.DEFAULT_PIT_EXIT_SURFACE};
-		boolean right = dialogRight();
-		Segment[] neighbors = neighbors();
-		if (neighbors[0] != null)
-			surfaces[0] = right ? neighbors[0].getValidRightSideSurface(getEditorFrame()) : neighbors[0].getValidLeftSideSurface(getEditorFrame());
-		if (neighbors[1] != null)
-			surfaces[1] = right ? neighbors[1].getValidRightSideSurface(getEditorFrame()) : neighbors[1].getValidLeftSideSurface(getEditorFrame());
-		return surfaces;
+		return generator().neighborSideSurfaces(pavedByDefault(), dialogRight(), neighbors());
 	}
 
 	/**
@@ -2568,13 +1821,10 @@ public final class PitProperties extends PropertyPanel
 		((PitPanel) tabbedPane.getComponentAt(0)).showSideSurface(surfaces[0]);
 		((PitPanel) tabbedPane.getComponentAt(2)).showSideSurface(surfaces[1]);
 		// the border has the dotted line when the entry and exit are paved by default
-		String border = pavedByDefault() ? DOTTED_BORDER_SURFACE : SegmentSide.DEFAULT_PIT_ENTRY_BORDER_SURFACE;
+		String border = PitGenerator.defaultEntryBorderSurface(pavedByDefault());
 		((PitPanel) tabbedPane.getComponentAt(0)).showBorderSurface(border);
 		((PitPanel) tabbedPane.getComponentAt(2)).showBorderSurface(border);
 	}
-
-	/** The pit entry's and exit's border with a dotted line along the track */
-	private static final String	DOTTED_BORDER_SURFACE	= "b-asphalt-l1p";
 
 	/**
 	 * @return whether the entry and exit get an asphalt side and a dotted line
@@ -2615,124 +1865,13 @@ public final class PitProperties extends PropertyPanel
 		});
 	}
 
-	/** @return the side surface chosen in a tab, or the track's next to it when none is */
-	private static String sideSurface(PitPanel panel, String trackSurface)
-	{
-		Object surface = panel.getSurfaceComboBox().getSelectedItem();
-		return surface == null ? trackSurface : surface.toString();
-	}
-
-	/** @return a width to show, to the millimeter */
-	private static double width(double value)
-	{
-		return Math.round(value * 1000) / 1000.0;
-	}
-
-	/** A pit lane is paved: the default surfaces in place of grass, sand, gravel or dirt */
-	private void pavePitInfos()
-	{
-		if (!roadSurface(entryPitInfo.surface))
-			entryPitInfo.surface = SegmentSide.DEFAULT_PIT_ENTRY_SURFACE;
-		if (!roadSurface(pitsPitInfo.surface))
-			pitsPitInfo.surface = SegmentSide.DEFAULT_PIT_PITS_SURFACE;
-		if (!roadSurface(exitPitInfo.surface))
-			exitPitInfo.surface = SegmentSide.DEFAULT_PIT_EXIT_SURFACE;
-	}
-
-	/**
-	 * @return whether cars can drive on a surface: it grips and rolls like
-	 *         asphalt, concrete or a curb, not like grass (little grip), or sand,
-	 *         gravel or dirt (much rolling resistance); the games' own surfaces
-	 *         differ (TORCS' grass rolls as easily as Speed Dreams' asphalt), so
-	 *         both count; a surface that isn't known is kept
-	 */
-	private boolean roadSurface(String name)
-	{
-		if (name == null || name.isEmpty())
-			return false;
-		Surface surface = utils.circuit.RoadTexture.findSurface(getEditorFrame(), name);
-		if (surface == null)
-			return true;
-		// the games' defaults for a surface without them
-		double friction = Double.isNaN(surface.getFriction()) ? 0.8 : surface.getFriction();
-		double rollingResistance = Double.isNaN(surface.getRollingResistance()) ? 0.001 : surface.getRollingResistance();
-		return friction >= 0.7 && rollingResistance <= 0.06;
-	}
-
-	/**
-	 * The default pit borders in place of the track's own, which the pit segments
-	 * only inherit: the curbs or walls along the track aren't the pit lane's
-	 * driveable entry and exit edge, or the pit wall between the track and the pits.
-	 * The entry and exit get the default pit lane edge, a flat border with a line,
-	 * as do ones that have no width: the side is narrowed by the border's width,
-	 * so the barrier goes on where it was.
-	 *
-	 * @param outside the segment before the pit entry
-	 */
-	private void notTrackBorders(Segment outside, boolean left)
-	{
-		String style = left ? outside.getValidLeftBorderStyle(getEditorFrame()) : outside.getValidRightBorderStyle(getEditorFrame());
-		String surface = left ? outside.getValidLeftBorderSurface(getEditorFrame()) : outside.getValidRightBorderSurface(getEditorFrame());
-		double width = left ? outside.getValidLeftBorderWidth(getEditorFrame()) : outside.getValidRightBorderWidth(getEditorFrame());
-		if (sameBorder(entryPitInfo.borderSurface, entryPitInfo.borderWidth, surface, width) || !(entryPitInfo.borderWidth > 0))
-		{
-			entryPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_SURFACE;
-			entryPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_ENTRY_BORDER_WIDTH;
-		}
-		if (sameBorder(exitPitInfo.borderSurface, exitPitInfo.borderWidth, surface, width) || !(exitPitInfo.borderWidth > 0))
-		{
-			exitPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_EXIT_BORDER_SURFACE;
-			exitPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_EXIT_BORDER_WIDTH;
-		}
-		if (style != null && style.equals(pitsPitInfo.borderType) && sameBorder(pitsPitInfo.borderSurface, pitsPitInfo.borderWidth, surface, width))
-		{
-			pitsPitInfo.borderType = SegmentSide.DEFAULT_PIT_PITS_BORDER_STYLE;
-			pitsPitInfo.borderSurface = SegmentSide.DEFAULT_PIT_PITS_BORDER_SURFACE;
-			pitsPitInfo.borderHeight = SegmentSide.DEFAULT_PIT_PITS_BORDER_HEIGHT;
-			pitsPitInfo.borderWidth = SegmentSide.DEFAULT_PIT_PITS_BORDER_WIDTH;
-		}
-	}
-
-	private static boolean sameBorder(String surface, double width, String trackSurface, double trackWidth)
-	{
-		return surface != null && surface.equals(trackSurface) && !Double.isNaN(width) && Math.abs(width - trackWidth) < 0.001;
-	}
-
 	/**
 	 * @return a key of the pit side of the segments the generator changes, from
 	 *         the one before the pit entry to the one after the pit exit
 	 */
 	private int pitSegmentsKey()
 	{
-		Pits pits = getEditorFrame().getPits();
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		Segment entry = data.getSegmentFromName(pits.getEntry());
-		Segment exit = data.getSegmentFromName(pits.getExit());
-		if (entry == null || exit == null || data.isEmpty())
-			return 0;
-		boolean left = onLeft(pits);
-		int n = data.size();
-		int from = (data.indexOf(entry) - 1 + n) % n, to = (data.indexOf(exit) + 1) % n;
-		StringBuilder key = new StringBuilder();
-		for (int i = from, count = 0; count < n; i = (i + 1) % n, count++)
-		{
-			Segment segment = data.get(i);
-			SegmentSide side = left ? segment.getLeft() : segment.getRight();
-			key.append(segment.getName()).append('|').append(side.getSideSurface()).append('|')
-				.append(side.getSideStartWidth()).append('|').append(side.getSideEndWidth()).append('|')
-				.append(side.getBorderStyle()).append('|').append(side.getBorderSurface()).append('|')
-				.append(side.getBorderWidth()).append('|').append(side.getBorderHeight()).append('|')
-				.append(side.getBarrierHeight()).append('|').append(side.getBarrierWidth());
-			// only when set, so the keys of tracks without them stay as they were
-			if (!Double.isNaN(side.getBorderStartWidth()) || !Double.isNaN(side.getBorderEndWidth()))
-				key.append('|').append(side.getBorderStartWidth()).append('|').append(side.getBorderEndWidth());
-			if (!Double.isNaN(side.getBorderStartHeight()) || !Double.isNaN(side.getBorderEndHeight()))
-				key.append("|h").append(side.getBorderStartHeight()).append('|').append(side.getBorderEndHeight());
-			key.append('\n');
-			if (i == to)
-				break;
-		}
-		return key.toString().hashCode();
+		return generator().pitSegmentsKey();
 	}
 
 	private static void fromPart(Pits.GeneratorPart part, PitInfo info)
@@ -2774,6 +1913,23 @@ public final class PitProperties extends PropertyPanel
 			part.setBorderEndWidth(typed[1]);
 			part.setSideStartWidth(typed[2]);
 			part.setSideEndWidth(typed[3]);
+		}
+		return part;
+	}
+
+	/**
+	 * The settings in a generator tab as they're shown, the entry's and exit's
+	 * widths shown from the track too: what the pits are added with
+	 */
+	private Pits.GeneratorPart shownPart(PitPanel panel)
+	{
+		Pits.GeneratorPart part = toPart(panel);
+		if (!panel.isPitZone)
+		{
+			part.setBorderStartWidth(getDouble(panel.getBorderStartWidthTextField().getText()));
+			part.setBorderEndWidth(getDouble(panel.getBorderEndWidthTextField().getText()));
+			part.setSideStartWidth(getDouble(panel.getSideStartWidthTextField().getText()));
+			part.setSideEndWidth(getDouble(panel.getSideEndWidthTextField().getText()));
 		}
 		return part;
 	}
@@ -3255,33 +2411,6 @@ public final class PitProperties extends PropertyPanel
 		return null;
 	}
 
-	/** Returns the value if explicitly set (not NaN), otherwise the default. */
-	private static double valueOrDefault(double value, double defaultValue)
-	{
-		return Double.isNaN(value) ? defaultValue : value;
-	}
-
-	/** Returns the value if explicitly set (not null/empty), otherwise the default. */
-	private static String valueOrDefault(String value, String defaultValue)
-	{
-		return value != null && !value.isEmpty() ? value : defaultValue;
-	}
-
-	/**
-	 * Returns pit-appropriate border values from a segment side.
-	 * Uses the segment's own values when explicitly set, otherwise the
-	 * pits defaults (height 1.0, width 0.5, wall surface) which are
-	 * more appropriate for a pit border than the entry/exit defaults of 0.
-	 */
-	private static void readBorderValues(SegmentSide side, PitInfo info)
-	{
-		info.borderType = side.getBorderStyle();
-		info.borderSurface = valueOrDefault(side.getBorderSurface(), SegmentSide.DEFAULT_PIT_PITS_BORDER_SURFACE);
-		// (CSR: a border with start and end heights in place of its height: its start height)
-		info.borderHeight = valueOrDefault(side.getBorderHeight(), valueOrDefault(side.getBorderStartHeight(), SegmentSide.DEFAULT_PIT_PITS_BORDER_HEIGHT));
-		info.borderWidth = valueOrDefault(side.getBorderWidth(), SegmentSide.DEFAULT_PIT_PITS_BORDER_WIDTH);
-	}
-
 	private static boolean isKilometersPerHour(String units)
 	{
 		return units != null && (units.equalsIgnoreCase("kph") || units.equalsIgnoreCase("km/h"));
@@ -3444,348 +2573,20 @@ public final class PitProperties extends PropertyPanel
 	}
 
 	/**
+	 * Gives the pit segments a pit lane with the generator tabs' settings as they're
+	 * shown (PitGenerator.addPits), and says what stopped it.
 	 *
+	 * @return whether it was done
 	 */
 	private boolean createPits()
 	{
-		Pits pits = getEditorFrame().getPits();
-		SegmentVector data = getEditorFrame().getTrackData().getSegments();
-		Segment pitEntry = null;
-		Segment pitStart = null;
-		Segment pitEnd = null;
-		Segment pitExit = null;
-
-		Iterator<Segment> it = data.iterator();
-		while (it.hasNext())
-		{
-			Segment obj = it.next();
-			String name = obj.getName();
-			if (name.equals(pits.getEntry()))
-			{
-				pitEntry = obj;
-			}
-			if (name.equals(pits.getStart()))
-			{
-				pitStart = obj;
-			}
-			if (name.equals(pits.getEnd()))
-			{
-				pitEnd = obj;
-			}
-			if (name.equals(pits.getExit()))
-			{
-				pitExit = obj;
-			}
-		}
-
-		// no side is right, as in the games
-
-		if (pitEntry == null)
-		{
-			if (pits.getEntry() == null || pits.getEntry().isEmpty())
-			{
-				JOptionPane.showMessageDialog(this, "No pit entry specified.", "Pit Entry", JOptionPane.ERROR_MESSAGE);
-			}
-			else
-			{
-				JOptionPane.showMessageDialog(this, "Pit entry " + pits.getEntry() + " not found.", "Pit Entry", JOptionPane.ERROR_MESSAGE);
-			}
-			return false;
-		}
-
-		if (pitStart == null)
-		{
-			if (pits.getStart() == null || pits.getStart().isEmpty())
-			{
-				JOptionPane.showMessageDialog(this, "No pit start specified.", "Pit Start", JOptionPane.WARNING_MESSAGE);
-			}
-			else
-			{
-				JOptionPane.showMessageDialog(this, "Pit start " + pits.getStart() + " not found.", "Pit Start", JOptionPane.WARNING_MESSAGE);
-			}
-			return false;
-		}
-
-		if (pitEnd == null)
-		{
-			if (pits.getEnd() == null || pits.getEnd().isEmpty())
-			{
-				JOptionPane.showMessageDialog(this, "No pit end specified.", "Pit End", JOptionPane.WARNING_MESSAGE);
-			}
-			else
-			{
-				JOptionPane.showMessageDialog(this, "Pit end " + pits.getEnd() + " not found.", "Pit End", JOptionPane.WARNING_MESSAGE);
-			}
-			return false;
-		}
-
-		if (pitExit == null)
-		{
-			if (pits.getExit() == null || pits.getExit().isEmpty())
-			{
-				JOptionPane.showMessageDialog(this, "No pit exit specified.", "Pit Exit", JOptionPane.ERROR_MESSAGE);
-			}
-			else
-			{
-				JOptionPane.showMessageDialog(this, "Pit exit " + pits.getExit() + " not found.", "Pit Exit", JOptionPane.ERROR_MESSAGE);
-			}
-			return false;
-		}
-
-		// with variable-width borders (CSR, experimental): not over a plan border with a
-		// wall or catch fence inside it (a run-off's), which would stand in the pit lane
-		String runoff = runoffWallProblem(data, data.indexOf(pitEntry), data.indexOf(pitExit), !onLeft(pits));
-		if (runoff != null)
-		{
-			JOptionPane.showMessageDialog(this, "<html><body style='width: 400px'>" + runoff + "</body></html>", "Add Pits",
-				JOptionPane.ERROR_MESSAGE);
-			return false;
-		}
-
-		// where the game puts the pits, from the segments as they are: the generator
-		// only changes their sides
-		java.util.Set<String> boxSegments = pitBoxSegments();
-
-		SegmentSide side = null;
-		double borderWidth = 0;
-		double sideWidth = 0;
-		Segment nextSegment = pitExit.getNextShape();
-		if (nextSegment == null && !data.isEmpty())
-			nextSegment = data.get(0);
-		if (nextSegment == null)
-			return false;
-		if (onLeft(pits))
-		{
-			keepBorderWidth(nextSegment, false);
-			nextSegment.getLeft().setBorderSurface(nextSegment.getValidLeftBorderSurface(getEditorFrame()));
-			nextSegment.getLeft().setBorderStyle(nextSegment.getValidLeftBorderStyle(getEditorFrame()));
-
-			nextSegment.getLeft().setSideStartWidth(nextSegment.getValidLeftSideStartWidth(getEditorFrame()));
-			nextSegment.getLeft().setSideSurface(nextSegment.getValidLeftSideSurface(getEditorFrame()));
-
-			nextSegment.getLeft().setBarrierWidth(nextSegment.getValidLeftBarrierWidth(getEditorFrame()));
-			nextSegment.getLeft().setBarrierHeight(nextSegment.getValidLeftBarrierHeight(getEditorFrame()));
-			nextSegment.getLeft().setBarrierSurface(nextSegment.getValidLeftBarrierSurface(getEditorFrame()));
-			nextSegment.getLeft().setBarrierStyle(nextSegment.getValidLeftBarrierStyle(getEditorFrame()));
-
-			side = pitExit.getLeft();
-			borderWidth = utils.circuit.GameSides.of(nextSegment, false, getEditorFrame()).borderStartWidth;
-			sideWidth = nextSegment.getLeft().getSideStartWidth();
-		}
-		else
-		{
-			keepBorderWidth(nextSegment, true);
-			nextSegment.getRight().setBorderSurface(nextSegment.getValidRightBorderSurface(getEditorFrame()));
-			nextSegment.getRight().setBorderStyle(nextSegment.getValidRightBorderStyle(getEditorFrame()));
-
-			nextSegment.getRight().setSideStartWidth(nextSegment.getValidRightSideStartWidth(getEditorFrame()));
-			nextSegment.getRight().setSideSurface(nextSegment.getValidRightSideSurface(getEditorFrame()));
-
-			nextSegment.getRight().setBarrierWidth(nextSegment.getValidRightBarrierWidth(getEditorFrame()));
-			nextSegment.getRight().setBarrierHeight(nextSegment.getValidRightBarrierHeight(getEditorFrame()));
-			nextSegment.getRight().setBarrierSurface(nextSegment.getValidRightBarrierSurface(getEditorFrame()));
-			nextSegment.getRight().setBarrierStyle(nextSegment.getValidRightBarrierStyle(getEditorFrame()));
-
-			side = pitExit.getRight();
-			borderWidth = utils.circuit.GameSides.of(nextSegment, true, getEditorFrame()).borderStartWidth;
-			sideWidth = nextSegment.getRight().getSideStartWidth();
-		}
-
-		PitPanel exitPanel = (PitPanel) tabbedPane.getComponentAt(2);
-		// the exit's barrier is the one after it, so it goes on unchanged: the
-		// segments only get a barrier from the one before them, the pit end
-		SegmentSide after = onLeft(pits) ? nextSegment.getLeft() : nextSegment.getRight();
-		double barrierWidthAfter = after.getBarrierWidth();
-		double barrierHeightAfter = after.getBarrierHeight();
-		int start = data.indexOf(pitExit);
-		int end = data.indexOf(pitEnd);
-		int count;
-		if (start < end)
-			count = start + data.size() - end;
-		else
-			count = start - end;
-
-		for (int i = 0; i < count; i++)
-		{
-			// the exit can be after the start line and the end before it
-			int index = Math.floorMod(start - i, data.size());
-			if (onLeft(pits))
-			{
-				side = data.get(index).getLeft();
-			}
-			else
-			{
-				side = data.get(index).getRight();
-			}
-			// exit border is always "plan" with height 0 (driveable surface)
-			side.setBorderStyle("plan");
-			Object exitBorderSurface = exitPanel.getBorderSurfaceComboBox().getSelectedItem();
-			side.setBorderSurface(exitBorderSurface == null ? null : exitBorderSurface.toString());
-			side.setBorderHeight(0);
-			side.setBorderWidth(getDouble(exitPanel.getBorderWidthTextField().getText()));
-			side.setSideSurface(sideSurface(exitPanel, after.getSideSurface()));
-			side.setBarrierHeight(barrierHeightAfter);
-			side.setBarrierWidth(barrierWidthAfter);
-		}
-		// from the pit lane's width at the pit end down to the side after the exit,
-		// evenly over all the exit's segments
-		java.util.List<Segment> exitSegments = new java.util.ArrayList<Segment>();
-		for (int i = count - 1; i >= 0; i--)
-			exitSegments.add(data.get(Math.floorMod(start - i, data.size())));
-		if (getEditorFrame().getVariableBorderWidth())
-			// the border narrows from the pits' width to the one after the exit, and
-			// the side widens from nothing to the one after, unless other widths are typed
-			taperBorder(exitSegments, onLeft(pits),
-				valueOrDefault(getDouble(exitPanel.getBorderStartWidthTextField().getText()), pits.getValidWidth() * 3),
-				valueOrDefault(getDouble(exitPanel.getBorderEndWidthTextField().getText()), borderWidth),
-				valueOrDefault(getDouble(exitPanel.getSideStartWidthTextField().getText()), 0),
-				valueOrDefault(getDouble(exitPanel.getSideEndWidthTextField().getText()), sideWidth));
-		else
-			taper(exitSegments, onLeft(pits), pits.getValidWidth() * 3, borderWidth + sideWidth,
-				getDouble(exitPanel.getBorderWidthTextField().getText()));
-
-		Segment previousSegment = pitEntry.getPreviousShape();
-		if (previousSegment == null)
-			previousSegment = data.get(data.size() - 1);
-
-		if (onLeft(pits))
-		{
-			keepBorderWidth(previousSegment, false);
-			previousSegment.getLeft().setBorderSurface(previousSegment.getValidLeftBorderSurface(getEditorFrame()));
-			previousSegment.getLeft().setBorderStyle(previousSegment.getValidLeftBorderStyle(getEditorFrame()));
-
-			previousSegment.getLeft().setSideStartWidth(previousSegment.getValidLeftSideStartWidth(getEditorFrame()));
-			previousSegment.getLeft().setSideSurface(previousSegment.getValidLeftSideSurface(getEditorFrame()));
-
-			previousSegment.getLeft().setBarrierWidth(previousSegment.getValidLeftBarrierWidth(getEditorFrame()));
-			previousSegment.getLeft().setBarrierHeight(previousSegment.getValidLeftBarrierHeight(getEditorFrame()));
-			previousSegment.getLeft().setBarrierSurface(previousSegment.getValidLeftBarrierSurface(getEditorFrame()));
-			previousSegment.getLeft().setBarrierStyle(previousSegment.getValidLeftBarrierStyle(getEditorFrame()));
-
-			side = pitEntry.getLeft();
-			borderWidth = previousSegment.getValidLeftBorderEndWidth(getEditorFrame());
-			sideWidth = previousSegment.getValidLeftSideEndWidth(getEditorFrame());
-		}
-		else
-		{
-			keepBorderWidth(previousSegment, true);
-			previousSegment.getRight().setBorderSurface(previousSegment.getValidRightBorderSurface(getEditorFrame()));
-			previousSegment.getRight().setBorderStyle(previousSegment.getValidRightBorderStyle(getEditorFrame()));
-
-			previousSegment.getRight().setSideStartWidth(previousSegment.getValidRightSideStartWidth(getEditorFrame()));
-			previousSegment.getRight().setSideSurface(previousSegment.getValidRightSideSurface(getEditorFrame()));
-
-			previousSegment.getRight().setBarrierWidth(previousSegment.getValidRightBarrierWidth(getEditorFrame()));
-			previousSegment.getRight().setBarrierHeight(previousSegment.getValidRightBarrierHeight(getEditorFrame()));
-			previousSegment.getRight().setBarrierSurface(previousSegment.getValidRightBarrierSurface(getEditorFrame()));
-			previousSegment.getRight().setBarrierStyle(previousSegment.getValidRightBarrierStyle(getEditorFrame()));
-
-			side = pitEntry.getRight();
-			borderWidth = previousSegment.getValidRightBorderEndWidth(getEditorFrame());
-			sideWidth = previousSegment.getValidRightSideEndWidth(getEditorFrame());
-		}
-
-		PitPanel entryPanel = (PitPanel) tabbedPane.getComponentAt(0);
-		// its side surface was set above to the one the game uses
-		SegmentSide before = onLeft(pits) ? previousSegment.getLeft() : previousSegment.getRight();
-		start = data.indexOf(pitEntry);
-		end = data.indexOf(pitStart);
-		if (start > end)
-			count = end + data.size() - start;
-		else
-			count = end - start;
-
-		for (int i = 0; i < count; i++)
-		{
-			int index = (start + i) % data.size();
-			if (onLeft(pits))
-			{
-				side = data.get(index).getLeft();
-			}
-			else
-			{
-				side = data.get(index).getRight();
-			}
-			// entry border is always "plan" with height 0 (driveable surface)
-			side.setBorderStyle("plan");
-			Object entryBorderSurface = entryPanel.getBorderSurfaceComboBox().getSelectedItem();
-			side.setBorderSurface(entryBorderSurface == null ? null : entryBorderSurface.toString());
-			side.setBorderHeight(0);
-			side.setBorderWidth(getDouble(entryPanel.getBorderWidthTextField().getText()));
-			side.setSideSurface(sideSurface(entryPanel, before.getSideSurface()));
-			// the barrier goes on from the segment before the entry
-			side.setBarrierHeight(Double.NaN);
-			side.setBarrierWidth(Double.NaN);
-		}
-		// from the side before the entry up to the pit lane's width at the pit start,
-		// evenly over all the entry's segments
-		java.util.List<Segment> entrySegments = new java.util.ArrayList<Segment>();
-		for (int i = 0; i < count; i++)
-			entrySegments.add(data.get((start + i) % data.size()));
-		if (getEditorFrame().getVariableBorderWidth())
-			// the border widens from the one before the entry to the pits' width, and
-			// the side narrows from the one before to nothing, unless other widths are typed
-			taperBorder(entrySegments, onLeft(pits),
-				valueOrDefault(getDouble(entryPanel.getBorderStartWidthTextField().getText()), borderWidth),
-				valueOrDefault(getDouble(entryPanel.getBorderEndWidthTextField().getText()), pits.getValidWidth() * 3),
-				valueOrDefault(getDouble(entryPanel.getSideStartWidthTextField().getText()), sideWidth),
-				valueOrDefault(getDouble(entryPanel.getSideEndWidthTextField().getText()), 0));
-		else
-			taper(entrySegments, onLeft(pits), borderWidth + sideWidth, pits.getValidWidth() * 3,
-				getDouble(entryPanel.getBorderWidthTextField().getText()));
-
-		PitPanel pitPanel = (PitPanel) tabbedPane.getComponentAt(1);
-		String boxSurface = pitPanel.getSurfaceComboBox().getSelectedItem().toString();
-		// the entry's side can be the track's grass or sand now: the lane is paved
-		String entrySurface = sideSurface(entryPanel, before.getSideSurface());
-		String laneSurface = laneSurface(boxSurface, roadSurface(entrySurface) ? entrySurface : SegmentSide.DEFAULT_PIT_ENTRY_SURFACE);
-		start = data.indexOf(pitStart);
-		end = data.indexOf(pitEnd);
-		if (start > end)
-			count = end + data.size() - start + 1;
-		else
-			count = end - start + 1;
-
-		for (int i = 0; i < count; i++)
-		{
-			int index = (start + i) % data.size();
-			if (onLeft(pits))
-			{
-				side = data.get(index).getLeft();
-			}
-			else
-			{
-				side = data.get(index).getRight();
-			}
-			double width = pits.getValidWidth() * 3;
-			String borderType = pitPanel.getBorderTypeComboBox().getSelectedItem().toString();
-			if (borderType.equals("none"))
-			{
-				// no border: one without a width, set so the entry's isn't inherited;
-				// the side is the whole pit lane
-				side.setBorderHeight(0);
-				side.setBorderWidth(0);
-				side.setBorderSurface(boxSurface);
-				side.setBorderStyle("plan");
-			}
-			else
-			{
-				side.setBorderHeight(getDouble(pitPanel.getBorderHeightTextField().getText()));
-				side.setBorderWidth(getDouble(pitPanel.getBorderWidthTextField().getText()));
-				side.setBorderSurface(pitPanel.getBorderSurfaceComboBox().getSelectedItem().toString());
-				side.setBorderStyle(borderType);
-				width -= side.getBorderWidth();
-			}
-			side.setSideStartWidth(width);
-			side.setSideEndWidth(width);
-			// the pit boxes' markings only where there are pits
-			Segment segment = data.get(index);
-			side.setSideSurface(boxSegments == null || boxSegments.contains(segment.getName()) ? boxSurface : laneSurface);
-			// the barrier goes on from the track: the game doesn't draw it along the
-			// pit buildings, but cars still hit it there
-			side.setBarrierHeight(Double.NaN);
-			side.setBarrierWidth(Double.NaN);
-		}
-		return true;
+		PitGenerator.Problem problem = generator().addPits(new Pits.Generator(shownPart((PitPanel) tabbedPane.getComponentAt(0)),
+			shownPart((PitPanel) tabbedPane.getComponentAt(1)), shownPart((PitPanel) tabbedPane.getComponentAt(2))));
+		if (problem == null)
+			return true;
+		if (problem.text != null)
+			JOptionPane.showMessageDialog(this, problem.wrapped ? "<html><body style='width: 400px'>" + problem.text + "</body></html>"
+				: problem.text, problem.title, problem.warning ? JOptionPane.WARNING_MESSAGE : JOptionPane.ERROR_MESSAGE);
+		return false;
 	}
 } //  @jve:decl-index=0:visual-constraint="10,10"
