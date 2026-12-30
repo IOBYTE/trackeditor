@@ -184,6 +184,12 @@ public final class Zipper
 		public int							ready;
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
 		public final List<double[]>			failed		= new ArrayList<double[]>();
+		/**
+		 * what the zippers did, a line for each step of each hairpin, for finding out why
+		 * one zips as it does (see traceTo): how it was zipped, the seam's corners, what
+		 * the Solver turned down and why, the cuts it asked for, and why it gave up
+		 */
+		public final List<String>			trace		= new ArrayList<String>();
 
 		/**
 		 * The zippers found that still need cuts, and aren't failed: in the last round
@@ -570,6 +576,65 @@ public final class Zipper
 		return null;
 	}
 
+	// ------------------------------------------------------------------ what they did
+
+	/** Adds a line to the result's trace: the hairpin (its hand, and how far along it is), then what, as String.format has it */
+	private static void note(Result result, int hand, double from, double to, String what, Object... args)
+	{
+		result.trace.add(String.format(java.util.Locale.US, "%s %.2f-%.2f m: ", hand == 1 ? "right" : "left", from, to) + String.format(java.util.Locale.US, what, args));
+	}
+
+	/** @return false, for align, with why it gave the hairpin no seam in the trace (its sides left as clipped) */
+	private static boolean noSeam(Result result, int hand, double from, double to, String why)
+	{
+		note(result, hand, from, to, "no seam: %s", why);
+		return false;
+	}
+
+	/** @return how many, and what (with an s for more than one) */
+	private static String count(int n, String what)
+	{
+		return n + " " + what + (n == 1 ? "" : "s");
+	}
+
+	/** @return where along the track, m: the first few, and how many more */
+	private static String places(List<Double> along)
+	{
+		List<String> out = new ArrayList<String>();
+		for (int k = 0; k < along.size() && k < 8; k++)
+			out.add(String.format(java.util.Locale.US, "%.2f", along.get(k)));
+		if (along.size() > 8)
+			out.add("and " + (along.size() - 8) + " more");
+		return along.isEmpty() ? "-" : String.join(", ", out);
+	}
+
+	/**
+	 * Writes what the zippers did (the result's trace), after a heading, at the end of a
+	 * file: the import does each round when run with -Dtrackeditor.zipperTrace=file, so
+	 * how a hairpin came to be zipped as it is (or not) can be followed round by round.
+	 *
+	 * @param file the file; null for none: nothing written
+	 */
+	public static void traceTo(String file, String heading, Result result)
+	{
+		if (file == null || file.isEmpty())
+			return;
+		List<String> out = new ArrayList<String>();
+		out.add(heading + ": " + count(result.cuts.size(), "cut") + ", " + count(result.joins.size(), "join") + ", " + count(result.regions.size(), "zipper") + ", " + result.ready
+			+ " ready, " + result.failed.size() + " failed");
+		for (String line : result.trace)
+			out.add("  " + line);
+		try
+		{
+			java.nio.file.Files.write(java.nio.file.Paths.get(file), out, java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
+				java.nio.file.StandardOpenOption.APPEND);
+		}
+		catch (java.io.IOException e)
+		{
+			System.err.println("The zippers' trace couldn't be written to " + file + ": " + e.getMessage());
+		}
+	}
+
 	// ------------------------------------------------------------------ the lines
 
 	/**
@@ -597,7 +662,10 @@ public final class Zipper
 			}
 		}
 		if (any)
+		{
 			result.spirals.add(new double[] { hand, all.get(i).along, all.get(j).along });
+			note(result, hand, all.get(i).along, all.get(j).along, "a spiral in it: cut where its steps end first (a spiral can only be split there)");
+		}
 		if (any && result.noCuts)
 			result.failed.add(new double[] { hand, all.get(i).along, all.get(j).along });
 		return any;
@@ -1024,21 +1092,32 @@ public final class Zipper
 		// the seam between the two legs: their corners shared, one segment end on each
 		// leg for each (see align); the steps there no ends of their own
 		boolean[] seamed = new boolean[n];
+		note(result, hand, run.get(0).along, run.get(n - 1).along, "the sides as planned cross: clipped%s", mouth == null ? "" : String.format(java.util.Locale.US,
+			" out to its mouth %.2f/%.2f", mouth[0].along, mouth[1].along));
+		int cutsBefore = result.cuts.size();
 		boolean cut = align(run, w, mouth, hand, result, seamed);
+		List<Double> own = new ArrayList<Double>();
 		for (int k = 0; k < n; k++)
 		{
 			ZLine l = run.get(k);
 			if (!seamed[k] && (!l.end || l.added))
 			{
 				result.cuts.add(l.along);
+				own.add(l.along);
 				cut = true;
 			}
 		}
+		if (!own.isEmpty())
+			note(result, hand, run.get(0).along, run.get(n - 1).along, "%s outside the seam (a step's end, or a mouth's line): %s", count(own.size(), "cut"), places(own));
 		result.regions.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
 		if (cut)
 		{
 			if (result.noCuts)
+			{
 				result.failed.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
+				note(result, hand, run.get(0).along, run.get(n - 1).along, "left out: it still needs %d cut%s in the last round", result.cuts.size() - cutsBefore,
+					result.cuts.size() - cutsBefore == 1 ? "" : "s");
+			}
 			return;
 		}
 		result.ready++;
@@ -1157,6 +1236,7 @@ public final class Zipper
 	{
 		int n = run.size();
 		double lo = run.get(0).along, hi = run.get(n - 1).along;
+		int cutsBefore = result.cuts.size(), joinsBefore = result.joins.size();
 		// the lines facing the other leg: before the apex, the other leg after it
 		double aIn = Double.NEGATIVE_INFINITY, aOut = Double.POSITIVE_INFINITY, bIn = Double.POSITIVE_INFINITY, bOut = Double.NEGATIVE_INFINITY;
 		ZLine inA = null, inB = null, outA = null, outB = null;
@@ -1192,7 +1272,7 @@ public final class Zipper
 			}
 		}
 		if (inA == null || inB == null || !(aIn < bIn))
-			return false;
+			return noSeam(result, hand, lo, hi, "no line on each leg facing the other");
 		double apex = (aIn + bIn) / 2;
 		List<ZLine> legA = new ArrayList<ZLine>(), legB = new ArrayList<ZLine>();
 		for (ZLine l : run)
@@ -1220,7 +1300,9 @@ public final class Zipper
 					outer = new Corner(a.along, outB.along, p);
 			}
 			if (outer == null)
-				return false;
+				return noSeam(result, hand, lo, hi, String.format(java.util.Locale.US,
+					"no outermost corner (the outermost lines facing the other leg, %.2f and %s, have no line on the other through their seam points)", outA.along,
+					outB == null ? "-" : String.format(java.util.Locale.US, "%.2f", outB.along)));
 		}
 		// the innermost where each faces the other: a line's partner through its seam
 		// point the line the seam faces across from it (AGREE), and its own seam there
@@ -1245,9 +1327,10 @@ public final class Zipper
 			inner = new Corner(l.along, b.along, p);
 		}
 		if (inner == null)
-			return false;
+			return noSeam(result, hand, lo, hi, "no innermost corner (no line facing the other leg whose partner faces it back, AGREE)");
 		if (!(outer.a < inner.a) || !(outer.b > inner.b))
-			return false;
+			return noSeam(result, hand, lo, hi, String.format(java.util.Locale.US, "the innermost corner %.2f/%.2f isn't inside the outermost %.2f/%.2f", inner.a, inner.b,
+				outer.a, outer.b));
 		// the ends that can't move: each a corner, its partner on the other leg through it
 		java.util.Set<Long> free = result.free.get(hand);
 		// (those whose seam point is past the seam's end)
@@ -1405,6 +1488,9 @@ public final class Zipper
 		for (int k = 0; k < n; k++)
 			if (run.get(k).mouth)
 				seamed[k] = false;
+		note(result, hand, lo, hi, "the seam from %.2f/%.2f (outermost) to %.2f/%.2f (innermost), %s: %s", outer.a, outer.b, inner.a, inner.b, count(corners.size(), "corner"),
+			edits ? count(result.cuts.size() - cutsBefore, "cut") + " at " + places(result.cuts.subList(cutsBefore, result.cuts.size())) + ", "
+				+ count(result.joins.size() - joinsBefore, "join") + " at " + places(result.joins.subList(joinsBefore, result.joins.size())) : "as it is");
 		if (edits)
 			return true;
 		// none: each pair of ends out to where they meet
@@ -2452,6 +2538,8 @@ public final class Zipper
 				if (run.get(k).along < mouth[0].along - 1e-9 || run.get(k).along > mouth[1].along + 1e-9)
 					run.remove(k);
 		}
+		note(result, hand, all.get(i).along, all.get(j).along, "the seam runs between the legs' sides as planned: zipped%s", mouth == null ? " (no mouth)"
+			: String.format(java.util.Locale.US, " out to its mouth %.2f/%.2f", mouth[0].along, mouth[1].along));
 		List<Double> extra = new ArrayList<Double>();
 		for (int round = 0; round < ROUNDS; round++)
 		{
@@ -2488,6 +2576,11 @@ public final class Zipper
 			Collections.sort(c, ALONG);
 			Solver solver = null;
 			Sol good = null;
+			// (why the zippers it found didn't fit, for the trace: how many of each kind, and
+			// the cheapest's)
+			Map<String, Integer> turnedDown = new java.util.LinkedHashMap<String, Integer>();
+			String cheapest = null;
+			int found = 0;
 			// the cheapest zipper the Solver finds; when none of its best fits, again with
 			// those whose sides overlap left out as it goes (see Solver.prune)
 			for (boolean prune : new boolean[] { false, true })
@@ -2506,16 +2599,32 @@ public final class Zipper
 				if (sols.isEmpty())
 					sols = solver.S(0, c.size() - 1);
 				for (Sol s : sols)
-					if (solver.valid(s.pairs))
+				{
+					found++;
+					String why = solver.invalid(s.pairs);
+					if (why == null)
 					{
 						good = s;
 						break;
 					}
+					String kind = why.substring(0, why.indexOf(':') < 0 ? why.length() : why.indexOf(':'));
+					turnedDown.put(kind, turnedDown.containsKey(kind) ? turnedDown.get(kind) + 1 : 1);
+					if (cheapest == null)
+						cheapest = why;
+				}
 				if (good != null)
 					break;
 			}
+			int putIn = 0;
+			for (ZLine l : c)
+				putIn += l.added || !l.end ? 1 : 0;
 			if (good == null)
 			{
+				List<String> kinds = new ArrayList<String>();
+				for (Map.Entry<String, Integer> e : turnedDown.entrySet())
+					kinds.add(e.getValue() + " " + e.getKey());
+				note(result, hand, all.get(i).along, all.get(j).along, "round %d: no zipper fits: %s (%d of them steps or put in), %s found, none fitting (%s)%s", round + 1,
+					count(c.size(), "line"), putIn, count(found, "zipper"), kinds.isEmpty() ? "none found at all" : String.join(", ", kinds), cheapest == null ? "" : "; the cheapest's " + cheapest);
 				result.failed.add(new double[] { hand, all.get(i).along, all.get(j).along });
 				return;
 			}
@@ -2524,6 +2633,7 @@ public final class Zipper
 			{
 				result.regions.add(new double[] { hand, all.get(i).along, all.get(j).along });
 				boolean cut = false;
+				List<Double> cutsHere = new ArrayList<Double>();
 				for (Object[] lw : solver.chosen(good.pairs))
 				{
 					// a line that isn't a segment end yet: a step, or one put there
@@ -2531,9 +2641,13 @@ public final class Zipper
 					if (l.added || !l.end)
 					{
 						result.cuts.add(l.along);
+						cutsHere.add(l.along);
 						cut = true;
 					}
 				}
+				note(result, hand, all.get(i).along, all.get(j).along, "round %d: zipped, %s of %s (%d turned down first%s): %s", round + 1, count(good.pairs.size(), "pair"),
+					count(c.size(), "line"), found - 1, turnedDown.isEmpty() ? "" : ", " + turnedDown.keySet().iterator().next() + " the first",
+					cut ? count(cutsHere.size(), "cut") + " at " + places(cutsHere) : "no cuts, its widths given");
 				if (!cut)
 				{
 					result.ready++;
@@ -2573,11 +2687,18 @@ public final class Zipper
 				}
 				return;
 			}
+			List<Double> badAt = new ArrayList<Double>();
+			for (double[] b : bad)
+				badAt.add(b[0]);
+			note(result, hand, all.get(i).along, all.get(j).along, "round %d: the zipper found leaves %s the game would build otherwise (badSteps): %s%s", round + 1,
+				count(bad.size(), "step"), places(badAt), result.noCuts ? "; left out (the last round: no more lines)" : "; lines put in there");
 			if (result.noCuts)
 				break;
 			for (double[] b : bad)
 				extra.add(b[0]);
 		}
+		if (!result.noCuts)
+			note(result, hand, all.get(i).along, all.get(j).along, "no zipper fits after %d rounds of lines put in", ROUNDS);
 		result.failed.add(new double[] { hand, all.get(i).along, all.get(j).along });
 	}
 
@@ -3522,6 +3643,16 @@ public final class Zipper
 		/** @return whether the pairs make sides that neither cross, overlap nor leave holes, every corner shared */
 		boolean valid(List<int[]> pairs)
 		{
+			return invalid(pairs) == null;
+		}
+
+		/**
+		 * @return why the pairs don't make sides that neither cross, overlap nor leave
+		 *         holes, every corner shared (for the trace: the kind, then where, after a
+		 *         colon); null when they do
+		 */
+		String invalid(List<int[]> pairs)
+		{
 			List<Object[]> segs = new ArrayList<Object[]>();
 			for (int[] p : pairs)
 			{
@@ -3532,7 +3663,8 @@ public final class Zipper
 			for (int x = 0; x < segs.size(); x++)
 				for (int y = x + 1; y < segs.size(); y++)
 					if (!Zipper.apart((ZLine) segs.get(x)[0], (double[]) segs.get(x)[1], (ZLine) segs.get(y)[0], (double[]) segs.get(y)[1]))
-						return false;
+						return String.format(java.util.Locale.US, "lines crossing on the way to their corners: %.2f and %.2f", ((ZLine) segs.get(x)[0]).along,
+							((ZLine) segs.get(y)[0]).along);
 			List<Object[]> ls = chosen(pairs);
 			// no corner past its step's curve's centre, where the step's two lines meet:
 			// zipRun stops the side a little short of there (the game would fold it over),
@@ -3543,7 +3675,11 @@ public final class Zipper
 				double[] x = meet((ZLine) ls.get(k)[0], (ZLine) ls.get(k + 1)[0]);
 				if (x != null && x[2] > TIP_SHORT && x[3] > TIP_SHORT
 					&& ((Double) ls.get(k)[1] > x[2] + TIP_SHORT || (Double) ls.get(k + 1)[1] > x[3] + TIP_SHORT))
-					return false;
+				{
+					boolean first = (Double) ls.get(k)[1] > x[2] + TIP_SHORT;
+					return String.format(java.util.Locale.US, "a corner past its step's curve's centre: %.2f, %.2f m out, the centre %.2f m",
+						((ZLine) ls.get(first ? k : k + 1)[0]).along, (Double) ls.get(first ? k : k + 1)[1], first ? x[2] : x[3]);
+				}
 			}
 			List<double[][]> quads = new ArrayList<double[][]>();
 			Snap snap = new Snap();
@@ -3552,9 +3688,9 @@ public final class Zipper
 				ZLine l1 = (ZLine) ls.get(k)[0], l2 = (ZLine) ls.get(k + 1)[0];
 				quads.add(new double[][] { l1.base, l2.base, snap.at(corner(l2, (Double) ls.get(k + 1)[1])), snap.at(corner(l1, (Double) ls.get(k)[1])) });
 			}
-			for (double[][] q : quads)
-				if (!simple(q))
-					return false;
+			for (int k = 0; k < quads.size(); k++)
+				if (!simple(quads.get(k)))
+					return String.format(java.util.Locale.US, "a side folded over: %.2f-%.2f", ((ZLine) ls.get(k)[0]).along, ((ZLine) ls.get(k + 1)[0]).along);
 			for (int a = 0; a < quads.size(); a++)
 				for (int b = a + 1; b < quads.size(); b++)
 				{
@@ -3563,10 +3699,15 @@ public final class Zipper
 					Area x = new Area(path(quads.get(a)));
 					x.intersect(new Area(path(quads.get(b))));
 					if (!x.isEmpty() && area(x) > 1e-6)
-						return false;
+						return String.format(java.util.Locale.US, "sides overlapping: %.2f-%.2f and %.2f-%.2f", ((ZLine) ls.get(a)[0]).along, ((ZLine) ls.get(a + 1)[0]).along,
+							((ZLine) ls.get(b)[0]).along, ((ZLine) ls.get(b + 1)[0]).along);
 				}
-			if (!holes(quads, 1e-6).isEmpty())
-				return false;
+			List<double[][]> holes = holes(quads, 1e-6);
+			if (!holes.isEmpty())
+			{
+				double[] at = holes.get(0)[0];
+				return String.format(java.util.Locale.US, "a hole between the sides: at (%.2f, %.2f)", at[0], at[1]);
+			}
 			// every corner shared: none on another quad's side
 			for (int a = 0; a < quads.size(); a++)
 				for (double[] v : quads.get(a))
@@ -3578,9 +3719,9 @@ public final class Zipper
 						for (double[] w : quads.get(b))
 							vertex |= dist(v, w) < 1e-3;
 						if (!vertex && distanceToRing(v, quads.get(b)) < 1e-3)
-							return false;
+							return String.format(java.util.Locale.US, "a corner not shared (on another side's edge): at (%.2f, %.2f)", v[0], v[1]);
 					}
-			return true;
+			return null;
 		}
 	}
 }

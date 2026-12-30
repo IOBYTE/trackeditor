@@ -38,7 +38,9 @@ import utils.geo.InvisibleBarriers;
  * the zippers needing anything at all the first time round: a track an import saved is
  * as its zippers left it, and importing it again, or zipping it again, must change
  * nothing (a corner worked out from segment ends a zipper made, not from the road, moves
- * the next time).
+ * the next time). Once they settle, they're worked out once more without what the rounds
+ * before found (the mouths and noses carried from round to round): that must ask for
+ * nothing either, on any track, for the same reason.
  *
  * The segments are split as the import splits them (SegmentCuts.split: the step a cut
  * is in, and as far through it; the pieces as the file has them), so the zippers here
@@ -50,11 +52,19 @@ import utils.geo.InvisibleBarriers;
  * their curves' centres as the import's last step stops them (so a zipper's corners
  * it moves are caught too).
  *
+ * To find out why: --trace prints what the zippers did each round (Zipper.Result.trace:
+ * how each hairpin was zipped, its seam's corners, what the Solver turned down and why,
+ * the cuts it asked for), and --dump writes each zipped hairpin's sides, as they came
+ * out, to a folder: a picture (SVG: each side a quad, coloured along the track so the
+ * two legs differ, its segment named at its first step, the holes, overlaps and T
+ * joints found marked) and a text file of the quads (for a script), one of each for
+ * each hairpin (a failed one too, with nothing marked).
+ *
  * Arguments: the track's folder (its XML, and source/osm_barriers.json, with
  * source/invisible_barriers.json if there is one), the file of the checker's
  * warnings expected after (each with how many, its places and segments' names left
  * out; - for none: the warnings aren't compared), then --update to write that file
- * again instead of comparing with it, or --settled.
+ * again instead of comparing with it, --settled, --trace, --dump and the folder.
  */
 public class SeamCheck
 {
@@ -74,6 +84,8 @@ public class SeamCheck
 	static List<BarrierSides.Line>	lines	= new ArrayList<BarrierSides.Line>();
 	static List<double[][]>			yours	= new ArrayList<double[][]>();
 	static int						failures;
+	/** where --dump writes the hairpins' sides; null for nowhere */
+	static File						dump;
 
 	public static void main(String[] args) throws Exception
 	{
@@ -108,9 +120,18 @@ public class SeamCheck
 		List<String> steepBefore = steep(t);
 		File expected = args[1].equals("-") ? null : new File(args[1]);
 		List<String> options = Arrays.asList(args).subList(2, args.length);
-		boolean update = options.contains("--update"), wantSettled = options.contains("--settled");
+		boolean update = options.contains("--update"), wantSettled = options.contains("--settled"), trace = options.contains("--trace");
 		if (update && expected == null)
 			throw new IllegalArgumentException("--update needs the expected warnings' file, not -");
+		int at = options.indexOf("--dump");
+		if (at >= 0)
+		{
+			if (at + 1 >= options.size())
+				throw new IllegalArgumentException("--dump needs a folder");
+			dump = new File(options.get(at + 1));
+			if (!dump.isDirectory() && !dump.mkdirs())
+				throw new IllegalArgumentException("--dump: no folder " + dump + ", and it couldn't be made");
+		}
 
 		// the zippers' rounds
 		BarrierSides.Plan plan = plan(t);
@@ -129,6 +150,13 @@ public class SeamCheck
 				if (p.length >= 2)
 					zl.add(new BarrierSides.Line(BarrierSides.gapStyle(t), BarrierSides.INVISIBLE_KIND, Double.NaN, 0, p));
 			zip = Zipper.zip(t, plan, zl, zip, round == ROUNDS - 1);
+			if (trace)
+			{
+				System.out.println("--      round " + (round + 1) + ": " + count(zip.cuts.size(), "cut") + ", " + count(zip.joins.size(), "join") + ", " + count(zip.regions.size(), "zipper")
+					+ ", " + zip.ready + " ready, " + zip.failed.size() + " failed");
+				for (String line : zip.trace)
+					System.out.println("--        " + line);
+			}
 			if (firstCuts == null)
 			{
 				firstCuts = new ArrayList<Double>(zip.cuts);
@@ -146,6 +174,28 @@ public class SeamCheck
 			joins += done[1];
 			refresh(t);
 			plan = plan(t);
+		}
+		// and the same from scratch: the zippers worked out again on the track as they left
+		// it, without what the rounds before found (Result previous: the mouths and noses
+		// carried from one round to the next), must ask for nothing either (what they find
+		// is from the road and the ends that can't move, so a track saved, or imported
+		// again, is zipped the same)
+		Zipper.Result fresh = null;
+		if (settled)
+		{
+			List<BarrierSides.Line> zl = new ArrayList<BarrierSides.Line>(lines);
+			List<double[][]> drawn = new ArrayList<double[][]>(yours);
+			drawn.addAll(plan.invisibleBridges);
+			for (double[][] p : drawn)
+				if (p.length >= 2)
+					zl.add(new BarrierSides.Line(BarrierSides.gapStyle(t), BarrierSides.INVISIBLE_KIND, Double.NaN, 0, p));
+			fresh = Zipper.zip(t, plan, zl, null, false);
+			if (trace && !(fresh.cuts.isEmpty() && fresh.joins.isEmpty()))
+			{
+				System.out.println("--      from scratch: " + count(fresh.cuts.size(), "cut") + ", " + count(fresh.joins.size(), "join"));
+				for (String line : fresh.trace)
+					System.out.println("--        " + line);
+			}
 		}
 		int zipped = Zipper.apply(t, plan, zip);
 		BarrierSides.apply(t, plan);
@@ -193,6 +243,9 @@ public class SeamCheck
 		for (double[] f : zip.failed)
 			failedAt.add(String.format(Locale.US, "the %s one %.0f-%.0f m", f[0] == 1 ? "right" : "left", f[1], f[2]));
 		check(settled && zip.failed.isEmpty(), "the zippers settle", settled ? zip.failed.size() + " failed: " + String.join(", ", failedAt) : "still cutting or joining after " + ROUNDS + " rounds");
+		if (fresh != null)
+			check(fresh.cuts.isEmpty() && fresh.joins.isEmpty(), "the zippers ask for nothing from scratch (without what the rounds before found)",
+				count(fresh.cuts.size(), "cut") + " at " + places(fresh.cuts) + ", " + count(fresh.joins.size(), "join") + " at " + places(fresh.joins));
 		if (wantSettled)
 			check(firstCuts.isEmpty() && firstJoins.isEmpty(), "the track as saved needs nothing from the zippers",
 				firstCuts.size() + " cut" + (firstCuts.size() == 1 ? "" : "s") + " at " + places(firstCuts) + ", " + firstJoins.size() + " join" + (firstJoins.size() == 1 ? "" : "s") + " at " + places(firstJoins));
@@ -203,6 +256,10 @@ public class SeamCheck
 		heights(t, zip, "");
 		for (double[] region : zip.regions)
 			seams(t, along, (int) region[0], region[1], region[2]);
+		// (a failed one's sides too, as they came out, for --dump)
+		if (dump != null)
+			for (double[] f : zip.failed)
+				draw(t, along, (int) f[0], f[1], f[2], "failed: no zipper", new ArrayList<double[]>(), new ArrayList<double[]>(), new ArrayList<double[]>());
 
 		roads(roadBefore, road(t));
 		List<String> steepAfter = steep(t);
@@ -234,7 +291,11 @@ public class SeamCheck
 			{
 				int was = before.containsKey(e.getKey()) ? before.get(e.getKey()) : 0;
 				if (e.getValue() > was)
-					added.add((e.getValue() - was) + "x " + e.getKey());
+				{
+					// (with where they are, as the checker gave them: the first few)
+					List<String> as = warned.get(e.getKey());
+					added.add((e.getValue() - was) + "x " + e.getKey() + " [" + String.join(" | ", as.subList(0, Math.min(3, as.size()))) + (as.size() > 3 ? " | ..." : "") + "]");
+				}
 			}
 			check(added.isEmpty(), "no checker warnings more than expected", String.join("; ", added));
 		}
@@ -454,43 +515,22 @@ public class SeamCheck
 	}
 
 	/** Checks a zipped hairpin's sides: no hole, no overlap, no T joint */
-	static void seams(LoadedTrack t, double[] along, int hand, double from, double to)
+	static void seams(LoadedTrack t, double[] along, int hand, double from, double to) throws java.io.IOException
 	{
-		SegmentVector sv = t.getTrackData().getSegments();
 		List<double[][]> sides = new ArrayList<double[][]>();
 		List<Double> at = new ArrayList<Double>();
 		List<double[][]> covered = new ArrayList<double[][]>();
-		for (int s = 0; s < sv.size(); s++)
-		{
-			if (along[s + 1] < from - 1 || along[s] > to + 1)
-				continue;
-			Point3D[] p = sv.get(s).getPoints();
-			if (p == null)
-				continue;
-			int steps = p.length / 28;
-			for (int k = 0; k < steps; k++)
-			{
-				int b = k * 28, o = hand == 0 ? 8 : 20;
-				// inner start, inner end, outer end, outer start
-				double[][] q = hand == 0 ? new double[][] { xy(p[b + 11]), xy(p[b + 10]), xy(p[b + 9]), xy(p[b + 8]) }
-					: new double[][] { xy(p[b + 23]), xy(p[b + 22]), xy(p[b + 21]), xy(p[b + 20]) };
-				sides.add(q);
-				at.add(along[s] + (along[s + 1] - along[s]) * (k + 0.5) / steps);
-				covered.add(q);
-				covered.add(new double[][] { xy(p[b]), xy(p[b + 1]), xy(p[b + 2]), xy(p[b + 3]) });
-				// (the borders, between the road and the sides)
-				int bo = hand == 0 ? 4 : 16;
-				covered.add(new double[][] { xy(p[b + bo]), xy(p[b + bo + 1]), xy(p[b + bo + 2]), xy(p[b + bo + 3]) });
-			}
-		}
+		quads(t, along, hand, from, to, sides, at, covered, new ArrayList<String>());
 		String where = String.format(Locale.US, "the %s zipper %.0f-%.0f m", hand == 0 ? "left" : "right", from, to);
 		// holes: rings the sides go round, with nothing in them
 		List<String> holes = new ArrayList<String>();
-		for (double[] h : holes(covered))
+		List<double[]> holesAt = holes(covered);
+		for (double[] h : holesAt)
 			holes.add(String.format(Locale.US, "%.2f m2 at (%.1f, %.1f)", h[0], h[1], h[2]));
 		check(holes.isEmpty(), where + ": no holes", String.join(", ", holes));
 		// overlaps between sides not next to each other
 		List<String> overlaps = new ArrayList<String>();
+		List<double[]> overlapsAt = new ArrayList<double[]>();
 		for (int i = 0; i < sides.size(); i++)
 			for (int j = i + 2; j < sides.size(); j++)
 			{
@@ -503,11 +543,13 @@ public class SeamCheck
 				{
 					double[] c = centre(a);
 					overlaps.add(String.format(Locale.US, "%.2f m2 at (%.1f, %.1f)", area, c[0], c[1]));
+					overlapsAt.add(new double[] { area, c[0], c[1] });
 				}
 			}
 		check(overlaps.isEmpty(), where + ": no sides overlapping", String.join(", ", overlaps));
 		// T joints: a side's outer corner on another's outer edge, not at its ends
 		List<String> joints = new ArrayList<String>();
+		List<double[]> jointsAt = new ArrayList<double[]>();
 		for (int i = 0; i < sides.size(); i++)
 			for (double[] c : new double[][] { sides.get(i)[2], sides.get(i)[3] })
 				for (int j = 0; j < sides.size(); j++)
@@ -524,9 +566,155 @@ public class SeamCheck
 					double d = Math.abs((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / len;
 					String s = String.format(Locale.US, "(%.2f, %.2f)", c[0], c[1]);
 					if (d <= NEAR && !joints.contains(s))
+					{
 						joints.add(s);
+						jointsAt.add(c);
+					}
 				}
 		check(joints.isEmpty(), where + ": no T joints", joints.size() + " at " + String.join(", ", joints));
+		if (dump != null)
+			draw(t, along, hand, from, to, count(holesAt.size(), "hole") + ", " + count(overlapsAt.size(), "overlap") + ", " + count(jointsAt.size(), "T joint"), holesAt, overlapsAt,
+				jointsAt);
+	}
+
+	/**
+	 * The sides of a hairpin's segments as they are, step by step, as the game builds them:
+	 * each a quad (inner start, inner end, outer end, outer start), with how far along
+	 * its middle is and its segment's name; and what covers the ground there (the sides,
+	 * the road and the borders between them)
+	 */
+	static void quads(LoadedTrack t, double[] along, int hand, double from, double to, List<double[][]> sides, List<Double> at, List<double[][]> covered, List<String> names)
+	{
+		SegmentVector sv = t.getTrackData().getSegments();
+		for (int s = 0; s < sv.size(); s++)
+		{
+			if (along[s + 1] < from - 1 || along[s] > to + 1)
+				continue;
+			Point3D[] p = sv.get(s).getPoints();
+			if (p == null)
+				continue;
+			int steps = p.length / 28;
+			for (int k = 0; k < steps; k++)
+			{
+				int b = k * 28;
+				// inner start, inner end, outer end, outer start
+				double[][] q = hand == 0 ? new double[][] { xy(p[b + 11]), xy(p[b + 10]), xy(p[b + 9]), xy(p[b + 8]) }
+					: new double[][] { xy(p[b + 23]), xy(p[b + 22]), xy(p[b + 21]), xy(p[b + 20]) };
+				sides.add(q);
+				at.add(along[s] + (along[s + 1] - along[s]) * (k + 0.5) / steps);
+				names.add(k == 0 ? sv.get(s).getName() : "");
+				covered.add(q);
+				covered.add(new double[][] { xy(p[b]), xy(p[b + 1]), xy(p[b + 2]), xy(p[b + 3]) });
+				// (the borders, between the road and the sides)
+				int bo = hand == 0 ? 4 : 16;
+				covered.add(new double[][] { xy(p[b + bo]), xy(p[b + bo + 1]), xy(p[b + bo + 2]), xy(p[b + bo + 3]) });
+			}
+		}
+	}
+
+	/**
+	 * For --dump: writes a hairpin's sides as they are to the folder, a picture (SVG) and
+	 * the quads as text (each step: its segment, how far along, then its four corners'
+	 * x y), the problems found marked on the picture: holes (red) and overlaps (orange),
+	 * each a circle as big as it is, and T joints (magenta dots)
+	 */
+	static void draw(LoadedTrack t, double[] along, int hand, double from, double to, String what, List<double[]> holes, List<double[]> overlaps, List<double[]> joints)
+		throws java.io.IOException
+	{
+		List<double[][]> sides = new ArrayList<double[][]>(), covered = new ArrayList<double[][]>();
+		List<Double> at = new ArrayList<Double>();
+		List<String> names = new ArrayList<String>();
+		quads(t, along, hand, from, to, sides, at, covered, names);
+		String name = String.format(Locale.US, "%s-%.0f-%.0f", hand == 0 ? "left" : "right", from, to);
+		List<String> text = new ArrayList<String>();
+		text.add("# the " + (hand == 0 ? "left" : "right") + " sides " + String.format(Locale.US, "%.2f-%.2f m", from, to) + ": " + what);
+		text.add("# segment, step's middle m along, then inner start, inner end, outer end, outer start: x y each");
+		String segment = "";
+		for (int k = 0; k < sides.size(); k++)
+		{
+			segment = names.get(k).isEmpty() ? segment : names.get(k);
+			StringBuilder line = new StringBuilder(segment.replace(' ', '_') + String.format(Locale.US, " %.3f", at.get(k)));
+			for (double[] v : sides.get(k))
+				line.append(String.format(Locale.US, " %.4f %.4f", v[0], v[1]));
+			text.add(line.toString());
+		}
+		Files.write(new File(dump, name + ".txt").toPath(), text, java.nio.charset.StandardCharsets.UTF_8);
+		// the picture: everything covered, 2 m round
+		double x0 = Double.POSITIVE_INFINITY, y0 = Double.POSITIVE_INFINITY, x1 = Double.NEGATIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY;
+		for (double[][] q : covered)
+			for (double[] v : q)
+			{
+				x0 = Math.min(x0, v[0]);
+				y0 = Math.min(y0, v[1]);
+				x1 = Math.max(x1, v[0]);
+				y1 = Math.max(y1, v[1]);
+			}
+		if (covered.isEmpty())
+			return;
+		x0 -= 2;
+		y0 -= 2;
+		x1 += 2;
+		y1 += 2;
+		double scale = 1600 / Math.max(x1 - x0, y1 - y0);
+		StringBuilder svg = new StringBuilder();
+		svg.append(String.format(Locale.US, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%.0f\" height=\"%.0f\" viewBox=\"%.3f %.3f %.3f %.3f\">%n", (x1 - x0) * scale,
+			(y1 - y0) * scale + 40, x0, -y1 - 40 / scale, x1 - x0, y1 - y0 + 40 / scale));
+		double stroke = 1.0 / scale;
+		svg.append(String.format(Locale.US, "<text x=\"%.3f\" y=\"%.3f\" font-size=\"%.3f\" font-family=\"sans-serif\">%s</text>%n", x0 + 4 / scale, -y1 - 15 / scale, 16 / scale,
+			xml("the " + (hand == 0 ? "left" : "right") + " sides " + String.format(Locale.US, "%.2f-%.2f m", from, to) + ": " + what)));
+		// (y up: the editor's frame)
+		svg.append("<g transform=\"scale(1,-1)\">\n");
+		for (int k = 0; k < covered.size(); k++)
+			if (k % 3 != 0)
+				svg.append(polygon(covered.get(k), "#d8d8d8", "#a0a0a0", stroke));
+		for (int k = 0; k < sides.size(); k++)
+		{
+			// (along the hairpin, blue to red: its two legs apart)
+			double f = sides.size() == 1 ? 0 : (double) k / (sides.size() - 1);
+			String fill = String.format("#%02x%02x%02x", (int) (60 + 180 * f), 110, (int) (240 - 180 * f));
+			svg.append(polygon(sides.get(k), fill, "#202020", stroke));
+		}
+		for (double[] h : holes)
+			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"none\" stroke=\"red\" stroke-width=\"%.3f\"/>%n", h[1], h[2],
+				Math.max(0.3, Math.sqrt(h[0] / Math.PI)), 3 * stroke));
+		for (double[] o : overlaps)
+			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"none\" stroke=\"orange\" stroke-width=\"%.3f\"/>%n", o[1], o[2],
+				Math.max(0.3, Math.sqrt(o[0] / Math.PI)), 3 * stroke));
+		for (double[] j : joints)
+			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"magenta\"/>%n", j[0], j[1], 4 * stroke));
+		svg.append("</g>\n");
+		// the segments' names at their first steps (text upright)
+		for (int k = 0; k < sides.size(); k++)
+			if (!names.get(k).isEmpty())
+			{
+				double cx = 0, cy = 0;
+				for (double[] v : sides.get(k))
+				{
+					cx += v[0] / 4;
+					cy += v[1] / 4;
+				}
+				svg.append(String.format(Locale.US, "<text x=\"%.3f\" y=\"%.3f\" font-size=\"%.3f\" font-family=\"sans-serif\">%s</text>%n", cx, -cy, 9 / scale, xml(names.get(k))));
+			}
+		svg.append("</svg>\n");
+		Files.write(new File(dump, name + ".svg").toPath(), svg.toString().getBytes("UTF-8"));
+	}
+
+	static String polygon(double[][] q, String fill, String line, double stroke)
+	{
+		StringBuilder points = new StringBuilder();
+		for (double[] v : q)
+			points.append(String.format(Locale.US, "%.4f,%.4f ", v[0], v[1]));
+		return String.format(Locale.US, "<polygon points=\"%s\" fill=\"%s\" stroke=\"%s\" stroke-width=\"%.4f\" fill-opacity=\"0.8\"/>%n", points.toString().trim(), fill, line, stroke);
+	}
+
+	static String count(int n, String what)
+	{
+		return n + " " + what + (n == 1 ? "" : "s");
+	}
+
+	static String xml(String s)
+	{
+		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
 	/** Checks the road: its edges and heights where they were (but for a step's chord against its curve) */
@@ -597,9 +785,13 @@ public class SeamCheck
 	}
 
 	/** @return the checker's warnings, each without its places, numbers and segments' names (they change), and how many */
+	/** each warning the checker gave last (warnings), as it gave it, by the warning as the expected file has it */
+	static Map<String, List<String>>	warned	= new HashMap<String, List<String>>();
+
 	static Map<String, Integer> warnings(LoadedTrack t)
 	{
 		Map<String, Integer> out = new HashMap<String, Integer>();
+		warned.clear();
 		for (CheckMessage m : new TrackChecker(t).check())
 		{
 			// (a surface or texture the game's data has, not found: one for each segment, run outside the game's folders)
@@ -608,6 +800,9 @@ public class SeamCheck
 			String s = m.getText().replaceAll("\\((-?[0-9.]+), (-?[0-9.]+)\\)", "(x, y)").replaceAll("(straight|curve) [0-9]+", "SEG")
 				.replaceAll("[0-9]+(\\.[0-9]+)?", "N");
 			out.put(s, out.containsKey(s) ? out.get(s) + 1 : 1);
+			if (!warned.containsKey(s))
+				warned.put(s, new ArrayList<String>());
+			warned.get(s).add(m.getText());
 		}
 		return out;
 	}

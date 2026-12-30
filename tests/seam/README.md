@@ -8,6 +8,11 @@ other way, the segment ends land where the import's don't, and a track the impor
 saved needs cuts again here that it never needed there.
 
 - the zippers settle within the import's rounds, and none fails;
+- once they settle, worked out once more from scratch (without what the rounds before
+  found: the mouths carried from round to round), they ask for nothing either. What
+  they find has to come from the road and the segment ends that can't move, not from
+  ends they made themselves, or a track imported again, or saved and zipped again,
+  comes out different;
 - with `--settled`, the track as it is needs nothing from them: the first round asks
   for no cut and no join. A track an import has just saved must pass this. One that
   doesn't shows the zippers giving another answer on the track they made than they
@@ -59,6 +64,28 @@ heights, say, to run it with no network), into a folder of its own, then runs
 `run.sh ... --settled` on the track that import saved. It shows what the import's
 zippers did, from its features report. The project's own files aren't changed. The
 import takes a few minutes.
+
+## Finding out why
+
+- `run.sh ... --trace` prints what the zippers did each round, a line for each step
+  of each hairpin: whether its sides were clipped (they cross as planned) or zipped (a
+  seam between them), the seam's outermost and innermost corners and how many
+  between, or why it got no seam; for a zipped one, how many lines the Solver had,
+  what it turned down and why (lines crossing, a side folded over, sides overlapping,
+  a hole, a corner not shared, a corner past its step's curve's centre: how many of
+  each, and the cheapest one's place), the cuts and joins asked for, and why a hairpin
+  was left out or failed.
+- `run.sh ... --dump folder` writes each hairpin's sides, as they came out, to the
+  folder: `left-3367-3581.svg` (each side a quad, coloured blue to red along the
+  track so the two legs differ, its segment named at its first step, the road and
+  borders grey; holes circled red and overlaps orange, as big as they are, T joints
+  magenta dots) and `left-3367-3581.txt` (each step: its segment, how far along its
+  middle is, and its four corners, for a script). A failed hairpin gets them too.
+- `settled.sh ... --trace` also prints what the import's zippers did each round,
+  before the check's; `--dump folder` goes to `run.sh`.
+- The import itself writes the same trace, each round added to a file, when the
+  editor runs with `-Dtrackeditor.zipperTrace=path/to/file`, for example
+  `java -Dtrackeditor.zipperTrace=trace.txt -jar trackeditor.jar import import.txt`.
 
 `expected/aut-dromo-internacional-do-algarve.txt` is the Algarve circuit's warnings
 with the seams aligned, before their sides were given the ground's heights

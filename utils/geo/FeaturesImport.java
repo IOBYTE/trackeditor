@@ -3870,6 +3870,9 @@ public final class FeaturesImport
 			{
 				host.progress("Working out the sides inside the hairpins...");
 				zip = utils.circuit.Zipper.zip(context, plan, zipperLines(), zip, round == ZIP_ROUNDS - 1);
+				// (what they did, for finding out why a hairpin zips as it does: run with
+				// -Dtrackeditor.zipperTrace=file, each round's added to the file)
+				utils.circuit.Zipper.traceTo(System.getProperty("trackeditor.zipperTrace"), "Round " + (round + 1), zip);
 				// the ends the sides matched again ask for too (as the track's sides are
 				// now, split for the zippers: a long side's barrier curving away), so the
 				// plan the sides get has every end it asks for, as importing again would

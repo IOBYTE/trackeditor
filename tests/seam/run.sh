@@ -5,6 +5,8 @@
 #   run.sh path/to/trackeditor.jar path/to/track-folder --update    write its expected warnings again
 #   run.sh path/to/trackeditor.jar path/to/track-folder --settled   and check the zippers need nothing
 #                                                                   (a track an import saved)
+#   run.sh path/to/trackeditor.jar path/to/track-folder --trace     and print what the zippers did
+#   run.sh path/to/trackeditor.jar path/to/track-folder --dump dir  and write each hairpin's sides there
 # A track with no expected/<track folder>.txt has its warnings not compared.
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -31,5 +33,17 @@ case " $* " in
 *" --update "*) expected=$(native "$expected") ;;
 *) if [ -f "$expected" ]; then expected=$(native "$expected"); else expected=-; fi ;;
 esac
-java -cp "$(native "$classes")$sep$cp" utils.circuit.SeamCheck "$(native "$track")" "$expected" "$@" 2>&1 | grep -v "^Picked up "
+# (a folder to dump to as java takes it)
+options=()
+while [ $# -gt 0 ]; do
+	if [ "$1" = "--dump" ] && [ $# -gt 1 ]; then
+		mkdir -p "$2"
+		options+=(--dump "$(native "$(cd "$2" && pwd)")")
+		shift
+	else
+		options+=("$1")
+	fi
+	shift
+done
+java -cp "$(native "$classes")$sep$cp" utils.circuit.SeamCheck "$(native "$track")" "$expected" ${options[@]+"${options[@]}"} 2>&1 | grep -v "^Picked up "
 exit "${PIPESTATUS[0]}"
