@@ -798,6 +798,33 @@ public class PitGenerator
 	}
 
 	/**
+	 * The generator's settings to start from when the pits are added using lengths,
+	 * as the pits dialog's tabs show them then: those of defaultParts, the entry's and
+	 * exit's sides going on from the track's beside them, or, without variable-width
+	 * borders, paved and their border with a dotted line. With variable-width borders
+	 * their widths are left NaN: from the track to the pit lane.
+	 *
+	 * @param lengths where the pits are to go
+	 * @param right whether the pit side is the right
+	 * @return the settings of the entry, the pits and the exit
+	 */
+	public Pits.Generator defaultParts(PitLengths lengths, boolean right)
+	{
+		Pits.Generator parts = defaultParts();
+		boolean paved = !context.getVariableBorderWidth();
+		String[] sides = neighborSideSurfaces(paved, right, neighbors(lengths, null, null));
+		Pits.GeneratorPart[] ends = { parts.getEntry(), parts.getExit() };
+		for (int i = 0; i < ends.length; i++)
+		{
+			ends[i].setSurface(sides[i]);
+			// one the track's pits or the generator's last settings have is kept
+			if (ends[i].getBorderSurface() == null || SegmentSide.DEFAULT_PIT_ENTRY_BORDER_SURFACE.equals(ends[i].getBorderSurface()))
+				ends[i].setBorderSurface(defaultEntryBorderSurface(paved));
+		}
+		return parts;
+	}
+
+	/**
 	 * A pit lane is paved: the default surfaces in place of grass, sand, gravel or
 	 * dirt.
 	 *

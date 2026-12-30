@@ -1,0 +1,230 @@
+scenario sd-stop-steps
+=== opened
+== track
+57 sections
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog
+  dialog
+    addPitsCheckBox = shown
+    applyButton = hidden
+    buildingsOffsetTextField = '15' disabled
+    endTextField = ''
+    entryLengthTextField = '120' disabled
+    entryTextField = ''
+    exitLengthTextField = '120' disabled
+    exitTextField = ''
+    fitButton = hidden
+    indicatorComboBox = none of 3
+    initialModified = false
+    lengthTextField = ''
+    lengthsCheckBox = shown
+    maxPitsTextField = ''
+    otherIndicator = 2147483647
+    pitCountTextField = '10' disabled
+    pitsLengthTextField = '300' disabled
+    pitsOffsetComboBox = center on start line of 2 disabled
+    pitsOffsetTextField = '-150' disabled read only
+    redoButton = hidden disabled
+    sideComboBox = none (right) of 3
+    speedLimitTextField = ''
+    speedLimitUnitsComboBox = none (m/s) of 4
+    startBuildingsTextField = ''
+    startTextField = ''
+    stopBuildingsTextField = ''
+    styleComboBox = none (track side) of 5
+    undoButton = hidden disabled
+    widthTextField = ''
+  entryPitInfo
+    name = Entry
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  pitsPitInfo
+    name = Pit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  exitPitInfo
+    name = Exit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+== shown
+=== applied
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+  dialog
+    applyButton = shown
+    buildingsOffsetTextField = '8'
+    entryLengthTextField = '30'
+    exitLengthTextField = '30'
+    lengthTextField = '12'
+    lengthsCheckBox = ticked shown
+    pitCountTextField = '5'
+    pitsLengthTextField = '80'
+    pitsOffsetComboBox = offset from start line of 2
+    pitsOffsetTextField = '0'
+    redoButton = shown disabled
+    sideComboBox = left of 3
+    undoButton = shown disabled
+    widthTextField = '4'
+  tab Entry
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 5
+    borderWidthTextField = '2'
+    isEntry = true
+    isPitZone = false
+    shownSideSurface = asphalt
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = grass of 5
+    variable = false
+  tab Pit
+    borderEndWidthTextField = ''
+    borderHeightTextField = '1.0'
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = wall of 5
+    borderTypeComboBox = plan of 4
+    borderWidthTextField = '0.3'
+    isEntry = false
+    isPitZone = true
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = road of 5
+    variable = false
+  tab Exit
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 5
+    borderWidthTextField = '1.0'
+    isEntry = false
+    isPitZone = false
+    shownSideSurface = asphalt
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = asphalt of 5
+    variable = false
+  entryPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+  pitsPitInfo
+    surface = asphalt-pits
+    borderType = wall
+    borderSurface = wall
+    borderWidth = 0.5
+    borderHeight = 1.0
+  exitPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+== shown
+step lengths
+step combo:getSideComboBox=left
+step text:widthTextField=4
+step text:lengthTextField=12
+step combo:getPitsOffsetComboBox=offset from start line
+step text:pitsOffsetTextField=0
+step text:entryLengthTextField=30
+step text:pitsLengthTextField=80
+step text:buildingsOffsetTextField=8
+step text:pitCountTextField=5
+step text:exitLengthTextField=30
+step tabcombo:1:getSurfaceComboBox=road
+step tabcombo:1:getBorderTypeComboBox=plan
+step tab:1:borderWidthTextField=0.3
+step tab:0:borderWidthTextField=2
+step tabcombo:0:getSurfaceComboBox=grass
+step tabcombo:2:getBorderSurfaceComboBox=curb
+step apply
+SHOWN [Add Pits] error, answered OK
+  <html><body style='width: 400px'>The stop buildings segment stop buildings has 2 steps. The game omits the barrier along all but the last step, so the barrier is missing for 2.00 m after the pits, so nothing was changed.</body></html>
+step dump:applied
+=== end
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+== shown

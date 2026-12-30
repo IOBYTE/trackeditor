@@ -1,0 +1,227 @@
+scenario sd-no-entry
+=== opened
+== track
+57 sections
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog
+  dialog
+    addPitsCheckBox = shown
+    applyButton = hidden
+    buildingsOffsetTextField = '15' disabled
+    endTextField = ''
+    entryLengthTextField = '120' disabled
+    entryTextField = ''
+    exitLengthTextField = '120' disabled
+    exitTextField = ''
+    fitButton = hidden
+    indicatorComboBox = none of 3
+    initialModified = false
+    lengthTextField = ''
+    lengthsCheckBox = shown
+    maxPitsTextField = ''
+    otherIndicator = 2147483647
+    pitCountTextField = '10' disabled
+    pitsLengthTextField = '300' disabled
+    pitsOffsetComboBox = center on start line of 2 disabled
+    pitsOffsetTextField = '-150' disabled read only
+    redoButton = hidden disabled
+    sideComboBox = none (right) of 3
+    speedLimitTextField = ''
+    speedLimitUnitsComboBox = none (m/s) of 4
+    startBuildingsTextField = ''
+    startTextField = ''
+    stopBuildingsTextField = ''
+    styleComboBox = none (track side) of 5
+    undoButton = hidden disabled
+    widthTextField = ''
+  entryPitInfo
+    name = Entry
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  pitsPitInfo
+    name = Pit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  exitPitInfo
+    name = Exit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+== shown
+=== tabs
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+  dialog
+    addPitsCheckBox = ticked shown
+    applyButton = shown
+    redoButton = shown disabled
+    undoButton = shown disabled
+  tab Entry
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 4
+    borderWidthTextField = '1.0'
+    isEntry = true
+    isPitZone = false
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = null of 4
+    variable = false
+  tab Pit
+    borderEndWidthTextField = ''
+    borderHeightTextField = '1.0'
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = wall of 4
+    borderTypeComboBox = wall of 4
+    borderWidthTextField = '0.5'
+    isEntry = false
+    isPitZone = true
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = curb of 4
+    variable = false
+  tab Exit
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 4
+    borderWidthTextField = '1.0'
+    isEntry = false
+    isPitZone = false
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = null of 4
+    variable = false
+  entryPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+  pitsPitInfo
+    surface = asphalt-pits
+    borderType = wall
+    borderSurface = wall
+    borderWidth = 0.5
+    borderHeight = 1.0
+  exitPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+== shown
+step existing
+step dump:tabs
+=== applied
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+== shown
+step apply
+SHOWN [Pit Entry] error, answered OK
+  No pit entry specified.
+step dump:applied
+=== end
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+== shown

@@ -155,6 +155,7 @@ set(_JAVA_SRC
       utils/geo/InvisibleBarriers.java
       utils/geo/Imagery.java
       utils/geo/Json.java
+      utils/geo/OsmPitInputs.java
       utils/geo/OsmPits.java
       utils/geo/PitLaneFit.java
       utils/geo/PitsJob.java

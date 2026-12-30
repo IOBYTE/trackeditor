@@ -242,6 +242,21 @@ public class PitLengths
 			this.exitEnd = exitEnd;
 			this.count = count;
 		}
+
+		/**
+		 * The same parts measured another way along the track (as the game drives it,
+		 * say, which isn't as long as its segments' formula lengths where it has
+		 * spirals).
+		 *
+		 * @param to gives a place in the other measure, from 0 to less than the
+		 *        track's length in it
+		 * @return where the parts are in it
+		 */
+		public Positions converted(java.util.function.DoubleUnaryOperator to)
+		{
+			return new Positions(to.applyAsDouble(entryStart), to.applyAsDouble(pitStart), to.applyAsDouble(buildingsStart),
+				to.applyAsDouble(buildingsEnd), to.applyAsDouble(pitEnd), to.applyAsDouble(exitEnd), count);
+		}
 	}
 
 	/**

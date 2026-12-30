@@ -3,7 +3,8 @@
 # the checker's test cases (tests/check/run.sh runs those): build_release.sh runs
 # them after the checker, and so does CI. Each folder's README.md says what it
 # checks; overpass and web start stand-in servers on this computer and take a
-# minute or two. Stops at the first test that fails; Ctrl+C stops it all.
+# minute or two, as the pits dialog's does. Stops at the first test that fails;
+# Ctrl+C stops it all.
 #   tests/run_tests.sh path/to/trackeditor.jar
 set -e
 # the jar as a full path: the tests run from the repository's folder
@@ -30,6 +31,7 @@ bash tests/elevationmap/run.sh "$jar"
 bash tests/imagesection/run.sh "$jar"
 bash tests/pitssection/run.sh "$jar"
 bash tests/pitlengths/run.sh "$jar"
+bash tests/pitinputs/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/gamekeys/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/shape/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/joints/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
@@ -42,6 +44,12 @@ if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >
 	xvfb-run -a bash tests/osmimport/run.sh "$jar"
 else
 	bash tests/osmimport/run.sh "$jar"
+fi
+# and the pits dialog
+if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run > /dev/null 2>&1; then
+	xvfb-run -a bash tests/pitsdialog/run.sh "$jar"
+else
+	bash tests/pitsdialog/run.sh "$jar"
 fi
 bash tests/overpass/run.sh "$jar"
 bash tests/web/run.sh "$jar"

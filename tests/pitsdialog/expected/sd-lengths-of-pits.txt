@@ -1,0 +1,239 @@
+scenario sd-lengths-of-pits
+=== opened
+== track
+57 sections
+== pits
+Side = right
+Entry = turn 2
+Start = front
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = front
+Exit = turn 1
+Width = 5.0
+Length = 10.0
+Style = 1
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog
+  dialog
+    addPitsCheckBox = shown
+    applyButton = hidden
+    buildingsOffsetTextField = '0' disabled
+    endTextField = 'front'
+    entryLengthTextField = '157.08' disabled
+    entryTextField = 'turn 2'
+    exitLengthTextField = '157.08' disabled
+    exitTextField = 'turn 1'
+    fitButton = shown, tip <html><body style='width: 400px'>The last pit ends at the end of the pit end front (no stop buildings segment is set, so the pit buildings end there), so the game draws front's barrier along its last step (3.85 m), inside the last pit building: the stop buildings segment should be set to turn 1, the next one, cut to one step.<br><br>Click to fit the segments to the pits.</body></html>
+    indicatorComboBox = none of 3
+    initialModified = false
+    lengthTextField = '10.0'
+    lengthsCheckBox = shown
+    maxPitsTextField = ''
+    otherIndicator = 2147483647
+    pitCountTextField = '10' disabled
+    pitsLengthTextField = '100' disabled
+    pitsOffsetComboBox = offset from start line of 2 disabled
+    pitsOffsetTextField = '0' disabled
+    redoButton = hidden disabled
+    sideComboBox = right of 3
+    speedLimitTextField = ''
+    speedLimitUnitsComboBox = none (m/s) of 4
+    startBuildingsTextField = ''
+    startTextField = 'front'
+    stopBuildingsTextField = ''
+    styleComboBox = on track side of 5
+    undoButton = hidden disabled
+    widthTextField = '5.0'
+  entryPitInfo
+    name = Entry
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  pitsPitInfo
+    name = Pit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  exitPitInfo
+    name = Exit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+== shown
+=== tabs
+== track
+as at opened
+== pits
+Side = right
+Entry = turn 2
+Start = front
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = front
+Exit = turn 1
+Width = 5.0
+Length = 10.0
+Style = 1
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+  dialog
+    applyButton = shown
+    buildingsOffsetTextField = '0'
+    entryLengthTextField = '157.08'
+    exitLengthTextField = '157.08'
+    lengthsCheckBox = ticked shown
+    pitCountTextField = '10'
+    pitsLengthTextField = '100'
+    pitsOffsetComboBox = offset from start line of 2
+    pitsOffsetTextField = '0'
+    redoButton = shown disabled
+    undoButton = shown disabled
+  tab Entry
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 5
+    borderWidthTextField = '1.0'
+    isEntry = true
+    isPitZone = false
+    shownSideSurface = asphalt
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = asphalt of 5
+    variable = false
+  tab Pit
+    borderEndWidthTextField = ''
+    borderHeightTextField = '1.0'
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = wall of 5
+    borderTypeComboBox = wall of 4
+    borderWidthTextField = '0.5'
+    isEntry = false
+    isPitZone = true
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = grass of 5
+    variable = false
+  tab Exit
+    borderEndWidthTextField = ''
+    borderHeightTextField = ''
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = curb of 5
+    borderWidthTextField = '1.0'
+    isEntry = false
+    isPitZone = false
+    shownSideSurface = asphalt
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = asphalt of 5
+    variable = false
+  entryPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+  pitsPitInfo
+    surface = grass
+    borderType = wall
+    borderSurface = wall
+    borderWidth = 0.5
+    borderHeight = 1.0
+  exitPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+== shown
+step lengths
+step dump:tabs
+=== applied
+== track
+as at opened
+== pits
+Side = right
+Entry = turn 2
+Start = front
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = front
+Exit = turn 1
+Width = 5.0
+Length = 10.0
+Style = 1
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+  tab Pit
+    surfaceComboBox = road of 5
+== shown
+step tabcombo:1:getSurfaceComboBox=road
+step apply
+SHOWN [Add Pits] error, answered OK
+  The buildings end 100 m from the pit start (Buildings Offset and 10 pits of 10 m), but they have to end before the pits do, at 100 m: the stop buildings segment comes after them, in the pits.
+step dump:applied
+=== end
+== track
+as at opened
+== pits
+Side = right
+Entry = turn 2
+Start = front
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = front
+Exit = turn 1
+Width = 5.0
+Length = 10.0
+Style = 1
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+== shown

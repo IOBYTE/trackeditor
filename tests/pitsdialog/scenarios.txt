@@ -1,0 +1,41 @@
+# name|game|experimental|track|steps (see README.md); the tracks are the checker's ovals:
+# front (100 m) from the start line, turn 1 (180 degrees, 50 m round), back, turn 2
+#
+# using lengths: centered on the start line, then undone and redone
+sd-lengths|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied undo dump:undone redo dump:redone
+# the start line 2 pits and 8 m into the buildings: the question, each answer
+sd-line-up|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=7 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road answer:Pit Boxes=Line Up apply dump:applied
+sd-ignore|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=7 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road answer:Pit Boxes=Ignore apply dump:applied
+sd-cancel-question|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=7 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road answer:Pit Boxes=Cancel apply dump:applied
+# an offset after the line, a wall, then the same segments with a curb, two steps undone and one redone
+sd-offset|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths combo:getPitsOffsetComboBox=offset from start line text:pitsOffsetTextField=5 text:entryLengthTextField=30 text:pitsLengthTextField=80 text:buildingsOffsetTextField=5 text:pitCountTextField=4 text:exitLengthTextField=30 tabcombo:1:getSurfaceComboBox=road tabcombo:1:getBorderTypeComboBox=wall apply dump:applied existing dump:tabs tabcombo:1:getBorderTypeComboBox=curb apply dump:applied2 undo undo dump:undone redo dump:redone
+# on the left, the pits' width and length typed, a flat pit wall, the entry's border and side and the exit's border chosen
+sd-left|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths combo:getSideComboBox=left text:widthTextField=4 text:lengthTextField=12 combo:getPitsOffsetComboBox=offset from start line text:pitsOffsetTextField=0 text:entryLengthTextField=30 text:pitsLengthTextField=84 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=30 tabcombo:1:getSurfaceComboBox=road tabcombo:1:getBorderTypeComboBox=plan tab:1:borderWidthTextField=0.3 tab:0:borderWidthTextField=2 tabcombo:0:getSurfaceComboBox=grass tabcombo:2:getBorderSurfaceComboBox=curb apply dump:applied
+# as sd-left, a stop buildings segment of 12 m that Add Pits doesn't make one step
+# long: it says so, and nothing is changed
+sd-stop-steps|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths combo:getSideComboBox=left text:widthTextField=4 text:lengthTextField=12 combo:getPitsOffsetComboBox=offset from start line text:pitsOffsetTextField=0 text:entryLengthTextField=30 text:pitsLengthTextField=80 text:buildingsOffsetTextField=8 text:pitCountTextField=5 text:exitLengthTextField=30 tabcombo:1:getSurfaceComboBox=road tabcombo:1:getBorderTypeComboBox=plan tab:1:borderWidthTextField=0.3 tab:0:borderWidthTextField=2 tabcombo:0:getSurfaceComboBox=grass tabcombo:2:getBorderSurfaceComboBox=curb apply dump:applied
+# what's wrong with the lengths, one after the other
+sd-wrong-lengths|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths tabcombo:1:getSurfaceComboBox=road text:entryLengthTextField=1000 apply dump:too-long text:entryLengthTextField=40 text:pitsLengthTextField=0 apply dump:no-pits text:pitsLengthTextField=90 text:buildingsOffsetTextField=20 text:pitCountTextField=5 apply dump:buildings text:buildingsOffsetTextField=0 text:pitCountTextField= apply dump:no-count text:pitCountTextField=5 combo:getPitsOffsetComboBox=offset from start line text:pitsOffsetTextField=x apply dump:offset
+# the tabs as they start, on a track without the default pit surfaces
+sd-tab-defaults|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 apply dump:applied
+# using existing segments without any
+sd-no-entry|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|existing dump:tabs apply dump:applied
+# pits added twice, then Cancel takes them back
+sd-cancel|SPEED_DREAMS|false|tests/check/cases/clean/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road apply existing apply dump:applied cancel dump:cancelled
+# a track with pits (their buildings fill them): using its segments, Fit Segments
+# when asked; Fit Segments alone; the lengths its pits have
+sd-existing|SPEED_DREAMS|false|tests/check/cases/pits/oval/oval.xml|existing dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied undo dump:undone redo dump:redone
+sd-fit|SPEED_DREAMS|false|tests/check/cases/pits/oval/oval.xml|fit dump:fitted undo dump:undone
+sd-lengths-of-pits|SPEED_DREAMS|false|tests/check/cases/pits/oval/oval.xml|lengths dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied
+# TORCS: the pits filled with pits, no buildings; the start line in them; not a whole number of pits
+torcs-lengths|TORCS|false|tests/check/cases/clean-torcs/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:exitLengthTextField=40 dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied undo dump:undone redo dump:redone
+torcs-line-up|TORCS|false|tests/check/cases/clean-torcs/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=105 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road answer:Pit Boxes=Line Up apply dump:applied
+torcs-whole-pits|TORCS|false|tests/check/cases/clean-torcs/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=95 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road apply dump:applied
+# CSR with the experimental preference (variable-width borders): from the track's
+# widths, then typed ones and a curb; on the left with a typed side width; Ok
+csr-experimental|CARS_SPORTS_RACING|true|tests/check/cases/clean-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied undo dump:undone redo dump:redone existing tab:0:borderStartWidthTextField=2 tab:2:sideEndWidthTextField=3 tabcombo:1:getBorderTypeComboBox=curb dump:tabs2 apply dump:applied2 ok dump:ok
+csr-experimental-left|CARS_SPORTS_RACING|true|tests/check/cases/clean-csr/oval/oval.xml|lengths combo:getSideComboBox=left text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road tab:0:sideStartWidthTextField=2 apply dump:applied
+# a fence strip in the pit side's border, in the pit lane
+csr-experimental-fence|CARS_SPORTS_RACING|true|tests/check/cases/border-strips-curb-fence-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road apply dump:applied
+# CSR without it: paved by default, the dotted border
+csr|CARS_SPORTS_RACING|false|tests/check/cases/clean-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied

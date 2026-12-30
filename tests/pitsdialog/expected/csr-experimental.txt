@@ -1,0 +1,858 @@
+scenario csr-experimental
+=== opened
+== track
+57 sections
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog
+  dialog
+    addPitsCheckBox = shown
+    applyButton = hidden
+    buildingsOffsetTextField = '15' disabled
+    endTextField = ''
+    entryLengthTextField = '120' disabled
+    entryTextField = ''
+    exitLengthTextField = '120' disabled
+    exitTextField = ''
+    fitButton = hidden
+    indicatorComboBox = none of 3
+    initialModified = false
+    lengthTextField = ''
+    lengthsCheckBox = shown
+    maxPitsTextField = ''
+    otherIndicator = 2147483647
+    pitCountTextField = '10' disabled
+    pitsLengthTextField = '300' disabled
+    pitsOffsetComboBox = center on start line of 2 disabled
+    pitsOffsetTextField = '-150' disabled read only
+    redoButton = hidden disabled
+    sideComboBox = none (right) of 3
+    speedLimitTextField = ''
+    speedLimitUnitsComboBox = none (m/s) of 4
+    startBuildingsTextField = ''
+    startTextField = ''
+    stopBuildingsTextField = ''
+    styleComboBox = none (track side) of 5
+    undoButton = hidden disabled
+    widthTextField = ''
+  entryPitInfo
+    name = Entry
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  pitsPitInfo
+    name = Pit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+  exitPitInfo
+    name = Exit
+    surface = null
+    borderType = null
+    borderSurface = null
+    borderWidth = NaN
+    borderHeight = NaN
+    borderStartWidth = NaN
+    borderEndWidth = NaN
+    sideStartWidth = NaN
+    sideEndWidth = NaN
+== shown
+=== tabs
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified false
+undo null, redo null
+next names 0 0
+== dialog, as at the last dump but
+  dialog
+    applyButton = shown
+    buildingsOffsetTextField = '0'
+    entryLengthTextField = '40'
+    exitLengthTextField = '40'
+    lengthsCheckBox = ticked shown
+    pitCountTextField = '5'
+    pitsLengthTextField = '90'
+    pitsOffsetComboBox = center on start line of 2
+    pitsOffsetTextField = '-45' read only
+    redoButton = shown disabled
+    undoButton = shown disabled
+  tab Entry
+    borderEndWidthTextField = '15.0'
+    borderHeightTextField = ''
+    borderStartWidthTextField = '0.5'
+    borderSurfaceComboBox = curb of 4
+    borderWidthTextField = '1.0'
+    isEntry = true
+    isPitZone = false
+    shownSideSurface = grass
+    shownTaperWidths = [0.5, 15.0, 4.0, 0.0]
+    sideEndWidthTextField = '0.0'
+    sideStartWidthTextField = '4.0'
+    surfaceComboBox = grass of 4
+    variable = true
+  tab Pit
+    borderEndWidthTextField = ''
+    borderHeightTextField = '1.0'
+    borderStartWidthTextField = ''
+    borderSurfaceComboBox = wall of 4
+    borderTypeComboBox = wall of 4
+    borderWidthTextField = '0.5'
+    isEntry = false
+    isPitZone = true
+    shownTaperWidths = [null, null, null, null]
+    sideEndWidthTextField = ''
+    sideStartWidthTextField = ''
+    surfaceComboBox = curb of 4
+    variable = false
+  tab Exit
+    borderEndWidthTextField = '0.5'
+    borderHeightTextField = ''
+    borderStartWidthTextField = '15.0'
+    borderSurfaceComboBox = curb of 4
+    borderWidthTextField = '1.0'
+    isEntry = false
+    isPitZone = false
+    shownSideSurface = grass
+    shownTaperWidths = [15.0, 0.5, 0.0, 4.0]
+    sideEndWidthTextField = '4.0'
+    sideStartWidthTextField = '0.0'
+    surfaceComboBox = grass of 4
+    variable = true
+  entryPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+  pitsPitInfo
+    surface = asphalt-pits
+    borderType = wall
+    borderSurface = wall
+    borderWidth = 0.5
+    borderHeight = 1.0
+  exitPitInfo
+    borderType = plan
+    borderSurface = asphalt
+    borderWidth = 1.0
+    borderHeight = 0.0
+== shown
+step lengths
+step text:entryLengthTextField=40
+step text:pitsLengthTextField=90
+step text:buildingsOffsetTextField=0
+step text:pitCountTextField=5
+step text:exitLengthTextField=40
+step dump:tabs
+=== applied
+== track
+segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, turn 2, pit entry, pit start
+~ Main Track/Pits
+    <attstr name="entry" val="pit entry" />
+    <attstr name="start" val="pit start" />
+    <attstr name="start buildings" val="pit start" />
+    <attstr name="stop buildings" val="stop buildings" />
+    <attnum name="max pits" val="5" />
+    <attstr name="end" val="pit end" />
+    <attstr name="exit" val="pit exit" />
+~ Main Track/Track Segments/front
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="30.0" />
+    <attstr name="surface" val="road" />
+~ Main Track/Track Segments/front/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="road" />
+~ Main Track/Track Segments/front/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
+~ Main Track/Track Segments/front/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/stop buildings
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="3.75" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/stop buildings/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/stop buildings/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/stop buildings/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/stop buildings/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/stop buildings/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/stop buildings/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit end
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="11.25" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit end/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit end/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit end/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit end/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit end/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit end/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit exit
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="40.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit exit/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit exit/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit exit/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit exit/Right Side
+    <attnum name="start width" unit="m" val="0.0" />
+    <attnum name="end width" unit="m" val="4.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit exit/Right Border
+    <attnum name="start width" unit="m" val="15.0" />
+    <attnum name="end width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.0" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="plan" />
++ Main Track/Track Segments/pit exit/Right Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/straight 2
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="15.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/straight 2/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/straight 2/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/straight 2/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/straight 2/Right Side
+    <attnum name="start width" unit="m" val="4.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/straight 2/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/straight 2/Right Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
+~ Main Track/Track Segments/turn 2
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="82.597176" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit entry
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="45.836624" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit entry/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit entry/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit entry/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit entry/Right Side
+    <attnum name="start width" unit="m" val="4.0" />
+    <attnum name="end width" unit="m" val="0.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit entry/Right Border
+    <attnum name="start width" unit="m" val="0.5" />
+    <attnum name="end width" unit="m" val="15.0" />
+    <attnum name="height" unit="m" val="0.0" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="plan" />
++ Main Track/Track Segments/pit entry/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit start
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="51.5662" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit start/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit start/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit start/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit start/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit start/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit start/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=wall BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+  dialog
+    endTextField = 'pit end'
+    entryTextField = 'pit entry'
+    exitTextField = 'pit exit'
+    maxPitsTextField = '5'
+    startBuildingsTextField = 'pit start'
+    startTextField = 'pit start'
+    stopBuildingsTextField = 'stop buildings'
+    undoButton = shown
+  tab Pit
+    surfaceComboBox = road of 4
+== shown
+step tabcombo:1:getSurfaceComboBox=road
+step apply
+SHOWN [Add Pits] information, answered OK
+  turn 2 was split 72.08 m from its start, and curve 1 is its second piece.
+curve 1 was split 40 m from its start, and curve 2 is its second piece.
+front was split 45 m from its start, and straight 1 is its second piece.
+straight 1 was split 40 m from its start, and straight 2 is its second piece.
+front was split 30 m from its start, and straight 3 is its second piece.
+straight 3 was split 3.75 m from its start, and straight 4 is its second piece: the stop buildings segment is one step long, as the game leaves out the barrier along all but its last step.
+curve 1 is now called pit entry.
+curve 2 is now called pit start.
+straight 3 is now called stop buildings.
+straight 4 is now called pit end.
+straight 1 is now called pit exit.
+step dump:applied
+=== undone
+== track
+as at opened
+== pits
+Side = null
+Entry = null
+Start = null
+StartBuildings = null
+StopBuildings = null
+MaxPits = 2147483647
+End = null
+Exit = null
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator none
+modified true
+undo null, redo generating the pits
+next names 0 0
+== dialog, as at the last dump but
+  dialog
+    endTextField = ''
+    entryTextField = ''
+    exitTextField = ''
+    maxPitsTextField = ''
+    redoButton = shown
+    startBuildingsTextField = ''
+    startTextField = ''
+    stopBuildingsTextField = ''
+    undoButton = shown disabled
+== shown
+step undo
+step dump:undone
+=== redone
+== track
+as at applied
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=wall BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+  dialog
+    endTextField = 'pit end'
+    entryTextField = 'pit entry'
+    exitTextField = 'pit exit'
+    maxPitsTextField = '5'
+    redoButton = shown disabled
+    startBuildingsTextField = 'pit start'
+    startTextField = 'pit start'
+    stopBuildingsTextField = 'stop buildings'
+    undoButton = shown
+  entryPitInfo
+    borderSurface = curb
+  pitsPitInfo
+    surface = road
+  exitPitInfo
+    borderSurface = curb
+== shown
+step redo
+step dump:redone
+=== tabs2
+== track
+as at applied
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=wall BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+  dialog
+    addPitsCheckBox = ticked shown
+    buildingsOffsetTextField = '0' disabled
+    entryLengthTextField = '40' disabled
+    exitLengthTextField = '40' disabled
+    lengthsCheckBox = shown
+    pitCountTextField = '5' disabled
+    pitsLengthTextField = '90' disabled
+    pitsOffsetComboBox = center on start line of 2 disabled
+    pitsOffsetTextField = '-45' disabled read only
+  tab Entry
+    borderStartWidthTextField = '2'
+  tab Pit
+    borderTypeComboBox = curb of 4
+  tab Exit
+    sideEndWidthTextField = '3'
+== shown
+step existing
+step tab:0:borderStartWidthTextField=2
+step tab:2:sideEndWidthTextField=3
+step tabcombo:1:getBorderTypeComboBox=curb
+step dump:tabs2
+=== applied2
+== track
+segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, turn 2, pit entry, pit start
+~ Main Track/Pits
+    <attstr name="entry" val="pit entry" />
+    <attstr name="start" val="pit start" />
+    <attstr name="start buildings" val="pit start" />
+    <attstr name="stop buildings" val="stop buildings" />
+    <attnum name="max pits" val="5" />
+    <attstr name="end" val="pit end" />
+    <attstr name="exit" val="pit exit" />
+~ Main Track/Track Segments/front
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="30.0" />
+    <attstr name="surface" val="road" />
+~ Main Track/Track Segments/front/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="road" />
+~ Main Track/Track Segments/front/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="curb" />
+~ Main Track/Track Segments/front/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/stop buildings
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="3.75" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/stop buildings/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/stop buildings/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/stop buildings/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/stop buildings/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/stop buildings/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/stop buildings/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit end
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="11.25" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit end/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit end/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit end/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit end/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit end/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit end/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit exit
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="40.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit exit/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit exit/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit exit/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit exit/Right Side
+    <attnum name="start width" unit="m" val="0.0" />
+    <attnum name="end width" unit="m" val="3.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit exit/Right Border
+    <attnum name="start width" unit="m" val="15.0" />
+    <attnum name="end width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.0" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="plan" />
++ Main Track/Track Segments/pit exit/Right Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/straight 2
+    <attstr name="type" val="str" />
+    <attnum name="lg" unit="m" val="15.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/straight 2/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/straight 2/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/straight 2/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/straight 2/Right Side
+    <attnum name="start width" unit="m" val="4.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/straight 2/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/straight 2/Right Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
+~ Main Track/Track Segments/turn 2
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="82.597176" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit entry
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="45.836624" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit entry/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit entry/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit entry/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit entry/Right Side
+    <attnum name="start width" unit="m" val="4.0" />
+    <attnum name="end width" unit="m" val="0.0" />
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit entry/Right Border
+    <attnum name="start width" unit="m" val="2.0" />
+    <attnum name="end width" unit="m" val="15.0" />
+    <attnum name="height" unit="m" val="0.0" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="plan" />
++ Main Track/Track Segments/pit entry/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit start
+    <attstr name="type" val="rgt" />
+    <attnum name="arc" unit="deg" val="51.5662" />
+    <attnum name="radius" unit="m" val="50.0" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit start/Left Side
+    <attstr name="surface" val="grass" />
++ Main Track/Track Segments/pit start/Left Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="0.05" />
+    <attstr name="surface" val="curb" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit start/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
++ Main Track/Track Segments/pit start/Right Side
+    <attnum name="width" unit="m" val="14.5" />
+    <attstr name="surface" val="road" />
++ Main Track/Track Segments/pit start/Right Border
+    <attnum name="width" unit="m" val="0.5" />
+    <attnum name="height" unit="m" val="1.0" />
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="curb" />
++ Main Track/Track Segments/pit start/Right Barrier
+    <attstr name="surface" val="wall" />
+    <attstr name="style" val="wall" />
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=2.0 BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=curb BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=3.0
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+== shown
+step apply
+step dump:applied2
+=== ok
+== track
+as at applied2
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=2.0 BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=curb BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=3.0
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+  dialog
+    undoButton = shown disabled
+== shown
+step ok
+step dump:ok
+=== end
+== track
+as at applied2
+== pits
+Side = null
+Entry = pit entry
+Start = pit start
+StartBuildings = pit start
+StopBuildings = stop buildings
+MaxPits = 5
+End = pit end
+Exit = pit exit
+Width = NaN
+Length = NaN
+Style = 2147483647
+Indicator = 2147483647
+SpeedLimitValue = NaN
+SpeedLimitUnits = null
+generator for the pit segments as they are
+  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=2.0 BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Pits: Surface=road BorderType=curb BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=3.0
+modified true
+undo generating the pits, redo null
+next names 4 2
+== dialog, as at the last dump but
+== shown
