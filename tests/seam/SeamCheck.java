@@ -39,7 +39,7 @@ import utils.geo.InvisibleBarriers;
  * as its zippers left it, and importing it again, or zipping it again, must change
  * nothing (a corner worked out from segment ends a zipper made, not from the road, moves
  * the next time). Once they settle, they're worked out once more without what the rounds
- * before found (the mouths and noses carried from round to round): that must ask for
+ * before found (the mouths carried from round to round): that must ask for
  * nothing either, on any track, for the same reason.
  *
  * The segments are split as the import splits them (SegmentCuts.split: the step a cut
@@ -176,7 +176,7 @@ public class SeamCheck
 			plan = plan(t);
 		}
 		// and the same from scratch: the zippers worked out again on the track as they left
-		// it, without what the rounds before found (Result previous: the mouths and noses
+		// it, without what the rounds before found (Result previous: the mouths
 		// carried from one round to the next), must ask for nothing either (what they find
 		// is from the road and the ends that can't move, so a track saved, or imported
 		// again, is zipped the same)
@@ -250,8 +250,44 @@ public class SeamCheck
 			check(firstCuts.isEmpty() && firstJoins.isEmpty(), "the track as saved needs nothing from the zippers",
 				firstCuts.size() + " cut" + (firstCuts.size() == 1 ? "" : "s") + " at " + places(firstCuts) + ", " + firstJoins.size() + " join" + (firstJoins.size() == 1 ? "" : "s") + " at " + places(firstJoins));
 		check(zippedCapped.isEmpty(), "no zipped side narrowed at its curve's centre", zippedCapped.size() + ": " + String.join("; ", zippedCapped));
+		// every corner a zipper planned built where it planned it: each side in a zipper (both
+		// its ends the zipper's) as wide at each end as the zipper made it, within NEAR, after
+		// the import's last steps (but at an opening, where the side keeps its own step). One
+		// moved by a step after the zipper leaves a hole or a T joint beside it
+		List<String> moved = new ArrayList<String>();
+		plannedAt.clear();
+		for (int hand = 0; hand < 2; hand++)
+		{
+			Map<Double, Double> widths = zip.widths.size() > hand ? zip.widths.get(hand) : null;
+			if (widths == null || widths.isEmpty())
+				continue;
+			for (int s = 0; s < segs.size(); s++)
+			{
+				Point3D[] p = segs.get(s).getPoints();
+				Double[] w = { planned(widths, alongCapped[s]), planned(widths, alongCapped[s + 1]) };
+				if (p == null || p.length < 28 || w[0] == null || w[1] == null)
+					continue;
+				for (int end = 0; end < 2; end++)
+				{
+					if (zip.openings.get(hand).contains(Math.round(alongCapped[s + end] * 1000)))
+						continue;
+					int b = end == 0 ? 0 : (p.length / 28 - 1) * 28;
+					double[] in = xy(p[b + (hand == 0 ? (end == 0 ? 11 : 10) : (end == 0 ? 23 : 22))]);
+					double[] out = xy(p[b + (hand == 0 ? (end == 0 ? 8 : 9) : (end == 0 ? 20 : 21))]);
+					double built = Math.hypot(out[0] - in[0], out[1] - in[1]);
+					if (Math.abs(built - w[end]) <= NEAR || built < 1e-9)
+						continue;
+					plannedAt.add(new double[] { hand, in[0] + (out[0] - in[0]) / built * w[end], in[1] + (out[1] - in[1]) / built * w[end], out[0], out[1] });
+					moved.add(String.format(Locale.US, "%s's %s side at its %s %.2f m wide, planned %.2f", segs.get(s).getName(), hand == 1 ? "right" : "left", end == 0 ? "start" : "end",
+						built, w[end]));
+				}
+			}
+		}
+		check(moved.isEmpty(), "every corner the zippers planned built where they planned it (within 1 cm)",
+			moved.size() + ": " + String.join("; ", moved.subList(0, Math.min(8, moved.size()))) + (moved.size() > 8 ? "; and " + (moved.size() - 8) + " more" : ""));
 
 		// the zipped hairpins' sides
+		sketches = zip.sketches;
 		double[] along = alongs(t);
 		heights(t, zip, "");
 		for (double[] region : zip.regions)
@@ -381,6 +417,15 @@ public class SeamCheck
 				joined++;
 		}
 		return new int[] { split, joined };
+	}
+
+	/** @return the zipper's width at the segment end that far along (within a cm); null for none */
+	static Double planned(Map<Double, Double> widths, double along)
+	{
+		for (Map.Entry<Double, Double> e : widths.entrySet())
+			if (Math.abs(e.getKey() - along) < 0.01)
+				return e.getValue();
+		return null;
 	}
 
 	/** @return where along the track, m: the first few, and how many more */
@@ -615,8 +660,15 @@ public class SeamCheck
 	/**
 	 * For --dump: writes a hairpin's sides as they are to the folder, a picture (SVG) and
 	 * the quads as text (each step: its segment, how far along, then its four corners'
-	 * x y), the problems found marked on the picture: holes (red) and overlaps (orange),
-	 * each a circle as big as it is, and T joints (magenta dots)
+	 * x y). On the picture: the problems found, holes (red) and overlaps (orange) each a
+	 * circle as big as it is, T joints (magenta dots), corners a zipper planned but built
+	 * elsewhere (cyan, a line from where it was planned to where it is); and what the
+	 * zippers worked out there (Zipper.Result.sketches: the seam's outermost and innermost
+	 * corners, green and blue, its other corners, teal, what the Solver turned down and
+	 * where, red; a nose's edges tried, brown dashes, its tips, black, and where each of
+	 * its plans didn't fit, magenta, labelled on a close-up). Then a close-up of the nose
+	 * (name-nose.svg), and of each problem, a few metres round it (name-hole-1.svg and so
+	 * on), where a crack a few cm wide shows.
 	 */
 	static void draw(LoadedTrack t, double[] along, int hand, double from, double to, String what, List<double[]> holes, List<double[]> overlaps, List<double[]> joints)
 		throws java.io.IOException
@@ -625,9 +677,12 @@ public class SeamCheck
 		List<Double> at = new ArrayList<Double>();
 		List<String> names = new ArrayList<String>();
 		quads(t, along, hand, from, to, sides, at, covered, names);
+		if (covered.isEmpty())
+			return;
 		String name = String.format(Locale.US, "%s-%.0f-%.0f", hand == 0 ? "left" : "right", from, to);
+		String title = "the " + (hand == 0 ? "left" : "right") + " sides " + String.format(Locale.US, "%.2f-%.2f m", from, to) + ": " + what;
 		List<String> text = new ArrayList<String>();
-		text.add("# the " + (hand == 0 ? "left" : "right") + " sides " + String.format(Locale.US, "%.2f-%.2f m", from, to) + ": " + what);
+		text.add("# " + title);
 		text.add("# segment, step's middle m along, then inner start, inner end, outer end, outer start: x y each");
 		String segment = "";
 		for (int k = 0; k < sides.size(); k++)
@@ -640,52 +695,138 @@ public class SeamCheck
 		}
 		Files.write(new File(dump, name + ".txt").toPath(), text, java.nio.charset.StandardCharsets.UTF_8);
 		// the picture: everything covered, 2 m round
-		double x0 = Double.POSITIVE_INFINITY, y0 = Double.POSITIVE_INFINITY, x1 = Double.NEGATIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY;
+		double[] box = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY };
 		for (double[][] q : covered)
 			for (double[] v : q)
 			{
-				x0 = Math.min(x0, v[0]);
-				y0 = Math.min(y0, v[1]);
-				x1 = Math.max(x1, v[0]);
-				y1 = Math.max(y1, v[1]);
+				box[0] = Math.min(box[0], v[0]);
+				box[1] = Math.min(box[1], v[1]);
+				box[2] = Math.max(box[2], v[0]);
+				box[3] = Math.max(box[3], v[1]);
 			}
-		if (covered.isEmpty())
-			return;
-		x0 -= 2;
-		y0 -= 2;
-		x1 += 2;
-		y1 += 2;
-		double scale = 1600 / Math.max(x1 - x0, y1 - y0);
+		box[0] -= 2;
+		box[1] -= 2;
+		box[2] += 2;
+		box[3] += 2;
+		// (the corners planned elsewhere, and what the zippers worked out, there)
+		List<double[]> planned = new ArrayList<double[]>();
+		for (double[] m : plannedAt)
+			if ((int) m[0] == hand && inside(box, m[1], m[2]))
+				planned.add(m);
+		List<Zipper.Sketch> drawn = new ArrayList<Zipper.Sketch>();
+		for (Zipper.Sketch s : sketches)
+			if (s.hand == hand)
+				for (double[][] l : s.lines)
+					if (inside(box, l[0][0], l[0][1]))
+					{
+						drawn.add(s);
+						break;
+					}
+		Files.write(new File(dump, name + ".svg").toPath(), picture(box, 1600, title, sides, covered, names, holes, overlaps, joints, planned, drawn, false).getBytes("UTF-8"));
+		// a close-up of the nose, as far as its edges and tips tried go (Zipper's nose sketches)
+		double[] nose = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY };
+		for (Zipper.Sketch sk : drawn)
+			if ("guide".equals(sk.kind) || "tip".equals(sk.kind))
+				for (double[][] l : sk.lines)
+					for (double[] v : l)
+						if (inside(box, v[0], v[1]))
+						{
+							nose[0] = Math.min(nose[0], v[0] - 2);
+							nose[1] = Math.min(nose[1], v[1] - 2);
+							nose[2] = Math.max(nose[2], v[0] + 2);
+							nose[3] = Math.max(nose[3], v[1] + 2);
+						}
+		if (nose[0] < nose[2])
+			Files.write(new File(dump, name + "-nose.svg").toPath(), picture(nose, 1400, title + " (its nose)", sides, covered, names, holes, overlaps, joints, planned, drawn, true)
+				.getBytes("UTF-8"));
+		// a close-up of each problem
+		String[] kinds = { "hole", "overlap", "tjoint", "planned" };
+		List<List<double[]>> found = new ArrayList<List<double[]>>();
+		found.add(holes);
+		found.add(overlaps);
+		found.add(joints);
+		found.add(planned);
+		for (int kind = 0; kind < kinds.length; kind++)
+			for (int k = 0; k < found.get(kind).size() && k < CLOSE_UPS; k++)
+			{
+				double[] f = found.get(kind).get(k);
+				double x = kind < 2 ? f[1] : kind == 2 ? f[0] : f[1], y = kind < 2 ? f[2] : kind == 2 ? f[1] : f[2];
+				double r = kind < 2 ? Math.max(1.5, 3 * Math.sqrt(f[0])) : kind == 3 ? Math.max(1.5, 2 * Math.hypot(f[3] - f[1], f[4] - f[2])) : 1.5;
+				double[] close = { x - r, y - r, x + r, y + r };
+				Files.write(new File(dump, name + "-" + kinds[kind] + "-" + (k + 1) + ".svg").toPath(),
+					picture(close, 1000, title + String.format(Locale.US, " (%s %d at %.2f, %.2f)", kinds[kind], k + 1, x, y), sides, covered, names, holes, overlaps, joints, planned, drawn,
+						true).getBytes("UTF-8"));
+			}
+	}
+
+	/** how many close-ups of each kind of problem --dump draws, at most */
+	static final int					CLOSE_UPS	= 12;
+	/** the corners zippers planned but built elsewhere (see the check): hand, where planned (x y), where built (x y) */
+	static List<double[]>				plannedAt	= new ArrayList<double[]>();
+	/** what the zippers worked out the last time round, for --dump */
+	static List<Zipper.Sketch>			sketches	= new ArrayList<Zipper.Sketch>();
+
+	static boolean inside(double[] box, double x, double y)
+	{
+		return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
+	}
+
+	/** @return a picture of what's in the box (x0, y0, x1, y1), so many pixels across: see draw */
+	static String picture(double[] box, double pixels, String title, List<double[][]> sides, List<double[][]> covered, List<String> names, List<double[]> holes,
+		List<double[]> overlaps, List<double[]> joints, List<double[]> planned, List<Zipper.Sketch> drawn, boolean close)
+	{
+		double x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
+		double scale = pixels / Math.max(x1 - x0, y1 - y0), px = 1.0 / scale;
 		StringBuilder svg = new StringBuilder();
 		svg.append(String.format(Locale.US, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%.0f\" height=\"%.0f\" viewBox=\"%.3f %.3f %.3f %.3f\">%n", (x1 - x0) * scale,
-			(y1 - y0) * scale + 40, x0, -y1 - 40 / scale, x1 - x0, y1 - y0 + 40 / scale));
-		double stroke = 1.0 / scale;
-		svg.append(String.format(Locale.US, "<text x=\"%.3f\" y=\"%.3f\" font-size=\"%.3f\" font-family=\"sans-serif\">%s</text>%n", x0 + 4 / scale, -y1 - 15 / scale, 16 / scale,
-			xml("the " + (hand == 0 ? "left" : "right") + " sides " + String.format(Locale.US, "%.2f-%.2f m", from, to) + ": " + what)));
+			(y1 - y0) * scale + 40, x0, -y1 - 40 * px, x1 - x0, y1 - y0 + 40 * px));
+		svg.append(label(x0 + 4 * px, -y1 - 15 * px, px, 16, title));
 		// (y up: the editor's frame)
 		svg.append("<g transform=\"scale(1,-1)\">\n");
 		for (int k = 0; k < covered.size(); k++)
-			if (k % 3 != 0)
-				svg.append(polygon(covered.get(k), "#d8d8d8", "#a0a0a0", stroke));
+			if (k % 3 != 0 && near(box, covered.get(k)))
+				svg.append(polygon(covered.get(k), "#d8d8d8", "#a0a0a0", px));
 		for (int k = 0; k < sides.size(); k++)
 		{
+			if (!near(box, sides.get(k)))
+				continue;
 			// (along the hairpin, blue to red: its two legs apart)
 			double f = sides.size() == 1 ? 0 : (double) k / (sides.size() - 1);
 			String fill = String.format("#%02x%02x%02x", (int) (60 + 180 * f), 110, (int) (240 - 180 * f));
-			svg.append(polygon(sides.get(k), fill, "#202020", stroke));
+			svg.append(polygon(sides.get(k), fill, "#202020", px));
+		}
+		for (Zipper.Sketch s : drawn)
+		{
+			String colour = "outer".equals(s.kind) ? "#00a000" : "inner".equals(s.kind) ? "#0000c0" : "corner".equals(s.kind) ? "#008080" : "turned".equals(s.kind) ? "#e00000"
+				: "guide".equals(s.kind) ? "#8b4513" : "short".equals(s.kind) ? "#ff00ff" : "#000000";
+			double size = "corner".equals(s.kind) ? 3 : 5;
+			for (double[][] l : s.lines)
+				if (l.length == 1)
+					svg.append(String.format(Locale.US, "<circle cx=\"%.4f\" cy=\"%.4f\" r=\"%.4f\" fill=\"%s\"/>%n", l[0][0], l[0][1], size * px, colour));
+				else
+				{
+					StringBuilder points = new StringBuilder();
+					for (double[] v : l)
+						points.append(String.format(Locale.US, "%.4f,%.4f ", v[0], v[1]));
+					svg.append(String.format(Locale.US, "<polyline points=\"%s\" fill=\"none\" stroke=\"%s\" stroke-width=\"%.4f\"%s/>%n", points.toString().trim(), colour, 2 * px,
+						"turned".equals(s.kind) || "guide".equals(s.kind) ? String.format(Locale.US, " stroke-dasharray=\"%.4f %.4f\"", 6 * px, 4 * px) : ""));
+				}
 		}
 		for (double[] h : holes)
-			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"none\" stroke=\"red\" stroke-width=\"%.3f\"/>%n", h[1], h[2],
-				Math.max(0.3, Math.sqrt(h[0] / Math.PI)), 3 * stroke));
+			svg.append(String.format(Locale.US, "<circle cx=\"%.4f\" cy=\"%.4f\" r=\"%.4f\" fill=\"none\" stroke=\"red\" stroke-width=\"%.4f\"/>%n", h[1], h[2],
+				Math.max(close ? 10 * px : 0.3, Math.sqrt(h[0] / Math.PI)), 3 * px));
 		for (double[] o : overlaps)
-			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"none\" stroke=\"orange\" stroke-width=\"%.3f\"/>%n", o[1], o[2],
-				Math.max(0.3, Math.sqrt(o[0] / Math.PI)), 3 * stroke));
+			svg.append(String.format(Locale.US, "<circle cx=\"%.4f\" cy=\"%.4f\" r=\"%.4f\" fill=\"none\" stroke=\"orange\" stroke-width=\"%.4f\"/>%n", o[1], o[2],
+				Math.max(close ? 10 * px : 0.3, Math.sqrt(o[0] / Math.PI)), 3 * px));
 		for (double[] j : joints)
-			svg.append(String.format(Locale.US, "<circle cx=\"%.3f\" cy=\"%.3f\" r=\"%.3f\" fill=\"magenta\"/>%n", j[0], j[1], 4 * stroke));
+			svg.append(String.format(Locale.US, "<circle cx=\"%.4f\" cy=\"%.4f\" r=\"%.4f\" fill=\"magenta\"/>%n", j[0], j[1], 4 * px));
+		for (double[] m : planned)
+			svg.append(String.format(Locale.US, "<line x1=\"%.4f\" y1=\"%.4f\" x2=\"%.4f\" y2=\"%.4f\" stroke=\"cyan\" stroke-width=\"%.4f\"/><circle cx=\"%.4f\" cy=\"%.4f\" r=\"%.4f\" fill=\"cyan\"/>%n",
+				m[1], m[2], m[3], m[4], 2 * px, m[1], m[2], 4 * px));
 		svg.append("</g>\n");
-		// the segments' names at their first steps (text upright)
+		// the names (text upright): the segments' at their first steps; the sketches' labels in a close-up
 		for (int k = 0; k < sides.size(); k++)
-			if (!names.get(k).isEmpty())
+			if (!names.get(k).isEmpty() && near(box, sides.get(k)))
 			{
 				double cx = 0, cy = 0;
 				for (double[] v : sides.get(k))
@@ -693,10 +834,34 @@ public class SeamCheck
 					cx += v[0] / 4;
 					cy += v[1] / 4;
 				}
-				svg.append(String.format(Locale.US, "<text x=\"%.3f\" y=\"%.3f\" font-size=\"%.3f\" font-family=\"sans-serif\">%s</text>%n", cx, -cy, 9 / scale, xml(names.get(k))));
+				svg.append(label(cx, -cy, px, close ? 12 : 9, names.get(k)));
 			}
+		for (Zipper.Sketch s : drawn)
+			if (close && !"corner".equals(s.kind) && !s.label.isEmpty() && inside(box, s.lines.get(0)[0][0], s.lines.get(0)[0][1]))
+				svg.append(label(s.lines.get(0)[0][0] + 6 * px, -s.lines.get(0)[0][1], px, 11, s.label));
 		svg.append("</svg>\n");
-		Files.write(new File(dump, name + ".svg").toPath(), svg.toString().getBytes("UTF-8"));
+		return svg.toString();
+	}
+
+	/**
+	 * @return text at x, y (the picture's frame, y down), so many pixels high (px: the
+	 *         picture's metres a pixel): drawn in pixels, as text a few cm high on a
+	 *         close-up isn't drawn well
+	 */
+	static String label(double x, double y, double px, int size, String text)
+	{
+		return String.format(Locale.US, "<g transform=\"translate(%.4f,%.4f) scale(%.6f)\"><text x=\"0\" y=\"0\" font-size=\"%d\" font-family=\"sans-serif\">%s</text></g>%n", x, y, px, size,
+			xml(text));
+	}
+
+	/** @return whether any of the points is in the box, or near it (a quad half in it) */
+	static boolean near(double[] box, double[][] q)
+	{
+		double[] wider = { box[0] - 5, box[1] - 5, box[2] + 5, box[3] + 5 };
+		for (double[] v : q)
+			if (inside(wider, v[0], v[1]))
+				return true;
+		return false;
 	}
 
 	static String polygon(double[][] q, String fill, String line, double stroke)

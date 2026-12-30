@@ -18,6 +18,11 @@ saved needs cuts again here that it never needed there.
   doesn't shows the zippers giving another answer on the track they made than they
   gave while making it (they don't come out the same when the import is run again),
   or the import stopping before they settled;
+- every corner the zippers planned is built where they planned it: each side in a
+  zipper (both its ends the zipper's) as wide at each end as the zipper made it,
+  within 1 cm, after the import's last steps (but at an opening in the barrier,
+  where the side keeps its own step). A step after the zippers that moves one
+  leaves a hole or a T joint beside it; this names the step's side, not the hole;
 - no side in a zipped hairpin narrowed where it reaches its curve's centre by the
   import's last step (`RoadSurface.capSidesAtCentres`): that would move a corner the
   other leg shares, leaving a gap between them;
@@ -79,8 +84,15 @@ import takes a few minutes.
   folder: `left-3367-3581.svg` (each side a quad, coloured blue to red along the
   track so the two legs differ, its segment named at its first step, the road and
   borders grey; holes circled red and overlaps orange, as big as they are, T joints
-  magenta dots) and `left-3367-3581.txt` (each step: its segment, how far along its
+  magenta dots, corners the zippers planned but built elsewhere cyan, a line to
+  where they are) and `left-3367-3581.txt` (each step: its segment, how far along its
   middle is, and its four corners, for a script). A failed hairpin gets them too.
+  On the pictures, what the zippers worked out there (`Zipper.Result.sketches`): the
+  seam's outermost corner green, innermost blue, its other corners teal, and where
+  the cheapest zipper the Solver turned down didn't fit, red dashes.
+- With it, a close-up a few metres round each problem (`left-3367-3581-hole-1.svg`,
+  `-overlap-2.svg`, `-tjoint-1.svg`, `-planned-1.svg`; 12 of each at most), where a
+  crack a few cm wide shows.
 - `settled.sh ... --trace` also prints what the import's zippers did each round,
   before the check's; `--dump folder` goes to `run.sh`.
 - The import itself writes the same trace, each round added to a file, when the
