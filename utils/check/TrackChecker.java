@@ -3228,7 +3228,8 @@ public class TrackChecker
 	/**
 	 * Trackgen starts the side textures anew at the finish line, so when the pits
 	 * go across it the pit boxes' markings after the line only line up with the
-	 * pits when the line is a whole number of pits from where they start.
+	 * pits when the line is a whole number of pits from where they start. Not with
+	 * CSR's experimental features (TrackContext.getPitsLineUpAtStart).
 	 */
 	private void checkPitsAtFinishLine()
 	{

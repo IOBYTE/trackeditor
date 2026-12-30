@@ -217,6 +217,21 @@ public final class OsmFeaturesDialog extends JDialog
 		endsCheck.setAlignmentX(LEFT_ALIGNMENT);
 		positionsRow.add(positionsCheck);
 		positionsRow.add(endsCheck);
+		// (with CSR's experimental variable widths the zippers end the sides inside tight turns)
+		if (!editorFrame.getVariableBorderWidth())
+		{
+			JPanel blendRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+			blendRow.setAlignmentX(LEFT_ALIGNMENT);
+			blendRow.add(new JLabel("Blend the barriers tight turns bring in over"));
+			blendRow.add(javax.swing.Box.createHorizontalStrut(4));
+			blendRow.add(tightBlendField);
+			blendRow.add(javax.swing.Box.createHorizontalStrut(4));
+			blendRow.add(new JLabel("m each side (0 for a step)"));
+			positionsRow.add(blendRow);
+			tightBlendField.setToolTipText("<html>A side on the inside of a tight turn stops short of the curve's center (past it the game folds the side over),<br>"
+			+ "which brings its barrier closer to the track there. The sides before and after go back out to where they were<br>"
+			+ "in a straight ramp this long, segments split where it ends. 0 for a step.</html>");
+		}
 		options.add(positionsRow, c);
 		positionsCheck.setToolTipText("<html>Each side's outer edge goes to where OpenStreetMap's barrier is: its widths change, and the barrier is there.<br>"
 			+ "Off, only the barrier's type goes on the side (wall, guard rail, tyre wall or fence, with its height, width and surface):<br>"
@@ -581,6 +596,8 @@ public final class OsmFeaturesDialog extends JDialog
 		if (!Double.isNaN(p.getBarrierInnerGap()))
 			innerGapField.setText(FeaturesImport.format(p.getBarrierInnerGap()).replaceFirst("\\.0$", ""));
 		innerGapField.setEnabled(combineCheck.isSelected());
+		if (!Double.isNaN(p.getTightTurnBlend()))
+			tightBlendField.setText(FeaturesImport.format(p.getTightTurnBlend()).replaceFirst("\\.0$", ""));
 		load(wallLevelCheck, p.getBarrierWallLevel());
 		if (!Double.isNaN(p.getBarrierWallLevelNear()))
 			wallNearField.setText(FeaturesImport.format(p.getBarrierWallLevelNear()).replaceFirst("\\.0$", ""));
@@ -961,6 +978,8 @@ public final class OsmFeaturesDialog extends JDialog
 	 * the ones behind it left out (a standard track's border can't hold it).
 	 */
 	private final JCheckBox	combineCheck	= new JCheckBox("Barriers in front of another barrier no more than", true);
+	/** how far each side of a tight turn the barrier it brings in is blended, m (one width all round only) */
+	private final JTextField	tightBlendField	= new JTextField(FeaturesImport.format(utils.circuit.TightTurnBlend.LENGTH).replaceFirst("\\.0$", ""), 3);
 	private final JTextField	innerGapField	= new JTextField(FeaturesImport.format(FeaturesImport.INNER_GAP).replaceFirst("\\.0$", ""), 3);
 
 	/** @return how far behind a barrier the next one out can be for the barrier to be in front of it (inner), m */
@@ -968,6 +987,21 @@ public final class OsmFeaturesDialog extends JDialog
 	{
 		return positive(innerGapField, FeaturesImport.INNER_GAP);
 	}
+
+	/** @return how far each side of a tight turn the barrier it brings in is blended, m; 0 for a step */
+	private double tightTurnBlend()
+	{
+		try
+		{
+			double v = Double.parseDouble(tightBlendField.getText().trim());
+			return v >= 0 && v <= utils.circuit.TightTurnBlend.MOST ? v : utils.circuit.TightTurnBlend.LENGTH;
+		}
+		catch (NumberFormatException e)
+		{
+			return utils.circuit.TightTurnBlend.LENGTH;
+		}
+	}
+
 	/** Finds the sides that follow the barriers chosen (FeaturesImport.match), and shows it. */
 	private void match()
 	{
@@ -1578,6 +1612,12 @@ public final class OsmFeaturesDialog extends JDialog
 		public double innerGap()
 		{
 			return OsmFeaturesDialog.this.innerGap();
+		}
+
+		@Override
+		public double tightTurnBlend()
+		{
+			return OsmFeaturesDialog.this.tightTurnBlend();
 		}
 
 		@Override

@@ -106,6 +106,8 @@ public final class OsmImportDialog extends JDialog
 	private final JTextField		widthField			= new JTextField("12", 4);
 	private final JTextField		straightenField		= new JTextField(number(RacewayLoop.STRAIGHTEN), 4);
 	private final JTextField		widthBlendField		= new JTextField(number(RacewayLoop.WIDTH_BLEND), 4);
+	/** how far each side of a tight turn the barrier it brings in is blended (not with variable widths) */
+	private final JTextField		tightBlendField		= new JTextField(number(utils.circuit.TightTurnBlend.LENGTH), 4);
 	private final JCheckBox			kerbCheck			= new JCheckBox(KERB_TEXT, true);
 	private static final String		KERB_TEXT			= "Put segment ends where kerbs end";
 	private final JLabel			startInfo			= new JLabel(" ");
@@ -282,6 +284,13 @@ public final class OsmImportDialog extends JDialog
 		else
 			section.hidden(widthBlendField, widthSmoothField, widthTolField);
 		control.accept("round tight corners", roundCheck);
+		if (variableWidths)
+			section.hidden(tightBlendField);
+		else
+		{
+			control.accept("tight turn blend", tightBlendField);
+			section.comment(utils.OsmTrackImport.TIGHT_TURN_BLEND_COMMENT);
+		}
 		control.accept("spline tolerance", splineTolField);
 		control.accept("kerb segment ends", kerbCheck);
 		control.accept("sample spacing", sampleField);
@@ -668,6 +677,14 @@ public final class OsmImportDialog extends JDialog
 			+ "its spline with no sharp corners.</html>", number(RacewayLoop.TIGHT_MARGIN)));
 		row(p, c, "Tight corners", flow(roundCheck));
 		row(p, c, null, tightInfo);
+		// (with variable widths the zippers end the sides inside tight turns)
+		if (!variableWidths)
+		{
+			tightBlendField.setToolTipText("<html>A side on the inside of a tight turn stops short of the curve's center (past it the game folds the side over),<br>"
+			+ "which brings its barrier closer to the track there. The sides before and after go back out to where they were<br>"
+			+ "in a straight ramp this long, segments split where it ends. 0 for a step.</html>");
+			row(p, c, "Tight turns", flow(new JLabel("barriers brought in blended over"), tightBlendField, new JLabel("m each side (0 for a step)")));
+		}
 		row(p, c, null, startInfo);
 		return p;
 	}
@@ -734,7 +751,7 @@ public final class OsmImportDialog extends JDialog
 		// experimental borders)
 		pitsCheck.setToolTipText("<html>After the import (and after the barriers, when they're added too), Pits from OpenStreetMap opens:<br>"
 			+ "what OpenStreetMap has for the pits beside the track, from the raceways the import keeps, with Fit the Lane to fit<br>"
-			+ "the pit lane, the pit wall and the pits to it (CSR, experimental). It doesn't block the editor, so the map can be looked at;<br>"
+			+ "the pit lane, the pit wall and the pits to it (CSR, experimental), or Add Pits to add them (the others). It doesn't block the editor, so the map can be looked at;<br>"
 			+ "the background image and the elevation map, when they're asked for too, come once it's closed.</html>");
 		pitsCheck.setSelected(variableWidths);
 		if (barriersAllowed)
@@ -1318,6 +1335,20 @@ public final class OsmImportDialog extends JDialog
 		catch (NumberFormatException e)
 		{
 			return RacewayLoop.WIDTH_BLEND;
+		}
+	}
+
+	/** @return how far each side of a tight turn the barrier it brings in is blended, m; 0 for a step (tightBlendField) */
+	public double tightTurnBlend()
+	{
+		try
+		{
+			double v = Double.parseDouble(tightBlendField.getText().trim());
+			return v >= 0 && v <= utils.circuit.TightTurnBlend.MOST ? v : utils.circuit.TightTurnBlend.LENGTH;
+		}
+		catch (NumberFormatException e)
+		{
+			return utils.circuit.TightTurnBlend.LENGTH;
 		}
 	}
 

@@ -25,6 +25,7 @@ import utils.check.TrackLoader;
 import utils.circuit.BarrierSides;
 import utils.circuit.ObjShapeRelief;
 import utils.circuit.TerrainGeneration;
+import utils.circuit.TightTurnBlend;
 import utils.geo.BackgroundImageJob;
 import utils.geo.BarrierHeights;
 import utils.geo.Dgt;
@@ -33,6 +34,7 @@ import utils.geo.ElevationMapJob;
 import utils.geo.ElevationSource;
 import utils.geo.FeaturesImport;
 import utils.geo.Imagery;
+import utils.geo.OsmPitInputs;
 import utils.geo.OsmPits;
 import utils.geo.PitLaneFit;
 import utils.geo.PitsJob;
@@ -59,11 +61,14 @@ import utils.geo.SmoothingSpline;
  * the options the file's [background image] section has (ImageSettings: the section
  * the image's saved report ends with); and with then elevation map it then makes
  * the terrain's elevation map (utils.geo.ElevationMapJob), with the options the
- * file's [elevation map] section has (MapSettings). With then pits it fits the
- * pits after the barriers, as the editor's Import does (the pits dialog's Fit the
- * Lane: utils.geo.PitsJob, utils.geo.PitLaneFit), with the values the file's [osm
- * pits import] section has (PitsSettings: the section the pits' saved report ends
- * with). The ones a section leaves out are as the dialog has them at first.
+ * file's [elevation map] section has (MapSettings). With then pits it puts the pits
+ * on after the barriers: in CSR's experimental mode it fits them as the editor's
+ * Import does (the pits dialog's Fit the Lane: utils.geo.PitsJob,
+ * utils.geo.PitLaneFit), else it adds them where OpenStreetMap has them as
+ * Properties > Pits does (Add Pits using lengths: utils.geo.OsmPitInputs,
+ * utils.circuit.PitGenerator); with the values the file's [osm pits import] section
+ * has (PitsSettings: the section the pits' saved report ends with). The ones a
+ * section leaves out are as the dialog has them at first.
  */
 public final class OsmTrackImport
 {
@@ -92,7 +97,7 @@ public final class OsmTrackImport
 		"track name", "project name", "project category", "project subcategory", "project version", "project folder", "project author", "project email", "project copyright", "project description",
 		"raceways", "center", "radius", "leave out", "layout", "start", "straights",
 		"elevation source", "elevation spacing", "banking",
-		"width", "straighten", "width blend", "round tight corners", "spline tolerance", "kerb segment ends", "sample spacing",
+		"width", "straighten", "width blend", "round tight corners", "tight turn blend", "spline tolerance", "kerb segment ends", "sample spacing",
 		"track step", "width smoothing", "heights within", "heading tolerance", "width tolerance", "spirals", "spiral tolerance",
 		"border margin", "then barriers", "then pits", "then background image", "then elevation map",
 		"fit smoothing", "fit height smoothing", "fit height tolerance", "fit fold offset", "fit straight radius", "fit default half width", "fit turn freedom", "fit snap distance", "fit zipped corners", "fit zipped tolerance", "fit height inset");
@@ -654,6 +659,9 @@ public final class OsmTrackImport
 			straighten = number("straighten", RacewayLoop.STRAIGHTEN, 0, 10);
 			widthBlend = variable ? number("width blend", RacewayLoop.WIDTH_BLEND, 0, 200) : 0;
 			round = yes("round tight corners", true);
+			project.tightTurnBlend = number("tight turn blend", project.tightTurnBlend, 0, TightTurnBlend.MOST);
+			if (variable && given.containsKey("tight turn blend"))
+				problem("tight turn blend", "not for csr with csr experimental = yes: its zippers end those sides");
 			spline = number("spline tolerance", SmoothingSpline.TOLERANCE, 0.01, 5);
 			kerbEnds = yes("kerb segment ends", true);
 			// the fit, as the dialog's Import sets it
@@ -668,9 +676,9 @@ public final class OsmTrackImport
 			options.spiralTolerance = number("spiral tolerance", options.spiralTolerance, 0.01, 1e9);
 			borderMargin = number("border margin", Double.NaN, 0, MAX_BORDER_MARGIN);
 			barriers = yes("then barriers", true);
-			// (as the dialog's check box is at first: on in CSR's experimental mode, whose
-			// borders Fit the Lane needs; a section from before it had no then pits)
-			pits = yes("then pits", csrExperimental);
+			// (fitted in CSR's experimental mode, whose borders Fit the Lane needs, else
+			// added with the pit generator)
+			pits = yes("then pits", true);
 			backgroundImage = yes("then background image", true);
 			elevationMap = yes("then elevation map", true);
 			// and the fit's options the dialog doesn't set
@@ -841,6 +849,9 @@ public final class OsmTrackImport
 			options.guardRailFence = yes("guard rail fences", options.guardRailFence);
 			options.combine = yes("in front of another", options.combine);
 			options.innerGap = number("in front within", options.innerGap, 0.01, 1e9);
+			options.tightTurnBlend = number("tight turn blend", options.tightTurnBlend, 0, TightTurnBlend.MOST);
+			if (variable && given.containsKey("tight turn blend"))
+				problem("tight turn blend", "not for csr with csr experimental = yes: its zippers end those sides");
 			options.wallLevel = yes("walls at the road's level", options.wallLevel);
 			options.wallNear = number("road's level within", options.wallNear, 0.01, 1e9);
 			options.wallOff = number("road's level off", options.wallOff, 0.01, 1e9);
@@ -1017,7 +1028,7 @@ public final class OsmTrackImport
 	/**
 	 * The pits' section's values ([osm pits import], the section the pits dialog's
 	 * saved report ends with: utils.geo.PitsJob.section), as the pits are fitted
-	 * after the barriers (then pits): the downloads they're fitted to (the raceways and
+	 * or added after the barriers (then pits): the downloads they're had from (the raceways and
 	 * the barriers, each a file's path in the track's folder, or a full path), how
 	 * many pits and the speed limit; the ones not given as the dialog has them at
 	 * first: the downloads the import keeps in the track's source folder, and
@@ -1696,7 +1707,8 @@ public final class OsmTrackImport
 	 * needs: a pit lane beside the track with an outline, and an entry or exit attached
 	 * to the track. Its report, as the dialog's Save report writes it, is kept in the
 	 * track's reports folder. What can't be done is said (messages), the track left
-	 * as it was.
+	 * as it was. In the games and modes without the borders Fit the Lane needs, the
+	 * pits are added with the pit generator instead (addPits).
 	 *
 	 * @param settings the pits' values
 	 * @param track the track, as imported (and with its barriers)
@@ -1704,7 +1716,7 @@ public final class OsmTrackImport
 	 * @param name the track's name, for its report
 	 * @param out where what's done is said
 	 * @param messages where what can't be done goes
-	 * @return whether the pits were fitted
+	 * @return whether the pits were fitted, or added
 	 */
 	private static boolean importPits(PitsSettings settings, LoadedTrack track, String path, String name, PrintStream out, List<String> messages)
 	{
@@ -1717,7 +1729,7 @@ public final class OsmTrackImport
 			problem = "barriers: no such file: " + features;
 		if (problem != null)
 		{
-			messages.add("the pits aren't fitted: " + problem.replace('\n', ' '));
+			messages.add("the pits aren't " + (track.getVariableBorderWidth() ? "fitted: " : "added: ") + problem.replace('\n', ' '));
 			return false;
 		}
 		out.println("Pits: from " + raceways.getName() + (features.isFile() ? " and " + features.getName() : "") + "...");
@@ -1728,12 +1740,16 @@ public final class OsmTrackImport
 		}
 		catch (IOException e)
 		{
-			messages.add("the pits aren't fitted: the downloads can't be read: " + e.getMessage());
+			messages.add("the pits aren't " + (track.getVariableBorderWidth() ? "fitted" : "added") + ": the downloads can't be read: " + e.getMessage());
 			return false;
 		}
 		String status = PitsJob.status(raceways, features);
 		String racewaysName = settings.raceways != null ? settings.raceways : SourceFolder.NAME + "/" + RacewayImport.RACEWAYS_SAVED;
 		String barriersName = !features.isFile() ? null : settings.barriers != null ? settings.barriers : SourceFolder.NAME + "/" + FeaturesImport.SAVED;
+		// without the borders Fit the Lane needs (another game, or CSR without its
+		// experimental mode): the pit generator
+		if (!track.getVariableBorderWidth())
+			return addPits(settings, track, p, status, racewaysName, raceways, barriersName, features, path, name, out, messages);
 		String unusable = PitsJob.unusable(p), fitted, parameters;
 		Reports.Found before = null;
 		// what Check found after each stage of the fit
@@ -1810,6 +1826,88 @@ public final class OsmTrackImport
 			messages.add("the pits' report can't be saved: " + e.getMessage());
 		}
 		return before != null;
+	}
+
+	/**
+	 * Adds the pits where OpenStreetMap has them, as Properties > Pits' Add Pits using
+	 * lengths does (utils.geo.OsmPitInputs, utils.circuit.PitGenerator): for the games
+	 * and modes without the borders Fit the Lane needs. How many pits and the speed
+	 * limit are the section's, else OpenStreetMap's; the side and the lengths are
+	 * OpenStreetMap's, and the surfaces and borders the pits dialog's defaults. Its
+	 * report is kept in the track's reports folder as the fit's is. What can't be done
+	 * is said (messages), the track left as it was.
+	 *
+	 * @param settings the pits' values
+	 * @param track the track, as imported (and with its barriers)
+	 * @param p what OpenStreetMap has for the pits
+	 * @param status where they were looked for
+	 * @param racewaysName the raceways' download as the section names it
+	 * @param raceways the raceways' download
+	 * @param barriersName the features' download as the section names it; null for none
+	 * @param features the features' download
+	 * @param path the track's folder
+	 * @param name the track's name, for the report
+	 * @param out where what's done is said
+	 * @param messages where what can't be done goes
+	 * @return whether the pits were added
+	 */
+	private static boolean addPits(PitsSettings settings, LoadedTrack track, OsmPits.Proposal p, String status, String racewaysName, File raceways,
+		String barriersName, File features, String path, String name, PrintStream out, List<String> messages)
+	{
+		Reports.Found before = Reports.found(track);
+		OsmPitInputs in = OsmPitInputs.of(track, p, settings.pits, settings.speed);
+		String problem = in.problem;
+		if (problem == null)
+		{
+			// (on a problem the track is put back as it was: a split may have been made)
+			utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(track, () -> {
+			});
+			try
+			{
+				problem = in.add(track);
+			}
+			catch (RuntimeException e)
+			{
+				problem = "The pits couldn't be added: " + e;
+			}
+			if (problem != null)
+			{
+				undo.undo();
+				utils.geo.PitLaneFit.reshape(track);
+			}
+			else
+				// (the project keeps the generator's settings, for the pits dialog)
+				Properties.getInstance().setPitGenerator(track.getPits().getGenerator().copy());
+		}
+		boolean added = problem == null;
+		List<String> notDone = OsmPitInputs.unfinished(problem, features.isFile());
+		String did = added ? in.report(track) : "The pits weren't added: " + problem + "\n";
+		if (added)
+			for (String line : (String.join("\n", in.lines()) + "\n" + did).trim().split("\\R"))
+				out.println("  " + line);
+		else
+			messages.add("the pits aren't added: " + problem);
+		// the values, for a command line to add them again with
+		boolean usable = in.problem == null;
+		int pits = usable ? in.driven.pitCount : settings.pits;
+		CommandFile.Text section = new CommandFile.Text(PitsJob.SECTION);
+		PitsJob.generatorSection(section, added, racewaysName, raceways, barriersName, features, pits, settings.pits > 0 ? "the command file"
+			: !usable ? "" : p.pits > 0 ? "OpenStreetMap: the pit buildings" : "as many as fit where the lane runs beside the track",
+			usable ? in.speedLimit : settings.speed, !Double.isNaN(settings.speed) ? "the command file" : Double.isNaN(p.speedLimit)
+				? "OpenStreetMap doesn't say" : "OpenStreetMap: its maxspeed tag", usable ? String.join("\n", in.lines()) : "none: " + in.problem);
+		Reports.Found now = Reports.found(track);
+		String[] report = PitsJob.report(status, usable ? "The pits from OpenStreetMap:\n  " + String.join("\n  ", in.lines()) + "\n"
+			: "The pits can't be had from OpenStreetMap: " + in.problem + "\n", did, "they were added", now, added ? Reports.changes(before, now) : null,
+			p.report(), section.toString(), null, notDone);
+		try
+		{
+			out.println("Report: " + Reports.save(path, PitsJob.REPORT, name, report[1]));
+		}
+		catch (IOException e)
+		{
+			messages.add("the pits' report can't be saved: " + e.getMessage());
+		}
+		return added;
 	}
 
 	/**
@@ -2368,6 +2466,11 @@ public final class OsmTrackImport
 		if (variable)
 			line.accept("width blend", exact(s.widthBlend));
 		line.accept("round tight corners", yesNo(s.round));
+		if (!variable)
+		{
+			line.accept("tight turn blend", exact(s.project.tightTurnBlend));
+			comment.accept(TIGHT_TURN_BLEND_COMMENT);
+		}
 		line.accept("spline tolerance", exact(s.spline));
 		line.accept("kerb segment ends", yesNo(s.kerbEnds));
 		line.accept("sample spacing", exact(options.sampleSpacing));
@@ -2404,6 +2507,8 @@ public final class OsmTrackImport
 		return b.toString();
 	}
 
+	/** the comment after the tight turn blend, in both sections that have it */
+	public static final String	TIGHT_TURN_BLEND_COMMENT	= "m each side of a tight turn: where the side inside it stops short of the curve's center, the barrier goes back out over that far (0 for a step)";
 	/** what the sections' border margin line is, in a comment (section, gui.OsmImportDialog.importParameters) */
 	public static final String	BORDER_MARGIN_COMMENT	= "m around the track: the terrain's Border Margin (Properties > Terrain), trackgen's default when the track has none";
 
@@ -2863,13 +2968,16 @@ public final class OsmTrackImport
 			+ "The barriers are read from the folder when it has them (barriers, as that" + n
 			+ "section says), else downloaded." + n
 			+ n
-			+ "With then pits = yes it then fits the pits as the editor's Import does after the" + n
-			+ "barriers (the pits dialog's Fit the Lane): the pit lane fitted to what" + n
-			+ "OpenStreetMap has for it in the raceways and the features' downloads, with its" + n
-			+ "own report in the reports folder. Without the line it's yes in CSR's" + n
-			+ "experimental mode, as the dialog's check box is at first, else no; the fit needs" + n
-			+ "CSR's experimental mode, and a pit lane beside the track with an outline (or the" + n
-			+ "pit buildings to make one from) and an entry or exit attached to the track. Its" + n
+			+ "With then pits = yes (as the section has it unless it says no) it then puts the" + n
+			+ "pits on after the barriers, from what OpenStreetMap has for them in the raceways" + n
+			+ "and the features' downloads, with its own report in the reports folder. In CSR's" + n
+			+ "experimental mode they're fitted as the editor's Import does (the pits dialog's" + n
+			+ "Fit the Lane), which needs a pit lane beside the track with an outline (or the" + n
+			+ "pit buildings to make one from) and an entry or exit attached to the track. In" + n
+			+ "the other games, and CSR without it, they're added as Properties > Pits' Add Pits" + n
+			+ "using lengths does, where OpenStreetMap has them (pits across the start line" + n
+			+ "moved a little so it's a whole number of pits from the first), which needs a pit" + n
+			+ "lane beside the track with both its entry and exit attached to it. Their" + n
 			+ "values are the file's [osm pits import] section's: the section the pits' saved" + n
 			+ "report ends with, under \"To run it again\"; the ones it leaves out (or all, with" + n
 			+ "no such section) are as the dialog has them at first." + n
@@ -2955,12 +3063,12 @@ public final class OsmTrackImport
 			+ n
 			+ "The pits' names, as their report has them (each once at most):" + n
 			+ wrapped(PitsJob.NAMES, n)
-			+ "raceways and barriers are the downloads the pits are fitted to, each a file's" + n
+			+ "raceways and barriers are the downloads the pits are had from, each a file's" + n
 			+ "path in the project folder (or a full path): the raceways' and the features'" + n
 			+ "downloads in its source folder when not given (the barriers only when it has" + n
 			+ "them). pits is how many (1 or more), speed limit the pit lane's in km/h; as" + n
 			+ "OpenStreetMap has them when not given, or empty. The rest (the side, the entry" + n
-			+ "and exit, the pits' start and end, the lane's width) the fit takes from" + n
+			+ "and exit, the pits' start and end, the lane's width for the fit) is taken from" + n
 			+ "OpenStreetMap itself." + n
 			+ n
 			+ "Options:" + n
@@ -2972,8 +3080,8 @@ public final class OsmTrackImport
 			+ "  0  the track is imported" + n
 			+ "  1  it is, with something to say: the fit's warnings, what isn't done here (the" + n
 			+ "     barriers that can't be downloaded, or have nothing to change; pits that" + n
-			+ "     can't be fitted; a background image or an elevation map that can't be" + n
-			+ "     downloaded)" + n
+			+ "     can't be fitted or added; a background image or an elevation map that" + n
+			+ "     can't be downloaded)" + n
 			+ "  2  it isn't: a bad option, no file or more than one, a file that can't be read," + n
 			+ "     a line that's none of the above, no [osm track import] section, a name in" + n
 			+ "     any section that's unknown or there twice, a value that isn't what its" + n

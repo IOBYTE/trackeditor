@@ -1426,12 +1426,15 @@ public final class PitProperties extends PropertyPanel
 	 * Trackgen starts the pit side's texture again at the start line, so when the
 	 * pits go across it, the pit boxes after it only line up when it's a whole
 	 * number of pits from the first pit. Offers to move the buildings (the pits in
-	 * TORCS) so it is.
+	 * TORCS) so it is. Not with CSR's experimental features, whose trackgen starts
+	 * the texture at the first pit (TrackContext.getPitsLineUpAtStart).
 	 *
 	 * @return false when the user cancelled
 	 */
 	private boolean checkLengthsLine(PitLengths.Positions lengths, boolean torcs, double trackLength)
 	{
+		if (!getEditorFrame().getPitsLineUpAtStart())
+			return true;
 		double pitLength = pitLength();
 		PitLengths typed = typedLengths();
 		PitLengths.LineUp lineUp = typed.lineUp(lengths, torcs, pitLength, trackLength);
@@ -2114,7 +2117,7 @@ public final class PitProperties extends PropertyPanel
 		{
 			this.pitInfo = pitInfo;
 
-			surfaceComboBox.setSelectedItem(this.pitInfo.surface);
+			surfaceComboBox.setSelectedItem(listed(surfaceComboBox, this.pitInfo.surface));
 
 			if (isPitZone)
 			{
@@ -2127,13 +2130,36 @@ public final class PitProperties extends PropertyPanel
 			else
 			{
 				// entry/exit: populate surface and width only
-				borderSurfaceComboBox.setSelectedItem(this.pitInfo.borderSurface);
+				borderSurfaceComboBox.setSelectedItem(listed(borderSurfaceComboBox, this.pitInfo.borderSurface));
 				setTextField(borderWidthTextField, this.pitInfo.borderWidth);
 				setTextField(borderStartWidthTextField, this.pitInfo.borderStartWidth);
 				setTextField(borderEndWidthTextField, this.pitInfo.borderEndWidth);
 				setTextField(sideStartWidthTextField, this.pitInfo.sideStartWidth);
 				setTextField(sideEndWidthTextField, this.pitInfo.sideEndWidth);
 			}
+		}
+
+		/**
+		 * A surface to show in a list: itself when the list has it; when it doesn't
+		 * (a track without the game's surfaces), one like it, not just the first of
+		 * the list (a curb, say): for a pit box surface another of those, else the
+		 * main track's.
+		 *
+		 * @param list the list
+		 * @param surface the surface, or null
+		 * @return the one to show: the surface when the list has none like it either
+		 */
+		private Object listed(SurfaceComboBox list, String surface)
+		{
+			javax.swing.DefaultComboBoxModel<String> model = (javax.swing.DefaultComboBoxModel<String>) list.getModel();
+			if (surface == null || model.getIndexOf(surface) >= 0)
+				return surface;
+			if (surface.endsWith("-pits"))
+				for (int i = 0; i < model.getSize(); i++)
+					if (model.getElementAt(i).endsWith("-pits"))
+						return model.getElementAt(i);
+			String road = getEditorFrame().getTrackData().getMainTrack().getSurface();
+			return road != null && model.getIndexOf(road) >= 0 ? road : surface;
 		}
 
 		/**

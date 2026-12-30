@@ -20,9 +20,11 @@ for lib in "$(dirname "$jar")"/*.jar; do
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/LoopCheck.java")" "$(native "$here/LayoutGapCheck.java")" || exit 2
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/LoopCheck.java")" "$(native "$here/LayoutGapCheck.java")" "$(native "$here/PitLaneAreaCheck.java")" || exit 2
 java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.LoopCheck 2>&1 | grep -v "^Picked up "
 status=${PIPESTATUS[0]}
 java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.LayoutGapCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.PitLaneAreaCheck 2>&1 | grep -v "^Picked up "
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 exit "$status"

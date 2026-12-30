@@ -118,7 +118,7 @@ next names 0 0
     borderEndWidthTextField = ''
     borderHeightTextField = ''
     borderStartWidthTextField = ''
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = true
     isPitZone = false
@@ -139,13 +139,13 @@ next names 0 0
     shownTaperWidths = [null, null, null, null]
     sideEndWidthTextField = ''
     sideStartWidthTextField = ''
-    surfaceComboBox = curb of 4
+    surfaceComboBox = road of 4
     variable = false
   tab Exit
     borderEndWidthTextField = ''
     borderHeightTextField = ''
     borderStartWidthTextField = ''
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = false
     isPitZone = false

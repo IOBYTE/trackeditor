@@ -1175,7 +1175,11 @@ public class GameTrack
 		public float				stopStepLength;
 		/** the segment the first pit starts in, at its start */
 		public String				firstName;
-		/** how far the finish line is from the start of the first pit, when the pits go across it; NaN when they don't */
+		/**
+		 * how far the finish line is from the start of the first pit, when the pits go
+		 * across it; NaN when they don't, or when it doesn't matter where the line is
+		 * (TrackContext.getPitsLineUpAtStart)
+		 */
 		public float				toLine	= Float.NaN;
 
 		/**
@@ -1189,7 +1193,8 @@ public class GameTrack
 			if (Float.isNaN(toLine))
 				return null;
 			double rest = toLine % len;
-			if (rest < 0.01 || len - rest < 0.01)
+			// (the game adds up the lap in single precision: a centimeter or so off over a long one)
+			if (rest < 0.02 || len - rest < 0.02)
 				return null;
 			return String.format("The finish line is %.2f m from the start of the pits in %s, which isn't a multiple of the pit length (%.2f m). "
 				+ "Trackgen restarts the pit side's texture at the line, so the pit boxes after it don't line up with the pits "
@@ -1416,8 +1421,8 @@ public class GameTrack
 			LocalPos firstPit = layout.pits.get(0);
 			layout.firstName = firstPit.seg.name;
 			float toLine = trackLength - (firstPit.seg.lgfromstart + firstPit.toStart);
-			// only when the pits start before the line and end after it
-			if (toLine >= 0.01f && toLine <= trackLength - 0.01f && toLine <= layout.pits.size() * layout.len - 0.01f)
+			// only when the pits start before the line and end after it, and trackgen starts their texture again there
+			if (trackContext.getPitsLineUpAtStart() && toLine >= 0.01f && toLine <= trackLength - 0.01f && toLine <= layout.pits.size() * layout.len - 0.01f)
 				layout.toLine = toLine;
 		}
 		return layout.pits.isEmpty() ? null : layout;

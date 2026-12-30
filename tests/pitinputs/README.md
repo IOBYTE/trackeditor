@@ -5,10 +5,16 @@
 track, for pits without the experimental borders Fit the Lane needs. It runs on the
 checker's oval, with made-up pits in place of a download, adds them, and fails when:
 
-- the entry, pits and exit aren't where OpenStreetMap has them (within 2 cm), or the
+- pits across the start line aren't moved the least they can be (earlier or later,
+  their entry and exit left where they are) for the line to be a whole number of pits
+  from the first, as trackgen needs, or that isn't said; or they're moved with CSR's
+  experimental preference, whose trackgen doesn't need it;
+- the entry, pits and exit aren't where OpenStreetMap has them otherwise (within 2 cm), or the
   game wouldn't place the number of pits there should be: for CSR (with and without
   the experimental preference), Speed Dreams and TORCS (whose pits end with the last
   pit), on the right across the start line, and on the left after it;
+- a barrier with a style of its own along the pits loses its width or height, or the
+  generator's settings aren't kept with the track's pits, for the pits dialog;
 - the side, or the speed limit and its units (without any the games read meters per
   second), aren't set, or the surfaces and borders aren't the pits dialog's defaults;
 - the number of pits or the speed limit asked for isn't used; pits that don't fit

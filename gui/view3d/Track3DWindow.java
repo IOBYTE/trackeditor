@@ -408,7 +408,8 @@ public class Track3DWindow extends JFrame
 		playButton.setToolTipText("<html>Drive a lap and look from the track's cameras, as the game's road views do (space pauses).<br>"
 			+ "The strip below shows which camera covers each part of the lap; Edit Camera changes the current one.</html>");
 		playButton.addActionListener(e -> play(playButton, driveButton, false));
-		driveButton.setToolTipText("<html>Drive a lap from the driver's seat, along the racing line or the middle of the road (space pauses).<br>"
+		driveButton.setToolTipText("<html>Drive a lap from the driver's seat, along the racing line or the middle of the road (space pauses),<br>"
+			+ "or through the pits at the pit lane's speed limit.<br>"
 			+ "The strip below shows where the segments start: click it to go there.</html>");
 		driveButton.addActionListener(e -> play(driveButton, playButton, true));
 		toolBar.add(driveButton);

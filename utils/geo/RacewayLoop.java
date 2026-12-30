@@ -67,6 +67,8 @@ public final class RacewayLoop
 	private double						oneWidth;
 	/** of the points its width was taken from, how many had a width tag and how many the outline's width */
 	private int							fixedFromTags, fixedFromOutline;
+	/** the pit lanes' lines, x and y (m), or null for none (setPitLanes) */
+	private List<double[][]>			pitLanes;
 	/** for each point, whether the outline gave both its edges (halfWidths) */
 	private boolean[]					outlinedAt;
 	/** the outline and its splines' tolerance setOutlines last had (roundTight measures again to them), or null */
@@ -281,6 +283,8 @@ public final class RacewayLoop
 			if (edgeCurves != null)
 				edgeIndex = new SmoothingSpline.Index(edgeCurves);
 		}
+		if (pitLanes != null && !outline.isEmpty() && addRoadEdges(spline) && edgeCurves != null)
+			edgeIndex = new SmoothingSpline.Index(edgeCurves);
 		if (outline.isEmpty())
 		{
 			// nothing near the loop: as without an outline
@@ -1046,6 +1050,217 @@ public final class RacewayLoop
 			left = settle(left);
 		}
 		return new double[][] { right, left };
+	}
+
+	/**
+	 * The pit lanes' lines, for a surface mapped as one area with the pit lane beside
+	 * the road (Bahrain, Goodwood): there its edge is the lane's, not the road's
+	 * (addRoadEdges). Before setOutlines.
+	 *
+	 * @param ways the raceways that are pit lanes, or null for none
+	 */
+	public void setPitLanes(List<Raceways.Way> ways)
+	{
+		pitLanes = null;
+		if (ways != null && !ways.isEmpty())
+		{
+			pitLanes = new ArrayList<double[][]>();
+			for (Raceways.Way way : ways)
+			{
+				double[] px = new double[way.lat.length], py = new double[way.lat.length];
+				for (int i = 0; i < px.length; i++)
+				{
+					double[] a = xy(way.lat[i], way.lon[i]);
+					px[i] = a[0];
+					py[i] = a[1];
+				}
+				pitLanes.add(new double[][] { px, py });
+			}
+		}
+		halves = null;
+	}
+
+	/** how long a pit lane must run inside the road's outline to have it end before the lane, m */
+	private static final double	PIT_LANE_RUN	= 45;
+	/** how far either way the road's other side beside a pit lane is looked at for how wide it mostly is, m */
+	private static final double	PIT_LANE_OTHER	= 50;
+	/** how fast the road widens back to its outline before and after a pit lane inside it, m per m */
+	private static final double	PIT_LANE_TAPER	= 1.0 / 3;
+
+	/**
+	 * Takes a pit lane mapped as one area with the road out of the road: where a pit
+	 * lane's line runs between the center line and the outline's edge on one side, that
+	 * edge is the lane's, and the road gets one of its own before the lane, added to the
+	 * outline (the nearest edge is the road's). The road there is as wide as it mostly
+	 * is round the lap (less its other side; at least half of it), and no wider than
+	 * the outline.
+	 *
+	 * @param spline how far the edges' splines may be from their points, m, 0 for none
+	 * @return whether an edge was added
+	 */
+	private boolean addRoadEdges(double spline)
+	{
+		if (x.length < 3)
+			return false;
+		double[][] found = foundHalfWidths();
+		double[] right = found[0], left = found[1];
+		int n = x.length, run = (int) Math.round(PIT_LANE_RUN / SPACING);
+		double[][] halves = { right, left };
+		boolean[][] lane = new boolean[2][n];
+		for (int i = 0; i < n; i++)
+		{
+			double[] t = tangentAt(i);
+			for (int side = 0; side < 2; side++)
+				lane[side][i] = !Double.isNaN(halves[side][i]) && laneAcross(x[i], y[i], side == 0 ? t[1] : -t[1], side == 0 ? -t[0] : t[0], halves[side][i]);
+		}
+		// only a lane along the road, not one that only crosses it
+		boolean any = false;
+		for (boolean[] l : lane)
+			any |= longRuns(l, run);
+		if (!any)
+			return false;
+		List<Double> widths = new ArrayList<Double>();
+		for (int i = 0; i < n; i++)
+			if (!lane[0][i] && !lane[1][i] && !Double.isNaN(right[i]) && !Double.isNaN(left[i]))
+				widths.add(right[i] + left[i]);
+		if (widths.isEmpty())
+			return false;
+		java.util.Collections.sort(widths);
+		double usual = widths.get(widths.size() / 2);
+		boolean added = false;
+		for (int side = 0; side < 2; side++)
+		{
+			// (its other side's as it is for a while, not where a road joins it there)
+			double[] other = medians(side == 0 ? left : right, (int) Math.round(PIT_LANE_OTHER / SPACING));
+			double[] cap = new double[n];
+			java.util.Arrays.fill(cap, Double.POSITIVE_INFINITY);
+			for (int i = 0; i < n; i++)
+				if (lane[side][i])
+					cap[i] = Double.isNaN(other[i]) || lane[1 - side][i] ? usual / 2 : Math.max(usual - other[i], usual / 2);
+			// and widening back either way
+			for (int pass = 0; pass < 2; pass++)
+				for (int k = 1; k < n; k++)
+				{
+					cap[k] = Math.min(cap[k], cap[k - 1] + PIT_LANE_TAPER * SPACING);
+					cap[n - 1 - k] = Math.min(cap[n - 1 - k], cap[n - k] + PIT_LANE_TAPER * SPACING);
+					if (k == n - 1)
+					{
+						cap[0] = Math.min(cap[0], cap[n - 1] + PIT_LANE_TAPER * SPACING);
+						cap[n - 1] = Math.min(cap[n - 1], cap[0] + PIT_LANE_TAPER * SPACING);
+					}
+				}
+			// the road's edge where that's before the outline's, each stretch a line of its own, from the outline's edge to it again
+			boolean[] nearer = new boolean[n];
+			int start = -1;
+			for (int i = 0; i < n; i++)
+			{
+				nearer[i] = halves[side][i] > cap[i];
+				if (!nearer[i])
+					start = i;
+			}
+			for (int k = 1; start >= 0 && k <= n; k++)
+			{
+				int from = (start + k) % n, count = 0;
+				if (!nearer[from])
+					continue;
+				while (nearer[(from + count) % n])
+					count++;
+				double[] ex = new double[count + 2], ey = new double[count + 2];
+				for (int q = 0; q < count + 2; q++)
+				{
+					int i = ((from + q - 1) % n + n) % n;
+					double[] t = tangentAt(i);
+					double half = nearer[i] || Double.isNaN(halves[side][i]) ? cap[i] : halves[side][i], sign = side == 0 ? 1 : -1;
+					ex[q] = x[i] + sign * t[1] * half;
+					ey[q] = y[i] - sign * t[0] * half;
+				}
+				if (spline > 0)
+				{
+					SmoothingSpline.Curve curve = SmoothingSpline.fit(ex, ey, false, spline);
+					edgeCurves.add(curve);
+					addOutline(curve.x, curve.y);
+				}
+				else
+					addOutline(ex, ey);
+				added = true;
+				k += count;
+			}
+		}
+		return added;
+	}
+
+	/** @return the median of the values within reach points of each, round the loop; NaN where there are none */
+	private static double[] medians(double[] values, int reach)
+	{
+		int n = values.length;
+		double[] out = new double[n];
+		List<Double> around = new ArrayList<Double>();
+		for (int i = 0; i < n; i++)
+		{
+			around.clear();
+			for (int k = -Math.min(reach, n / 2); k <= Math.min(reach, n / 2); k++)
+			{
+				double v = values[((i + k) % n + n) % n];
+				if (!Double.isNaN(v))
+					around.add(v);
+			}
+			java.util.Collections.sort(around);
+			out[i] = around.isEmpty() ? Double.NaN : around.get(around.size() / 2);
+		}
+		return out;
+	}
+
+	/** @return the way the loop goes at a point (east, north), square to its half widths */
+	private double[] tangentAt(int i)
+	{
+		if (centre != null)
+			return centre.tangent(along[i]);
+		int n = x.length;
+		double tx = x[(i + 1) % n] - x[(i - 1 + n) % n], ty = y[(i + 1) % n] - y[(i - 1 + n) % n], lg = Math.hypot(tx, ty);
+		return lg < 1e-9 ? new double[2] : new double[] { tx / lg, ty / lg };
+	}
+
+	/** @return whether a pit lane's line is less than a distance from a point the way (dx, dy) goes */
+	private boolean laneAcross(double px, double py, double dx, double dy, double within)
+	{
+		for (double[][] line : pitLanes)
+			for (int i = 0; i + 1 < line[0].length; i++)
+			{
+				double ex = line[0][i + 1] - line[0][i], ey = line[1][i + 1] - line[1][i], denom = dx * ey - dy * ex;
+				if (Math.abs(denom) < 1e-12)
+					continue;
+				double ax = line[0][i] - px, ay = line[1][i] - py, t = (ax * ey - ay * ex) / denom, u = (ax * dy - ay * dx) / denom;
+				if (t >= 0 && t < within && u >= 0 && u <= 1)
+					return true;
+			}
+		return false;
+	}
+
+	/** Clears the runs (round the loop) shorter than some points. @return whether any are left */
+	private static boolean longRuns(boolean[] on, int least)
+	{
+		int n = on.length, start = 0;
+		while (start < n && on[start])
+			start++;
+		if (start == n)
+			return true;
+		boolean any = false;
+		for (int k = 1, count = 0; k <= n; k++)
+		{
+			int i = (start + k) % n;
+			if (on[i])
+			{
+				count++;
+				continue;
+			}
+			if (count >= least)
+				any = true;
+			else
+				for (int j = 1; j <= count; j++)
+					on[((i - j) % n + n) % n] = false;
+			count = 0;
+		}
+		return any;
 	}
 
 	/** @return how far the outline is from (px, py) the way (dx, dy) goes, NaN when it's nearer than MIN_HALF or further than MAX_HALF */

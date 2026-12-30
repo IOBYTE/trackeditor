@@ -111,6 +111,30 @@ public final class ElevationMapJob
 	}
 
 	/**
+	 * Whether the track has no elevation map (none set, or its file isn't in the
+	 * track's folder) and one can be made: what the editor's Export All asks.
+	 *
+	 * @param context the track
+	 * @return what's missing and what trackgen does without it, as the question says it;
+	 *         null when the track has a map, or none can be made for it (no
+	 *         Georeference, no segments, no folder: problem)
+	 */
+	public static String missing(TrackContext context)
+	{
+		TerrainGeneration terrain = context.getTerrainGeneration();
+		String map = terrain.getElevationMap(), path = Properties.getInstance().getPath();
+		boolean named = map != null && !map.trim().isEmpty();
+		if (named && path != null && new File(path, map.trim()).isFile())
+			return null;
+		if (new ElevationMapJob(context, margin(terrain)).problem != null)
+			return null;
+		double height = terrain.getBorderHeight();
+		return (named ? "The track's elevation map, " + map.trim() + ", isn't in its folder." : "The track has no elevation map.")
+			+ "\nWithout one, trackgen puts the terrain's border at " + rounded(Double.isNaN(height) ? TerrainGeneration.DEFAULT_BORDER_HEIGHT : height)
+			+ " m (Border Height in Properties > Terrain), whatever the ground's height is.";
+	}
+
+	/**
 	 * The terrain's border, the area trackgen builds terrain on, as the 2D view
 	 * works it out (gui.view.CircuitView.terrainBorder): the game's bounds (else the
 	 * segments' shapes') and the border margin around them (100 m when the track

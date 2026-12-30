@@ -133,6 +133,17 @@ public interface TrackContext
 	}
 
 	/**
+	 * @return whether pits across the start line have to start a whole number of pits
+	 *         before it for the pit boxes painted after it to line up with them:
+	 *         trackgen starts the pit side's texture again at the line. The trackgen
+	 *         CSR's experimental features are for starts it at the first pit instead
+	 */
+	default boolean getPitsLineUpAtStart()
+	{
+		return !getCsrExperimental();
+	}
+
+	/**
 	 * @return whether the track has a Georeference (where it is on the earth), for
 	 *         every game: kept in the track's file where it can be (see
 	 *         keepsGeoreference), else in its project file. The barriers and the

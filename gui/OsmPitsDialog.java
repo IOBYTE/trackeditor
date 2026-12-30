@@ -28,6 +28,7 @@ import javax.swing.event.DocumentListener;
 import utils.Properties;
 import utils.circuit.Georeference;
 import utils.geo.Imagery;
+import utils.geo.OsmPitInputs;
 import utils.geo.OsmPits;
 import utils.geo.PitsJob;
 
@@ -35,9 +36,11 @@ import utils.geo.PitsJob;
  * File > Import > Pits from OpenStreetMap: what OpenStreetMap has for the pits
  * beside the track (OsmPits, from the downloads the track's import kept in its
  * source folder), shown in words and on the map, with the values the pits would
- * get, each from OpenStreetMap or a default, to change. It doesn't change the
- * track. Report shows what it found and the last Fit the Lane did, with Save
- * report, ending with every value the fit used as a command file's section
+ * get, each from OpenStreetMap or a default, to change. Only its Fit the Lane
+ * (PitLaneFit) changes the track, or without the borders that needs (another game,
+ * or CSR without its experimental mode) Add Pits (OsmPitInputs, the pit generator),
+ * as the import command does. Report shows what it found and what that did last, with
+ * Save report, ending with every value it used as a command file's section
  * ([osm pits import]), so a command line can fit the pits again the same way.
  */
 public final class OsmPitsDialog extends JDialog
@@ -51,6 +54,12 @@ public final class OsmPitsDialog extends JDialog
 	public static final String		SECTION	= PitsJob.SECTION;
 
 	private final EditorFrame		editorFrame;
+	/**
+	 * whether the pits are added with the pit generator (utils.geo.OsmPitInputs, as the
+	 * import command does), not fitted: in the games and modes without the borders Fit
+	 * the Lane needs
+	 */
+	private final boolean			generate;
 	private OsmPits.Proposal		proposal;
 
 	private final JComboBox<String>	sideCombo		= new JComboBox<String>(new String[] { "right", "left" });
@@ -75,8 +84,10 @@ public final class OsmPitsDialog extends JDialog
 	private final JButton			reportButton	= new JButton("Report");
 	/** why what OpenStreetMap has can't be used, or null when it can (find) */
 	private String					unusable;
-	/** what the last Fit the Lane did or why it couldn't, for the report; null before the first */
+	/** what the last Fit the Lane (or Add Pits) did or why it couldn't, for the report; null before the first */
 	private String					fitted;
+	/** why the last Add Pits didn't change the track; null when it did, or before the first */
+	private String					addProblem;
 	/** what Check found before the last Fit the Lane that changed the track, to compare with now; null for none */
 	private transient utils.Reports.Found	checkedBeforeFit;
 	/** what Check found after each stage of the last Fit the Lane (PitLaneFit.fit), for the report; null when it didn't fit */
@@ -92,6 +103,7 @@ public final class OsmPitsDialog extends JDialog
 	{
 		super(editorFrame, TITLE, ModalityType.MODELESS);
 		this.editorFrame = editorFrame;
+		generate = !editorFrame.getVariableBorderWidth();
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
 		JPanel values = new JPanel(new GridBagLayout());
@@ -134,14 +146,24 @@ public final class OsmPitsDialog extends JDialog
 		showCheck.setToolTipText("<html>Shows the pit lane OpenStreetMap has on the 2D view, in orange as wide as it is,<br>"
 			+ "and where the entry, the pits' start and end, and the exit are.</html>");
 		showCheck.addActionListener(e -> preview());
-		fitButton.setToolTipText("<html>Fits the pit lane to OpenStreetMap's outline (with none, one made from the lane's line, the fast lane, and the pit buildings<br>"
+		if (generate)
+			fitButton.setText("Add Pits");
+		fitButton.setToolTipText(generate ? "<html>Adds the pits where OpenStreetMap has them, as Properties &gt; Pits does with Add Pits using lengths: the side, where the entry,<br>"
+			+ "the pits and the exit are, how many pits and the speed limit are OpenStreetMap's, the surfaces and borders that dialog's defaults.<br>"
+			+ "Pits across the start line are moved a little, so it's a whole number of pits from the first. Undo puts the track back.</html>"
+			: "<html>Fits the pit lane to OpenStreetMap's outline (with none, one made from the lane's line, the fast lane, and the pit buildings<br>"
 			+ "or an area in front of the garages beside the pits): the pit side's border and side segment by segment from where the lane<br>"
 			+ "leaves the track to where it joins it, the pit wall and guard rails from the features' download, the segments split where<br>"
 			+ "the pit buildings start and end, and the pits' settings. The lane is the side the whole way. Undo puts the track back.<br>"
 			+ "It needs borders whose width changes along a segment (CSR, experimental).</html>");
-		fitButton.addActionListener(e -> fitLane());
+		fitButton.addActionListener(e -> {
+			if (generate)
+				addPits();
+			else
+				fitLane();
+		});
 		reportButton.setToolTipText("<html>What OpenStreetMap has for the pits, the values as they are here and where each is from, what the last<br>"
-			+ "Fit the Lane did and what Check finds, with Save report to keep it in the track's " + utils.Reports.NAME + " folder</html>");
+			+ (generate ? "Add Pits" : "Fit the Lane") + " did and what Check finds, with Save report to keep it in the track's " + utils.Reports.NAME + " folder</html>");
 		reportButton.addActionListener(e -> showReport());
 		JButton closeButton = new JButton("Close");
 		closeButton.addActionListener(e -> dispose());
@@ -153,7 +175,9 @@ public final class OsmPitsDialog extends JDialog
 		buttons.add(reportButton);
 		buttons.add(closeButton);
 
-		JLabel note = new JLabel("<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Fit the Lane changes the track.<br>"
+		JLabel note = new JLabel(generate ? "<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Add Pits changes the track.<br>"
+			+ "Only a pit lane beside the track is used, with both its entry and its exit attached to the track as OpenStreetMap has them.<br>"
+			+ "It uses how many pits and the speed limit as they are here; the rest is OpenStreetMap's.</html>" : "<html>This shows what OpenStreetMap has for the pits and what they'd be. Only Fit the Lane changes the track.<br>"
 			+ "Only a pit lane with an outline is used (or with the pit buildings beside it to make one from), and only its entry and exit that are<br>"
 			+ "attached to the track as OpenStreetMap has them.</html>");
 		JPanel top = new JPanel(new BorderLayout(0, 4));
@@ -280,8 +304,9 @@ public final class OsmPitsDialog extends JDialog
 		// only with enough to go on: a lane beside the track with an outline, and an
 		// entry or exit attached to the track as OpenStreetMap has them (none made up)
 		// (the entry where the outline starts to split from the track, the exit where it finishes merging with it)
-		boolean entryOk = PitsJob.entryOk(p), exitOk = PitsJob.exitOk(p);
-		String why = PitsJob.unusable(p);
+		// (the pit generator needs no outline, but both the entry and the exit)
+		boolean entryOk = generate || PitsJob.entryOk(p), exitOk = generate || PitsJob.exitOk(p);
+		String why = generate ? OsmPitInputs.unusable(p) : PitsJob.unusable(p);
 		usable = why == null;
 		unusable = why;
 		if (!usable)
@@ -297,7 +322,7 @@ public final class OsmPitsDialog extends JDialog
 		enableValues(true);
 		entryField.setEnabled(entryOk);
 		exitField.setEnabled(exitOk);
-		found = PitsJob.found(p);
+		found = generate ? PitsJob.generatorFound(p) : PitsJob.found(p);
 		if (!entryOk || !exitOk)
 			tell(PitsJob.leftOut(p) + "\n\nSee the dialog's report for what OpenStreetMap has.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
 		filling = true;
@@ -306,7 +331,7 @@ public final class OsmPitsDialog extends JDialog
 		fill(found);
 	}
 
-	/** whether the values can be used: a lane with an outline and an attached entry or exit */
+	/** whether the values can be used: a lane with an outline and an attached entry or exit (for the generator, a lane with both attached) */
 	private boolean	usable;
 
 	/** says something in a popup, once the dialog is showing */
@@ -320,7 +345,8 @@ public final class OsmPitsDialog extends JDialog
 		sideCombo.setEnabled(on);
 		for (JTextField f : fields())
 			f.setEnabled(on);
-		fitButton.setEnabled(on && proposal != null && proposal.outline != null && editorFrame.getVariableBorderWidth());
+		// (the game or CSR's experimental mode may have changed since the dialog opened)
+		fitButton.setEnabled(on && proposal != null && (generate || proposal.outline != null) && generate != editorFrame.getVariableBorderWidth());
 	}
 
 	/**
@@ -386,6 +412,79 @@ public final class OsmPitsDialog extends JDialog
 		// what OpenStreetMap has beside the track as it is now
 		find();
 		tell(fitted + "\nCheck says whether anything else needs fixing.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	/**
+	 * Adds the pits where OpenStreetMap has them with the pit generator (OsmPitInputs),
+	 * as one undo step, then looks again for the track as it is now.
+	 */
+	private void addPits()
+	{
+		OsmPits.Proposal p = proposal;
+		if (p == null || !usable)
+			return;
+		// what's typed for how many pits and the speed limit, else OpenStreetMap's
+		int pits = pitsToUse(p);
+		double speed = speedToUse(p);
+		OsmPitInputs in = OsmPitInputs.of(editorFrame, p, pits == p.pits ? 0 : pits, speed);
+		if (in.problem != null)
+		{
+			notAdded(in.problem);
+			return;
+		}
+		int answer = javax.swing.JOptionPane.showConfirmDialog(this, "<html><body style='width: 450px'>This adds the pits where OpenStreetMap has them:<br><br>"
+			+ String.join("<br>", in.lines()) + "<br><br>It splits segments where the entry, the pits and the exit start and end, and changes the pit side's border and side "
+			+ "between them. Undo puts the track back.</body></html>", TITLE, javax.swing.JOptionPane.OK_CANCEL_OPTION);
+		if (answer != javax.swing.JOptionPane.OK_OPTION)
+			return;
+		// every value it uses, for the report, as the dialog has them before
+		fitParameters = parameters(in.driven.pitCount, in.speedLimit, true);
+		// what Check finds before, for the report
+		utils.Reports.Found before = checked();
+		boolean wasModified = editorFrame.documentIsModified;
+		utils.undo.UndoPitGeneration undo = new utils.undo.UndoPitGeneration(editorFrame, editorFrame::redrawCircuit);
+		String problem;
+		try
+		{
+			problem = in.add(editorFrame);
+		}
+		catch (RuntimeException e)
+		{
+			e.printStackTrace();
+			problem = "The pits couldn't be added: " + e;
+		}
+		if (problem != null)
+		{
+			// the track as it was (a split may have been made): no undo step, and not modified if it wasn't
+			undo.undo();
+			editorFrame.documentIsModified = wasModified;
+			refreshView();
+			notAdded(problem);
+			return;
+		}
+		undo.captureAfter();
+		utils.undo.Undo.add(undo);
+		editorFrame.documentIsModified = true;
+		refreshView();
+		addProblem = null;
+		fitted = String.join("\n", in.lines()) + "\n" + in.report(editorFrame);
+		checkedBeforeFit = before;
+		// what OpenStreetMap has beside the track as it is now
+		find();
+		tell(fitted + "\nCheck says whether anything else needs fixing.", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	/**
+	 * Says why Add Pits didn't change the track, and keeps it for the report.
+	 *
+	 * @param problem why
+	 */
+	private void notAdded(String problem)
+	{
+		addProblem = problem;
+		fitted = "Add Pits didn't change the track: " + problem;
+		checkedBeforeFit = null;
+		tell(problem, javax.swing.JOptionPane.WARNING_MESSAGE);
 	}
 
 	/**
@@ -465,7 +564,7 @@ public final class OsmPitsDialog extends JDialog
 	{
 		CommandSection section = new CommandSection(this, SECTION);
 		File raceways = racewaysFile(), features = featuresFile();
-		PitsJob.section(new utils.CommandFile.Section()
+		utils.CommandFile.Section lines = new utils.CommandFile.Section()
 		{
 			@Override
 			public void line(String name, Object value)
@@ -491,9 +590,16 @@ public final class OsmPitsDialog extends JDialog
 			{
 				section.covered(controls);
 			}
-		}, used, utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED, raceways,
-			features.isFile() ? utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED : null, features, pits, pitsFrom.getText(), speed,
-			speedFrom.getText(), values(pitsField, speedField));
+		};
+		String racewaysName = utils.SourceFolder.NAME + "/" + OsmImportDialog.RACEWAYS_SAVED,
+			featuresName = features.isFile() ? utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED : null, rest = values(pitsField, speedField);
+		if (generate)
+			PitsJob.generatorSection(lines, used, racewaysName, raceways, featuresName, features, pits, pitsFrom.getText(), speed, speedFrom.getText(),
+				rest.replaceFirst("^The pits as they are here:\\R", ""));
+		else
+			PitsJob.section(lines, used, racewaysName, raceways, featuresName, features, pits, pitsFrom.getText(), speed, speedFrom.getText(), rest);
+		if (generate)
+			section.covered("sideCombo", "entryField", "startField", "endField", "exitField", "laneWidthField", "pitLengthField");
 		// (not settings: what OpenStreetMap has, in words, and whether it's shown on the map)
 		section.covered("reportArea", "showCheck");
 		return section.finish();
@@ -514,11 +620,12 @@ public final class OsmPitsDialog extends JDialog
 		utils.Reports.Changes changed = checkedBeforeFit != null ? utils.Reports.changes(checkedBeforeFit, now) : null;
 		String found = proposal != null ? proposal.report() : "Nothing: the pits couldn't be looked for.";
 		String parameters = fitParameters != null ? fitParameters : parameters(pitsToUse(proposal), speedToUse(proposal), false);
-		String[] report = PitsJob.report(status.getText(), values(), fitted != null ? fitted : "Fit the Lane hasn't been run since the dialog opened.", now, changed,
-			found, parameters, fitStages, PitsJob.unfinished(proposal, fitted != null ? fitted : "Fit the Lane hasn't been run since the dialog opened.",
-				featuresFile().isFile()));
+		String did = fitted != null ? fitted : (generate ? "Add Pits" : "Fit the Lane") + " hasn't been run since the dialog opened.";
+		String[] report = PitsJob.report(status.getText(), values(), did, generate ? "they were added" : "the fit", now, changed, found, parameters, fitStages,
+			generate ? OsmPitInputs.unfinished(unusable != null ? unusable : addProblem != null ? addProblem : fitted == null ? "Add Pits hasn't been run" : null,
+				featuresFile().isFile()) : PitsJob.unfinished(proposal, did, featuresFile().isFile()));
 		String shown = report[0], text = report[1];
-		boolean warn = !usable || fitted != null && fitted.startsWith("Fit the Lane didn't");
+		boolean warn = !usable || fitted != null && (addProblem != null || fitted.startsWith("Fit the Lane didn't"));
 		ReportDialog.show(this, TITLE, shown, warn ? javax.swing.JOptionPane.WARNING_MESSAGE : javax.swing.JOptionPane.INFORMATION_MESSAGE,
 			Properties.getInstance().getPath(), REPORT, reportName(), () -> text);
 	}
@@ -549,7 +656,7 @@ public final class OsmPitsDialog extends JDialog
 		int[] left = new int[out.size()];
 		for (int i = 0; i < left.length; i++)
 			left[i] = out.get(i);
-		return PitsJob.values(proposal, String.valueOf(sideCombo.getSelectedItem()), sideFrom.getText(), values, wheres, froms, left);
+		return PitsJob.values(proposal, unusable, String.valueOf(sideCombo.getSelectedItem()), sideFrom.getText(), values, wheres, froms, left);
 	}
 
 	/**

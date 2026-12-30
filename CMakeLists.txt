@@ -75,6 +75,7 @@ set(_JAVA_SRC
       gui/view3d/Poles3D.java
       gui/view3d/CameraPlayer.java
       gui/view3d/OrbitCamera.java
+      gui/view3d/PitDrive.java
       gui/view3d/RaceLine.java
       gui/view3d/RoadMesh.java
       gui/view3d/SceneCsrSd.java
@@ -230,6 +231,7 @@ set(_JAVA_SRC
       utils/circuit/SegmentKind.java
       utils/circuit/Surface.java
       utils/circuit/TerrainGeneration.java
+      utils/circuit/TightTurnBlend.java
       utils/circuit/TrackCrossing.java
       utils/circuit/TyreWalls.java
       utils/circuit/TrackLight.java

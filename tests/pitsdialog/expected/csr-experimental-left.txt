@@ -110,9 +110,6 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attnum name="height" unit="m" val="1.0" />
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
-~ Main Track/Track Segments/front/Left Barrier
-    <attstr name="surface" val="wall" />
-    <attstr name="style" val="wall" />
 + Main Track/Track Segments/stop buildings
     <attstr name="type" val="str" />
     <attnum name="lg" unit="m" val="3.75" />
@@ -126,6 +123,8 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/stop buildings/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/stop buildings/Right Side
@@ -153,6 +152,8 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/pit end/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/pit end/Right Side
@@ -179,7 +180,7 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attnum name="start width" unit="m" val="15.0" />
     <attnum name="end width" unit="m" val="0.5" />
     <attnum name="height" unit="m" val="0.0" />
-    <attstr name="surface" val="curb" />
+    <attstr name="surface" val="road" />
     <attstr name="style" val="plan" />
 + Main Track/Track Segments/pit exit/Left Barrier
     <attnum name="width" unit="m" val="0.25" />
@@ -245,9 +246,11 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attnum name="start width" unit="m" val="0.5" />
     <attnum name="end width" unit="m" val="15.0" />
     <attnum name="height" unit="m" val="0.0" />
-    <attstr name="surface" val="curb" />
+    <attstr name="surface" val="road" />
     <attstr name="style" val="plan" />
 + Main Track/Track Segments/pit entry/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/pit entry/Right Side
@@ -276,6 +279,8 @@ segments front, stop buildings, pit end, pit exit, straight 2, turn 1, back, tur
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/pit start/Left Barrier
+    <attnum name="width" unit="m" val="0.25" />
+    <attnum name="height" unit="m" val="1.0" />
     <attstr name="surface" val="wall" />
     <attstr name="style" val="wall" />
 + Main Track/Track Segments/pit start/Right Side
@@ -306,9 +311,9 @@ Indicator = 2147483647
 SpeedLimitValue = NaN
 SpeedLimitUnits = null
 generator for the pit segments as they are
-  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=2.0 SideEndWidth=NaN
+  Entry: Surface=grass BorderType=plan BorderSurface=road BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=2.0 SideEndWidth=NaN
   Pits: Surface=road BorderType=wall BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
-  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=road BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
 modified true
 undo generating the pits, redo null
 next names 4 2
@@ -337,7 +342,7 @@ next names 4 2
     borderEndWidthTextField = '15.0'
     borderHeightTextField = ''
     borderStartWidthTextField = '0.5'
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = true
     isPitZone = false
@@ -365,7 +370,7 @@ next names 4 2
     borderEndWidthTextField = '0.5'
     borderHeightTextField = ''
     borderStartWidthTextField = '15.0'
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = false
     isPitZone = false
@@ -434,9 +439,9 @@ Indicator = 2147483647
 SpeedLimitValue = NaN
 SpeedLimitUnits = null
 generator for the pit segments as they are
-  Entry: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=2.0 SideEndWidth=NaN
+  Entry: Surface=grass BorderType=plan BorderSurface=road BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=2.0 SideEndWidth=NaN
   Pits: Surface=road BorderType=wall BorderSurface=wall BorderWidth=0.5 BorderHeight=1.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
-  Exit: Surface=grass BorderType=plan BorderSurface=curb BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
+  Exit: Surface=grass BorderType=plan BorderSurface=road BorderWidth=1.0 BorderHeight=0.0 BorderStartWidth=NaN BorderEndWidth=NaN SideStartWidth=NaN SideEndWidth=NaN
 modified true
 undo generating the pits, redo null
 next names 4 2

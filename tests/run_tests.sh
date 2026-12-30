@@ -28,10 +28,13 @@ bash tests/stamp/run.sh "$jar"
 bash tests/projects/run.sh "$jar"
 bash tests/featuresimport/run.sh "$jar"
 bash tests/elevationmap/run.sh "$jar"
+bash tests/exportoffer/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/imagesection/run.sh "$jar"
 bash tests/pitssection/run.sh "$jar"
 bash tests/pitlengths/run.sh "$jar"
 bash tests/pitinputs/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/tightturns/run.sh "$jar"
+bash tests/pitdrive/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/gamekeys/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/shape/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/joints/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml

@@ -76,6 +76,8 @@ public class FeaturesSectionCheck
 			mistake("csr", false, "in front of another = yes", "in front of another", folder);
 			mistake("sd", false, "in front within = 3", "in front within", folder);
 			mistake("torcs", false, "segment ends at barriers = no", "segment ends at barriers", folder);
+			mistake("sd", false, "tight turn blend = 600", "tight turn blend", folder);
+			mistake("csr", true, "tight turn blend = 30", "tight turn blend", folder);
 			mistake("torcs", false, "gaps = yes", "gaps", folder);
 			mistake("torcs", false, "gaps = no", "gaps", folder);
 			List<CommandFile.Value> unknown = new ArrayList<CommandFile.Value>();
@@ -122,6 +124,8 @@ public class FeaturesSectionCheck
 			written.innerGap = 12.5;
 			written.ends = false;
 		}
+		else
+			written.tightTurnBlend = 45.5;
 		written.curbs = false;
 		written.surfaces = false;
 		written.buildings = false;
@@ -192,6 +196,7 @@ public class FeaturesSectionCheck
 		differs += o.wallOff != written.wallOff ? " wallOff" : "";
 		differs += o.combine != written.combine ? " combine" : "";
 		differs += o.innerGap != written.innerGap ? " innerGap" : "";
+		differs += o.tightTurnBlend() != written.tightTurnBlend() ? " tightTurnBlend" : "";
 		differs += o.widths != written.widths ? " widths" : "";
 		differs += o.curbs != written.curbs ? " curbs" : "";
 		differs += o.surfaces != written.surfaces ? " surfaces" : "";

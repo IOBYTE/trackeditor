@@ -240,6 +240,22 @@ public final class PitsJob
 	}
 
 	/**
+	 * The values as OpenStreetMap gives them for the pit generator (OsmPitInputs): as
+	 * found, but with the entry and exit when they're attached to the track, which
+	 * is all it needs (it has no use for the outline).
+	 *
+	 * @param p what OpenStreetMap has (OsmPitInputs.unusable: usable)
+	 * @return the values, in the rows' order (ENTRY ... SPEED_LIMIT)
+	 */
+	public static String[] generatorFound(OsmPits.Proposal p)
+	{
+		String[] found = found(p);
+		found[ENTRY] = along(p, p.entry);
+		found[EXIT] = along(p, p.exit);
+		return found;
+	}
+
+	/**
 	 * Where each value is from, as OpenStreetMap gave it.
 	 *
 	 * @param p what OpenStreetMap has (usable)
@@ -301,9 +317,20 @@ public final class PitsJob
 	 */
 	public static String values(OsmPits.Proposal p, String side, String sideFrom, String[] values, String[] wheres, String[] froms, int... leftOut)
 	{
+		return values(p, p == null ? null : unusable(p), side, sideFrom, values, wheres, froms, leftOut);
+	}
+
+	/**
+	 * As values, with why what OpenStreetMap has can't be used given: not Fit the
+	 * Lane's reason (unusable), but the pit generator's (OsmPitInputs.unusable), say.
+	 *
+	 * @param unusable why, or null when it can be used
+	 */
+	public static String values(OsmPits.Proposal p, String unusable, String side, String sideFrom, String[] values, String[] wheres, String[] froms,
+		int... leftOut)
+	{
 		if (p == null)
 			return "The pits couldn't be looked for.\n";
-		String unusable = unusable(p);
 		if (unusable != null)
 			return "The pits can't be had from OpenStreetMap: " + unusable + "\n";
 		StringBuilder b = new StringBuilder("The pits as they are here:\n");
@@ -366,8 +393,42 @@ public final class PitsJob
 	public static void section(CommandFile.Section section, boolean used, String raceways, File racewaysFile, String barriers, File barriersFile, int pits,
 		String pitsFrom, double speed, String speedFrom, String rest)
 	{
-		section.comment(used ? "the values the last Fit the Lane used: a command line fits the pits again with them"
-			: "the values Fit the Lane would use (it hasn't been run since the dialog opened): a command line fits the pits with them");
+		section(section, used ? "the values the last Fit the Lane used: a command line fits the pits again with them"
+			: "the values Fit the Lane would use (it hasn't been run since the dialog opened): a command line fits the pits with them", raceways,
+			racewaysFile, barriers, barriersFile, pits, pitsFrom, speed, speedFrom, "the rest Fit the Lane takes from OpenStreetMap itself, as the dialog shows it:",
+			rest.replaceFirst("^The pits as they are here:\\R", ""));
+	}
+
+	/**
+	 * The section for pits added with the pit generator (OsmPitInputs) in place of Fit
+	 * the Lane, in the games and modes that can't have it: the same values, the rest
+	 * (the side and the lengths) taken from OpenStreetMap too, and in comments.
+	 *
+	 * @param section where the lines go (its [name] line is the caller's)
+	 * @param used whether the pits were added with them (else they would be)
+	 * @param raceways the raceways' download, as the section names it
+	 * @param racewaysFile the raceways' download
+	 * @param barriers the features' download, as the section names it; null for none
+	 * @param barriersFile the features' download; null for none
+	 * @param pits how many pits, 0 for none known
+	 * @param pitsFrom where the number is from (empty for nowhere)
+	 * @param speed the speed limit, km/h, NaN for none
+	 * @param speedFrom where the speed limit is from (empty for nowhere)
+	 * @param rest the rest, a line each
+	 */
+	public static void generatorSection(CommandFile.Section section, boolean used, String raceways, File racewaysFile, String barriers, File barriersFile,
+		int pits, String pitsFrom, double speed, String speedFrom, String rest)
+	{
+		section(section, used ? "the values the pits were added with: a command line adds them again with them"
+			: "the values the pits would be added with", raceways, racewaysFile, barriers, barriersFile, pits, pitsFrom, speed, speedFrom,
+			"the rest is OpenStreetMap's, and the pits dialog's defaults:", rest);
+	}
+
+	/** The section, with what's said of its values (how) and before the rest (restIs): see the other two. */
+	private static void section(CommandFile.Section section, String how, String raceways, File racewaysFile, String barriers, File barriersFile, int pits,
+		String pitsFrom, double speed, String speedFrom, String restIs, String rest)
+	{
+		section.comment(how);
 		section.line("raceways", raceways);
 		section.comment("in the track's folder: the pit lane, its outline and the pit buildings" + downloaded(racewaysFile));
 		if (barriers != null)
@@ -381,8 +442,8 @@ public final class PitsJob
 		section.comment("how many" + from(pitsFrom, pits <= 0 ? "none known" : ""));
 		section.control("speed limit", SPEED, size(speed));
 		section.comment("km/h, empty for none" + from(speedFrom, ""));
-		section.comment("the rest Fit the Lane takes from OpenStreetMap itself, as the dialog shows it:");
-		section.comment(rest.replaceFirst("^The pits as they are here:\\R", "").replaceAll("(?m)^[ \\t]+", "").trim());
+		section.comment(restIs);
+		section.comment(rest.replaceAll("(?m)^[ \\t]+", "").trim());
 		section.hidden(FROM_OSM);
 	}
 
@@ -451,16 +512,27 @@ public final class PitsJob
 	public static String[] report(String status, String values, String fitted, Reports.Found now, Reports.Changes changed, String found, String parameters,
 		Reports.Stages stages, List<String> notDone)
 	{
+		return report(status, values, fitted, "the fit", now, changed, found, parameters, stages, notDone);
+	}
+
+	/**
+	 * As report, for pits put on the track by a step called something else than the fit.
+	 *
+	 * @param step what the step is called, in words: "the fit"
+	 */
+	public static String[] report(String status, String values, String fitted, String step, Reports.Found now, Reports.Changes changed, String found,
+		String parameters, Reports.Stages stages, List<String> notDone)
+	{
 		Reports.stepChecked(REPORT, now.messages);
 		String shown = status + "\n\n" + values + "\n" + fitted.trim()
 			+ "\n\nCheck: " + now.messages.size() + (now.messages.size() == 1 ? " message" : " messages")
-			+ (changed != null ? String.format(Locale.US, ", %s new since the fit, %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
+			+ (changed != null ? String.format(Locale.US, ", %s new since " + step + ", %s gone", changed.brought.isEmpty() ? "none" : changed.brought.size() + "",
 				changed.gone.isEmpty() ? "none" : changed.gone.size() + "") : "")
 			+ " (Save report lists them).";
 		List<String> undone = notDone != null ? notDone : new java.util.ArrayList<String>();
 		String text = shown + "\n\n" + Reports.unfinished(undone) + "\n" + new Reports.Figures().add("failed or unfinished", undone.size())
 			.check(now.messages, changed).lines() + "\nCheck: " + Reports.check(now.messages)
-			+ (changed != null ? changed.lines("the fit") : "") + (stages != null ? stages.lines() : "")
+			+ (changed != null ? changed.lines(step) : "") + (stages != null ? stages.lines() : "")
 			+ "\nWhat OpenStreetMap has\n" + found.replaceAll("(?m)^", "  ") + "\n"
 			+ "\nTo run it again (a command file's section)\n\n" + parameters;
 		return new String[] { shown, text };

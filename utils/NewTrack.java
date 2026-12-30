@@ -19,6 +19,7 @@ import utils.circuit.Header;
 import utils.circuit.MainTrack;
 import utils.circuit.Segment;
 import utils.circuit.TerrainGeneration;
+import utils.circuit.TightTurnBlend;
 
 /**
  * A new track, as a new project makes it: from nothing (the editor's New Project), or
@@ -175,7 +176,37 @@ public final class NewTrack
 			int narrowed = TrackFitter.fitSidesToCurves(track, context);
 			if (narrowed > 0)
 				imported.warnings.add(narrowed + " curves have their inside side narrowed so it doesn't reach past the curve's center.");
+			Properties.getInstance().setTightTurnBlend(info.tightTurnBlend == TightTurnBlend.LENGTH ? Double.NaN : info.tightTurnBlend);
+			blendTightTurns(context, imported, info.tightTurnBlend);
 		}
+	}
+
+	/**
+	 * Blends the sides beside the tight turns an imported track's sides were narrowed
+	 * in (TrackFitter.fitSidesToCurves), segments split where that ends
+	 * (TightTurnBlend). Not with variable widths (CSR, experimental: the zippers end
+	 * those sides).
+	 *
+	 * @param context where the track is
+	 * @param imported the import's fit: where its segments start along the data gets the pieces'
+	 * @param length how far each side of a turn, m; 0 for not at all
+	 */
+	public static void blendTightTurns(TrackContext context, TrackFitter.Result imported, double length)
+	{
+		int[] blended = new int[2];
+		imported.startsAlong = TightTurnBlend.imported(context, length, imported.startsAlong, () -> {
+			try
+			{
+				shapes(context);
+			}
+			catch (Exception e)
+			{
+				throw new IllegalStateException("a segment's shape can't be worked out: " + e, e);
+			}
+		}, blended);
+		if (blended[0] > 0)
+			imported.warnings.add(String.format(Locale.US, "%d side%s beside those curves blended out from them over %s m%s.", blended[0], blended[0] == 1 ? "" : "s", number(length),
+				blended[1] > 0 ? " (" + blended[1] + (blended[1] == 1 ? " segment" : " segments") + " split for it)" : ""));
 	}
 
 	/**

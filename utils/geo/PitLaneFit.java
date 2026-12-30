@@ -705,7 +705,11 @@ public final class PitLaneFit
 		pits.setLength(length);
 		pits.setWidth(width);
 		if (!Double.isNaN(p.speedLimit))
+		{
 			pits.setSpeedLimitValue(p.speedLimit);
+			// OpenStreetMap's is in km/h: without units the game takes it as meters per second
+			pits.setSpeedLimitUnits("kph");
+		}
 		reshape(context);
 		stage.accept("the pits set (" + count + (count == 1 ? " pit)" : " pits)"));
 

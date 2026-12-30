@@ -501,6 +501,12 @@ public final class RacewayImport
 		if (loop != null && variableWidths)
 		{
 			loop.setWidthBlend(loopWidthBlend);
+			// (a pit lane in one area with the road isn't the road)
+			List<Raceways.Way> pitLanes = new ArrayList<Raceways.Way>();
+			for (Raceways.Way w : allWays)
+				if (w.pitLane && !w.area)
+					pitLanes.add(w);
+			loop.setPitLanes(pitLanes);
 			loop.setOutlines(outlines, loopSpline);
 		}
 		else if (loop != null)

@@ -800,17 +800,13 @@ public class BarrierSides
 			if (!(segment instanceof Curve) || c.right != segment.getType().equals("rgt"))
 				continue;
 			GameSides.State state = GameSides.of(segment, c.right, trackContext);
-			double radius = Math.min(((Curve) segment).getRadiusStart(), ((Curve) segment).getValidRadiusEnd());
-			double[] w = segment.getValidMainWidths(trackContext);
-			double inner = c.right ? Math.max(w[1], w[3]) : Math.max(w[0], w[2]);
-			double border = Math.max(state.borderStartWidth, state.borderEndWidth);
 			// the barrier's width: the one the plan gives it, else the side's; none for a
 			// fence, no barrier or an invisible one
 			String style = c.style != null ? c.style : state.barrierStyle;
 			double barrier = !Double.isNaN(c.barrierWidth) ? c.barrierWidth : state.barrierWidth;
 			if (style == null || style.startsWith("fence") || style.equals("no barrier") || style.equals(GameSides.INVISIBLE) || !(barrier > 0))
 				barrier = 0;
-			double withBarrier = radius - 0.1 - inner - border - barrier, without = radius - 0.1 - inner - border;
+			double without = roomInside(trackContext, segment, state), withBarrier = without - barrier;
 			double start = Double.isNaN(c.startWidth) ? state.sideStartWidth : c.startWidth;
 			double end = Double.isNaN(c.endWidth) ? state.sideEndWidth : c.endWidth;
 			if (Math.max(start, end) <= withBarrier)
@@ -824,6 +820,22 @@ public class BarrierSides
 			// exactly as cut, not rounded up past it
 			c.exact = false;
 		}
+	}
+
+	/**
+	 * The room a curve leaves the side on its inside, past which the game folds it over.
+	 *
+	 * @param trackContext the track
+	 * @param segment the curve
+	 * @param state its inside side, as the game has it
+	 * @return how wide the side can be short of the curve's center, its barrier's width included, m (less than 0 when its border doesn't fit)
+	 */
+	static double roomInside(TrackContext trackContext, Segment segment, GameSides.State state)
+	{
+		double radius = Math.min(((Curve) segment).getRadiusStart(), ((Curve) segment).getValidRadiusEnd());
+		double[] w = segment.getValidMainWidths(trackContext);
+		double inner = segment.getType().equals("rgt") ? Math.max(w[1], w[3]) : Math.max(w[0], w[2]);
+		return radius - 0.1 - inner - Math.max(state.borderStartWidth, state.borderEndWidth);
 	}
 
 	/** how far a straight side's edge may go past its barrier's face between its ends, m */
@@ -1828,7 +1840,7 @@ public class BarrierSides
 	}
 
 	/** @return which segments' sides are the pit lane's, from its entry to its exit: [hand][segment] */
-	private static boolean[][] pitSide(TrackContext trackContext, Plan plan)
+	static boolean[][] pitSide(TrackContext trackContext, Plan plan)
 	{
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		boolean[][] pit = new boolean[2][segments.size()];

@@ -39,3 +39,7 @@ csr-experimental-left|CARS_SPORTS_RACING|true|tests/check/cases/clean-csr/oval/o
 csr-experimental-fence|CARS_SPORTS_RACING|true|tests/check/cases/border-strips-curb-fence-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road apply dump:applied
 # CSR without it: paved by default, the dotted border
 csr|CARS_SPORTS_RACING|false|tests/check/cases/clean-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=0 text:pitCountTextField=5 text:exitLengthTextField=40 dump:tabs tabcombo:1:getSurfaceComboBox=road apply dump:applied
+# the start line 2 pits and 8 m into the buildings, as in sd-line-up: CSR asks without the
+# experimental preference, and with it neither asks nor finds anything to fit after
+csr-line-up|CARS_SPORTS_RACING|false|tests/check/cases/clean-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=7 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road answer:Pit Boxes=Line Up apply dump:applied
+csr-experimental-line|CARS_SPORTS_RACING|true|tests/check/cases/clean-csr/oval/oval.xml|lengths text:entryLengthTextField=40 text:pitsLengthTextField=90 text:buildingsOffsetTextField=7 text:pitCountTextField=5 text:exitLengthTextField=40 tabcombo:1:getSurfaceComboBox=road apply dump:applied

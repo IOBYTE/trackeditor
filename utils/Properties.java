@@ -101,6 +101,7 @@ public  class Properties
 	private double				barrierWallLevelOff		= Double.NaN;
 	private Boolean				barrierInner			= null;
 	private double				barrierInnerGap			= Double.NaN;
+	private double				tightTurnBlend			= Double.NaN;
 	/** the elevation source the track's heights were imported from (ElevationSource.name), or null when not known */
 	private String				elevationSource			= null;
 	/** how the track was imported from OpenStreetMap: the import's settings, a line each (OsmImportDialog.importSettings); null when it wasn't */
@@ -904,6 +905,18 @@ public  class Properties
 	public void setBarrierInnerGap(double barrierInnerGap)
 	{
 		this.barrierInnerGap = barrierInnerGap > 0 ? barrierInnerGap : Double.NaN;
+	}
+
+	/** @return how far each side of a tight turn the barrier it brings in is blended, m, 0 for a step; NaN when not set */
+	public double getTightTurnBlend()
+	{
+		return tightTurnBlend;
+	}
+
+	/** @param tightTurnBlend how far each side of a tight turn the barrier it brings in is blended, m, 0 for a step; NaN for the default */
+	public void setTightTurnBlend(double tightTurnBlend)
+	{
+		this.tightTurnBlend = tightTurnBlend >= 0 ? tightTurnBlend : Double.NaN;
 	}
 
 	/** @return how far the ground at a wall near the road may be off its level and still be put at it, m; NaN when not set */

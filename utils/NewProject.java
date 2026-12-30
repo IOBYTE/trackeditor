@@ -32,6 +32,8 @@ public class NewProject
 	public String	copyright;
 	/** what it is */
 	public String	description;
+	/** how far each side of a tight turn an imported track's barriers are blended, m; 0 for a step (utils.circuit.TightTurnBlend) */
+	public double	tightTurnBlend	= utils.circuit.TightTurnBlend.LENGTH;
 
 	/** None of them set yet. */
 	public NewProject()

@@ -125,7 +125,7 @@ next names 0 0
     borderEndWidthTextField = '15.0'
     borderHeightTextField = ''
     borderStartWidthTextField = '0.5'
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = true
     isPitZone = false
@@ -153,7 +153,7 @@ next names 0 0
     borderEndWidthTextField = '4.0'
     borderHeightTextField = ''
     borderStartWidthTextField = '15.0'
-    borderSurfaceComboBox = curb of 4
+    borderSurfaceComboBox = road of 4
     borderWidthTextField = '1.0'
     isEntry = false
     isPitZone = false

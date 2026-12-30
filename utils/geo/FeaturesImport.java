@@ -43,7 +43,7 @@ public final class FeaturesImport
 	/** the names the section's values may have (section), in its order */
 	public static final List<String>	NAMES	= Collections.unmodifiableList(Arrays.asList(
 		"game", "csr experimental", "barriers", "barriers within", "walls", "guard rail fences", "in front of another", "in front within",
-		"walls at the road's level", "road's level within", "road's level off", "fences", "gaps", "side widths", "segment ends at barriers",
+		"walls at the road's level", "road's level within", "road's level off", "fences", "gaps", "side widths", "tight turn blend", "segment ends at barriers",
 		"side heights", "side heights source", "ground heights", "split off the ground", "off the ground", "track widths", "curbs", "side surfaces",
 		"run-offs", "clear stale run-off borders", "marshal posts", "buildings", "trees", "tree spacing", "zipped corners", "zipped tolerance",
 		"fit again", "delete pits"));
@@ -158,6 +158,13 @@ public final class FeaturesImport
 		 * @return how far behind another the barrier behind may be, m
 		 */
 		double innerGap();
+
+		/**
+		 * How far each side of a tight turn the barrier it brings in is blended, m; 0 for a step (one width all round only).
+		 *
+		 * @return how far each side of a tight turn the barrier it brings in is blended, m; 0 for a step
+		 */
+		double tightTurnBlend();
 
 		/**
 		 * Whether the track's widths are from the outline of its surface (CSR, experimental).
@@ -412,6 +419,8 @@ public final class FeaturesImport
 		public boolean				combine			= true;
 		/** how far behind another the barrier behind may be, m (innerGap) */
 		public double				innerGap		= INNER_GAP;
+		/** how far each side of a tight turn the barrier it brings in is blended, m; 0 for a step; NaN for the project's (tightTurnBlend) */
+		public double				tightTurnBlend	= Double.NaN;
 		/** whether the track's widths are from the outline of its surface (widths) */
 		public boolean				widths;
 		/** whether there are curbs where OpenStreetMap has kerbs (curbs) */
@@ -548,6 +557,13 @@ public final class FeaturesImport
 		}
 
 		@Override
+		public double tightTurnBlend()
+		{
+			double length = Double.isNaN(tightTurnBlend) ? Properties.getInstance().getTightTurnBlend() : tightTurnBlend;
+			return Double.isNaN(length) ? utils.circuit.TightTurnBlend.LENGTH : length;
+		}
+
+		@Override
 		public boolean widths()
 		{
 			return widths;
@@ -651,6 +667,8 @@ public final class FeaturesImport
 			case "zippedTolField":
 			case "refitButton":
 				return context.getVariableBorderWidth();
+			case "tightBlendField":
+				return !context.getVariableBorderWidth();
 			case "guardRailFenceCheck":
 			case "combineCheck":
 			case "innerGapField":
@@ -3938,6 +3956,25 @@ public final class FeaturesImport
 				}
 			}
 		}
+		// one width all round: the segments split where the barriers brought in by tight
+		// turns are blended back out to (TightTurnBlend), the sides matched again
+		int blendSplits = 0;
+		for (int round = 0; round < SPLIT_ROUNDS; round++)
+		{
+			List<Double> ends = utils.circuit.TightTurnBlend.cuts(context, options.positions() ? plan : null, options.tightTurnBlend(), plan.alongStart);
+			int more = ends.isEmpty() ? 0 : split(ends, undo);
+			if (more == 0)
+				break;
+			blendSplits += more;
+			host.refresh();
+			// (the pieces' curbs too)
+			int[] again = surfaces(undo, runoffNoteOut, false);
+			curbed = Math.max(curbed, again[1]);
+			host.refresh();
+			plan = planSides();
+		}
+		if (blendSplits > 0)
+			done(count(blendSplits, "segment", "segments") + " split where barriers brought in by tight turns are blended out");
 		if (!plan.changes.isEmpty())
 		{
 			host.progress("Adding the barriers to " + plan.changes.size() + " segment side" + (plan.changes.size() == 1 ? "" : "s") + "...");
@@ -3979,6 +4016,19 @@ public final class FeaturesImport
 			if (step != null && untangled[0] > 0)
 				done(count(untangled[0], "side", "sides") + String.format(Locale.US, " pulled in up to %.2f m, kept apart from another part of the track",
 					untangled[1] / 100.0));
+		}
+		// one width all round: the barriers brought in by tight turns blended back out
+		int[] blended = new int[1];
+		if (!context.getVariableBorderWidth() && options.tightTurnBlend() > 0)
+		{
+			host.refresh();
+			count();
+			utils.undo.UndoInterface step = utils.circuit.TightTurnBlend.apply(context, options.tightTurnBlend(), blended);
+			if (step != null)
+			{
+				undo.add(step);
+				done(count(blended[0], "side", "sides") + " blended out from the barriers brought in by tight turns");
+			}
 		}
 		// the sides with no barrier meeting a side with none at one corner, not
 		// stepping to their own width there (a crack once they have the ground's heights)
@@ -4119,7 +4169,7 @@ public final class FeaturesImport
 			host.report("Done: nothing to change. The sides already follow the barriers as planned.", withHeights);
 			return false;
 		}
-		int allSplits = splits + fitted + tapered[0];
+		int allSplits = splits + blendSplits + fitted + tapered[0];
 		// (made again from the download and the dialog's settings, kept in the project)
 		utils.undo.Undo.addReproducible(undo, "adding the barriers from OpenStreetMap" + (allSplits > 0 ? " and splitting " + allSplits + " segment" + (allSplits == 1 ? "" : "s") : ""));
 		stepAdded = true;
@@ -4134,6 +4184,7 @@ public final class FeaturesImport
 			.add("segment ends with the outline's widths", widened).add("sides with curbs", curbed).add("sides with run-off borders", runoffBordered)
 			.add("zippers", zips).add("zipped sides", zipped).add("segments split for zippers", zipSplits).add("segments joined for zippers", zipJoins)
 			.add("sides following a barrier", follow).add("sides with no barrier", gaps).add("sides short of their curve's center", plan.shortOfCenter)
+			.add("sides blended beside tight turns", blended[0]).add("segments split for blending", blendSplits)
 			.add("sides with barriers in front of another", combinedMade).add("sides kept apart", untangled[0]).add("corners of sides joined", gapsJoined[0])
 			.add("side heights from the ground", withHeights && heights != null ? plan.heights : 0).add("corners given one height", levelled)
 			.add("sides with surfaces", surfaced).add("sides with strips", stripped).add("sides tapered", tapered[1])
@@ -4148,6 +4199,9 @@ public final class FeaturesImport
 			results.add(plan.shortOfCenter + " segment side" + (plan.shortOfCenter == 1 ? " stops" : "s stop")
 				+ " short of the center of the curve it's the inside of: out to its barrier the game would fold it over"
 				+ " (with one width all round the hairpins aren't zipped).");
+		if (blended[0] > 0)
+			results.add(blended[0] + " segment side" + (blended[0] == 1 ? "" : "s") + " beside tight turns blended out from the barrier brought in there, over "
+				+ number(options.tightTurnBlend()) + " m each side" + (blendSplits > 0 ? " (" + count(blendSplits, "segment", "segments") + " split for it)." : "."));
 		if (splits > 0)
 			results.add(splits + " segment" + (splits == 1 ? " was" : "s were") + " split where barriers or kerbs end.");
 		if (widened > 0)
@@ -4276,6 +4330,13 @@ public final class FeaturesImport
 		else
 			section.hidden("gapsCheck");
 		section.control("side widths", "positionsCheck", yes(options.positions()));
+		if (view.shown("tightBlendField"))
+		{
+			section.control("tight turn blend", "tightBlendField", number(options.tightTurnBlend()));
+			section.comment(utils.OsmTrackImport.TIGHT_TURN_BLEND_COMMENT);
+		}
+		else
+			section.hidden("tightBlendField");
 		if (view.shown("endsCheck"))
 			section.control("segment ends at barriers", "endsCheck", yes(options.ends()));
 		else
@@ -4450,6 +4511,8 @@ public final class FeaturesImport
 		line.accept(view.label("fencesCheck"), setting(view, "fencesCheck", options.fences()));
 		line.accept(view.label("gapsCheck"), setting(view, "gapsCheck", options.gaps()));
 		line.accept(view.label("positionsCheck"), setting(view, "positionsCheck", options.positions()));
+		line.accept("Barriers brought in by tight turns", !view.shown("tightBlendField") ? null
+			: options.tightTurnBlend() > 0 ? "blended over " + number(options.tightTurnBlend()) + " m each side" : "steps");
 		line.accept(view.label("endsCheck"), setting(view, "endsCheck", options.ends()));
 		line.accept(view.label("heightsCheck"), setting(view, "heightsCheck", options.heights()));
 		line.accept(view.label("fitCheck") + " " + number(options.off()) + " m off the ground", setting(view, "fitCheck", options.fit()));
@@ -4672,6 +4735,12 @@ public final class FeaturesImport
 		if (available(context, "combineCheck") && options.innerGap() != (Double.isNaN(p.getBarrierInnerGap()) ? INNER_GAP : p.getBarrierInnerGap()))
 		{
 			p.setBarrierInnerGap(options.innerGap() == INNER_GAP ? Double.NaN : options.innerGap());
+			changed = true;
+		}
+		double blend = options.tightTurnBlend();
+		if (!context.getVariableBorderWidth() && blend != (Double.isNaN(p.getTightTurnBlend()) ? utils.circuit.TightTurnBlend.LENGTH : p.getTightTurnBlend()))
+		{
+			p.setTightTurnBlend(blend == utils.circuit.TightTurnBlend.LENGTH ? Double.NaN : blend);
 			changed = true;
 		}
 		changed |= keep("wallLevelCheck", options.wallLevel(), p.getBarrierWallLevel(), p::setBarrierWallLevel);

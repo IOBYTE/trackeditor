@@ -11,7 +11,8 @@ Speed Dreams, TORCS, and CSR with and without the experimental preference
   border type (none, plan, curb, wall) and the entry's and exit's border and side
   chosen or typed (with variable-width borders, their start and end widths);
 - answer the question when the start line falls in the pits (Line Up, Ignore,
-  Cancel), in Speed Dreams and in TORCS (where the pits move, not the buildings);
+  Cancel), in Speed Dreams, in CSR and in TORCS (where the pits move, not the
+  buildings); with CSR's experimental preference it isn't asked;
 - add pits using existing segments: a track's own pits (and Fit Segments when the
   dialog offers it), and the segments the lengths made, with other settings;
 - undo and redo what was added, take it all back with Cancel, keep it with Ok;

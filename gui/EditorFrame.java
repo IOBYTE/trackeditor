@@ -2257,6 +2257,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 		String name = dialog.getTrackName();
 		newProjectInfo.name = utils.NewTrack.projectName(name);
 		newProjectInfo.description = name + from;
+		newProjectInfo.tightTurnBlend = dialog.tightTurnBlend();
 		// with the experimental CSR preference on, it starts in CSR's development category
 		if (getCsrExperimental() && java.util.Arrays.asList(getGameType().getTrackCategories()).contains(utils.NewTrack.IMPORT_EXPERIMENTAL_CATEGORY))
 			newProjectInfo.category = utils.NewTrack.IMPORT_EXPERIMENTAL_CATEGORY;
@@ -2639,6 +2640,8 @@ public final class EditorFrame extends JFrame implements TrackContext
 		if (again.hasWidths && getCarsSportsRacing() && varies && getVariableTrackWidth())
 			trackData.getGraphic().getTerrainGeneration().setRoadLanes(utils.circuit.TerrainGeneration.suggestedRoadLanes(again.maxWidth));
 		utils.TrackFitter.fitSidesToCurves(track, this);
+		double blend = Properties.getInstance().getTightTurnBlend();
+		utils.NewTrack.blendTightTurns(this, again, Double.isNaN(blend) ? utils.circuit.TightTurnBlend.LENGTH : blend);
 		String note = "\nFitted again from what the import kept, for Import features: segments ending at " + ends + " barrier and kerb ends"
 			+ (zippedCount == 0 ? "" : ", " + zippedCount + " zipped stretches fitted as " + corners.toString().toLowerCase(java.util.Locale.ROOT))
 			+ " (" + java.time.format.DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) + ")"
@@ -7051,6 +7054,31 @@ public final class EditorFrame extends JFrame implements TrackContext
 	}
 
 	/**
+	 * Offers to make the terrain's elevation map (generateElevationMap) before Export
+	 * All, when the track has none and one can be made (ElevationMapJob.missing):
+	 * without it trackgen builds the terrain down (or up) to one height at its border.
+	 * Asked again when none was made.
+	 *
+	 * @return whether to export; false for Cancel
+	 */
+	private boolean offerElevationMap()
+	{
+		String missing;
+		while ((missing = utils.geo.ElevationMapJob.missing(this)) != null)
+		{
+			Object[] options = { "Create One...", "Export Without", "Cancel" };
+			int answer = JOptionPane.showOptionDialog(this, missing + "\n\nCreate an elevation map from the ground's real heights first? The export goes on once its window is closed.",
+				"No Elevation Map", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+			if (answer == JOptionPane.NO_OPTION)
+				return true;
+			if (answer != JOptionPane.YES_OPTION)
+				return false;
+			generateElevationMap();
+		}
+		return true;
+	}
+
+	/**
 	 * Writes the track xml.
 	 *
 	 * @param askVersion whether to ask about writing a version 3 or 5 track (false
@@ -7128,7 +7156,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 				message("No track", "Nothing to export");
 				return;
 			}
-			if (exportTrack())
+			if (offerElevationMap() && exportTrack())
 				exportAc3d(null, false);
 		}
 	}
@@ -7149,7 +7177,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 				message("No track", "Nothing to export");
 				return;
 			}
-			if (exportTrack())
+			if (offerElevationMap() && exportTrack())
 				exportAc3d(null, true);
 		}
 	}
@@ -7170,7 +7198,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 				message("No track", "Nothing to export");
 				return;
 			}
-			if (exportTrack())
+			if (offerElevationMap() && exportTrack())
 				exportAc3d(" -r", true);
 		}
 	}

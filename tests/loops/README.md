@@ -38,3 +38,19 @@ It fails when:
   taken;
 - a way named like Leave out (Kart link) joins it up, or anything does when the
   layout's ways make a lap on their own (a way between two spurs off it isn't taken).
+
+`PitLaneAreaCheck` checks the road's width where its surface is mapped as one area
+with the pit lane beside it, as Bahrain's and Goodwood's are
+(`RacewayLoop.setPitLanes`): there the area's edge is the lane's, not the road's. A
+variable-width import took it for the road's, so the road was built over the pit lane
+and Fit the Lane found none beside the track. The ways are made up here, round a
+circuit like the others', with a road 14 m wide whose area goes out to 17 m from the
+center line along one straight, round a pit lane 14 m from it.
+
+It fails when:
+
+- beside the lane the road isn't as wide as elsewhere, or its other side changes;
+- away from the lane its widths aren't the area's, or they have a step where the lane
+  starts and ends;
+- without the pit lane's way the area's edge isn't the road's, a pit lane outside the
+  area changes anything, or a fixed-width track changes.

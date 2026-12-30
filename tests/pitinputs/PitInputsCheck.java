@@ -25,6 +25,8 @@ import utils.circuit.BarrierSides;
 import utils.circuit.Curve;
 import utils.circuit.PitGenerator;
 import utils.circuit.Pits;
+import utils.circuit.Segment;
+import utils.circuit.SegmentSide;
 import utils.circuit.Surface;
 
 /**
@@ -63,21 +65,58 @@ public class PitInputsCheck
 			LoadedTrack t = track(game, false);
 			OsmPitInputs in = OsmPitInputs.of(t, p, 0, Double.NaN);
 			check(in.problem == null && in.driven.pitCount == 6 && in.pitLength == 15, game + ": 94 m of buildings, 6 pits of 15 m", in);
-			added(game + ": OpenStreetMap's places", t, in, 450, 480, game == torcs ? 480 + 90 - lap(t) : 60, 90, 6);
+			// the start line 34.16 m into the pits: 4.16 m later, it's two pits in
+			double later = (lap(t) - 480) % 15;
+			added(game + ": OpenStreetMap's places, the pits lined up at the start line", t, in, 450, 480 + later, game == torcs ? 60 : 60 + later, 90, 6);
 			Pits pits = t.getPits();
 			check("right".equals(pits.getSide()) && pits.getSpeedLimitValue() == 80 && (game == torcs ? "km/h" : "kph").equals(pits.getSpeedLimitUnits())
 				&& Double.isNaN(pits.getLength()), game + ": the side, the speed limit with units, the default pit length", in);
 			check("asphalt".equals(in.parts.getEntry().getSurface()) && "b-asphalt-l1p".equals(in.parts.getExit().getBorderSurface())
 				&& "asphalt-pits".equals(in.parts.getPits().getSurface()) && "wall".equals(in.parts.getPits().getBorderType()),
 				game + ": the dialog's defaults: paved, a dotted border, a pit wall", in);
-			check(in.lineUp != null, game + ": the start line isn't a whole number of pits in: said", in);
+			check(in.lineUp == null && in.notes.size() == 1 && in.notes.get(0).startsWith("The pits are 4.16 m later"),
+				game + ": the pits moved so the start line is a whole number of them in: said", in);
 		}
 		// with variable-width borders the sides go on from the track's
 		LoadedTrack variable = track(csr, true);
 		OsmPitInputs in = OsmPitInputs.of(variable, p, 0, Double.NaN);
 		check(in.problem == null && "grass".equals(in.parts.getEntry().getSurface()) && "asphalt".equals(in.parts.getEntry().getBorderSurface()),
 			"variable-width borders: the track's side, a plain border", in);
+		check(in.lineUp == null && in.notes.isEmpty(), "variable-width borders: the pits not moved for the start line", in);
 		added("variable-width borders", variable, in, 450, 480, 60, 90, 6);
+
+		// the start line nearer a whole number of pits the other way: earlier; with no room before them for that, later
+		double lap = lap(track(csr, false));
+		p = pits(450, lap - 40, 60, 90);
+		LoadedTrack earlier = track(csr, false);
+		in = OsmPitInputs.of(earlier, p, 6, Double.NaN);
+		added("the pits lined up 5 m earlier", earlier, in, 450, lap - 45, 55, 90, 6);
+		p = pits(lap - 44, lap - 40, 60, 90);
+		earlier = track(csr, false);
+		in = OsmPitInputs.of(earlier, p, 6, Double.NaN);
+		added("an entry 4 m before the pits: lined up 10 m later", earlier, in, lap - 44, lap - 30, 70, 90, 6);
+		// a start 3 m before a spiral that would line up 5 m later, in it: 10 m earlier, though that's further
+		// (the spiral's radius one that puts the start line there)
+		double before = Double.NaN, round = Double.NaN;
+		for (double radius = 60; radius < 400 && Double.isNaN(before); radius += 0.25)
+		{
+			earlier = track(csr, false);
+			((Curve) earlier.getTrackData().getSegments().get(3)).setRadiusEnd(radius);
+			PitLaneFit.reshape(earlier);
+			round = lap(earlier);
+			before = BarrierSides.segmentStarts(earlier.getTrackData().getSegments())[3] - 3;
+			if (Math.abs((round - before) % 15 - 5) > 0.5)
+				before = Double.NaN;
+		}
+		double rest = (round - before) % 15;
+		int holds = (int) Math.ceil((round - before) / 15) + 2;
+		double after = before + holds * 15 + 2 - round;
+		p = pits(before - 40, before, after, 95);
+		in = OsmPitInputs.of(earlier, p, holds, Double.NaN);
+		added("a spiral where the pits would start later: earlier", earlier, in, before - 40, before + rest - 15, after + rest - 15, 95, holds);
+		p = pits(450, 0, 62, 90);
+		in = OsmPitInputs.of(track(csr, false), p, 0, Double.NaN);
+		check(in.problem == null && in.lineUp == null && in.notes.isEmpty() && in.driven.pitsOffset == 0, "pits from the start line on: not moved", in);
 
 		// on the left, after the line; how many and the speed limit as asked
 		p = pits(5, 15, 90, 99);
@@ -227,26 +266,35 @@ public class PitInputsCheck
 			check(false, what + ": added", in);
 			return;
 		}
-		boolean torcs = !t.getGameType().hasPitOptions();
-		in.set(t);
-		PitGenerator generator = new PitGenerator(t, null);
-		String problem = generator.placePitSegments(in.positions, torcs, in.pitLength, !torcs)[1];
-		PitGenerator.Problem added = problem == null ? generator.addPits(in.parts) : null;
-		if (problem == null && added != null)
-			problem = added.text;
+		// (a wall of its own where the entry is: its width and height stay with it)
+		SegmentSide wall = "left".equals(in.side) ? t.getTrackData().getSegments().get(3).getLeft() : t.getTrackData().getSegments().get(3).getRight();
+		wall.setBarrierStyle("wall");
+		wall.setBarrierSurface("wall");
+		wall.setBarrierWidth(0.4);
+		wall.setBarrierHeight(1.5);
+		String problem = in.add(t);
 		if (problem != null)
 		{
 			check(false, what + ": added (" + problem + ")", in);
 			return;
 		}
-		PitLaneFit.reshape(t);
+		boolean kept = true;
+		for (Segment segment : t.getTrackData().getSegments())
+		{
+			SegmentSide side = "left".equals(in.side) ? segment.getLeft() : segment.getRight();
+			kept &= side.getBarrierStyle() == null || side.getBarrierStyle().isEmpty() || side.getBarrierWidth() > 0 && side.getBarrierHeight() > 0;
+		}
+		check(kept, what + ": every barrier with a style of its own has its width and height", in);
+		PitGenerator generator = new PitGenerator(t, null);
+		check(t.getPits().getGenerator() != null && t.getPits().getGenerator().getSegmentsKey() == generator.pitSegmentsKey() && !in.done.isEmpty(),
+			what + ": the generator's settings kept with the pits, what was done said", in);
 		SegmentVector data = t.getTrackData().getSegments();
 		double[] starts = BarrierSides.segmentStarts(data);
 		Pits pits = t.getPits();
 		double[] at = { starts[index(data, pits.getEntry())], starts[index(data, pits.getStart())], starts[index(data, pits.getEnd()) + 1],
 			starts[index(data, pits.getExit()) + 1] }, expected = { entry, start, end, exit };
 		int placed = generator.pitLayout().pits.size();
-		boolean ok = placed == count;
+		boolean ok = placed == count && generator.pitLayout().lineProblem() == null;
 		for (int i = 0; i < at.length; i++)
 			ok &= Math.abs(at[i] - expected[i]) < 0.02;
 		check(ok, what + ": where they should be, " + count + " pits (they're at " + java.util.Arrays.toString(at) + ", " + placed + " pits)", in);

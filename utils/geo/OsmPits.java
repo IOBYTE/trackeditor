@@ -734,11 +734,14 @@ public final class OsmPits
 		p.lines.add("As Properties > Pits would have it (" + p.side + " side, the pits " + (Double.isNaN(p.buildingsStart) ? "where the lane runs alongside" : "beside the buildings")
 			+ "):");
 		p.lines.add(String.format(Locale.US, "  entry %s, start %s, end %s, exit %s", centre.segment(p.entry), centre.segment(pitsStart), centre.segment(pitsEnd), centre.segment(p.exit)));
-		double startLine = ((pitsStart % centre.lap) + centre.lap) % centre.lap;
-		if (startLine > centre.lap / 2)
-			startLine -= centre.lap;
-		p.lines.add(String.format(Locale.US, "  pit generator: entry length %.0f m, pits offset %.0f m, pits length %.0f m, exit length %.0f m%s", unwrap(pitsStart, p.entry, centre.lap) - p.entry,
-			startLine, unwrap(pitsEnd, pitsStart, centre.lap) - pitsStart, unwrap(p.exit, pitsEnd, centre.lap) - pitsEnd,
+		// as the generator's fields measure them: a spiral by its formula length, longer than the game drives it
+		utils.SegmentVector segments = context.getTrackData().getSegments();
+		double[] driven = utils.circuit.BarrierSides.segmentStarts(segments), formula = utils.circuit.PitGenerator.positions(segments);
+		double round = formula[segments.size()], genEntry = OsmPitInputs.along(p.entry, driven, formula), genStart = OsmPitInputs.along(pitsStart, driven, formula),
+			genEnd = OsmPitInputs.along(pitsEnd, driven, formula), genExit = OsmPitInputs.along(p.exit, driven, formula);
+		p.lines.add(String.format(Locale.US, "  pit generator: entry length %.0f m, pits offset %.0f m, pits length %.0f m, exit length %.0f m%s",
+			OsmPitInputs.from(genEntry, genStart, round), genStart > round / 2 ? genStart - round : genStart, OsmPitInputs.from(genStart, genEnd, round),
+			OsmPitInputs.from(genEnd, genExit, round),
 			Double.isNaN(p.buildingsStart) ? "" : String.format(Locale.US, ", buildings offset 0 m, %d pits of %.0f m", p.pits, PIT_LENGTH)));
 		if (!Double.isNaN(p.speedLimit))
 			p.lines.add(String.format(Locale.US, "  speed limit %.0f km/h", p.speedLimit));

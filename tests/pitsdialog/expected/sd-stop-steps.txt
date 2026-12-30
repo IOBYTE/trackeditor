@@ -128,7 +128,7 @@ next names 0 0
     borderEndWidthTextField = ''
     borderHeightTextField = ''
     borderStartWidthTextField = ''
-    borderSurfaceComboBox = curb of 5
+    borderSurfaceComboBox = road of 5
     borderWidthTextField = '2'
     isEntry = true
     isPitZone = false

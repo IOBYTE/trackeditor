@@ -1192,6 +1192,19 @@ public class PitGenerator
 	}
 
 	/**
+	 * Whether a side has a barrier of its own, not the one before it going on: then
+	 * its style is set, and its width and height go with it (a wall after a fence
+	 * without its width would have none).
+	 *
+	 * @param side the segment's side
+	 * @return whether it has
+	 */
+	private static boolean ownBarrier(SegmentSide side)
+	{
+		return side.getBarrierStyle() != null && !side.getBarrierStyle().isEmpty();
+	}
+
+	/**
 	 * A part's side surface.
 	 *
 	 * @param part the part
@@ -1351,8 +1364,11 @@ public class PitGenerator
 			side.setBorderHeight(0);
 			side.setBorderWidth(exitPart.getBorderWidth());
 			side.setSideSurface(sideSurface(exitPart, after.getSideSurface()));
-			side.setBarrierHeight(barrierHeightAfter);
-			side.setBarrierWidth(barrierWidthAfter);
+			if (!ownBarrier(side))
+			{
+				side.setBarrierHeight(barrierHeightAfter);
+				side.setBarrierWidth(barrierWidthAfter);
+			}
 		}
 		// from the pit lane's width at the pit end down to the side after the exit,
 		// evenly over all the exit's segments
@@ -1431,9 +1447,12 @@ public class PitGenerator
 			side.setBorderHeight(0);
 			side.setBorderWidth(entryPart.getBorderWidth());
 			side.setSideSurface(sideSurface(entryPart, before.getSideSurface()));
-			// the barrier goes on from the segment before the entry
-			side.setBarrierHeight(Double.NaN);
-			side.setBarrierWidth(Double.NaN);
+			// the barrier goes on from the segment before the entry, but where a segment has its own
+			if (!ownBarrier(side))
+			{
+				side.setBarrierHeight(Double.NaN);
+				side.setBarrierWidth(Double.NaN);
+			}
 		}
 		// from the side before the entry up to the pit lane's width at the pit start,
 		// evenly over all the entry's segments
@@ -1493,8 +1512,11 @@ public class PitGenerator
 			side.setSideSurface(boxSegments == null || boxSegments.contains(segment.getName()) ? boxSurface : laneSurface);
 			// the barrier goes on from the track: the game doesn't draw it along the
 			// pit buildings, but cars still hit it there
-			side.setBarrierHeight(Double.NaN);
-			side.setBarrierWidth(Double.NaN);
+			if (!ownBarrier(side))
+			{
+				side.setBarrierHeight(Double.NaN);
+				side.setBarrierWidth(Double.NaN);
+			}
 		}
 		return null;
 	}

@@ -62,7 +62,8 @@ import utils.circuit.GameTrack;
  *
  * Driving is the same lap seen from the driver's seat, or from behind the car.
  * It starts as a race does: from pole position on the grid, standing until the
- * start lights go out, then pulling away to the path.
+ * start lights go out, then pulling away to the path. It can go through the pits
+ * (PitDrive), at the pit lane's speed limit: then it starts a little before the entry.
  */
 class CameraPlayer
 {
@@ -90,6 +91,8 @@ class CameraPlayer
 	private static final double		START_WAIT	= 1;
 	private static final double		ACCELERATION	= 7;
 	private static final double		MERGE		= 150;
+	// driving through the pits: how far before the entry it starts
+	private static final double		BEFORE_PITS	= 200;
 	// the grid when neither the track nor the race says: Quick Race's
 	private static final int		GRID_ROWS	= 2;
 	private static final double		GRID_TO_START	= 25;
@@ -112,6 +115,7 @@ class CameraPlayer
 	private final JComboBox<String>	viewBox			= new JComboBox<String>(VIEWS);
 	private final JComboBox<String>	driveViewBox	= new JComboBox<String>(DRIVE_VIEWS);
 	private final JComboBox<String>	pathBox			= new JComboBox<String>(PATHS);
+	private final JCheckBox			pitsBox			= new JCheckBox("Through the pits");
 	private final JSlider			speedSlider		= new JSlider(20, 300, 160);
 	private final JLabel			speedLabel		= new JLabel();
 	private final JCheckBox			editBox			= new JCheckBox("Edit camera");
@@ -157,6 +161,8 @@ class CameraPlayer
 	private double					gridLane		= Double.NaN;
 	private double					gridToStart;
 	private GameTrack				track;
+	// the way through the track's pits, null when it has none to drive through
+	private PitDrive				pitDrive;
 	// the camera filming each main segment
 	private Camera[]				owners			= new Camera[0];
 	private Camera					lastOwner;
@@ -189,7 +195,7 @@ class CameraPlayer
 		pathBox.setLightWeightPopupEnabled(false);
 		pauseButton.setToolTipText("Pause or play (space)");
 		pauseButton.addActionListener(e -> setPlaying(!playing));
-		restartButton.setToolTipText("Back to the start line, or to the grid when driving");
+		restartButton.setToolTipText("Back to the start line, or when driving to the grid (to a little before the pit entry when driving through the pits)");
 		restartButton.addActionListener(e -> restart());
 		previousButton.setToolTipText("Back to where the previous camera takes over");
 		previousButton.addActionListener(e -> previousCamera());
@@ -202,7 +208,17 @@ class CameraPlayer
 		driveViewBox.addActionListener(e -> show());
 		pathBox.setToolTipText("The line the car follows");
 		pathBox.addActionListener(e -> show());
-		speedSlider.setToolTipText("The car's speed, constant for the whole lap");
+		pitsBox.setToolTipText("<html>Drive through the pits each lap: off the track at the pit entry, down the pit lane between the pit wall<br>"
+			+ "and where the cars stop, and back on at the exit, braking to the pit lane's speed limit by the pit start<br>"
+			+ "and keeping to it to the pit end, as the games have it. It needs a track with pits.</html>");
+		pitsBox.addActionListener(e -> {
+			// from a little before the entry, or back on the track's path where it is
+			if (throughPits())
+				restart();
+			else
+				show();
+		});
+		speedSlider.setToolTipText("The car's speed, constant for the whole lap (but for the pit lane's limit when driving through the pits)");
 		speedSlider.setPreferredSize(new Dimension(120, speedSlider.getPreferredSize().height));
 		speedSlider.addChangeListener(e -> speedLabel.setText(speedSlider.getValue() + " km/h"));
 		speedLabel.setText(speedSlider.getValue() + " km/h");
@@ -225,6 +241,7 @@ class CameraPlayer
 		controls.add(driveViewBox);
 		controls.add(new JLabel("Path"));
 		controls.add(pathBox);
+		controls.add(pitsBox);
 		controls.add(new JLabel("Speed"));
 		controls.add(speedSlider);
 		controls.add(speedLabel);
@@ -399,6 +416,13 @@ class CameraPlayer
 		for (JComponent c : java.util.Arrays.asList(viewBox, previousButton, nextButton, editBox))
 			c.setVisible(!drive);
 		driveViewBox.setVisible(drive);
+		pitsBox.setVisible(drive);
+	}
+
+	/** @return whether the car goes through the pits: driving, asked for, and there are pits to drive through */
+	private boolean throughPits()
+	{
+		return drive && pitsBox.isSelected() && pitDrive != null;
 	}
 
 	/** Starts playing from the start line, or stops and puts the view back as it was. */
@@ -484,6 +508,8 @@ class CameraPlayer
 			return;
 		track = GameTrack.build(editorFrame);
 		raceLine = null;
+		pitDrive = PitDrive.of(track, editorFrame.getPits());
+		pitsBox.setEnabled(pitDrive != null);
 		if (track == null)
 		{
 			owners = new Camera[0];
@@ -533,7 +559,7 @@ class CameraPlayer
 				clock += seconds;
 			if (clock >= 0)
 			{
-				speed = Math.min(target, speed + ACCELERATION * seconds);
+				speed = nextSpeed(target, seconds);
 				distance = (distance + speed * seconds) % total;
 				driven += speed * seconds;
 			}
@@ -541,7 +567,9 @@ class CameraPlayer
 		}
 		else
 		{
-			double step = target * seconds;
+			// (steady, but through the pits)
+			speed = throughPits() ? nextSpeed(target, seconds) : target;
+			double step = speed * seconds;
 			if (!Double.isNaN(cameraLeft) && step >= cameraLeft)
 			{
 				// the end of the camera's stretch
@@ -557,6 +585,21 @@ class CameraPlayer
 		show();
 	}
 
+	/**
+	 * The car's speed a little later: pulling away to the one asked for, or through the
+	 * pits braking to the pit lane's limit by the pit start and keeping to it.
+	 *
+	 * @param target the speed asked for, m/s
+	 * @param seconds how much later
+	 * @return it, m/s
+	 */
+	private double nextSpeed(double target, double seconds)
+	{
+		if (!throughPits())
+			return Math.min(target, speed + ACCELERATION * seconds);
+		return Math.min(speed + ACCELERATION * seconds, Math.min(target, pitDrive.allowed(distance)));
+	}
+
 	/** Back to the start line, or, when driving, to pole position on the grid with the lights to come. */
 	private void restart()
 	{
@@ -568,6 +611,16 @@ class CameraPlayer
 			gridLane = Double.NaN;
 			renderer.setStartClock(Double.NaN);
 			moveTo(0);
+			return;
+		}
+		if (throughPits())
+		{
+			// a little before the pit entry, already at speed
+			clock = Double.NaN;
+			gridLane = Double.NaN;
+			renderer.setStartClock(Double.NaN);
+			speed = Math.min(speedSlider.getValue() / 3.6, pitDrive.allowed(pitDrive.entry - BEFORE_PITS));
+			moveTo(pitDrive.entry - BEFORE_PITS);
 			return;
 		}
 		// as the game places the first car: the track's grid, or the race's
@@ -674,8 +727,8 @@ class CameraPlayer
 		return raceLine;
 	}
 
-	/** @return where the car is this far round: x, y and the ground's height */
-	private float[] place(double where)
+	/** @return the path's point this far round the track, x and y, but for the grid and the pits */
+	private double[] path(double where)
 	{
 		Seg seg = track.segAt(where);
 		float along = (float) Math.max(0, Math.min(where - seg.lgfromstart, seg.length));
@@ -684,18 +737,20 @@ class CameraPlayer
 		// width, which bends where the edges do when the width changes), or the center
 		// line (with variable track width it needn't be halfway between the edges)
 		double[] racing = pathBox.getSelectedIndex() == 0 ? raceLine().point(where) : null;
-		double x, y;
 		if (racing != null)
-		{
-			x = racing[0];
-			y = racing[1];
-		}
-		else
-		{
-			float[] xy = GameTrack.local2Global(seg, toStart, GameTrack.centerToRight(seg, toStart));
-			x = xy[0];
-			y = xy[1];
-		}
+			return racing;
+		float[] xy = GameTrack.local2Global(seg, toStart, GameTrack.centerToRight(seg, toStart));
+		return new double[] { xy[0], xy[1] };
+	}
+
+	/** @return where the car is this far round: x, y and the ground's height */
+	private float[] place(double where)
+	{
+		Seg seg = track.segAt(where);
+		float along = (float) Math.max(0, Math.min(where - seg.lgfromstart, seg.length));
+		float toStart = seg.type == GameTrack.TR_STR ? along : along / seg.radius;
+		double[] point = path(where);
+		double x = point[0], y = point[1];
 		if (!Double.isNaN(gridLane))
 		{
 			// from the grid place (its lane: 0 on the left edge, 1 on the right) to the
@@ -707,6 +762,21 @@ class CameraPlayer
 			float[] grid = GameTrack.local2Global(seg, toStart, (float) (GameTrack.width(seg, toStart) * (1 - gridLane)));
 			x = grid[0] + (x - grid[0]) * t;
 			y = grid[1] + (y - grid[1]) * t;
+		}
+		if (throughPits())
+		{
+			double[] pits = pitDrive.at(where), merging = pits == null ? pitDrive.merging(where) : null;
+			if (pits != null)
+			{
+				x = pits[0];
+				y = pits[1];
+			}
+			else if (merging != null)
+			{
+				// going over to the entry or back from the exit
+				x += (merging[0] - x) * merging[2];
+				y += (merging[1] - y) * merging[2];
+			}
 		}
 		// the ground there
 		GameTrack.LocalPos p = GameTrack.global2Local(seg, (float) x, (float) y);
@@ -768,6 +838,8 @@ class CameraPlayer
 		{
 			String start = Double.isNaN(clock) || clock >= 1 ? "" : waited < START_WAIT ? "On pole, " + text(gridToStart) + " m before the line     "
 				: clock < 0 ? String.format(Locale.US, "Start in %.1f s     ", -clock) : "Go!     ";
+			if (throughPits())
+				start += String.format(Locale.US, "%s%.0f km/h     ", pitDrive.limited(distance) ? "Pit lane, limit " + pitDrive.limitText() + ": " : "", speed * 3.6);
 			statusLabel.setText(String.format(Locale.US, "%sSegment: %s     %,.0f m of %,.0f m", start, seg.name, distance, total));
 			strip.repaint();
 			window.requestRedraw();

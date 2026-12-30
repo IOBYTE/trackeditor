@@ -34,8 +34,10 @@ import utils.circuit.RoadTexture;
  * the lengths of the entry, the pits and the exit and where they are, how many pits
  * and the speed limit are OpenStreetMap's; the pit width, the pit length and the
  * parts' surfaces and borders are the pits dialog's defaults. For pits without the
- * experimental borders Fit the Lane (PitLaneFit) needs. The track isn't changed
- * until set, and the pits aren't added here.
+ * experimental borders Fit the Lane (PitLaneFit) needs. Where pits across the start
+ * line have to start a whole number of pits before it (TrackContext.getPitsLineUpAtStart)
+ * they're moved, by less than a pit where they can be, so they do. The track isn't changed
+ * until set, nor given the pits until added (add).
  */
 public final class OsmPitInputs
 {
@@ -48,7 +50,7 @@ public final class OsmPitInputs
 	public String					problem;
 	/** "right" or "left" */
 	public String					side;
-	/** where the pits go, as the game drives the track, m from the start line: OpenStreetMap's places */
+	/** where the pits go, as the game drives the track, m from the start line: OpenStreetMap's places, the pits moved to line up at the start line */
 	public PitLengths				driven;
 	/**
 	 * the same as the pits dialog's fields measure it: by the segments' formula lengths,
@@ -57,7 +59,7 @@ public final class OsmPitInputs
 	public PitLengths				lengths;
 	/** where the pits' parts go along the track as the generator measures it (PitGenerator.placePitSegments) */
 	public PitLengths.Positions		positions;
-	/** where the start line is in the pits when the pit boxes wouldn't line up across it (the dialog asks what to do); null when they do */
+	/** where the start line is in the pits when the pit boxes wouldn't line up across it and the pits couldn't be moved so they do; null when they do */
 	public PitLengths.LineUp		lineUp;
 	/** how long a pit is, m: 15, or less when the pits asked for don't fit */
 	public double					pitLength;
@@ -67,6 +69,9 @@ public final class OsmPitInputs
 	public Pits.Generator			parts;
 	/** what's worth saying about them, a line each */
 	public final List<String>		notes		= new ArrayList<String>();
+
+	/** what adding the pits did to the segments (add), a line each */
+	public final List<String>		done		= new ArrayList<String>();
 
 	/** Made by of. */
 	private OsmPitInputs()
@@ -132,6 +137,15 @@ public final class OsmPitInputs
 			in.notes.add((Double.isNaN(p.buildingsStart) ? "OpenStreetMap has no pit buildings"
 				: "The pit building OpenStreetMap has is too short for a pit") + ": the pits are where the pit lane runs beside the track"
 				+ (pits > 0 ? "." : ", as many as fit."));
+		if (context.getPitsLineUpAtStart())
+		{
+			double[] moved = in.linedUp(data, driven, entry, start, end, exit, count, torcs);
+			start = moved[0];
+			end = moved[1];
+			room = from(start, end, lap);
+			entryLength = from(entry, start, lap);
+			exitLength = from(end, exit, lap);
+		}
 		double pitsLength = room;
 		if (torcs)
 		{
@@ -149,7 +163,7 @@ public final class OsmPitInputs
 		}
 		PitLengths.Positions at = lengths.positions(torcs, in.pitLength, lap);
 		in.driven = lengths;
-		in.lineUp = lengths.lineUp(at, torcs, in.pitLength, lap);
+		in.lineUp = context.getPitsLineUpAtStart() ? lengths.lineUp(at, torcs, in.pitLength, lap) : null;
 		in.positions = at.converted(a -> along(a, driven, pos));
 		// the same as the dialog's fields would have them
 		double total = pos[data.size()], pitStart = in.positions.pitStart;
@@ -195,6 +209,9 @@ public final class OsmPitInputs
 	{
 		Pits pits = context.getPits();
 		pits.setSide(side);
+		// (the version 3 loaders have no pits without a type: on the track's side)
+		if (context.getTrackData().getHeader().getVersion() == 3 && pits.getStyle() == Integer.MAX_VALUE)
+			pits.setStyle(1);
 		pits.setLength(pitLength == OsmPits.PIT_LENGTH ? Double.NaN : pitLength);
 		if (!Double.isNaN(speedLimit))
 		{
@@ -202,6 +219,74 @@ public final class OsmPitInputs
 			// without units the games take it as meters per second
 			pits.setSpeedLimitUnits(context.getGameType().hasPitOptions() ? "kph" : "km/h");
 		}
+	}
+
+	/**
+	 * Adds the pits to the track, as Properties > Pits' Add Pits using lengths does:
+	 * makes the pit segments, gives them the pit lane, and keeps the generator's
+	 * settings with the track's pits. When there's a problem the track may be changed
+	 * already: the caller puts it back (utils.undo.UndoPitGeneration).
+	 *
+	 * @param context the track, as it was when these were made (of)
+	 * @return what stopped the pits being added, or null when they were
+	 */
+	public String add(TrackContext context)
+	{
+		if (problem != null)
+			return problem;
+		boolean torcs = !context.getGameType().hasPitOptions();
+		set(context);
+		PitGenerator generator = new PitGenerator(context, null);
+		// (the version 3 loaders don't read max pits)
+		String[] placed = generator.placePitSegments(positions, torcs, pitLength, !torcs && context.getTrackData().getHeader().getVersion() != 3);
+		if (placed[1] != null)
+			return placed[1] + ".";
+		PitGenerator.Problem added = generator.addPits(parts);
+		if (added != null)
+			return added.text == null ? "The pits couldn't be added." : added.text.replaceAll("(<br>)+", " ");
+		Pits.Generator kept = parts.copy();
+		kept.setSegmentsKey(generator.pitSegmentsKey());
+		context.getPits().setGenerator(kept);
+		PitLaneFit.reshape(context);
+		for (String line : placed[0].trim().split("\\R"))
+			if (!line.trim().isEmpty())
+				done.add(line.trim());
+		return null;
+	}
+
+	/**
+	 * What adding the pits did, in words, once they're added (add).
+	 *
+	 * @param context the track
+	 * @return a line each, each ending with a line break
+	 */
+	public String report(TrackContext context)
+	{
+		Pits pits = context.getPits();
+		StringBuilder b = new StringBuilder(String.format(Locale.US,
+			"%d pit%s added with the pit generator (Properties > Pits, Add Pits using lengths): entry %s, start %s, end %s, exit %s.\n", driven.pitCount,
+			driven.pitCount == 1 ? "" : "s", pits.getEntry(), pits.getStart(), pits.getEnd(), pits.getExit()));
+		for (String line : done)
+			b.append(line).append('\n');
+		return b.toString();
+	}
+
+	/**
+	 * What failed or was left unfinished, for the report: why the pits weren't added,
+	 * and the pit buildings not looked for without the features' download.
+	 *
+	 * @param problem why the pits weren't added, or null when they were (or haven't been yet)
+	 * @param features whether there's a features' download
+	 * @return a line each
+	 */
+	public static List<String> unfinished(String problem, boolean features)
+	{
+		List<String> lines = new ArrayList<String>();
+		if (problem != null)
+			lines.add("the pits aren't added: " + problem);
+		if (!features)
+			lines.add("there's no features' download, so no pit buildings were looked for");
+		return lines;
 	}
 
 	/**
@@ -271,6 +356,78 @@ public final class OsmPitInputs
 	}
 
 	/**
+	 * Where the pits start and end moved, along the lap, so the start line is a whole
+	 * number of pits from the first: as little as they can be (less than half a pit,
+	 * unless a segment can't be split where that puts them), the entry and exit left
+	 * where they are.
+	 *
+	 * @param data the segments
+	 * @param driven where they start, m
+	 * @param entry where the entry starts, m
+	 * @param start where the pits start, m
+	 * @param end where they end, m
+	 * @param exit where the exit ends, m
+	 * @param count how many pits there are
+	 * @param torcs whether the game is TORCS, whose pits end with the last one
+	 * @return where they start and end, as they were when the line isn't in the pits,
+	 *         is a whole number of them in already, or they can't be moved
+	 */
+	private double[] linedUp(SegmentVector data, double[] driven, double entry, double start, double end, double exit, int count, boolean torcs)
+	{
+		double lap = driven[data.size()], first = PitLengths.wrap(start, lap), pits = count * pitLength;
+		double toLine = first == 0 ? 0 : lap - first, rest = toLine % pitLength;
+		if (toLine >= pits - 0.005 || rest < 0.005 || pitLength - rest < 0.005)
+			return new double[] { start, end };
+		double entryLength = from(entry, start, lap), exitLength = from(end, exit, lap), room = from(start, end, lap);
+		// later or earlier, the nearer first, then a pit further
+		double[] shifts = { rest, rest - pitLength, rest + pitLength, rest - 2 * pitLength };
+		if (pitLength - rest < rest)
+			shifts = new double[] { shifts[1], shifts[0], shifts[3], shifts[2] };
+		for (double shift : shifts)
+		{
+			double to = first + shift, last = to + pits;
+			if (entryLength + shift < AFTER_PITS || !splits(data, driven, to) || !splits(data, driven, last))
+				continue;
+			// the pits' end moved with them, or left where it is when they still end before it
+			double[] ends = torcs ? new double[] { last } : new double[] { to + room, first + room };
+			for (double e : ends)
+			{
+				if (e - last < (torcs ? 0 : AFTER_PITS - 1e-6) || first + room + exitLength - e < AFTER_PITS || !splits(data, driven, e))
+					continue;
+				double line = (toLine - shift) / pitLength;
+				notes.add(String.format(Locale.US, "The pits are %.2f m %s than OpenStreetMap has them, so the start line is a whole number of pits (%d) from "
+					+ "the first: trackgen starts the pit boxes again at the line.", Math.abs(shift), shift < 0 ? "earlier" : "later", Math.round(line)));
+				return new double[] { PitLengths.wrap(to, lap), PitLengths.wrap(e, lap) };
+			}
+		}
+		return new double[] { start, end };
+	}
+
+	/**
+	 * Whether a segment can start at a place: at a segment's end, or where one can be
+	 * split, not in a spiral nor so near an end that it leaves a very short piece.
+	 *
+	 * @param data the segments
+	 * @param driven where they start, m
+	 * @param at the place, m
+	 * @return whether it can
+	 */
+	private static boolean splits(SegmentVector data, double[] driven, double at)
+	{
+		int n = data.size();
+		double a = PitLengths.wrap(at, driven[n]);
+		int i = 0;
+		while (i < n - 1 && driven[i + 1] <= a)
+			i++;
+		double near = Math.min(a - driven[i], driven[i + 1] - a);
+		if (near < 0.005)
+			return true;
+		if (near < NEAR_END)
+			return false;
+		return !(data.get(i) instanceof Curve) || ((Curve) data.get(i)).getValidRadiusEnd() == ((Curve) data.get(i)).getRadiusStart();
+	}
+
+	/**
 	 * A place along the lap as the pit generator measures it: by the segments' lengths
 	 * from their formula, not as the game drives them (which a spiral's steps change).
 	 *
@@ -298,7 +455,7 @@ public final class OsmPitInputs
 	 * @param lap the lap's length, m
 	 * @return how far, from 0 to less than the lap's length
 	 */
-	private static double from(double a, double b, double lap)
+	static double from(double a, double b, double lap)
 	{
 		return ((b - a) % lap + lap) % lap;
 	}
