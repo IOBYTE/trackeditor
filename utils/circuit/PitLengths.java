@@ -1,0 +1,218 @@
+package utils.circuit;
+
+/**
+ * Where Add Pits using lengths puts the pit segments, as lengths along the track:
+ * the entry, then the pits (the pit lane from the pit start to the pit end, the
+ * buildings in it), then the exit. They're kept as given, so they can come from
+ * Properties > Pits or from elsewhere, and are checked and placed along a track of
+ * a given length without a window.
+ */
+public class PitLengths
+{
+	/** how long the entry is, from where it leaves the track to the pit start, m */
+	public final double	entryLength;
+	/** whether the pits are centered on the start line: then their offset is half their length before it */
+	public final boolean	centered;
+	/** where the pits start from the start line, m, before it when less than 0; not used when centered */
+	public final double	pitsOffset;
+	/** how long the pits are, from the pit start to the pit end, m */
+	public final double	pitsLength;
+	/** where the buildings start from the pit start, m (Speed Dreams and CSR: TORCS has none) */
+	public final double	buildingsOffset;
+	/** how many pits the buildings have (Speed Dreams and CSR: TORCS fills the pits); Integer.MAX_VALUE when none was given */
+	public final int	pitCount;
+	/** how long the exit is, from the pit end to where it joins the track, m */
+	public final double	exitLength;
+
+	/**
+	 * The lengths, as given.
+	 *
+	 * @param entryLength how long the entry is, m
+	 * @param centered whether the pits are centered on the start line
+	 * @param pitsOffset where the pits start from the start line, m (not used when centered)
+	 * @param pitsLength how long the pits are, m
+	 * @param buildingsOffset where the buildings start from the pit start, m
+	 * @param pitCount how many pits the buildings have, Integer.MAX_VALUE for none given
+	 * @param exitLength how long the exit is, m
+	 */
+	public PitLengths(double entryLength, boolean centered, double pitsOffset, double pitsLength, double buildingsOffset,
+		int pitCount, double exitLength)
+	{
+		this.entryLength = entryLength;
+		this.centered = centered;
+		this.pitsOffset = pitsOffset;
+		this.pitsLength = pitsLength;
+		this.buildingsOffset = buildingsOffset;
+		this.pitCount = pitCount;
+		this.exitLength = exitLength;
+	}
+
+	/**
+	 * Where the pits start: centered on the start line, half their length before it.
+	 *
+	 * @return where the pits start from the start line, m: before it when less than 0
+	 */
+	public double offset()
+	{
+		return centered ? -pitsLength / 2 : pitsOffset;
+	}
+
+	/**
+	 * Where the buildings start: for TORCS, which has none, at the pit start.
+	 *
+	 * @param torcs whether the game is TORCS
+	 * @return where the buildings start from the pit start, m
+	 */
+	public double buildings(boolean torcs)
+	{
+		return torcs ? 0 : buildingsOffset;
+	}
+
+	/**
+	 * How many pits there are: TORCS fills the pits with as many as fit.
+	 *
+	 * @param torcs whether the game is TORCS
+	 * @param pitLength how long a pit is, m
+	 * @return how many pits there are
+	 */
+	public int count(boolean torcs, double pitLength)
+	{
+		if (!torcs)
+			return pitCount;
+		return pitsLength > 0 ? (int) Math.floor(pitsLength / pitLength + 1e-6) : 0;
+	}
+
+	/**
+	 * What's wrong with the lengths, the first problem found, as the pits dialog
+	 * says it: a length that isn't more than 0, pits that don't fit the track, or
+	 * buildings that don't fit the pits.
+	 *
+	 * @param torcs whether the game is TORCS
+	 * @param pitLength how long a pit is, m
+	 * @param trackLength how long the track is, m
+	 * @return the problem, without a full stop, or null when there's none
+	 */
+	public String problem(boolean torcs, double pitLength, double trackLength)
+	{
+		double offset = offset();
+		double buildings = buildings(torcs);
+		int count = count(torcs, pitLength);
+		if (!(entryLength > 0))
+			return "Entry Length has to be more than 0";
+		if (!(pitsLength > 0))
+			return "Pits Length has to be more than 0";
+		if (Double.isNaN(offset))
+			return "Pits Offset has to be a number";
+		if (!(exitLength > 0))
+			return "Exit Length has to be more than 0";
+		if (!(buildings >= 0))
+			return "Buildings Offset can't be less than 0";
+		if (torcs && count < 1)
+			return "Pits Length has to be at least one pit long (" + meters(pitLength) + " m)";
+		if (torcs && pitsLength - count * pitLength > 0.01)
+			return String.format("TORCS fills the pits with pits from the pit start to the pit end, so Pits Length has to be "
+				+ "a whole number of pits: %s or %s m", meters(count * pitLength), meters((count + 1) * pitLength));
+		if (count == Integer.MAX_VALUE || count < 1)
+			return "Number of Pits has to be 1 or more";
+		if (entryLength + pitsLength + exitLength > trackLength - 0.01)
+			return String.format("The entry, pits and exit are %s m long, but the track is only %s m long",
+				meters(entryLength + pitsLength + exitLength), meters(trackLength));
+		if (!torcs && buildings + count * pitLength > pitsLength - 0.01)
+			return String.format("The buildings end %s m from the pit start (Buildings Offset and %d pits of %s m), "
+				+ "but they have to end before the pits do, at %s m: the stop buildings segment comes after them, in the pits",
+				meters(buildings + count * pitLength), count, meters(pitLength), meters(pitsLength));
+		return null;
+	}
+
+	/**
+	 * Where the lengths put the pits' parts along the track, for lengths that have
+	 * no problem.
+	 *
+	 * @param torcs whether the game is TORCS
+	 * @param pitLength how long a pit is, m
+	 * @param trackLength how long the track is, m
+	 * @return where the pits' parts start and end along the track, from the start
+	 *         line
+	 */
+	public Positions positions(boolean torcs, double pitLength, double trackLength)
+	{
+		double offset = offset();
+		double buildings = buildings(torcs);
+		int count = count(torcs, pitLength);
+		return new Positions(wrap(offset - entryLength, trackLength), wrap(offset, trackLength),
+			wrap(offset + buildings, trackLength), wrap(offset + buildings + count * pitLength, trackLength),
+			wrap(offset + pitsLength, trackLength), wrap(offset + pitsLength + exitLength, trackLength), count);
+	}
+
+	/** Where the pits' parts start and end, along the track from the start line, m */
+	public static class Positions
+	{
+		/** where the entry starts */
+		public final double	entryStart;
+		/** where the pits start */
+		public final double	pitStart;
+		/** where the buildings start */
+		public final double	buildingsStart;
+		/** where the buildings end */
+		public final double	buildingsEnd;
+		/** where the pits end */
+		public final double	pitEnd;
+		/** where the exit ends */
+		public final double	exitEnd;
+		/** how many pits there are */
+		public final int	count;
+
+		/**
+		 * Where the parts are, as worked out.
+		 *
+		 * @param entryStart where the entry starts
+		 * @param pitStart where the pits start
+		 * @param buildingsStart where the buildings start
+		 * @param buildingsEnd where the buildings end
+		 * @param pitEnd where the pits end
+		 * @param exitEnd where the exit ends
+		 * @param count how many pits there are
+		 */
+		private Positions(double entryStart, double pitStart, double buildingsStart, double buildingsEnd, double pitEnd,
+			double exitEnd, int count)
+		{
+			this.entryStart = entryStart;
+			this.pitStart = pitStart;
+			this.buildingsStart = buildingsStart;
+			this.buildingsEnd = buildingsEnd;
+			this.pitEnd = pitEnd;
+			this.exitEnd = exitEnd;
+			this.count = count;
+		}
+	}
+
+	/**
+	 * A distance brought round the lap: from the start line to less than the
+	 * track's length.
+	 *
+	 * @param at a distance along the track from the start line, m: before it when
+	 *        less than 0, round it again when more than the track's length
+	 * @param trackLength how long the track is, m
+	 * @return the distance along the track, from 0 to less than its length: within
+	 *         5 mm of its length is 0, the start line
+	 */
+	public static double wrap(double at, double trackLength)
+	{
+		double wrapped = (at % trackLength + trackLength) % trackLength;
+		return wrapped > trackLength - 0.005 ? 0 : wrapped;
+	}
+
+	/**
+	 * A length as the problems give it.
+	 *
+	 * @param value the length, m
+	 * @return the value without trailing zeros, to the cm
+	 */
+	private static String meters(double value)
+	{
+		String text = String.format(java.util.Locale.US, "%.2f", value);
+		if (text.contains("."))
+			text = text.replaceAll("0+$", "").replaceAll("\\.$", "");
+		return "-0".equals(text) ? "0" : text;
+	}
+}

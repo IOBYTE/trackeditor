@@ -45,6 +45,7 @@ import utils.MutableInteger;
 import utils.MutableString;
 import utils.SegmentVector;
 import utils.SurfaceComboBox;
+import utils.circuit.PitLengths;
 import utils.circuit.Pits;
 import utils.circuit.Segment;
 import utils.circuit.SegmentSide;
@@ -1533,13 +1534,6 @@ public final class PitProperties extends PropertyPanel
 		return pos;
 	}
 
-	/** @return the distance along the track, between 0 and its length */
-	private static double wrap(double at, double trackLength)
-	{
-		double wrapped = (at % trackLength + trackLength) % trackLength;
-		return wrapped > trackLength - 0.005 ? 0 : wrapped;
-	}
-
 	/**
 	 * Fills the lengths from the track's pits, when it has them, otherwise with
 	 * defaults: the pits centered on the start line.
@@ -1556,16 +1550,16 @@ public final class PitProperties extends PropertyPanel
 		if (trackLength > 0 && start >= 0 && end >= 0)
 		{
 			double from = pos[start], to = pos[end + 1];
-			pitsLength = wrap(to - from, trackLength);
+			pitsLength = PitLengths.wrap(to - from, trackLength);
 			offset = from > trackLength / 2 ? from - trackLength : from;
 			int entry = indexOf(data, pits.getEntry()), exit = indexOf(data, pits.getExit());
 			if (entry >= 0)
-				entryLength = wrap(from - pos[entry], trackLength);
+				entryLength = PitLengths.wrap(from - pos[entry], trackLength);
 			if (exit >= 0)
-				exitLength = wrap(pos[exit + 1] - to, trackLength);
+				exitLength = PitLengths.wrap(pos[exit + 1] - to, trackLength);
 			// without a start buildings segment the game starts the buildings at the pit start
 			int startBuildings = indexOf(data, pits.getStartBuildings());
-			buildingsOffset = startBuildings >= 0 ? wrap(pos[startBuildings] - from, trackLength) : 0;
+			buildingsOffset = startBuildings >= 0 ? PitLengths.wrap(pos[startBuildings] - from, trackLength) : 0;
 			if (buildingsOffset >= pitsLength)
 				buildingsOffset = 0;
 			// as many pits as the game places; when it places none, a number the
@@ -1578,7 +1572,7 @@ public final class PitProperties extends PropertyPanel
 				count = pits.getMaxPits();
 			else if (stopBuildings >= 0)
 			{
-				int between = (int) Math.floor(wrap(pos[stopBuildings] - from - buildingsOffset, trackLength) / pitLength() + 1e-6);
+				int between = (int) Math.floor(PitLengths.wrap(pos[stopBuildings] - from - buildingsOffset, trackLength) / pitLength() + 1e-6);
 				if (between > 0)
 					count = between;
 			}
@@ -1616,62 +1610,28 @@ public final class PitProperties extends PropertyPanel
 		return segment == null ? -1 : data.indexOf(segment);
 	}
 
-	/** Where the pit segments go, along the track from the start line */
-	private static class PitLengths
+	/** @return the lengths typed in the dialog, as they are */
+	private PitLengths typedLengths()
 	{
-		double	entryStart, pitStart, buildingsStart, buildingsEnd, pitEnd, exitEnd;
-		int		count;
+		return new PitLengths(getDouble(entryLengthTextField.getText()), centered(), getDouble(pitsOffsetTextField.getText()),
+			getDouble(pitsLengthTextField.getText()), getDouble(buildingsOffsetTextField.getText()),
+			getInteger(pitCountTextField.getText()), getDouble(exitLengthTextField.getText()));
 	}
 
-	/** @return the lengths in the dialog, or null when one is wrong, after saying which */
-	private PitLengths readLengths(boolean torcs, double trackLength)
+	/**
+	 * @return where the lengths in the dialog put the pits' parts along the track,
+	 *         or null when one is wrong, after saying which
+	 */
+	private PitLengths.Positions readLengths(boolean torcs, double trackLength)
 	{
-		double pitLength = pitLength();
-		double entry = getDouble(entryLengthTextField.getText());
-		double pitsLength = getDouble(pitsLengthTextField.getText());
-		double offset = centered() ? -pitsLength / 2 : getDouble(pitsOffsetTextField.getText());
-		double exit = getDouble(exitLengthTextField.getText());
-		double buildings = torcs ? 0 : getDouble(buildingsOffsetTextField.getText());
-		int count = torcs ? (pitsLength > 0 ? (int) Math.floor(pitsLength / pitLength + 1e-6) : 0) : getInteger(pitCountTextField.getText());
-		String problem = null;
-		if (!(entry > 0))
-			problem = "Entry Length has to be more than 0";
-		else if (!(pitsLength > 0))
-			problem = "Pits Length has to be more than 0";
-		else if (Double.isNaN(offset))
-			problem = "Pits Offset has to be a number";
-		else if (!(exit > 0))
-			problem = "Exit Length has to be more than 0";
-		else if (!(buildings >= 0))
-			problem = "Buildings Offset can't be less than 0";
-		else if (torcs && count < 1)
-			problem = "Pits Length has to be at least one pit long (" + meters(pitLength) + " m)";
-		else if (torcs && pitsLength - count * pitLength > 0.01)
-			problem = String.format("TORCS fills the pits with pits from the pit start to the pit end, so Pits Length has to be "
-				+ "a whole number of pits: %s or %s m", meters(count * pitLength), meters((count + 1) * pitLength));
-		else if (count == Integer.MAX_VALUE || count < 1)
-			problem = "Number of Pits has to be 1 or more";
-		else if (entry + pitsLength + exit > trackLength - 0.01)
-			problem = String.format("The entry, pits and exit are %s m long, but the track is only %s m long",
-				meters(entry + pitsLength + exit), meters(trackLength));
-		else if (!torcs && buildings + count * pitLength > pitsLength - 0.01)
-			problem = String.format("The buildings end %s m from the pit start (Buildings Offset and %d pits of %s m), "
-				+ "but they have to end before the pits do, at %s m: the stop buildings segment comes after them, in the pits",
-				meters(buildings + count * pitLength), count, meters(pitLength), meters(pitsLength));
+		PitLengths lengths = typedLengths();
+		String problem = lengths.problem(torcs, pitLength(), trackLength);
 		if (problem != null)
 		{
 			JOptionPane.showMessageDialog(this, problem + ".", "Add Pits", JOptionPane.ERROR_MESSAGE);
 			return null;
 		}
-		PitLengths lengths = new PitLengths();
-		lengths.count = count;
-		lengths.entryStart = wrap(offset - entry, trackLength);
-		lengths.pitStart = wrap(offset, trackLength);
-		lengths.buildingsStart = wrap(offset + buildings, trackLength);
-		lengths.buildingsEnd = wrap(offset + buildings + count * pitLength, trackLength);
-		lengths.pitEnd = wrap(offset + pitsLength, trackLength);
-		lengths.exitEnd = wrap(offset + pitsLength + exit, trackLength);
-		return lengths;
+		return lengths.positions(torcs, pitLength(), trackLength);
 	}
 
 	/**
@@ -1682,7 +1642,7 @@ public final class PitProperties extends PropertyPanel
 	 *
 	 * @return false when the user cancelled
 	 */
-	private boolean checkLengthsLine(PitLengths lengths, boolean torcs, double trackLength)
+	private boolean checkLengthsLine(PitLengths.Positions lengths, boolean torcs, double trackLength)
 	{
 		double pitLength = pitLength();
 		// the first pit, and how far the start line is from it
@@ -1694,9 +1654,10 @@ public final class PitProperties extends PropertyPanel
 
 		// earlier or later, whichever moves them less and still fits
 		double earlier = pitLength - rest, later = rest;
-		double pitsLength = getDouble(pitsLengthTextField.getText());
-		double offset = centered() ? -pitsLength / 2 : getDouble(pitsOffsetTextField.getText());
-		double buildings = torcs ? 0 : getDouble(buildingsOffsetTextField.getText());
+		PitLengths typed = typedLengths();
+		double pitsLength = typed.pitsLength;
+		double offset = typed.offset();
+		double buildings = typed.buildings(torcs);
 		boolean canEarlier = torcs || buildings - earlier >= -0.005;
 		boolean canLater = torcs || buildings + later + lengths.count * pitLength <= pitsLength - 0.01;
 		double shift = canLater && (later <= earlier || !canEarlier) ? later : canEarlier ? -earlier : Double.NaN;
@@ -1813,7 +1774,7 @@ public final class PitProperties extends PropertyPanel
 	 *
 	 * @return what was done, and a problem or null
 	 */
-	private String[] placePitSegments(PitLengths lengths, boolean torcs)
+	private String[] placePitSegments(PitLengths.Positions lengths, boolean torcs)
 	{
 		StringBuilder done = new StringBuilder();
 		java.util.List<Double> keep = new java.util.ArrayList<Double>(java.util.Arrays.asList(lengths.entryStart, lengths.pitStart,
@@ -1988,7 +1949,7 @@ public final class PitProperties extends PropertyPanel
 		double trackLength = positions(getEditorFrame().getTrackData().getSegments())[getEditorFrame().getTrackData().getSegments().size()];
 		if (!(trackLength > 0))
 			return;
-		PitLengths lengths = readLengths(torcs, trackLength);
+		PitLengths.Positions lengths = readLengths(torcs, trackLength);
 		if (lengths == null || !checkLengthsLine(lengths, torcs, trackLength))
 			return;
 		// lined up: read them again
@@ -2504,15 +2465,16 @@ public final class PitProperties extends PropertyPanel
 		{
 			double[] pos = positions(data);
 			double trackLength = pos[n];
-			double entry = getDouble(entryLengthTextField.getText());
-			double pitsLength = getDouble(pitsLengthTextField.getText());
-			double offset = centered() ? -pitsLength / 2 : getDouble(pitsOffsetTextField.getText());
-			double exit = getDouble(exitLengthTextField.getText());
+			PitLengths typed = typedLengths();
+			double entry = typed.entryLength;
+			double pitsLength = typed.pitsLength;
+			double offset = typed.offset();
+			double exit = typed.exitLength;
 			if (!(trackLength > 0) || !(entry > 0) || !(pitsLength > 0) || !(exit > 0) || Double.isNaN(offset))
 				return neighbors;
 			// just before the entry and just after the exit
-			neighbors[0] = segmentOver(wrap(offset - entry - 0.02, trackLength), pos);
-			neighbors[1] = segmentOver(wrap(offset + pitsLength + exit + 0.02, trackLength), pos);
+			neighbors[0] = segmentOver(PitLengths.wrap(offset - entry - 0.02, trackLength), pos);
+			neighbors[1] = segmentOver(PitLengths.wrap(offset + pitsLength + exit + 0.02, trackLength), pos);
 			return neighbors;
 		}
 		Segment pitEntry = data.getSegmentFromName(entryTextField.getText().trim());
