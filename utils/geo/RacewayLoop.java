@@ -1451,8 +1451,9 @@ public final class RacewayLoop
 		// lane, a penalty loop, another layout), or began on a piece that isn't the
 		// lap's. From the piece it began on, then from the piece at the start line, try
 		// the other ways at one fork, then at two (the straightest first). Of the laps
-		// through the line with the fewest changes, the longest: a short cut across
-		// can go through it too
+		// through the line with the fewest changes, the one that goes least against
+		// its ways' one-way tags, then the longest: a short cut across can go through
+		// it too
 		int[] from = { begin, nearest(p, starts, lat0, lon0) };
 		int tries = 0;
 		RacewayLoop best = null;
@@ -1487,11 +1488,27 @@ public final class RacewayLoop
 						break;
 					RacewayLoop loop = choice.isEmpty() && plain != null ? plain
 						: chain(ways, p, lat0, lon0, defaultWidth, straighten, spline, from[s], choice);
-					if (loop != null && passes(loop, starts) && (best == null || length(loop) > length(best)))
+					if (loop != null && passes(loop, starts) && (best == null || better(loop, best)))
 						best = loop;
 				}
 			}
 		return best != null ? best : first;
+	}
+
+	/** laps going no more than this further than each other against their ways' one-way tags go as far against them, m (see better) */
+	private static final double	AGAINST	= 1;
+
+	/**
+	 * @return whether a lap is better than the best so far: it goes less against its
+	 *         ways' one-way tags (Croft's rallycross loop backwards, from its main
+	 *         straight to its chicane, makes a longer lap than its circuit), else it's
+	 *         longer
+	 */
+	private static boolean better(RacewayLoop loop, RacewayLoop best)
+	{
+		if (Math.abs(loop.against - best.against) > AGAINST)
+			return loop.against < best.against;
+		return length(loop) > length(best);
 	}
 
 	/** @return how long a lap is, m */
@@ -1596,6 +1613,7 @@ public final class RacewayLoop
 			if (back >= 0)
 			{
 				// the lap: from the junction it came back to
+				double against = against(ways, line, wayOf, forward, back);
 				line = new ArrayList<double[]>(line.subList(back, line.size() - 1));
 				wayOf = new ArrayList<Integer>(wayOf.subList(back, wayOf.size() - 1));
 				forward = new ArrayList<Boolean>(forward.subList(back, forward.size() - 1));
@@ -1608,7 +1626,10 @@ public final class RacewayLoop
 						loop.centre = null;
 				}
 				if (loop != null)
+				{
 					loop.forks = forks;
+					loop.against = against;
+				}
 				return loop;
 			}
 			// the ways that go on from here, the straightest first; on a one-way way, first
@@ -1719,6 +1740,8 @@ public final class RacewayLoop
 	public int		straights;
 	/** how many forks chaining the ways met (where more than one way went on: see build) */
 	int				forks;
+	/** how much of it goes against its ways' one-way tags, m (see build) */
+	double			against;
 
 	/**
 	 * Makes the loop straight where it keeps within tolerance of a line for
@@ -1933,6 +1956,26 @@ public final class RacewayLoop
 		for (int i = 1; i < points.length; i++)
 			l += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
 		return l;
+	}
+
+	/**
+	 * @return how much of the lap goes against its ways' one-way tags, m, the way
+	 *         round that most of them go
+	 */
+	private static double against(List<Raceways.Way> ways, List<double[]> line, List<Integer> wayOf, List<Boolean> forward, int from)
+	{
+		double with = 0, against = 0;
+		for (int i = from + 1; i < line.size(); i++)
+		{
+			// (the piece up to a point is that point's way's: chain leaves out a way's first point)
+			int goes = ways.get(wayOf.get(i)).oneway * (forward.get(i) ? 1 : -1);
+			double lg = distance(line.get(i - 1), line.get(i));
+			if (goes > 0)
+				with += lg;
+			else if (goes < 0)
+				against += lg;
+		}
+		return Math.min(with, against);
 	}
 
 	/** the loop from the chained points: resampled, in the direction cars go when the ways say, with widths */

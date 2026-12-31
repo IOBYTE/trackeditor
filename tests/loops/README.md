@@ -54,3 +54,17 @@ It fails when:
   starts and ends;
 - without the pit lane's way the area's edge isn't the road's, a pit lane outside the
   area changes anything, or a fixed-width track changes.
+
+`OneWayCheck` checks the lap where a one-way loop that isn't the circuit's joins it at
+both ends, as Croft's rallycross does: its circuit's relation has it too, from the
+chicane back to the main straight. The lap started from it (it has the most points),
+missed the start-finish line, and of the laps then tried through the line the longest
+was taken: up the rallycross backwards. Of those the one that goes least against the
+ways' one-way tags is taken, then the longest. The ways are made up here.
+
+It fails when:
+
+- the lap doesn't go round the circuit (by its corner before the chicane), or goes
+  the other way round than its ways' one-way tags;
+- the lap up the loop backwards isn't longer than the circuit, so the check no longer
+  tries what it's for.

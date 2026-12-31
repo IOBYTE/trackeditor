@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks which ways the import's lap is built from when nothing says which, and when a
 # layout's relation leaves a piece of its lap out, on ways made up here (see
-# LoopCheck.java, LayoutGapCheck.java and README.md).
+# LoopCheck.java, LayoutGapCheck.java, OneWayCheck.java and README.md).
 #   run.sh path/to/trackeditor.jar
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -20,11 +20,13 @@ for lib in "$(dirname "$jar")"/*.jar; do
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/LoopCheck.java")" "$(native "$here/LayoutGapCheck.java")" "$(native "$here/PitLaneAreaCheck.java")" || exit 2
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/LoopCheck.java")" "$(native "$here/LayoutGapCheck.java")" "$(native "$here/PitLaneAreaCheck.java")" "$(native "$here/OneWayCheck.java")" || exit 2
 java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.LoopCheck 2>&1 | grep -v "^Picked up "
 status=${PIPESTATUS[0]}
 java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.LayoutGapCheck 2>&1 | grep -v "^Picked up "
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.PitLaneAreaCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+java -Djava.awt.headless=true -cp "$(native "$classes")$sep$cp" utils.OneWayCheck 2>&1 | grep -v "^Picked up "
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 exit "$status"
