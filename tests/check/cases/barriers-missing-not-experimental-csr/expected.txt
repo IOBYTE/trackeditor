@@ -1,0 +1,6 @@
+oval/oval.xml: Segment front Right barrier style "invisible" isn't recognized by the game, so it keeps the previous style (wall)
+oval/oval.xml: Segment turn 1 Right barrier style "invisible" isn't recognized by the game, so it keeps the previous style (wall)
+oval/oval.xml: Segment back Right barrier style "invisible" isn't recognized by the game, so it keeps the previous style (wall)
+oval/oval.xml: Segment turn 2 Right barrier style "invisible" isn't recognized by the game, so it keeps the previous style (wall)
+1 track checked: 4 messages (closure not checked: add --trackgen)
+exit 1

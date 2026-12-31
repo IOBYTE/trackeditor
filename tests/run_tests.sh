@@ -40,6 +40,7 @@ bash tests/shape/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/joints/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/cuts/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/zippedfit/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/longruns/run.sh "$jar" tests/check/cases/barriers-missing-csr/oval/oval.xml tests/check/cases/barriers-missing-short-csr/oval/oval.xml
 bash tests/dgtlogin/run.sh "$jar"
 # the import dialog needs a screen: on Linux with none (CI), a virtual one when
 # there's xvfb-run; with neither, the test says so and passes
@@ -53,6 +54,12 @@ if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >
 	xvfb-run -a bash tests/pitsdialog/run.sh "$jar"
 else
 	bash tests/pitsdialog/run.sh "$jar"
+fi
+# and the 2D view's info on OpenStreetMap's markings
+if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run > /dev/null 2>&1; then
+	xvfb-run -a bash tests/markinginfo/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+else
+	bash tests/markinginfo/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 fi
 bash tests/overpass/run.sh "$jar"
 bash tests/web/run.sh "$jar"

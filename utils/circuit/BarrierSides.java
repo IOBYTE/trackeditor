@@ -1407,7 +1407,7 @@ public class BarrierSides
 					break;
 			}
 			for (int k = (before + 1) % n; k != after; k = (k + 1) % n)
-				stretch += segments.get(k).getLength();
+				stretch += SegmentSplitter.drivenLength(trackContext, segments.get(k));
 			Change first = byIndex[before], last = byIndex[after];
 			// segments too short to tell (shorter than the samples' spacing) between two
 			// sides that follow a barrier: the barriers overlap there (closeGaps), and they
@@ -1428,8 +1428,8 @@ public class BarrierSides
 				{
 					double at = 0;
 					for (int k = (before + 1) % n; k != s; k = (k + 1) % n)
-						at += segments.get(k).getLength();
-					double f0 = stretch > 0 ? at / stretch : 0, f1 = stretch > 0 ? (at + segment.getLength()) / stretch : 1;
+						at += SegmentSplitter.drivenLength(trackContext, segments.get(k));
+					double f0 = stretch > 0 ? at / stretch : 0, f1 = stretch > 0 ? (at + SegmentSplitter.drivenLength(trackContext, segment)) / stretch : 1;
 					double[] halves = segment.getValidMainWidths(trackContext);
 					change.startWidth = Math.max(0, from + (to - from) * f0 - halves[right ? 1 : 0] - state.borderStartWidth);
 					change.endWidth = Math.max(0, from + (to - from) * Math.min(1, f1) - halves[right ? 3 : 2] - state.borderEndWidth);
@@ -1491,12 +1491,12 @@ public class BarrierSides
 				{
 					double at = 0;
 					for (int k = (before + 1) % n; k != s; k = (k + 1) % n)
-						at += segments.get(k).getLength();
+						at += SegmentSplitter.drivenLength(trackContext, segments.get(k));
 					change.filled = true;
 					change.fillBefore = first;
 					change.fillAfter = last;
 					change.fillFrom = stretch > 0 ? at / stretch : 0;
-					change.fillTo = stretch > 0 ? (at + segment.getLength()) / stretch : 1;
+					change.fillTo = stretch > 0 ? (at + SegmentSplitter.drivenLength(trackContext, segment)) / stretch : 1;
 					fill(change);
 					for (Sample sample : samples)
 						plan.filledLength[hand] += sample.weight;
@@ -1574,9 +1574,9 @@ public class BarrierSides
 				continue;
 			// the run of gaps from here (count of them), and the sides either side
 			int count = 1;
-			double stretch = segments.get(s).getLength();
+			double stretch = SegmentSplitter.drivenLength(trackContext, segments.get(s));
 			while (openGap(byIndex[(s + count) % n]))
-				stretch += segments.get((s + count++) % n).getLength();
+				stretch += SegmentSplitter.drivenLength(trackContext, segments.get((s + count++) % n));
 			Change first = byIndex[(s - 1 + n) % n], last = byIndex[(s + count) % n];
 			i += count - 1;
 			if (stretch > FILL_HOLE || first == null || last == null || first.gap || last.gap)
@@ -1592,8 +1592,8 @@ public class BarrierSides
 				Segment segment = segments.get(k);
 				GameSides.State state = GameSides.of(segment, right, trackContext);
 				double[] halves = segment.getValidMainWidths(trackContext);
-				double f0 = at / stretch, f1 = (at + segment.getLength()) / stretch;
-				at += segment.getLength();
+				double f0 = at / stretch, f1 = (at + SegmentSplitter.drivenLength(trackContext, segment)) / stretch;
+				at += SegmentSplitter.drivenLength(trackContext, segment);
 				// (shorter than CLOSE_GAP: the barrier after carried on across it; longer, an
 				// opening in the barriers, kept open: no barrier, the side as wide as theirs)
 				if (stretch < CLOSE_GAP)
@@ -4602,7 +4602,7 @@ public class BarrierSides
 			int n = r.segment.nbSteps;
 			if (!r.barrier || e == null || e.size() != n || n < 2)
 				continue;
-			double length = r.segment.getLength();
+			double length = SegmentSplitter.drivenLength(trackContext, r.segment);
 			int corner = r.right ? GameTrack.TR_ER : GameTrack.TR_EL;
 			for (int k = 0; k < n - 1; k++)
 			{

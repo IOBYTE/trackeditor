@@ -1,0 +1,3 @@
+oval/oval.xml: Barriers need to be added: the import found none beside the track, so every side has an invisible barrier or none, and Import features doesn't fit the hairpins' sides to each other without any. Draw barriers in the 2D view, with OpenStreetMap's barriers shown (Set barrier type makes one a wall or a fence, otherwise it's invisible), then import the features again.
+1 track checked: 1 message (closure not checked: add --trackgen)
+exit 1

@@ -61,6 +61,8 @@ public final class Zipper
 	private static final double	TOL			= 0.02;
 	/** the inner edge's samples, m apart */
 	private static final double	SAMPLE		= 0.25;
+	/** how far apart along a line its seam is looked for, m; and for the track checker, which only needs to know whether there's one */
+	private static final double	SEAM_STEP	= 0.2, CHECK_STEP = 2;
 	/** the inner edge's grid cells, m square */
 	private static final double	CELL		= 10;
 	/** how many lines may be between two runs at the seam for them to be one hairpin */
@@ -79,6 +81,16 @@ public final class Zipper
 	private static final boolean	SPLIT_ALL_STEPS	= true;
 	/** how many times steps are made segment ends and the zipper worked out again */
 	private static final int	ROUNDS		= 8;
+
+	/**
+	 * how long a stretch of the track may be to be zipped as a hairpin, m: a longer one
+	 * is two parts of the track beside each other for a long way with no barrier between
+	 * them (Jeddah's, 4.5 km out along the shore and back), whose sides can't be zipped:
+	 * the Solver, which works on all of a hairpin's lines at once, runs out of memory.
+	 * Barriers between the two need to be added there (the track checker says so, see
+	 * withoutBarriers)
+	 */
+	public static final double	TOO_LONG	= 500;
 
 	private static final int[]	INNER_START	= { Segment.LEFT_SIDE_START_RIGHT, Segment.RIGHT_SIDE_START_LEFT };
 	private static final int[]	INNER_END	= { Segment.LEFT_SIDE_END_RIGHT, Segment.RIGHT_SIDE_END_LEFT };
@@ -214,6 +226,13 @@ public final class Zipper
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
 		public final List<double[]>			failed		= new ArrayList<double[]>();
 		/**
+		 * whether no side of the track follows a barrier, so nothing's zipped: where its
+		 * sides end isn't known until barriers are added
+		 */
+		public boolean						noBarriers;
+		/** the stretches too long to be a hairpin, not zipped (see TOO_LONG): the hand, and how far along, m */
+		public final List<double[]>			tooLong		= new ArrayList<double[]>();
+		/**
 		 * what the zippers did, a line for each step of each hairpin, for finding out why
 		 * one zips as it does (see traceTo): how it was zipped, the seam's corners, what
 		 * the Solver turned down and why, the cuts it asked for, and why it gave up
@@ -299,6 +318,12 @@ public final class Zipper
 			barriers = BarrierSides.withEndGaps(barriers);
 		Result result = new Result();
 		result.noCuts = noCuts;
+		result.noBarriers = !anyFollows(plan);
+		if (result.noBarriers)
+		{
+			result.trace.add("no side of the track follows a barrier: nothing zipped (barriers need to be added)");
+			return result;
+		}
 		SegmentVector segments = trackContext.getTrackData().getSegments();
 		double[] alongStart = plan.alongStart;
 		// the segment ends of the sides that follow a barrier, for the mouths
@@ -340,38 +365,7 @@ public final class Zipper
 
 			}
 			planned(trackContext, segments, plan, all, hand);
-			Edge edge = new Edge(all);
-			double[] facing = new double[all.size()];
-			for (int k = 0; k < all.size(); k++)
-			{
-				ZLine l = all.get(k);
-				double lim = limit(l);
-				double[] s = seam(edge, l, lim);
-				l.seam = s[0];
-				l.aF = s[1];
-				l.atSeam = l.seam < lim - 1e-6;
-				facing[k] = s[2];
-			}
-			// a run of lines at the seam that no other part of the inner edge faces
-			// squarely: a step in the edge, not a hairpin (see FACING)
-			for (int i = 0; i < all.size(); i++)
-			{
-				if (!all.get(i).atSeam)
-					continue;
-				int j = i;
-				double most = facing[i];
-				while (j + 1 < all.size() && all.get(j + 1).atSeam)
-					most = Math.max(most, facing[++j]);
-				if (!(most >= FACING))
-					for (int k = i; k <= j; k++)
-					{
-						ZLine l = all.get(k);
-						l.seam = limit(l);
-						l.aF = Double.NaN;
-						l.atSeam = false;
-					}
-				i = j;
-			}
+			seams(all, SEAM_STEP);
 			alls.set(hand, all);
 			List<int[]> crossed = crossings(all);
 			crosseds.set(hand, crossed);
@@ -384,18 +378,15 @@ public final class Zipper
 					clipped |= i <= r[1] && r[0] <= j;
 				if (clipped)
 					continue;
-				if (j - i < 4)
+				// (or another part of the track, not a hairpin's other leg: its sides meet halfway as they are)
+				if (!hairpin(all, run))
 					continue;
-				int own = 0;
-				for (int k = i; k <= j; k++)
+				if (tooLong(all, run))
 				{
-					ZLine l = all.get(k);
-					if (!Double.isNaN(l.aF) && all.get(i).along - 1 <= l.aF && l.aF <= all.get(j).along + 1)
-						own++;
-				}
-				// another part of the track (not a hairpin's other leg): its sides meet halfway as they are
-				if (own * 2 < j - i + 1)
+					note(result, hand, all.get(i).along, all.get(j).along, "longer than %.0f m, too long to be a hairpin: not zipped (barriers need to be added between its two parts)", TOO_LONG);
+					result.tooLong.add(new double[] { hand, all.get(i).along, all.get(j).along });
 					continue;
+				}
 				zipped.add(run);
 			}
 			runss.set(hand, zipped);
@@ -437,6 +428,131 @@ public final class Zipper
 		}
 		Collections.sort(result.cuts);
 		return result;
+	}
+
+	/**
+	 * Works out each line's seam (halfway to another part of the inner edge), and which
+	 * lines are at it, short of their barriers: not those of a run that no other part
+	 * of the inner edge faces squarely (see FACING).
+	 *
+	 * @param step how far apart along a line its seam is looked for, m
+	 */
+	private static void seams(List<ZLine> all, double step)
+	{
+		Edge edge = new Edge(all);
+		double[] facing = new double[all.size()];
+		for (int k = 0; k < all.size(); k++)
+		{
+			ZLine l = all.get(k);
+			double lim = limit(l);
+			double[] s = seam(edge, l, lim, step);
+			l.seam = s[0];
+			l.aF = s[1];
+			l.atSeam = l.seam < lim - 1e-6;
+			facing[k] = s[2];
+		}
+		// a run of lines at the seam that no other part of the inner edge faces
+		// squarely: a step in the edge, not a hairpin (see FACING)
+		for (int i = 0; i < all.size(); i++)
+		{
+			if (!all.get(i).atSeam)
+				continue;
+			int j = i;
+			double most = facing[i];
+			while (j + 1 < all.size() && all.get(j + 1).atSeam)
+				most = Math.max(most, facing[++j]);
+			if (!(most >= FACING))
+				for (int k = i; k <= j; k++)
+				{
+					ZLine l = all.get(k);
+					l.seam = limit(l);
+					l.aF = Double.NaN;
+					l.atSeam = false;
+				}
+			i = j;
+		}
+	}
+
+	/**
+	 * @return whether the run of lines at the seam is a hairpin's: at least half of them
+	 *         have the other leg in the run too. Else it's another part of the track:
+	 *         its sides meet halfway as they are
+	 */
+	private static boolean hairpin(List<ZLine> all, int[] run)
+	{
+		int i = run[0], j = run[1];
+		if (j - i < 4)
+			return false;
+		int own = 0;
+		for (int k = i; k <= j; k++)
+		{
+			ZLine l = all.get(k);
+			if (!Double.isNaN(l.aF) && all.get(i).along - 1 <= l.aF && l.aF <= all.get(j).along + 1)
+				own++;
+		}
+		return own * 2 >= j - i + 1;
+	}
+
+	/** @return whether the run is too long to be a hairpin (see TOO_LONG) */
+	private static boolean tooLong(List<ZLine> all, int[] run)
+	{
+		return all.get(run[1]).along - all.get(run[0]).along > TOO_LONG;
+	}
+
+	/**
+	 * The stretches of the track as it is that the zipper gives up on (see TOO_LONG),
+	 * for the track checker: two parts of the track beside each other with no barrier
+	 * between them, for so long that they're taken for one long hairpin's legs. A side
+	 * has a barrier where its own is one you can see: the import gives a side it finds
+	 * none for an invisible one (BarrierSides.gapStyle), so that isn't one. A stretch
+	 * can have a hairpin zipped in it: the import leaves the rest.
+	 *
+	 * @param drawn barriers that aren't in the track's sides, in the editor's frame:
+	 *            the invisible ones drawn in the 2D view
+	 * @return each one's hand (0 left, 1 right), how far along its first and last lines
+	 *         are, m, and the segments they're in (their indexes)
+	 */
+	public static List<double[]> withoutBarriers(TrackContext trackContext, List<BarrierSides.Line> drawn)
+	{
+		List<double[]> found = new ArrayList<double[]>();
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		double[] alongStart = BarrierSides.segmentStarts(segments);
+		for (int hand = 0; hand < 2; hand++)
+		{
+			List<ZLine> all = lines(segments, alongStart, hand);
+			if (all.size() < 3)
+				continue;
+			GameSides.State[] sides = new GameSides.State[segments.size()];
+			for (ZLine l : all)
+			{
+				GameSides.State side = sides[l.seg];
+				if (side == null)
+					side = sides[l.seg] = GameSides.of(segments.get(l.seg), hand == 1, trackContext);
+				l.rail = crossing(l, drawn);
+				boolean barrier = side.barrierStyle != null && !side.barrierStyle.equals("no barrier") && !side.barrierStyle.equals(GameSides.INVISIBLE) && side.barrierHeight > 0;
+				if (barrier)
+				{
+					double width = side.sideStartWidth + (side.sideEndWidth - side.sideStartWidth) * l.frac;
+					l.rail = Double.isNaN(l.rail) ? width : Math.min(l.rail, width);
+				}
+			}
+			// (nothing to look for without a stretch that long whose sides have no barrier)
+			double longest = 0;
+			for (int k = 0, from = 0; k < all.size(); k++)
+			{
+				if (!Double.isNaN(all.get(k).rail) && all.get(k).rail < REACH)
+					from = k + 1;
+				else
+					longest = Math.max(longest, all.get(k).along - all.get(Math.min(from, k)).along);
+			}
+			if (longest <= TOO_LONG / 2)
+				continue;
+			seams(all, CHECK_STEP);
+			for (int[] run : runs(all))
+				if (hairpin(all, run) && tooLong(all, run))
+					found.add(new double[] { hand, all.get(run[0]).along, all.get(run[1]).along, all.get(run[0]).seg, all.get(run[1]).seg });
+		}
+		return found;
 	}
 
 	/**
@@ -582,6 +698,15 @@ public final class Zipper
 		return null;
 	}
 
+	/** @return whether any side of the track follows a barrier */
+	private static boolean anyFollows(BarrierSides.Plan plan)
+	{
+		for (BarrierSides.Change c : plan.changes)
+			if (follows(c))
+				return true;
+		return false;
+	}
+
 	/** @return whether the side follows a barrier */
 	private static boolean follows(BarrierSides.Change c)
 	{
@@ -660,7 +785,8 @@ public final class Zipper
 			return;
 		List<String> out = new ArrayList<String>();
 		out.add(heading + ": " + count(result.cuts.size(), "cut") + ", " + count(result.joins.size(), "join") + ", " + count(result.regions.size(), "zipper") + ", " + result.ready
-			+ " ready, " + result.failed.size() + " failed");
+			+ " ready, " + result.failed.size() + " failed"
+			+ (result.tooLong.isEmpty() ? "" : ", " + result.tooLong.size() + " too long"));
 		for (String line : result.trace)
 			out.add("  " + line);
 		try
@@ -903,9 +1029,9 @@ public final class Zipper
 	 *         inner edge), at most lim, how far along that part is (NaN: none), and how
 	 *         squarely that part faces it (see FACING)
 	 */
-	private static double[] seam(Edge edge, ZLine l, double lim)
+	private static double[] seam(Edge edge, ZLine l, double lim, double step)
 	{
-		double s = 0.05, step = 0.2;
+		double s = 0.05;
 		while (s < lim)
 		{
 			if (gap(edge, l, s)[0] < -TOL)

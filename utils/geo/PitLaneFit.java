@@ -262,7 +262,7 @@ public final class PitLaneFit
 		int s0 = segs.indexOf(startPiece), e0 = segs.indexOf(endPiece);
 		if (!a[s0].measured || !a[e0].measured)
 			return problem(r, "OpenStreetMap's outline isn't beside the track where the pit buildings start and end.");
-		int first = walk(a, segs, s0, -1, n), last = walk(a, segs, e0, +1, n);
+		int first = walk(a, st, s0, -1, n), last = walk(a, st, e0, +1, n);
 		// the entry: the segment that ends where the outline is first beside the track; the exit: the one that starts where it last is
 		int entry = (first - 1 + n) % n, exit = last;
 		List<Integer> ks = new ArrayList<Integer>();
@@ -1000,14 +1000,15 @@ public final class PitLaneFit
 	}
 
 	/** @return the last segment start the outline is beside the track at, going one way from k, over up to MAX_UNSEEN where it isn't */
-	private static int walk(Across[] a, List<Segment> segs, int k, int step, int n)
+	private static int walk(Across[] a, double[] st, int k, int step, int n)
 	{
 		int last = k;
 		double unseen = 0, walked = 0;
 		for (int i = 1; i < n; i++)
 		{
 			int j = ((k + step * i) % n + n) % n;
-			double len = formulaLength(segs.get(step > 0 ? (j - 1 + n) % n : j));
+			int s = step > 0 ? (j - 1 + n) % n : j;
+			double len = st[s + 1] - st[s];
 			walked += len;
 			if (a[j].measured)
 			{
@@ -1340,10 +1341,11 @@ public final class PitLaneFit
 			double sw0 = was.sideEndWidth, sw1 = a0.getSideStartWidth();
 			if (Double.isNaN(sw1))
 				sw1 = sw0;
+			double[] starts = starts(segs);
 			double total = 0;
 			for (int i = first; ; i = (i + 1) % n)
 			{
-				total += segs.get(i).getLength();
+				total += starts[i + 1] - starts[i];
 				if (i == last)
 					break;
 			}
@@ -1358,7 +1360,7 @@ public final class PitLaneFit
 				side.setBorderStartHeight(was.borderEndHeight);
 				side.setBorderEndHeight(was.borderEndHeight);
 				double t0 = total > 0 ? along / total : 0;
-				along += segs.get(i).getLength();
+				along += starts[i + 1] - starts[i];
 				double t1 = total > 0 ? along / total : 1;
 				if (variable)
 				{
@@ -1666,7 +1668,7 @@ public final class PitLaneFit
 				if (st[i + 1] - along < 0.05)
 					return segs.get((i + 1) % segs.size());
 				Segment s = segs.get(i);
-				Segment piece = new utils.circuit.SegmentSplitter(context).splitAtFraction(s, (along - st[i]) / formulaLength(s));
+				Segment piece = new utils.circuit.SegmentSplitter(context).splitAtFraction(s, (along - st[i]) / (st[i + 1] - st[i]));
 				reshape(context);
 				return piece;
 			}

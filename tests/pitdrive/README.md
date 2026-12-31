@@ -8,6 +8,8 @@ when:
 - a track without pits has a way through them, or one with them hasn't;
 - beside the pits it isn't between the pit wall and the lane's outer edge, or at its
   ends it isn't on the road;
+- where the lane is past a strip of grass that opens out from the road, it isn't in
+  the lane all along the strip, but goes over the grass;
 - it has a step in it, or the way over to it before the entry and back after the exit
   goes off the road;
 - the speed limit isn't the pits' (km/h or mph, meters per second without units, 25

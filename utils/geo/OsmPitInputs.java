@@ -53,8 +53,8 @@ public final class OsmPitInputs
 	/** where the pits go, as the game drives the track, m from the start line: OpenStreetMap's places, the pits moved to line up at the start line */
 	public PitLengths				driven;
 	/**
-	 * the same as the pits dialog's fields measure it: by the segments' formula lengths,
-	 * which are longer than the game drives where the track has spirals; to a centimeter
+	 * the same as the pits dialog's fields measure it: along the center line, not down
+	 * the road's middle (they differ where one side of the road is wider); to a centimeter
 	 */
 	public PitLengths				lengths;
 	/** where the pits' parts go along the track as the generator measures it (PitGenerator.placePitSegments) */
@@ -97,8 +97,8 @@ public final class OsmPitInputs
 		in.speedLimit = !Double.isNaN(speed) ? speed : p.speedLimit;
 		boolean torcs = !context.getGameType().hasPitOptions();
 		SegmentVector data = context.getTrackData().getSegments();
-		// along the lap as the game drives it (and places the pits), and as the generator adds up its segments
-		double[] driven = BarrierSides.segmentStarts(data), pos = PitGenerator.positions(data);
+		// along the lap down the road's middle (as OsmPits measures), and along the center line, as the generator does
+		double[] driven = BarrierSides.segmentStarts(data), pos = PitGenerator.positions(context);
 		double lap = driven[data.size()];
 		// the buildings, when they hold a pit; else where the lane runs beside the track
 		boolean buildings = !Double.isNaN(p.buildingsStart) && from(p.buildingsStart, p.buildingsEnd, lap) >= OsmPits.PIT_LENGTH;
@@ -306,7 +306,7 @@ public final class OsmPitInputs
 			side, driven.entryLength, driven.pitsOffset, driven.pitsLength, driven.exitLength, driven.pitCount, trim(pitLength)));
 		if (Math.abs(lengths.entryLength - driven.entryLength) > 0.05 || Math.abs(lengths.pitsOffset - driven.pitsOffset) > 0.05
 			|| Math.abs(lengths.pitsLength - driven.pitsLength) > 0.05 || Math.abs(lengths.exitLength - driven.exitLength) > 0.05)
-			lines.add(String.format(Locale.US, "as Properties > Pits measures them (spirals by their formula length): entry length %.2f m, pits offset %.2f m, "
+			lines.add(String.format(Locale.US, "as Properties > Pits measures them (along the center line): entry length %.2f m, pits offset %.2f m, "
 				+ "pits length %.2f m, exit length %.2f m", lengths.entryLength, lengths.pitsOffset, lengths.pitsLength, lengths.exitLength));
 		lines.add(Double.isNaN(speedLimit) ? "speed limit: OpenStreetMap doesn't say" : "speed limit: " + trim(speedLimit) + " km/h");
 		if (lineUp != null)
@@ -428,8 +428,8 @@ public final class OsmPitInputs
 	}
 
 	/**
-	 * A place along the lap as the pit generator measures it: by the segments' lengths
-	 * from their formula, not as the game drives them (which a spiral's steps change).
+	 * A place along the lap as the pit generator measures it: along the center line, not
+	 * down the road's middle (off the center line where one side is wider).
 	 *
 	 * @param at the place as OsmPits has it, m
 	 * @param driven where the segments start as OsmPits measures (BarrierSides.segmentStarts), and the lap's length

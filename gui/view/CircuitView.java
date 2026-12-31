@@ -4972,7 +4972,8 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 		final boolean venue = editorFrame.getShowOsmVenue() && osmVenueAt(e.getX(), e.getY());
 		final int slope = editorFrame.getShowOsmSlopes() ? osmSlopeAt(e.getX(), e.getY()) : -1;
 		final int unknown = editorFrame.getShowOsmUnknownAreas() ? osmUnknownAreaAt(e.getX(), e.getY()) : -1;
-		if (end == null && barrier < 0 && runoff < 0 && kerb < 0 && building == null && surface < 0 && pitLane < 0 && raceway == null && serviceWay < 0
+		final int marking = editorFrame.getShowOsmMarkings() ? osmMarkingAt(e.getX(), e.getY()) : -1;
+		if (end == null && barrier < 0 && marking < 0 && runoff < 0 && kerb < 0 && building == null && surface < 0 && pitLane < 0 && raceway == null && serviceWay < 0
 			&& !venue && slope < 0 && unknown < 0)
 			return false;
 		JPopupMenu menu = new JPopupMenu();
@@ -4992,6 +4993,13 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 				type.addActionListener(a -> setBarrierType(b.id, b.yours ? b.kind : null, b.kind));
 				menu.add(type);
 			}
+		}
+		if (marking >= 0)
+		{
+			JMenuItem info = new JMenuItem("Marking info");
+			info.setToolTipText("What OpenStreetMap has on this line painted on the ground: its tags, colour and length, and the segments it's beside");
+			info.addActionListener(a -> showOsmMarkingInfo(marking));
+			menu.add(info);
 		}
 		if (runoff >= 0)
 		{
@@ -7155,23 +7163,39 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 	 */
 	private int osmServiceWayAt(int x, int y)
 	{
-		java.awt.geom.Path2D.Double[] ways = osmServiceWays();
-		if (ways == null)
+		return nearestLine(osmServiceWays(), x, y);
+	}
+
+	/** @return the bounds, that much bigger every way: a line straight across or up the screen has none to be in or meet (they're empty) */
+	private static java.awt.geom.Rectangle2D grown(java.awt.geom.Rectangle2D bounds, double by)
+	{
+		return new java.awt.geom.Rectangle2D.Double(bounds.getX() - by, bounds.getY() - by, bounds.getWidth() + 2 * by, bounds.getHeight() + 2 * by);
+	}
+
+	/** @return which of the lines (x, y in the editor's frame) is nearest a place on the screen, within BARRIER_END_PICK; -1 for none, or no lines */
+	private int nearestLine(java.awt.geom.Path2D.Double[] lines, int x, int y)
+	{
+		if (lines == null)
 			return -1;
-		java.awt.geom.Rectangle2D pick = new java.awt.geom.Rectangle2D.Double(x - BARRIER_END_PICK, y - BARRIER_END_PICK, 2 * BARRIER_END_PICK,
-			2 * BARRIER_END_PICK);
 		int best = -1;
 		double nearest = BARRIER_END_PICK;
-		for (int i = 0; i < ways.length; i++)
+		for (int i = 0; i < lines.length; i++)
 		{
-			java.awt.Shape shape = affineTransform.createTransformedShape(ways[i]);
-			if (!shape.getBounds2D().intersects(pick))
+			java.awt.Shape shape = affineTransform.createTransformedShape(lines[i]);
+			if (!grown(shape.getBounds2D(), BARRIER_END_PICK).contains(x, y))
 				continue;
-			double[] c = new double[6], last = null;
+			double[] c = new double[6], first = null, last = null;
 			for (java.awt.geom.PathIterator it = shape.getPathIterator(null); !it.isDone(); it.next())
 			{
 				int kind = it.currentSegment(c);
-				if (kind == java.awt.geom.PathIterator.SEG_LINETO && last != null)
+				if (kind == java.awt.geom.PathIterator.SEG_MOVETO)
+					first = new double[] { c[0], c[1] };
+				else if (kind == java.awt.geom.PathIterator.SEG_CLOSE && first != null)
+				{
+					c[0] = first[0];
+					c[1] = first[1];
+				}
+				if (kind != java.awt.geom.PathIterator.SEG_MOVETO && last != null)
 				{
 					double d = java.awt.geom.Line2D.ptSegDist(last[0], last[1], c[0], c[1], x, y);
 					if (d <= nearest)
@@ -7307,6 +7331,8 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 	/** each marking's colour as mapped, null for none (the legend's names) */
 	private String[]						osmMarkingColourNames;
 	private boolean[]						osmMarkingsChequered;
+	/** what OpenStreetMap has on each marking, in the same order */
+	private List<utils.geo.Barriers.Marking>	osmMarkingInfo;
 	private String							osmMarkingsKey;
 
 	/** @return how many markings Import features' download has (0 for none, or no download) */
@@ -7336,6 +7362,7 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 			osmMarkingColors = null;
 			osmMarkingColourNames = null;
 			osmMarkingsChequered = null;
+			osmMarkingInfo = null;
 			try
 			{
 				if (json.isFile())
@@ -7366,14 +7393,92 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 						osmMarkingColourNames[i] = marking.colour;
 						osmMarkingsChequered[i] = marking.chequered;
 					}
+					osmMarkingInfo = markings;
 				}
 			}
 			catch (java.io.IOException e)
 			{
 				osmMarkings = null;
+				osmMarkingInfo = null;
 			}
 		}
 		return osmMarkings;
+	}
+
+	/**
+	 * @return the marking (shown) at a place on the screen: the nearest within
+	 *         BARRIER_END_PICK, else the smallest ring round it (a grid box); -1 for none
+	 */
+	private int osmMarkingAt(int x, int y)
+	{
+		java.awt.geom.Path2D.Double[] markings = osmMarkings();
+		int best = nearestLine(markings, x, y);
+		if (best >= 0 || markings == null || osmMarkingInfo == null)
+			return best;
+		double smallest = Double.POSITIVE_INFINITY;
+		for (int i = 0; i < markings.length; i++)
+		{
+			java.awt.geom.Rectangle2D bounds = markings[i].getBounds2D();
+			double size = bounds.getWidth() * bounds.getHeight();
+			if (osmMarkingInfo.get(i).isClosed() && size < smallest && affineTransform.createTransformedShape(markings[i]).contains(x, y))
+			{
+				smallest = size;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	/** Shows what OpenStreetMap has on one of its markings. */
+	private void showOsmMarkingInfo(int index)
+	{
+		if (osmMarkings() == null || osmMarkingInfo == null || index < 0 || index >= osmMarkingInfo.size())
+			return;
+		infoDialog(osmMarkingText(index), "OpenStreetMap marking");
+	}
+
+	/** @return what OpenStreetMap has on one of its markings, in words: its kind, colour, size, the segments it's beside or across, and its tags */
+	private StringBuilder osmMarkingText(int index)
+	{
+		utils.geo.Barriers.Marking marking = osmMarkingInfo.get(index);
+		java.util.Locale us = java.util.Locale.US;
+		StringBuilder text = new StringBuilder();
+		text.append("OpenStreetMap way ").append(marking.id).append(": https://www.openstreetmap.org/way/").append(marking.id).append("\n\n");
+		if (marking.tags.get("name") != null)
+			text.append("Name: ").append(marking.tags.get("name")).append("\n");
+		text.append("Kind: a line painted on the ground (motorsport=marking)").append(marking.chequered ? ", chequered" : "").append("\n");
+		text.append("Colour: ").append(marking.colour != null ? marking.colour : "OpenStreetMap doesn't say (drawn white)").append("\n");
+		utils.circuit.Georeference geo = editorFrame.getTrackData().getGeoreference();
+		double[][] line = inFrame(new utils.geo.Imagery.Frame(geo.getLatitude(), geo.getLongitude(), geo.getHeading()), marking.lat, marking.lon);
+		double length = 0, area = 0;
+		java.util.Set<String> beside = new java.util.LinkedHashSet<String>();
+		for (int i = 0; i + 1 < line.length; i++)
+		{
+			double piece = Math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]);
+			length += piece;
+			area += (line[i][0] - line[0][0]) * (line[i + 1][1] - line[0][1]) - (line[i + 1][0] - line[0][0]) * (line[i][1] - line[0][1]);
+			int n = Math.max(1, (int) Math.ceil(piece / 2));
+			for (int k = 0; k < n; k++)
+			{
+				double t = (k + 0.5) / n;
+				Segment s = segmentAcross(line[i][0] + (line[i + 1][0] - line[i][0]) * t, line[i][1] + (line[i + 1][1] - line[i][1]) * t);
+				if (s != null)
+					beside.add(s.getName());
+			}
+		}
+		if (marking.isClosed())
+			text.append(String.format(us, "A ring %.1f m round, %.1f m\u00b2 inside, %d points%n", length, Math.abs(area) / 2, line.length - 1));
+		else
+			text.append(String.format(us, "A line %.1f m long, %d points%n", length, line.length));
+		if (!beside.isEmpty())
+		{
+			List<String> names = new ArrayList<String>(beside);
+			text.append("Beside: ").append(names.size() <= 12 ? String.join(", ", names) : String.join(", ", names.subList(0, 12)) + " and " + (names.size() - 12) + " more")
+				.append("\n");
+		}
+		text.append("Only shown: it isn't part of the track.\n");
+		appendTags(text, marking.tags);
+		return text;
 	}
 
 	/** @return the color for a colour= value (a name or #rrggbb), white when it has none or isn't known */
@@ -7437,7 +7542,7 @@ public final class CircuitView extends JComponent implements KeyListener, MouseL
 		for (int i = 0; i < markings.length; i++)
 		{
 			java.awt.Shape shape = affineTransform.createTransformedShape(markings[i]);
-			if (clip != null && !shape.getBounds2D().intersects(clip))
+			if (clip != null && !grown(shape.getBounds2D(), 2).intersects(clip))
 				continue;
 			g.setStroke(edge);
 			g.setColor(OSM_MARKING_OUTLINE);

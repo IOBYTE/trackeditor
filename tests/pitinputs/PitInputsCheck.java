@@ -158,7 +158,19 @@ public class PitInputsCheck
 		spiral.setRadiusEnd(150);
 		PitLaneFit.reshape(t);
 		double[] starts = BarrierSides.segmentStarts(t.getTrackData().getSegments());
-		check(Math.abs(starts[4] - PitGenerator.positions(t.getTrackData().getSegments())[4]) > 1, "the spiral is longer by its formula than driven", null);
+		double[] pos = PitGenerator.positions(t);
+		check(spiral.getFormulaLength() - (starts[4] - starts[3]) > 1, "the spiral is longer by its formula than driven", null);
+		check(Math.abs(pos[4] - starts[4]) < 0.01 && Math.abs(pos[pos.length - 1] - lap(t)) < 0.02, "the pit generator measures it as driven", null);
+		LoadedTrack split = track(csr, false);
+		((Curve) split.getTrackData().getSegments().get(3)).setRadiusEnd(150);
+		PitLaneFit.reshape(split);
+		java.lang.reflect.Method pieceAt = PitLaneFit.class.getDeclaredMethod("pieceAt", utils.check.TrackContext.class, double.class);
+		pieceAt.setAccessible(true);
+		double at = starts[3] + 0.6 * (starts[4] - starts[3]), stepLength = (starts[4] - starts[3]) / split.getTrackData().getSegments().get(3).nbSteps;
+		Object piece = pieceAt.invoke(null, split, at);
+		int index = split.getTrackData().getSegments().indexOf(piece);
+		check(index == 4 && Math.abs(BarrierSides.segmentStarts(split.getTrackData().getSegments())[4] - at) <= stepLength / 2 + 0.01,
+			"Fit the Lane splits it at the step nearest where it's asked to", null);
 		p = pits(starts[3] + 5, 10, 90, 99);
 		in = OsmPitInputs.of(t, p, 0, Double.NaN);
 		check(in.problem == null && in.notes.size() == 1 && in.notes.get(0).startsWith("The entry is 5.0 m earlier"), "an entry 5 m into a spiral: at its start, said", in);

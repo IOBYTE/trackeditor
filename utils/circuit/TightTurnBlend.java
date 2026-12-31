@@ -109,7 +109,7 @@ public final class TightTurnBlend
 	 * there in to the ramp.
 	 *
 	 * @param way 1 on along the track, -1 back
-	 * @param starts where along the track each segment starts and the lap's length last, m, for cuts; else null
+	 * @param starts where along the track each segment starts and the lap's length last, m
 	 * @param cuts gets where the ramps end, m along the track, or null
 	 */
 	private void ramps(int way, double[] starts, List<Double> cuts)
@@ -130,7 +130,8 @@ public final class TightTurnBlend
 					continue;
 				while (gone < length && k != s && !pit[hand][k])
 				{
-					double on = gone + segments.get(k).getLength();
+					// (along the road: a spiral's length by the game's formula isn't how far it goes)
+					double on = gone + starts[k + 1] - starts[k];
 					meets[k] = ramp(from, meets[k], gone);
 					leaves[k] = ramp(from, leaves[k], on);
 					if (cuts != null && gone < length && on > length)
@@ -184,8 +185,9 @@ public final class TightTurnBlend
 		if (!(length > 0) || context.getVariableBorderWidth())
 			return null;
 		TightTurnBlend blend = new TightTurnBlend(context, null, length);
-		blend.ramps(1, null, null);
-		blend.ramps(-1, null, null);
+		double[] starts = BarrierSides.segmentStarts(blend.segments);
+		blend.ramps(1, starts, null);
+		blend.ramps(-1, starts, null);
 		int n = blend.count;
 		// (all as they are now, before any changes: a side takes what it doesn't set from the one before)
 		GameSides.State[][] states = new GameSides.State[2][n];

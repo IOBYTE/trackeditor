@@ -2344,7 +2344,7 @@ public final class RoadSurface
 				GameSides.State here = states[s], before = states[(s + n - 1) % n], after = states[(s + 1) % n];
 				if (here.borderStartWidth > 0 || here.borderEndWidth > 0)
 					continue;
-				Bare bare = new Bare(segments.get(s), right, here.length);
+				Bare bare = new Bare(segments.get(s), right, SegmentSplitter.drivenLength(trackContext, segments.get(s)));
 				if (tapers(before) && before.borderEndWidth > 0)
 					bare.before = before;
 				if (tapers(after) && after.borderStartWidth > 0)

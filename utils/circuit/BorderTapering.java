@@ -57,7 +57,7 @@ public final class BorderTapering
 				// nearer ones are still the same distance from its start
 				for (double at : e.getValue())
 				{
-					double length = SegmentSplitter.formulaLength(shape);
+					double length = SegmentSplitter.drivenLength(editorFrame, shape);
 					if (!(length > 0) || at <= 0 || at >= length)
 						continue;
 					Segment original = (Segment) shape.clone();

@@ -338,6 +338,34 @@ public class SegmentSplitter
 		return segment.getLength();
 	}
 
+	/**
+	 * How long a segment is along its center line as the game builds it: how far a car
+	 * drives. A straight's and an arc's is formulaLength(); a spiral's isn't: the game
+	 * works its steps out from that, then scales them so they turn through the arc.
+	 * Its steps are all as long, so a fraction of this is the same fraction of
+	 * formulaLength() (splitAtFraction).
+	 *
+	 * @param context the track, for how many steps the game builds the segment in
+	 * @param segment the segment
+	 * @return the length, m
+	 */
+	public static double drivenLength(TrackContext context, Segment segment)
+	{
+		double length = formulaLength(segment);
+		if (!(segment instanceof Curve) || !(length > 0))
+			return length;
+		Curve curve = (Curve) segment;
+		double rs = curve.getRadiusStart(), re = curve.getValidRadiusEnd();
+		int steps = segment.getValidSteps(context, length);
+		// (one step is an arc of the start's radius)
+		if (re == rs || steps < 1)
+			return length;
+		if (steps == 1)
+			return rs * curve.getArcRad();
+		double driven = stepLength(rs, (re - rs) / (steps - 1), curve.getArcRad(), length, steps, true) * steps;
+		return driven > 0 ? driven : length;
+	}
+
 	private int steps(Segment segment, double length)
 	{
 		return segment.getValidSteps(editorFrame, length);

@@ -157,6 +157,7 @@ public class TrackChecker
 		check(null, "border-widths", this::checkBorderWidths);
 		check(null, "sides-off-ground", this::checkSidesOffGround);
 		check(null, "flattened-sides", this::checkFlattenedSides);
+		check(null, "missing-barriers", this::checkMissingBarriers);
 		check(null, "profile", this::checkProfile);
 		check(properties("General"), "header", this::checkHeader);
 		check(properties("Georeference"), "georeference", this::checkGeoreference);
@@ -1957,7 +1958,7 @@ public class TrackChecker
 	{
 		for (Segment s : trackData.getSegments())
 		{
-			double length = utils.circuit.SegmentKind.length(s);
+			double length = utils.circuit.SegmentSplitter.drivenLength(trackContext, s);
 			if (length > 0 && length < SHORT_SEGMENT)
 				report.kind("segment-too-short").append("Segment " + s.getName() + ": only " + metres(length) + " long. A segment that short is left by"
 					+ " a split or a join gone wrong: the game builds it as one step with its ends nearly on top of each other, its widths and heights"
@@ -2369,7 +2370,7 @@ public class TrackChecker
 				double off = 0, offGround = 0;
 				boolean wide = false, zipped = false;
 				for (int k = 0; k < count; k++)
-					along[k + 1] = along[k] + Math.max(0, states[(s + k) % n].length);
+					along[k + 1] = along[k] + Math.max(0, utils.circuit.SegmentSplitter.drivenLength(trackContext, segments.get((s + k) % n)));
 				for (int k = 1; k < count; k++)
 				{
 					off = Math.max(off, Math.abs(a + (b - a) * along[k] / Math.max(along[count], 1e-9)));
@@ -2396,6 +2397,66 @@ public class TrackChecker
 					segment(segments.get(s), right ? "Right" : "Left"));
 			}
 		}
+	}
+
+	/**
+	 * CSR, experimental: where barriers need to be added for Import features to fit the
+	 * sides: the whole track when no side has a barrier; else two parts of the track beside each other for a long way (more than
+	 * Zipper.TOO_LONG, out and back) with no barrier between them, which the import would
+	 * take for a hairpin and gives up on. Only on a track whose barriers were imported
+	 * (FeaturesImport.drawnBarriers). A side with an invisible barrier has none here, as
+	 * the import gives that to each side it finds no barrier for, unless it's along one
+	 * drawn in the 2D view.
+	 */
+	private void checkMissingBarriers()
+	{
+		if (!trackContext.getVariableBorderWidth() || trackData.getSegments().size() < 3)
+			return;
+		java.util.List<double[]> found;
+		try
+		{
+			java.util.List<utils.circuit.BarrierSides.Line> drawn = utils.geo.FeaturesImport.drawnBarriers(trackContext);
+			if (drawn == null)
+				return;
+			if (drawn.isEmpty() && noBarriers())
+			{
+				report.kind("no-barriers").append("Barriers need to be added: the import found none beside the track, so every side has an invisible barrier or none, and"
+					+ " Import features doesn't fit the hairpins' sides to each other without any. Draw barriers in the 2D view, with OpenStreetMap's barriers shown (Set barrier"
+					+ " type makes one a wall or a fence, otherwise it's invisible), then import the features again.\n", NONE);
+				return;
+			}
+			found = utils.circuit.Zipper.withoutBarriers(trackContext, drawn);
+		}
+		catch (RuntimeException e)
+		{
+			// (a track whose shape can't be worked out: the other checks say what's wrong with it)
+			return;
+		}
+		for (double[] f : found)
+		{
+			boolean right = f[0] == 1;
+			Segment first = trackData.getSegments().get((int) f[3]), last = trackData.getSegments().get((int) f[4]);
+			report.kind("barriers-missing").append("Segments " + first.getName() + " to " + last.getName() + ": barriers need to be added on the " + (right ? "right" : "left")
+				+ String.format(java.util.Locale.US, ". From %.2f to %.2f km along the lap two parts of the track run beside each other with no barrier between them"
+					+ " (the import found none there), and over more than %.0f m Import features can't fit their sides to each other, so it leaves them as they are but at any hairpins there.",
+					f[1] / 1000, f[2] / 1000, utils.circuit.Zipper.TOO_LONG)
+				+ " Draw barriers between them in the 2D view, with OpenStreetMap's barriers shown (Set barrier type makes one a wall or a fence, otherwise it's invisible),"
+				+ " then import the features again.\n", segment(first, right ? "Right" : "Left"));
+		}
+	}
+
+	/** @return whether no side of the track has a barrier you can see */
+	private boolean noBarriers()
+	{
+		for (Segment segment : trackData.getSegments())
+			for (boolean right : new boolean[] { false, true })
+			{
+				utils.circuit.GameSides.State state = utils.circuit.GameSides.of(segment, right, trackContext);
+				if (state.barrierStyle != null && !state.barrierStyle.equals("no barrier") && !state.barrierStyle.equals(utils.circuit.GameSides.INVISIBLE)
+					&& state.barrierHeight > 0)
+					return false;
+			}
+		return true;
 	}
 
 	/**

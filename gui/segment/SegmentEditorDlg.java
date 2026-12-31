@@ -1436,7 +1436,7 @@ public final class SegmentEditorDlg extends JDialog implements SliderListener
 				this.getRadiusEndSlider().setEnabled(true);
 				this.getArcSlider().setEnabled(true);
 				this.getLengthSlider().setEnabled(false);
-				this.getLengthSlider().setValue(curve.getLength());
+				this.getLengthSlider().setValue(utils.circuit.SegmentSplitter.drivenLength(editorFrame, curve));
 				getGroupButton().setEnabled(true);
 				getGroupButton().setSelected(curve.getType());
 
@@ -1761,9 +1761,9 @@ public final class SegmentEditorDlg extends JDialog implements SliderListener
 			e.printStackTrace();
 		}
 		keepBarriers();
-		double length = shape.getLength();
+		double length = utils.circuit.SegmentSplitter.drivenLength(editorFrame, shape);
 		view.redrawCircuit();
-		double newLength = shape.getLength();
+		double newLength = utils.circuit.SegmentSplitter.drivenLength(editorFrame, shape);
 		if (length != newLength)
 		{
 			getLengthSlider().setValue(newLength);

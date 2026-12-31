@@ -3198,7 +3198,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 		showOsmMarkingsItem = new JCheckBoxMenuItem("Show OpenStreetMap markings", showOsmMarkings);
 		showOsmMarkingsItem.setToolTipText("<html>The lines OpenStreetMap has painted on the ground (motorsport=marking), in their colour (white when none is mapped)<br>"
 			+ "with a dark edge: the pit lane's lines and where the boxes start, grid boxes, the start line (chequered in black and white).<br>"
-			+ "They're only shown: they aren't part of the track.<br>"
+			+ "They're only shown: they aren't part of the track. Right-click one for its colour, length and tags.<br>"
 			+ "From Import features' download, " + utils.SourceFolder.NAME + "/" + OsmFeaturesDialog.SAVED
 			+ " in the track's folder (a download from before has only those with a colour: Download again).</html>");
 		showOsmMarkingsItem.addActionListener(e -> {

@@ -1774,6 +1774,8 @@ public final class Barriers
 		/** whether it's chequered (stroke=chequered) */
 		public final boolean	chequered;
 		public final double[]	lat, lon;
+		/** its tags, as OpenStreetMap has them */
+		public final Map<String, String>	tags	= new java.util.TreeMap<String, String>();
 
 		Marking(long id, String colour, boolean chequered, double[] lat, double[] lon)
 		{
@@ -1813,7 +1815,9 @@ public final class Barriers
 				lat[i] = Json.number(geometry.get(i), "lat");
 				lon[i] = Json.number(geometry.get(i), "lon");
 			}
-			markings.add(new Marking((long) Json.number(element, "id"), Json.string(tags, "colour"), "chequered".equals(Json.string(tags, "stroke")), lat, lon));
+			Marking marking = new Marking((long) Json.number(element, "id"), Json.string(tags, "colour"), "chequered".equals(Json.string(tags, "stroke")), lat, lon);
+			copyTags(marking.tags, tags);
+			markings.add(marking);
 		}
 		return markings;
 	}

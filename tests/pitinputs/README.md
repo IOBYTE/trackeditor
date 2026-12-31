@@ -22,8 +22,9 @@ checker's oval, with made-up pits in place of a download, adds them, and fails w
 - without pit buildings, or with one too short for a pit, the pits aren't where the
   pit lane runs beside the track;
 - an entry in a spiral, which can't be split just anywhere, isn't put at the spiral's
-  nearer end, or places aren't right past a spiral (longer by its formula, as the
-  generator measures it, than the game drives it);
+  nearer end, or places aren't right past a spiral: the pit generator measures it as
+  the game drives it, not by its formula's length, which is longer;
+- Fit the Lane doesn't split a spiral at the step nearest where it's asked to;
 - it doesn't say why pits can't be added: no lane beside the track, the pits, the
   entry or the exit detached or made up, longer than the lap, no room for a pit, or a
   surface the track can't use.

@@ -111,17 +111,18 @@ public class PitGenerator
 	}
 
 	/**
-	 * Where each segment starts.
+	 * Where each segment starts, as a car drives it (SegmentSplitter.drivenLength).
 	 *
-	 * @param data the segments
+	 * @param context the track
 	 * @return where each segment starts along the track from the start line, and at
 	 *         the end the track's length
 	 */
-	public static double[] positions(SegmentVector data)
+	public static double[] positions(TrackContext context)
 	{
+		SegmentVector data = context.getTrackData().getSegments();
 		double[] pos = new double[data.size() + 1];
 		for (int i = 0; i < data.size(); i++)
-			pos[i + 1] = pos[i] + SegmentSplitter.formulaLength(data.get(i));
+			pos[i + 1] = pos[i] + SegmentSplitter.drivenLength(context, data.get(i));
 		return pos;
 	}
 
@@ -153,7 +154,7 @@ public class PitGenerator
 		SegmentVector data = context.getTrackData().getSegments();
 		double entryLength = 120, offset = Double.NaN, pitsLength = 300, buildingsOffset = 15, exitLength = 120;
 		int count = 10;
-		double[] pos = positions(data);
+		double[] pos = positions(context);
 		double trackLength = pos[data.size()];
 		int start = indexOf(data, pits.getStart()), end = indexOf(data, pits.getEnd());
 		if (trackLength > 0 && start >= 0 && end >= 0)
@@ -223,7 +224,7 @@ public class PitGenerator
 	{
 		SegmentVector data = context.getTrackData().getSegments();
 		int n = data.size();
-		double[] pos = positions(data);
+		double[] pos = positions(context);
 		for (int i = 0; i <= n; i++)
 			if (Math.abs(pos[i] - at) < 0.01)
 				return new String[] { null, null };
@@ -261,7 +262,7 @@ public class PitGenerator
 		if (piece2 == null)
 			return new String[] { null, String.format("%s couldn't be split %s m from its start: %s", name, meters(at - pos[i]),
 				splitter.getProblem()) };
-		double actual = pos[i] + SegmentSplitter.formulaLength(segment);
+		double actual = pos[i] + SegmentSplitter.drivenLength(context, segment);
 		if (Math.abs(actual - at) >= 0.01)
 			return new String[] { null, String.format("%s is a spiral, which the game builds in steps, so it can only be split "
 				+ "where a step ends: %s m from where it's needed. Change the lengths so the pits' segments start elsewhere", name,
@@ -281,7 +282,7 @@ public class PitGenerator
 	{
 		SegmentVector data = context.getTrackData().getSegments();
 		int n = data.size();
-		double[] pos = positions(data);
+		double[] pos = positions(context);
 		for (int i = 0; i < n; i++)
 		{
 			double boundary = starts ? pos[i] : pos[i + 1];
@@ -361,7 +362,7 @@ public class PitGenerator
 			if (now != null && now.endsOnStopSegment() && now.stopSteps > 1)
 			{
 				Segment stop = data.getSegmentFromName(now.stopName);
-				double length = stop == null ? 0 : SegmentSplitter.formulaLength(stop);
+				double length = stop == null ? 0 : SegmentSplitter.drivenLength(context, stop);
 				SegmentSplitter splitter = new SegmentSplitter(context);
 				Segment piece2 = stop == null || !(length > 0) ? null : splitter.splitAtFraction(stop, now.stopStepLength / length);
 				if (piece2 == null)
@@ -498,13 +499,13 @@ public class PitGenerator
 	 * @param to the outer edge's width at the end, m
 	 * @param border the border's width, m: NaN for none
 	 */
-	private static void taper(List<Segment> segments, boolean left, double from, double to, double border)
+	private void taper(List<Segment> segments, boolean left, double from, double to, double border)
 	{
 		if (Double.isNaN(border))
 			border = 0;
 		double total = 0;
 		for (Segment segment : segments)
-			total += SegmentSplitter.formulaLength(segment);
+			total += SegmentSplitter.drivenLength(context, segment);
 		if (!(total > 0))
 			return;
 		double along = 0;
@@ -512,7 +513,7 @@ public class PitGenerator
 		{
 			SegmentSide side = left ? segment.getLeft() : segment.getRight();
 			double startWidth = from + (to - from) * along / total - border;
-			along += SegmentSplitter.formulaLength(segment);
+			along += SegmentSplitter.drivenLength(context, segment);
 			double endWidth = from + (to - from) * along / total - border;
 			side.setSideStartWidth(Math.max(0, startWidth));
 			side.setSideEndWidth(Math.max(0, endWidth));
@@ -533,14 +534,14 @@ public class PitGenerator
 	 * @param sideFrom the side's width at the start, m: NaN for 0
 	 * @param sideTo the side's width at the end, m
 	 */
-	private static void taperBorder(List<Segment> segments, boolean left, double borderFrom, double borderTo,
+	private void taperBorder(List<Segment> segments, boolean left, double borderFrom, double borderTo,
 		double sideFrom, double sideTo)
 	{
 		borderFrom = Double.isNaN(borderFrom) ? 0 : borderFrom;
 		sideFrom = Double.isNaN(sideFrom) ? 0 : sideFrom;
 		double total = 0;
 		for (Segment segment : segments)
-			total += SegmentSplitter.formulaLength(segment);
+			total += SegmentSplitter.drivenLength(context, segment);
 		if (!(total > 0))
 			return;
 		double along = 0;
@@ -548,7 +549,7 @@ public class PitGenerator
 		{
 			SegmentSide side = left ? segment.getLeft() : segment.getRight();
 			double start = along / total;
-			along += SegmentSplitter.formulaLength(segment);
+			along += SegmentSplitter.drivenLength(context, segment);
 			double end = along / total;
 			side.setBorderStartWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * start));
 			side.setBorderEndWidth(Math.max(0, borderFrom + (borderTo - borderFrom) * end));
@@ -1016,7 +1017,7 @@ public class PitGenerator
 			return neighbors;
 		if (lengths != null)
 		{
-			double[] pos = positions(data);
+			double[] pos = positions(context);
 			double trackLength = pos[n];
 			double entry = lengths.entryLength;
 			double pitsLength = lengths.pitsLength;

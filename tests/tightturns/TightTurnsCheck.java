@@ -58,6 +58,8 @@ public class TightTurnsCheck
 			TightTurnBlend.imported(t, 300, null, () -> shapes(t), changed);
 			check(worst(t, 0) < 0.0005 && changed[0] > 0, game + ", 300 m: no step left where the ramps meet", worst(t, 0) + " m");
 		}
+		spirals(30);
+		spirals(55);
 		// not asked for
 		LoadedTrack none = track(GameType.SPEED_DREAMS, 0);
 		String was = sides(none);
@@ -163,6 +165,59 @@ public class TightTurnsCheck
 		for (int i = 0; i < built.length && apart < 1e9; i++)
 			apart = Math.max(apart, Math.abs(carried[i] - 1.01 * built[i]));
 		check(both[0] == 4 && both[1] == 4 && apart < 0.02, what + "an import's, the pieces' starts along its data with them", String.format(Locale.US, "%.4f m", apart));
+	}
+
+	/**
+	 * Spirals into and out of a hairpin, much longer by the game's formula than along the
+	 * road: checks how far along the road the ramps go.
+	 */
+	private static void spirals(double length) throws Exception
+	{
+		String what = String.format(Locale.US, "spirals, %.0f m: ", length);
+		LoadedTrack t = track(GameType.SPEED_DREAMS, 0);
+		SegmentVector segments = t.getTrackData().getSegments();
+		// the hairpin, a spiral either side of it
+		for (int way = 0; way < 2; way++)
+		{
+			Curve c = new Curve();
+			c.setType("lft");
+			c.setRadiusStart(way == 0 ? 600 : 40);
+			c.setRadiusEnd(way == 0 ? 40 : 600);
+			c.setArcDeg(60);
+			c.setName("spiral " + (way + 1));
+			segments.insertElementAt(c, way == 0 ? 1 : 3);
+		}
+		Curve hairpin = (Curve) segments.get(2);
+		double inside = GameSides.of(hairpin, false, t).sideStartWidth;
+		for (Segment s : segments)
+			if (s != hairpin && s != segments.get(5))
+			{
+				s.getLeft().setSideStartWidth(SIDE);
+				s.getLeft().setSideEndWidth(SIDE);
+			}
+		hairpin.getLeft().setSideStartWidth(inside);
+		hairpin.getLeft().setSideEndWidth(inside);
+		shapes(t);
+		double[] starts = BarrierSides.segmentStarts(segments);
+		check(segments.get(1).getFormulaLength() > 1.5 * (starts[2] - starts[1]), what + "a spiral is much longer by its formula than along the road",
+			String.format(Locale.US, "%.1f and %.1f m", segments.get(1).getFormulaLength(), starts[2] - starts[1]));
+		double step = (starts[2] - starts[1]) / segments.get(1).nbSteps;
+		int[] changed = new int[2];
+		TightTurnBlend.imported(t, length, null, () -> shapes(t), changed);
+		shapes(t);
+		starts = BarrierSides.segmentStarts(segments);
+		int h = segments.indexOf(hairpin);
+		// how far along the road from the hairpin the side is first as wide as it was, each way
+		double before = 1e9, after = 1e9;
+		for (int s = h - 1; s >= 0 && before == 1e9; s--)
+			if (GameSides.of(segments.get(s), false, t).sideStartWidth >= SIDE - 0.001)
+				before = starts[h] - starts[s];
+		for (int s = h + 1; s < segments.size() && after == 1e9; s++)
+			if (GameSides.of(segments.get(s), false, t).sideEndWidth >= SIDE - 0.001)
+				after = starts[s + 1] - starts[h + 1];
+		check(Math.abs(before - length) <= step / 2 + 0.1 && Math.abs(after - length) <= step / 2 + 0.1, what + "the ramps are that long along the road, to the nearest step",
+			String.format(Locale.US, "%.2f and %.2f m", before, after));
+		check(worst(t, 0) < 0.0005, what + "no step left", String.format(Locale.US, "%.3f m", worst(t, 0)));
 	}
 
 	/** @return the most the edge on a hand (0 the left) steps out or in from one segment to the next, m */

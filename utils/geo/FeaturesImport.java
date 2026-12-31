@@ -3093,6 +3093,44 @@ public final class FeaturesImport
 	}
 
 	/**
+	 * Whether an import of the barriers kept them with the track (SAVED in its source
+	 * folder), and the invisible barriers drawn with them since, for the track checker
+	 * (where barriers need to be added: Zipper.withoutBarriers).
+	 *
+	 * @param context the track
+	 * @return the ones drawn in the 2D view (InvisibleBarriers' yours), in the
+	 *         editor's frame; null when no barriers were imported, or the track isn't
+	 *         placed on the earth (its Georeference)
+	 */
+	public static List<BarrierSides.Line> drawnBarriers(TrackContext context)
+	{
+		Georeference geo = context.getTrackData().getGeoreference();
+		if (Double.isNaN(geo.getLatitude()) || Double.isNaN(geo.getLongitude()) || Double.isNaN(geo.getHeading()))
+			return null;
+		FeaturesImport features = new FeaturesImport(context, null, new Settings(context));
+		if (features.savedFile() == null || !features.savedFile().isFile())
+			return null;
+		InvisibleBarriers kept;
+		try
+		{
+			kept = InvisibleBarriers.read(features.invisibleFile());
+		}
+		catch (IOException e)
+		{
+			kept = new InvisibleBarriers();
+		}
+		List<BarrierSides.Line> lines = new ArrayList<BarrierSides.Line>();
+		for (InvisibleBarriers.Line line : kept.yours())
+		{
+			double[][] points = new double[line.lat.length][];
+			for (int i = 0; i < points.length; i++)
+				points[i] = features.frame.xy(line.lat[i], line.lon[i]);
+			lines.add(new BarrierSides.Line(BarrierSides.gapStyle(context), BarrierSides.INVISIBLE_KIND, Double.NaN, points));
+		}
+		return lines;
+	}
+
+	/**
 	 * The kept files keptGround read last: the ground's heights along the barriers,
 	 * and the barriers' download's barriers and structures (what ground works the
 	 * ground out from), and which files they were. Check reads them after each stage
@@ -3939,6 +3977,14 @@ public final class FeaturesImport
 					unfinished.add("the hairpin " + hand(f[0]) + " " + stretch(f[1], f[2])
 						+ " isn't zipped: no zipper fits it, or it still needed segments split after " + ZIP_ROUNDS
 						+ " rounds; its sides are as matched to the barriers, and may overlap");
+				if (zip.noBarriers)
+					unfinished.add("no side of the track follows a barrier, so no hairpin's sides are zipped; barriers need to be added (draw them in the 2D view"
+						+ " with OpenStreetMap's barriers, then import the features again)");
+				for (double[] f : zip.tooLong)
+					unfinished.add("the sides " + hand(f[0]) + " " + stretch(f[1], f[2]) + " aren't zipped: two parts of the track run beside each other there for "
+						+ String.format(Locale.US, "%.0f m", f[2] - f[1]) + " with no barrier between them, too long to be a hairpin (more than "
+						+ String.format(Locale.US, "%.0f m", utils.circuit.Zipper.TOO_LONG) + "); barriers need to be added between them (draw them in the 2D view with OpenStreetMap's"
+						+ " barriers, then import the features again); its sides are as matched to the barriers, and may overlap");
 				for (double[] r : zip.needingCuts())
 					unfinished.add("the zipper " + hand(r[0]) + " " + stretch(r[1], r[2]) + " is left out: it still needed segments split after "
 						+ ZIP_ROUNDS + " rounds; its sides are as matched to the barriers, and may overlap");

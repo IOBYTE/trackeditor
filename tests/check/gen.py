@@ -132,6 +132,27 @@ def kept_ground(ground=-2):
         '{"lat": %.7f, "lon": %.7f}' % p for p in wall)
     return {'oval/source/osm_elevations.json': heights, 'oval/source/osm_barriers.json': barriers}
 
+def long_oval(straights=300, right='invisible', left='wall'):
+    """an oval of two straights 40 m apart, their right sides on the inside: with a wall, or an invisible barrier as an
+    import gives a side it finds no barrier for"""
+    one = lambda which, style: side(which, barrier=None if style == 'wall' else [num('width', 0, 'm'), num('height', 0, 'm'), text('style', style)])
+    sides = lambda: {'left': one('Left', left), 'right': one('Right', right)}
+    return [straight('front', straights, **sides()), curve('turn 1', radius=20, **sides()), straight('back', straights, **sides()),
+        curve('turn 2', radius=20, **sides())]
+
+def imported_barriers(drawn=False):
+    """an import's kept barriers (one far away), and with drawn an invisible one drawn in the 2D view all along the middle
+    of long_oval, between its straights"""
+    import math
+    ky = 6378137 * math.pi / 180
+    kx = ky * math.cos(math.radians(30))
+    files = {'oval/source/osm_barriers.json': '{"elements": [{"type": "way", "id": 1, "tags": {"barrier": "wall"}, "geometry": ['
+        '{"lat": 30.01, "lon": -97}, {"lat": 30.01, "lon": -96.99}]}]}\n'}
+    if drawn:
+        files['oval/source/invisible_barriers.json'] = '{"lines": [{"by": "you", "lat": [%.8f, %.8f], "lon": [%.8f, %.8f]}], "removed": []}\n' % (
+            30 - 20 / ky, 30 - 20 / ky, -97 - 15 / kx, -97 + 315 / kx)
+    return files
+
 def oval(front=None, turn1=None, back=None, turn2=None):
     return [front or straight('front'), turn1 or curve('turn 1'), back or straight('back'), turn2 or curve('turn 2')]
 
@@ -306,6 +327,18 @@ CASES = [
         straight('front b', 20, left=raised_side('Left')), straight('front c', 40, left=raised_side('Left', 0, -2)),
         curve('turn 1', left=raised_side('Left', -2, -2)), straight('back', left=raised_side('Left', -2, -2)), curve('turn 2', left=raised_side('Left', -2, -2))],
         root_extra=[GEO]), {'top': kept_ground(0)}),
+    # CSR, experimental: an imported track out and back 40 m apart, 726 m round, with no barrier between the two: too long
+    # for the import to zip as a hairpin, so barriers need to be added
+    ('barriers-missing-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(), root_extra=[GEO]), {'top': imported_barriers()}),
+    # one drawn between them in the 2D view; walls there; a lap short enough to be zipped (366 m); no import: not reported
+    ('barriers-missing-drawn-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(), root_extra=[GEO]), {'top': imported_barriers(drawn=True)}),
+    ('barriers-missing-walls-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(right='wall'), root_extra=[GEO]), {'top': imported_barriers()}),
+    ('barriers-missing-short-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(120), root_extra=[GEO]), {'top': imported_barriers()}),
+    ('barriers-missing-not-imported-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(), root_extra=[GEO])),
+    # no barriers at all: said once for the track, however short
+    ('barriers-none-csr', '--game csr --experimental oval/oval.xml', track('oval', long_oval(120, left='invisible'), root_extra=[GEO]), {'top': imported_barriers()}),
+    # without the experimental preference the import zips nothing: not reported
+    ('barriers-missing-not-experimental-csr', '--game csr oval/oval.xml', track('oval', long_oval(), root_extra=[GEO]), {'top': imported_barriers()}),
     # CSR builds a track in doubles when its header asks for it: saving keeps it with the experimental preference on
     ('loader-precision-csr', '--game csr --experimental --show saving oval/oval.xml', track('oval', header_extra=[text('loader precision', 'double')])),
     # and without it: the game builds the track with it, so saving keeps it whenever a track has it

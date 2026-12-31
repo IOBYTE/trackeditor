@@ -17,8 +17,9 @@ import utils.circuit.Pits;
 
 /**
  * The way through the pits for the 3D view's drive (CameraPlayer): off the road's
- * edge along the pit entry, down the pit lane's fast lane (between the pit wall and
- * where the cars stop) and back on along the exit; and the pit lane's speed limit,
+ * edge into the pit entry's lane as soon as that's wide enough, along it, down the pit
+ * lane's fast lane (between the pit wall and where the cars stop) and back on at the
+ * exit's lane's end, not across the grass between the road and the lane; and the pit lane's speed limit,
  * which the games have from the pit start to the pit end.
  */
 final class PitDrive
@@ -31,11 +32,13 @@ final class PitDrive
 	private static final double	HALF_CAR	= 1.3;
 	/** about how far apart the path's places are, m */
 	private static final double	STEP		= 2;
-	/** how long the way over into the lane and back is where the entry or the exit is shorter, m */
+	/** how long the way over into the lane and back is, m: from where the lane is wide enough for a car, on into the pits where the entry or the exit is shorter */
 	private static final double	RAMP		= 60;
 	/** how long the way over from the road's edge at its ends is, where a wall is there already, m */
 	private static final double	OPENING		= 30;
-	/** how fast the path goes across at most to get past a wall's end, m per m */
+	/** how wide a strip of grass beside the road's edge is where the path has to be past it, m: a narrower one is where the lane leaves the road */
+	private static final double	STRIP		= 0.5;
+	/** how fast the path goes across at most to get past a wall's or a grass strip's end, m per m */
 	private static final double	SWERVE		= 0.15;
 	/** how far either way the path is smoothed, in its places */
 	private static final int	SMOOTH		= 5;
@@ -96,27 +99,42 @@ final class PitDrive
 		double pitWidth = pits.getValidWidth();
 		int n = (int) Math.ceil(exit / STEP) + 1;
 		step = exit / (n - 1);
-		// the ways in and out: the entry and the exit, some of the pits where those are short
-		double in = Math.max(start, Math.min(RAMP, exit / 4)), off = Math.max(exit - end, Math.min(RAMP, exit / 4)), fast = Double.POSITIVE_INFINITY;
+		double fast = Double.POSITIVE_INFINITY;
 		double[] least = new double[n], most = new double[n], wanted = new double[n];
+		// the ways in and out: from where the lane is first wide enough for a car, and to where it last is
+		double ramp = Math.min(RAMP, exit / 4), in = start, off = end;
+		for (int i = 0; i < n && i * step < start; i++)
+			if (fits(i * step))
+			{
+				in = i * step;
+				break;
+			}
+		for (int i = n - 1; i >= 0 && i * step > end; i--)
+			if (fits(i * step))
+			{
+				off = i * step;
+				break;
+			}
+		in = Math.min(in, Math.max(0, start - ramp));
+		off = Math.max(off, Math.min(exit, end + ramp));
 		for (int i = 0; i < n; i++)
 		{
 			double[] lane = lane(i * step);
 			least[i] = lane[0];
 			most[i] = lane[1];
 			// the fast lane: beside where cars stop, when that leaves enough of the lane to drive in
-			double at = i * step, inner = Math.max(0, lane[0]);
+			double at = i * step, inner = Math.max(0, lane[2]);
 			double outer = Math.max(Math.min(lane[1], inner + 2), at >= start && at <= end ? lane[1] - pitWidth : Math.min(lane[1], fast));
 			if (at >= start && at <= end)
 				fast = outer;
 			double middle = (inner + outer) / 2;
-			// along the entry and exit from the road's edge to the lane, evenly but for its ends
-			double part = at < in ? at / in : at > exit - off ? (exit - at) / off : 1;
+			// over from the road's edge to the lane and back, evenly but for its ends
+			double part = Math.min((at - in) / ramp, (off - at) / ramp);
 			part = Math.max(0, Math.min(1, part));
 			part = part * part * (3 - 2 * part);
 			wanted[i] = -HALF_CAR + (middle + HALF_CAR) * part;
 		}
-		// over before a wall starts and until it ends, not round its ends in a step
+		// over before a wall or a strip of grass starts and until it ends, not round its ends in a step
 		for (int i = 1; i < n; i++)
 		{
 			least[i] = Math.max(least[i], Math.min(most[i], least[i - 1] - SWERVE * step));
@@ -174,7 +192,9 @@ final class PitDrive
 	 * How far outside the road's edge a car can be somewhere along the pits.
 	 *
 	 * @param at how far after the entry's start, m
-	 * @return the least (less than 0: on the road; past the pit wall where there's one) and the most, m
+	 * @return the least (less than 0: on the road; past the pit wall or the grass between
+	 *         the road and the lane where there's one) and the most, m, and the least in
+	 *         the lane itself (past the border)
 	 */
 	private double[] lane(double at)
 	{
@@ -182,13 +202,49 @@ final class PitDrive
 		float along = along(seg, at);
 		Seg inner = right ? seg.rside : seg.lside, outer = inner == null ? null : right ? inner.rside : inner.lside;
 		if (inner == null || inner == seg)
-			return new double[] { -HALF_CAR, -HALF_CAR };
+			return new double[] { -HALF_CAR, -HALF_CAR, -HALF_CAR };
 		double border = outer != null ? GameTrack.width(inner, along) : 0, side = GameTrack.width(outer != null ? outer : inner, along);
-		double least = -HALF_CAR, most = border + side - HALF_CAR;
+		double least = -HALF_CAR, most = border + side - HALF_CAR, lane = Math.min(border + HALF_CAR, most);
 		if (outer != null && walled(inner))
 			// a wall between the road and the lane
 			least = border + HALF_CAR;
-		return most < least ? new double[] { (least + most) / 2, (least + most) / 2 } : new double[] { least, most };
+		else if (outer != null && paved(outer) && !paved(inner))
+		{
+			// the lane past a strip of grass
+			if (border > STRIP)
+				least = border + HALF_CAR;
+		}
+		else if (outer != null && paved(inner) && !paved(outer))
+		{
+			// all the lane there is is the border: not out on the grass past it
+			most = Math.max(least, border - HALF_CAR);
+			lane = Math.min(HALF_CAR, most);
+		}
+		if (most < least)
+			least = most = (least + most) / 2;
+		return new double[] { least, most, Math.max(least, Math.min(most, lane)) };
+	}
+
+	/**
+	 * @param at how far after the entry's start, m
+	 * @return whether the lane beside the road there, past the border, is wide enough for a car
+	 */
+	private boolean fits(double at)
+	{
+		Seg seg = track.segAt((entry + at) % total);
+		Seg inner = right ? seg.rside : seg.lside, outer = inner == null ? null : right ? inner.rside : inner.lside;
+		Seg lane = outer != null && (paved(outer) || !paved(inner)) ? outer : inner;
+		return lane != null && lane != seg && GameTrack.width(lane, along(seg, at)) >= 2 * HALF_CAR;
+	}
+
+	/** @return whether a border's or a side's surface is one to drive on: a road's (its lines and curbs too), not grass, sand or gravel */
+	private static boolean paved(Seg seg)
+	{
+		String name = seg.surface == null ? "" : seg.surface.toLowerCase(Locale.ROOT);
+		for (String kind : new String[] { "asphalt", "tarmac", "concrete", "road", "curb" })
+			if (name.contains(kind))
+				return true;
+		return false;
 	}
 
 	/** @return whether a border is a wall or a fence, or has one of those across it (CSR's strips) */

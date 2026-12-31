@@ -904,7 +904,7 @@ public final class PitProperties extends PropertyPanel
 		int n = data.size();
 		double[] pos = new double[n + 1];
 		for (int i = 0; i < n; i++)
-			pos[i + 1] = pos[i] + utils.circuit.SegmentSplitter.formulaLength(data.get(i));
+			pos[i + 1] = pos[i] + utils.circuit.SegmentSplitter.drivenLength(getEditorFrame(), data.get(i));
 		double trackLength = pos[n];
 		Segment first = data.getSegmentFromName(layout.firstName);
 		if (first == null)
@@ -1095,7 +1095,7 @@ public final class PitProperties extends PropertyPanel
 			if (now != null && now.endsOnStopSegment() && now.stopSteps > 1)
 			{
 				Segment stop = data.getSegmentFromName(now.stopName);
-				double length = stop == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(stop);
+				double length = stop == null ? 0 : utils.circuit.SegmentSplitter.drivenLength(getEditorFrame(), stop);
 				utils.circuit.SegmentSplitter splitter = new utils.circuit.SegmentSplitter(getEditorFrame());
 				Segment piece2 = stop == null || !(length > 0) ? null : splitter.splitAtFraction(stop, now.stopStepLength / length);
 				if (piece2 == null)
@@ -1127,7 +1127,7 @@ public final class PitProperties extends PropertyPanel
 		String problem = after == null ? "the pits are gone" : after.endProblem() != null ? after.endProblem() : after.lineProblem();
 		if (problem != null)
 		{
-			double at = segment == null ? 0 : utils.circuit.SegmentSplitter.formulaLength(segment);
+			double at = segment == null ? 0 : utils.circuit.SegmentSplitter.drivenLength(getEditorFrame(), segment);
 			undo.undo();
 			getEditorFrame().documentIsModified = wasModified;
 			refillFields();
@@ -1509,7 +1509,7 @@ public final class PitProperties extends PropertyPanel
 	private void doGenerateFromLengths()
 	{
 		boolean torcs = !getEditorFrame().getGameType().hasPitOptions();
-		double trackLength = PitGenerator.positions(getEditorFrame().getTrackData().getSegments())[getEditorFrame().getTrackData().getSegments().size()];
+		double trackLength = PitGenerator.positions(getEditorFrame())[getEditorFrame().getTrackData().getSegments().size()];
 		if (!(trackLength > 0))
 			return;
 		PitLengths.Positions lengths = readLengths(torcs, trackLength);
