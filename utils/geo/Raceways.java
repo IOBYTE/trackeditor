@@ -155,6 +155,8 @@ public final class Raceways
 		public final double		width;
 		/** OpenStreetMap's way id, 0 when it isn't known */
 		public long				id;
+		/** of a piece of a way that's a whole lap (it meets itself, or is closed and the longest by far): that way (see RacewayLoop.pieces), else null */
+		Way						round;
 		/** whether its tags or name make it a pit lane (see pitLane): it isn't part of the lap */
 		public boolean			pitLane;
 		/** whether it's an area (area=yes, the older way to map a surface: see parseAreaOutlines), not a center line */
@@ -761,6 +763,11 @@ public final class Raceways
 				for (int i = 0; i < w.lat.length; i++)
 					if (own.add(key(w, i)))
 						count(nodes, key(w, i));
+				// an end that meets its own way part of the way along is joined: a whole lap
+				// in one way (Brasilia's), its last points a piece of another layout
+				for (int e : new int[] { 0, w.lat.length - 1 })
+					if (meetsItself(w, e))
+						count(nodes, key(w, e));
 			}
 			List<Way> joined = new ArrayList<Way>();
 			for (Way w : ways)
@@ -772,6 +779,16 @@ public final class Raceways
 			}
 			return joined;
 		}
+	}
+
+	/** @return whether a way's end (its first point's index or its last's) is a point of its own part of the way along */
+	static boolean meetsItself(Way w, int end)
+	{
+		String k = key(w, end);
+		for (int i = 1; i < w.lat.length - 1; i++)
+			if (key(w, i).equals(k))
+				return true;
+		return false;
 	}
 
 	/**

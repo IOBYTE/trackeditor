@@ -1773,7 +1773,21 @@ public final class Zipper
 		// over the other's. The leg whose lines point at the innermost corner kept as they
 		// are; the other's out to the edge of those, no further and no shorter, so the
 		// legs meet on one edge (Austin's first turn)
-		meetNose(run, tip, inner, first, last);
+		// (and first, the nose zipped as the seam is, on from its innermost corner: with
+		// every corner shared or on the seam there's nothing over anything, and no hole)
+		int na = nearestIndex(run, inner.a), nb = nearestIndex(run, inner.b);
+		Nose zip = na < 0 || nb <= na || !locked[na] || !locked[nb] ? null : Nose.zip(run.subList(na, nb + 1), w[na], w[nb], !result.noCuts);
+		if (zip != null && !zip.cutsAt.isEmpty())
+		{
+			result.cuts.addAll(zip.cutsAt);
+			note(result, hand, lo, hi, "round the nose, %s: %s", count(zip.cutsAt.size(), "cut"), places(zip.cutsAt));
+			return true;
+		}
+		if (zip != null)
+			for (int k = na + 1; k < nb; k++)
+				tip[k] = zip.widths[k - na];
+		else
+			meetNose(run, tip, inner, first, last);
 		for (int k = 0; k < n; k++)
 		{
 			if (Double.isNaN(tip[k]))
@@ -1784,6 +1798,307 @@ public final class Zipper
 		}
 		capLocked(run, w, locked);
 		return false;
+	}
+
+	/** how many lines one after another on a leg may end on the seam between two corners, not at one */
+	private static final int	NOSE_SKIP		= 6;
+	/** a nose of more lines than this isn't zipped so */
+	private static final int	NOSE_LINES		= 200;
+	/** a line passing a fork's corner this near goes out to it, m */
+	private static final double	NOSE_THROUGH	= 0.005;
+	/** what a fork costs, in corners on the other leg's edge: at a line there, and at one to be cut */
+	private static final double	NOSE_FORK		= 0.5, NOSE_CUT = 3;
+	/** how far past where they cross two lines next to each other may go, m (at a curve's center) */
+	private static final double	NOSE_FOLD		= 0.03;
+
+	/**
+	 * Zips a hairpin's nose, from the innermost corner of its seam on round the tip:
+	 * pairs of lines one inside another, one on each leg, each pair ending where the two
+	 * meet; a line between two pairs ends on the seam between their corners. Where the
+	 * seam forks (a nose of two tight curves), a line between the legs goes out to the
+	 * fork's corner. When every side then is whole (not folded, turning the way the nose
+	 * does) they fill it, with nothing left and nothing twice. The way with the fewest
+	 * corners on the other leg's edge is taken.
+	 */
+	static final class Nose
+	{
+		/** the nose's lines in order, the first and the last ending at the innermost corner */
+		final List<ZLine>			lines;
+		private final int			size;
+		/** which way the nose turns: the sign of its area */
+		private final double		sign;
+		/** whether a fork may ask for a line that isn't there */
+		private final boolean		cuts;
+		/** where each two lines meet: x, y, how far out on each; null when they don't, or too far out */
+		private final double[][][]	at;
+		/** for each two that end where they meet, what the cheapest way on inside them costs, and the next: two lines, LAST, or FORK and the lines either side of the fork's */
+		private final double[][]	cost;
+		private final int[][][]		next;
+		private final ZLine[][]		fork;
+		/** how far out each line may go: to its curve's center, where it meets a line beside it (clipRun ends it there) */
+		private final double[]		most;
+		/** each line's width, m */
+		final double[]				widths;
+		/** where segments must be split for it first, m along the track (none: the widths are right) */
+		final List<Double>			cutsAt	= new ArrayList<Double>();
+
+		private static final int	LAST	= -2, FORK = -1;
+
+		/**
+		 * @param lines the nose's lines, in order
+		 * @param first how far out the first one's corner, the innermost one, is, m
+		 * @param last and the last one's, the same corner
+		 * @param cuts whether segments may be split for it
+		 * @return the nose zipped, null when there's no way to: with no line past its
+		 *         curve's center, or if there's none, those that are left for clipRun to end there
+		 */
+		static Nose zip(List<ZLine> lines, double first, double last, boolean cuts)
+		{
+			if (lines.size() < 2 || lines.size() > NOSE_LINES)
+				return null;
+			Nose nose = new Nose(lines, first, last, cuts, true);
+			if (nose.find())
+				return nose;
+			nose = new Nose(lines, first, last, cuts, false);
+			return nose.find() ? nose : null;
+		}
+
+		private Nose(List<ZLine> lines, double first, double last, boolean cuts, boolean strict)
+		{
+			this.lines = lines;
+			this.cuts = cuts;
+			size = lines.size();
+			widths = new double[size];
+			Arrays.fill(widths, Double.NaN);
+			cost = new double[size][size];
+			next = new int[size][size][];
+			fork = new ZLine[size][size];
+			at = new double[size][size][];
+			most = new double[size];
+			Arrays.fill(most, Double.POSITIVE_INFINITY);
+			for (int k = 0; strict && k + 1 < size; k++)
+			{
+				double[] x = meet(lines.get(k), lines.get(k + 1));
+				if (x == null || !(x[2] > TIP_SHORT) || !(x[3] > TIP_SHORT))
+					continue;
+				most[k] = Math.min(most[k], x[2] + NOSE_FOLD);
+				most[k + 1] = Math.min(most[k + 1], x[3] + NOSE_FOLD);
+			}
+			for (int a = 0; a < size; a++)
+				for (int b = a + 1; b < size; b++)
+				{
+					double[] x = meet(lines.get(a), lines.get(b));
+					at[a][b] = x != null && x[2] > 0 && x[3] > 0 && x[2] <= most[a] && x[3] <= most[b] ? x : null;
+				}
+			double[] c = corner(lines.get(0), first);
+			at[0][size - 1] = new double[] { c[0], c[1], first, last };
+			List<double[]> ring = new ArrayList<double[]>();
+			for (ZLine l : lines)
+				ring.add(l.base);
+			ring.add(c);
+			sign = Math.signum(signedArea(ring.toArray(new double[0][])));
+		}
+
+		/** Finds the cheapest way, from the lines at the tip out. @return whether there's one */
+		private boolean find()
+		{
+			if (sign == 0)
+				return false;
+			for (int apart = 1; apart < size; apart++)
+				for (int a = 0; a + apart < size; a++)
+				{
+					int b = a + apart;
+					cost[a][b] = Double.POSITIVE_INFINITY;
+					double[] x = at[a][b];
+					if (x == null)
+						continue;
+					double own = 0.05 * Math.abs(x[2] - x[3]);
+					int[] in = new int[2];
+					double c = inside(a, b, lines.get(a), lines.get(b), x, in);
+					if (c < Double.POSITIVE_INFINITY)
+					{
+						cost[a][b] = own + c;
+						next[a][b] = in.clone();
+					}
+					// a fork: a line between them, there or to be cut, out to their corner too
+					for (int k = a; k < b; k++)
+					{
+						ZLine m = null;
+						int left = k, right = k + 1;
+						if (k > a && Math.abs(off(lines.get(k), x)) <= NOSE_THROUGH)
+						{
+							m = lines.get(k);
+							left = k - 1;
+						}
+						else if (cuts && lines.get(k + 1).along - lines.get(k).along > 2 * ALIGN_NEAR && off(lines.get(k), x) * off(lines.get(k + 1), x) < 0)
+						{
+							m = through(lines.subList(k, k + 2), x);
+							if (m != null && !(m.along > lines.get(k).along + ALIGN_NEAR && m.along < lines.get(k + 1).along - ALIGN_NEAR))
+								m = null;
+						}
+						if (m == null || left < a || right > b)
+							continue;
+						double out = (x[0] - m.base[0]) * m.dir[0] + (x[1] - m.base[1]) * m.dir[1];
+						if (!(out > 0) || out > (right - left == 1 ? Math.max(most[left], most[right]) : most[k]))
+							continue;
+						double t = own + (left == k ? NOSE_CUT : NOSE_FORK);
+						if (!(t < cost[a][b]))
+							continue;
+						double c1 = inside(a, left + 1, lines.get(a), m, x, in);
+						if (!(t + c1 < cost[a][b]))
+							continue;
+						double c2 = inside(right - 1, b, m, lines.get(b), x, in);
+						if (!(t + c1 + c2 < cost[a][b]))
+							continue;
+						cost[a][b] = t + c1 + c2;
+						next[a][b] = new int[] { FORK, left, right };
+						fork[a][b] = m;
+					}
+				}
+			if (Double.isInfinite(cost[0][size - 1]))
+				return false;
+			take(0, size - 1);
+			return true;
+		}
+
+		/** @return how far to the side of a line a point is, m */
+		private static double off(ZLine l, double[] p)
+		{
+			return l.dir[0] * (p[1] - l.base[1]) - l.dir[1] * (p[0] - l.base[0]);
+		}
+
+		/**
+		 * The cheapest way on inside two lines that both end at x: the lines between them
+		 * are a + 1 to b - 1.
+		 *
+		 * @param in set to the next pair, or to LAST where these two are the last
+		 * @return what it costs, infinite when there's none
+		 */
+		private double inside(int a, int b, ZLine la, ZLine lb, double[] x, int[] in)
+		{
+			double best = Double.POSITIVE_INFINITY;
+			if (b - a <= 2 && tip(a, b, la, lb, x) >= 0)
+			{
+				best = 0;
+				in[0] = in[1] = LAST;
+			}
+			for (int c = a + 1; c <= a + 1 + NOSE_SKIP && c < b - 1; c++)
+				for (int d = b - 1; d >= b - 1 - NOSE_SKIP && d > c; d--)
+				{
+					double[] y = at[c][d];
+					if (y == null)
+						continue;
+					double t = cost[c][d] + (c - a - 1) + (b - d - 1) + 0.02 * dist(x, y);
+					if (t < best && between(a, c, la, lines.get(c), x, y, false) && between(d, b, lines.get(d), lb, y, x, false))
+					{
+						best = t;
+						in[0] = c;
+						in[1] = d;
+					}
+				}
+			return best;
+		}
+
+		/** Sets the widths of two lines that end where they meet, and of those inside them */
+		private void take(int a, int b)
+		{
+			double[] x = at[a][b];
+			widths[a] = x[2];
+			widths[b] = x[3];
+			if (next[a][b][0] != FORK)
+			{
+				on(a, b, lines.get(a), lines.get(b), x, next[a][b]);
+				return;
+			}
+			ZLine m = fork[a][b];
+			int left = next[a][b][1], right = next[a][b][2];
+			if (right - left == 1)
+				cutsAt.add(m.along);
+			else
+				widths[left + 1] = (x[0] - m.base[0]) * m.dir[0] + (x[1] - m.base[1]) * m.dir[1];
+			int[] in = new int[2];
+			inside(a, left + 1, lines.get(a), m, x, in);
+			on(a, left + 1, lines.get(a), m, x, in);
+			inside(right - 1, b, m, lines.get(b), x, in);
+			on(right - 1, b, m, lines.get(b), x, in);
+		}
+
+		/** Sets the widths of the lines inside two that end at x, on by the way found (inside) */
+		private void on(int a, int b, ZLine la, ZLine lb, double[] x, int[] in)
+		{
+			if (in[0] == LAST)
+			{
+				if (b == a + 2)
+					widths[a + 1] = tip(a, b, la, lb, x);
+				return;
+			}
+			between(a, in[0], la, lines.get(in[0]), x, at[in[0]][in[1]], true);
+			between(in[1], b, lines.get(in[1]), lb, at[in[0]][in[1]], x, true);
+			take(in[0], in[1]);
+		}
+
+		/** @return how far out the line between two that meet at x goes (0 when there's none), negative when a side there would be folded */
+		private double tip(int a, int b, ZLine la, ZLine lb, double[] x)
+		{
+			if (b == a + 1)
+				return signedArea(new double[][] { la.base, lb.base, x }) * sign >= -1e-6 ? 0 : -1;
+			ZLine l = lines.get(a + 1);
+			double t = (x[0] - l.base[0]) * l.dir[0] + (x[1] - l.base[1]) * l.dir[1];
+			for (double f : new double[] { 1, 0.99, 0.97, 0.94, 0.9, 0.8, 0.65, 0.5 })
+				if (t > 0 && f * t <= most[a + 1] && whole(la.base, l.base, corner(l, f * t), x) && whole(l.base, lb.base, x, corner(l, f * t)))
+					return f * t;
+			return -1;
+		}
+
+		/** @return whether the sides from line la (before line a + 1) to lb (after line b - 1), ending at x and y, are whole with the lines between ending on the way from x to y */
+		private boolean between(int a, int b, ZLine la, ZLine lb, double[] x, double[] y, boolean set)
+		{
+			double[] last = x, before = la.base;
+			for (int k = a + 1; k <= b; k++)
+			{
+				double[] end = y;
+				ZLine l = k < b ? lines.get(k) : lb;
+				if (k < b)
+				{
+					double[] c = dist(x, y) < NOSE_FOLD ? null : crossing(l, x, y);
+					double t;
+					if (c != null)
+						t = dist(l.base, c);
+					else
+					{
+						t = (x[0] - l.base[0]) * l.dir[0] + (x[1] - l.base[1]) * l.dir[1];
+						if (!(t > 0) || dist(x, y) >= NOSE_FOLD || dist(corner(l, t), x) > NOSE_FOLD)
+							return false;
+					}
+					if (t > most[k])
+						return false;
+					end = corner(l, t);
+					if (set)
+						widths[k] = t;
+				}
+				if (!whole(before, l.base, end, last))
+					return false;
+				last = end;
+				before = l.base;
+			}
+			return true;
+		}
+
+		/** @return whether a side isn't folded (but for NOSE_FOLD at its outer corners) and turns the way the others do */
+		private boolean whole(double[] p, double[] q, double[] r, double[] s)
+		{
+			double[][] quad = { p, q, r, s };
+			if (!(signedArea(quad) * sign >= -1e-3))
+				return false;
+			if (simple(quad))
+				return true;
+			// (where the two lines cross: no further back than this, as clipRun ends them there)
+			if (dist(r, s) > NOSE_FOLD || !cross(p, s, q, r))
+				return false;
+			double ux = s[0] - p[0], uy = s[1] - p[1], vx = r[0] - q[0], vy = r[1] - q[1], den = ux * vy - uy * vx;
+			double t = ((q[0] - p[0]) * vy - (q[1] - p[1]) * vx) / den;
+			return (1 - t) * Math.hypot(ux, uy) <= NOSE_FOLD;
+		}
 	}
 
 	/**

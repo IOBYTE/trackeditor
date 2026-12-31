@@ -1570,7 +1570,8 @@ public final class RacewayLoop
 	/**
 	 * Chains the pieces into a closed loop, from the start one: at each junction on
 	 * along the way that goes on straightest (from a one-way way, one going the same
-	 * way first, then one not one way), or at a fork listed in choice (the forks
+	 * way first, then one not one way; on a way that goes round and meets itself, that
+	 * way first: it's a whole lap, and what leaves it another layout), or at a fork listed in choice (the forks
 	 * counted from 0 as they're met, ways from 0, the first), the one that many
 	 * places down.
 	 *
@@ -1652,10 +1653,12 @@ public final class RacewayLoop
 					double turn = Math.abs(Math.IEEEremainder(Math.atan2(b[1] - a[1], b[0] - a[0]) - heading, 2 * Math.PI));
 					int goes = ways.get(k).oneway * (e == 0 ? 1 : -1);
 					int kind = travel == 0 ? 0 : goes == travel ? 0 : goes == 0 ? 1 : 2;
-					candidates.add(new double[] { turn, k, e, kind });
+					Raceways.Way round = ways.get(current).round;
+					int leaves = round != null && ways.get(k).round != round ? 1 : 0;
+					candidates.add(new double[] { turn, k, e, kind, leaves });
 				}
 			}
-			candidates.sort((x, y) -> x[3] != y[3] ? Double.compare(x[3], y[3]) : Double.compare(x[0], y[0]));
+			candidates.sort((x, y) -> x[3] != y[3] ? Double.compare(x[3], y[3]) : x[4] != y[4] ? Double.compare(x[4], y[4]) : Double.compare(x[0], y[0]));
 			int rank = 0;
 			if (candidates.size() > 1)
 			{
@@ -1686,12 +1689,19 @@ public final class RacewayLoop
 		java.util.Map<String, Integer> count = new java.util.HashMap<String, Integer>();
 		for (Raceways.Way w : ways)
 		{
-			java.util.Set<String> own = new java.util.HashSet<String>();
-			for (int i = 0; i < w.lat.length; i++)
-				if (own.add(Raceways.key(w, i)))
+			int n = w.lat.length;
+			for (int i = 0; i < n; i++)
+				// (a closed way's last point is its first; any other point it comes back to is a junction)
+				if (i < n - 1 || !Raceways.key(w, i).equals(Raceways.key(w, 0)))
 					count.merge(Raceways.key(w, i), 1, Integer::sum);
 		}
 		List<Raceways.Way> pieces = new ArrayList<Raceways.Way>();
+		// a closed way longer than all the others together is the whole lap, the others
+		// short cuts across it (Calabogie's); others as long are layouts of their own
+		// (Atlanta Motorsports Park's loops)
+		double all = 0;
+		for (Raceways.Way w : ways)
+			all += length(w);
 		for (Raceways.Way w : ways)
 		{
 			int n = w.lat.length;
@@ -1701,6 +1711,8 @@ public final class RacewayLoop
 				at[i] = at[i - 1] + Math.hypot(w.lat[i] - w.lat[i - 1], (w.lon[i] - w.lon[i - 1]) * Math.cos(Math.toRadians(w.lat[i])));
 			double total = at[n - 1] > 0 ? at[n - 1] : 1;
 			boolean taper = !Double.isNaN(w.widthStart) || !Double.isNaN(w.widthEnd);
+			boolean round = Raceways.meetsItself(w, 0) || Raceways.meetsItself(w, n - 1)
+				|| Raceways.key(w, 0).equals(Raceways.key(w, n - 1)) && length(w) > all / 2;
 			int start = 0;
 			for (int i = 1; i < n; i++)
 				if (i == n - 1 || count.get(Raceways.key(w, i)) >= 2)
@@ -1708,6 +1720,7 @@ public final class RacewayLoop
 					double[] lat = java.util.Arrays.copyOfRange(w.lat, start, i + 1), lon = java.util.Arrays.copyOfRange(w.lon, start, i + 1);
 					pieces.add(new Raceways.Way(w.name, w.sport, lat, lon, w.oneway, w.width, taper ? w.widthAt(at[start] / total) : Double.NaN,
 						taper ? w.widthAt(at[i] / total) : Double.NaN));
+					pieces.get(pieces.size() - 1).round = round ? w : null;
 					start = i;
 				}
 		}
@@ -1734,6 +1747,15 @@ public final class RacewayLoop
 			}
 		}
 		return pieces;
+	}
+
+	/** @return how long a way is, straight between its points, m */
+	private static double length(Raceways.Way w)
+	{
+		double sum = 0;
+		for (int i = 1; i < w.lat.length; i++)
+			sum += Math.hypot(w.lat[i] - w.lat[i - 1], (w.lon[i] - w.lon[i - 1]) * Math.cos(Math.toRadians(w.lat[i])));
+		return sum * RacewayFit.EARTH_RADIUS * Math.PI / 180;
 	}
 
 	/** how many straights were made straight, and how long they are in all, m */

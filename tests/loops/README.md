@@ -75,3 +75,15 @@ has a corner called NASCAR Bend: left out, the course didn't join up, and the la
 made of half of it and a piece of the Patriot Course.
 
 It fails when another layout's or a pit lane's name isn't left out, or a corner's is.
+
+`RoundWayCheck` checks the lap where one way is the whole lap and goes on past its own
+first point, as Brasilia's does. Only other ways were looked for at its ends, so it was
+left out as a loose end, and the lap was a small loop beside the circuit. The lap also
+stays on such a way where another leaves it straighter on: that's another layout's. So
+it does on a closed way longer than all the others together, with short cuts across it
+(Calabogie's: the lap was half of it), but not on one of several loops, which make the
+circuit between them (Atlanta Motorsports Park's). The ways are made up here.
+
+It fails when that way isn't one of the circuit's, the lap isn't as long as it (up to 6%
+longer: the lap curves through its points), or the lap leaves it; when the lap takes the
+short cut across the closed way; or when it's only one of the two loops.
