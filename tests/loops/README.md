@@ -68,3 +68,10 @@ It fails when:
   the other way round than its ways' one-way tags;
 - the lap up the loop backwards isn't longer than the circuit, so the check no longer
   tries what it's for.
+
+`LeaveOutCheck` checks the names the import leaves out by default
+(`Raceways.DEFAULT_EXCLUDE`). "NASCAR" is a layout's name, but Virginia's full course
+has a corner called NASCAR Bend: left out, the course didn't join up, and the lap was
+made of half of it and a piece of the Patriot Course.
+
+It fails when another layout's or a pit lane's name isn't left out, or a corner's is.

@@ -137,9 +137,10 @@ public final class Raceways
 	/**
 	 * names of raceway ways that usually aren't the main circuit: whole words, as
 	 * corners are named after places (Paddock Hill) and other layouts
-	 * (International Pits Straight)
+	 * (International Pits Straight); a corner called NASCAR (NASCAR Bend at Virginia) is
+	 * the circuit's: without it the full course doesn't join up
 	 */
-	public static final String	DEFAULT_EXCLUDE	= "\\bpits? ?(lane|road|exit|entry|in|out|straat)\\b|boxengasse|voie des stands|corsia (dei )?box|calle de boxes|\\bshort (course|track|circuit)\\b|\\blong lap\\b|\\bnascar\\b|\\bkart|\\bdrag\\b|\\boval\\b"
+	public static final String	DEFAULT_EXCLUDE	= "\\bpits? ?(lane|road|exit|entry|in|out|straat)\\b|boxengasse|voie des stands|corsia (dei )?box|calle de boxes|\\bshort (course|track|circuit)\\b|\\blong lap\\b|\\bnascar\\b(?! (bend|corner|curve|turn)\\b)|\\bkart|\\bdrag\\b|\\boval\\b"
 		+ "|\\b(national|club|indy|infield) (circuit|course|layout|loop)\\b";
 
 	/** one way: its name (or null) and its points, latitude and longitude in degrees */
