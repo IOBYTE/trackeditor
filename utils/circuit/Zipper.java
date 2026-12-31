@@ -223,6 +223,15 @@ public final class Zipper
 		double								stepMax		= Double.POSITIVE_INFINITY;
 		/** how many zippers need no cuts: their widths are here */
 		public int							ready;
+		/** the zippers that need no cuts (ready): the hand, and how far along their first and last lines are, m */
+		final List<double[]>				finished	= new ArrayList<double[]>();
+		/**
+		 * those of them whose sides still overlap or leave a hole between them (see
+		 * findFlaws): the hand, how far along their first and last lines are,
+		 * m, how much overlaps and how big the holes are, m^2, and how far along the worst
+		 * of them is, m
+		 */
+		public final List<double[]>			flawed		= new ArrayList<double[]>();
 		/** the hairpins no zipper was found for: the hand, and how far along, m */
 		public final List<double[]>			failed		= new ArrayList<double[]>();
 		/**
@@ -1286,6 +1295,7 @@ public final class Zipper
 			return;
 		}
 		result.ready++;
+		result.finished.add(new double[] { hand, run.get(0).along, run.get(n - 1).along });
 		// no side past its step's curve's center, where the step's two lines meet (the
 		// game would fold it over): where a hairpin's tip is one arc, its sides' corners
 		// would all be there
@@ -2827,6 +2837,7 @@ public final class Zipper
 				if (!cut)
 				{
 					result.ready++;
+					result.finished.add(new double[] { hand, all.get(i).along, all.get(j).along });
 					List<Object[]> chosen = solver.chosen(good.pairs);
 					int n = chosen.size();
 					double[] w = new double[n];
@@ -3315,7 +3326,7 @@ public final class Zipper
 		return Math.abs(total);
 	}
 
-	/** @return the holes in the quads' union bigger than min, m² */
+	/** @return the holes in the quads' union bigger than min, m^2 */
 	private static List<double[][]> holes(List<double[][]> quads, double min)
 	{
 		Area union = new Area();
@@ -3333,6 +3344,157 @@ public final class Zipper
 			if (signedArea(r) * biggest < 0 && Math.abs(signedArea(r)) > min)
 				holes.add(r);
 		return holes;
+	}
+
+	/** an overlap or a hole in a finished zipper smaller than this is let be (its corners rounded off), m^2 */
+	static final double			FLAW	= 0.1;
+	/** how much bigger the quads are made for finding the holes between them, m */
+	private static final double	HAIRLINE	= 0.01;
+	/** a segment ending this near a zipper's end is looked at with it, m */
+	private static final double	OUTSIDE	= 1;
+
+	/**
+	 * Finds the finished zippers whose sides overlap or leave a hole (Result.flawed), the
+	 * sides just outside them too, on the track as it is now: the import does once it has
+	 * done everything to the sides. Seen from above, step by step as the game builds them,
+	 * whatever their heights. The track's shapes must be up to date.
+	 *
+	 * @param trackContext the track
+	 * @param result what the zippers gave: its flawed ones filled in
+	 */
+	public static void findFlaws(TrackContext trackContext, Result result)
+	{
+		SegmentVector segments = trackContext.getTrackData().getSegments();
+		// (measured as the plan's, that the zippers' ends are from)
+		double[] alongStart = BarrierSides.segmentStarts(segments);
+		result.flawed.clear();
+		for (double[] zipper : result.finished)
+		{
+			int hand = (int) zipper[0];
+			List<double[][]> sides = new ArrayList<double[][]>(), beside = new ArrayList<double[][]>();
+			List<Double> at = new ArrayList<Double>();
+			for (int s = 0; s < segments.size(); s++)
+			{
+				Point3D[] p = segments.get(s).getPoints();
+				if (p == null || alongStart[s + 1] < zipper[1] - OUTSIDE || alongStart[s] > zipper[2] + OUTSIDE)
+					continue;
+				int steps = p.length / STEP_POINTS;
+				for (int k = 0; k < steps; k++)
+				{
+					sides.add(part(p, k, hand == 0 ? 8 : 20));
+					at.add(alongStart[s] + (alongStart[s + 1] - alongStart[s]) * (k + 0.5) / steps);
+					// the road, and the border between it and the side
+					beside.add(part(p, k, 0));
+					beside.add(part(p, k, hand == 0 ? 4 : 16));
+				}
+			}
+			double[] flaws = flaws(sides, beside);
+			if (flaws[0] + flaws[1] == 0)
+				continue;
+			double worst = at.get((int) flaws[2]);
+			result.flawed.add(new double[] { hand, zipper[1], zipper[2], flaws[0], flaws[1], worst });
+		}
+	}
+
+	/** how many of its points a segment has for each of its steps: 4 for each part across it (Segment.calcShape) */
+	private static final int	STEP_POINTS	= 28;
+
+	/** @return the four corners, from above, of a part of a segment's step: its points from this one on */
+	private static double[][] part(Point3D[] p, int step, int from)
+	{
+		double[][] q = new double[4][];
+		for (int c = 0; c < 4; c++)
+		{
+			Point3D point = p[step * STEP_POINTS + from + c];
+			q[c] = new double[] { point.x, point.y };
+		}
+		return q;
+	}
+
+	/** @return a quad with each of its corners moved this far away from its middle */
+	private static double[][] grown(double[][] q, double by)
+	{
+		double x = 0, y = 0;
+		for (double[] p : q)
+		{
+			x += p[0] / q.length;
+			y += p[1] / q.length;
+		}
+		double[][] out = new double[q.length][];
+		for (int i = 0; i < q.length; i++)
+		{
+			double d = Math.hypot(q[i][0] - x, q[i][1] - y), f = d < 1e-9 ? 1 : 1 + by / d;
+			out[i] = new double[] { x + (q[i][0] - x) * f, y + (q[i][1] - y) * f };
+		}
+		return out;
+	}
+
+	/**
+	 * What's wrong with a finished zipper: its sides may only touch, and leave nothing
+	 * between them.
+	 *
+	 * @param quads its sides one after another, each a quad, its corners in order
+	 * @param beside what else covers the ground there: the road and its borders
+	 * @return how much of the sides overlaps, leaving out those next to each other, and how big
+	 *         the holes they and the road go round are, m^2 (each of FLAW at least), then which
+	 *         of the sides is at the biggest
+	 */
+	static double[] flaws(List<double[][]> quads, List<double[][]> beside)
+	{
+		double overlap = 0, open = 0, biggest = 0;
+		int worst = 0;
+		List<Area> areas = new ArrayList<Area>();
+		List<java.awt.geom.Rectangle2D> boxes = new ArrayList<java.awt.geom.Rectangle2D>();
+		for (double[][] q : quads)
+		{
+			areas.add(new Area(path(q)));
+			boxes.add(areas.get(areas.size() - 1).getBounds2D());
+		}
+		for (int i = 0; i < quads.size(); i++)
+			for (int j = i + 2; j < quads.size(); j++)
+			{
+				if (!boxes.get(i).intersects(boxes.get(j)))
+					continue;
+				Area both = new Area(areas.get(i));
+				both.intersect(areas.get(j));
+				double area = both.isEmpty() ? 0 : area(both);
+				if (area < FLAW)
+					continue;
+				overlap += area;
+				if (area > biggest)
+				{
+					biggest = area;
+					worst = i;
+				}
+			}
+		// (each a little bigger, so a hairline between two that touch is no gap: it would
+		// open a hole to the outside, or be one)
+		List<double[][]> covered = new ArrayList<double[][]>();
+		for (double[][] q : quads)
+			covered.add(grown(q, HAIRLINE));
+		for (double[][] q : beside)
+			covered.add(grown(q, HAIRLINE));
+		for (double[][] hole : holes(covered, FLAW))
+		{
+			double area = Math.abs(signedArea(hole));
+			open += area;
+			if (area <= biggest)
+				continue;
+			biggest = area;
+			double nearest = Double.MAX_VALUE;
+			for (int k = 0; k < quads.size(); k++)
+			{
+				double d = Double.MAX_VALUE;
+				for (double[] p : quads.get(k))
+					d = Math.min(d, distanceToRing(p, hole));
+				if (d < nearest)
+				{
+					nearest = d;
+					worst = k;
+				}
+			}
+		}
+		return new double[] { overlap, open, worst };
 	}
 
 	private static double distanceToRing(double[] p, double[][] r)

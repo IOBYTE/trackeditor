@@ -19,7 +19,13 @@ spirals. The check fails when
   them don't turn by their turn (1e-6 rad) or end where the fitter walked them
   (1 mm), or a spiral too short for two steps isn't written as an arc: the game turns
   a one-step spiral by its length over its start radius, not by its arc, and the rest
-  of the lap swings off (0.44 degrees at one of Interlagos's corners).
+  of the lap swings off (0.44 degrees at one of Interlagos's corners);
+- a spiral's radii (`TrackFitter.Spiral.radii`) don't make it as long as asked for,
+  as the game builds it (1e-6 m, 1 mm once written to a track file), for any of
+  200000 lengths, turns and shapes: its length jumps where its radii make one more of
+  the game's steps;
+- the lap, its pieces made up to 1% longer or shorter 200 times over, isn't closed
+  again by `TrackFitter.close` (1 mm).
 
 Run it with the editor's jar (the libraries next to it are used too):
 

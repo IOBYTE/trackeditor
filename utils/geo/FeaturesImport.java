@@ -3917,6 +3917,7 @@ public final class FeaturesImport
 		// segment ends, the sides matched again, until they need none, then their sides
 		// given the zippers' widths
 		int zipped = 0, zips = 0, zipSplits = 0, zipJoins = 0;
+		utils.circuit.Zipper.Result finished = null;
 		// the sides the zippers gave their widths (for untangle: pulled in last)
 		java.util.Set<String> zippedSides = new java.util.HashSet<String>();
 		if (context.getVariableBorderWidth() && options.positions())
@@ -3973,6 +3974,7 @@ public final class FeaturesImport
 				zipped = utils.circuit.Zipper.apply(context, plan, zip);
 				zippedSides.addAll(zip.zipped);
 				zips = zip.ready;
+				finished = zip;
 				for (double[] f : zip.failed)
 					unfinished.add("the hairpin " + hand(f[0]) + " " + stretch(f[1], f[2])
 						+ " isn't zipped: no zipper fits it, or it still needed segments split after " + ZIP_ROUNDS
@@ -4211,6 +4213,7 @@ public final class FeaturesImport
 		}
 		if (undo.size() == (rounded == null ? 0 : 1))
 		{
+			flawedZippers(finished);
 			host.progress("Done: nothing to change.");
 			host.report("Done: nothing to change. The sides already follow the barriers as planned.", withHeights);
 			return false;
@@ -4222,13 +4225,14 @@ public final class FeaturesImport
 		host.modified();
 		host.progress("Drawing the track...");
 		host.refresh();
+		int zipsFlawed = flawedZippers(finished);
 		host.progress("Done: the barriers are added.");
 		int follow = plan.matched[0] + plan.matched[1], gaps = plan.gaps[0] + plan.gaps[1];
 		// what it did, in figures (the report's, with the track's and Check's)
 		applied = new utils.Reports.Figures().add("fitted again", fittedAgain ? "yes" : "no").add("pits deleted", pitsDeleted ? "yes" : "no")
 			.add("segments split", splits).add("segments split off the ground", fitted).add("segments split for tapers", tapered[0])
 			.add("segment ends with the outline's widths", widened).add("sides with curbs", curbed).add("sides with run-off borders", runoffBordered)
-			.add("zippers", zips).add("zipped sides", zipped).add("segments split for zippers", zipSplits).add("segments joined for zippers", zipJoins)
+			.add("zippers", zips).add("zippers with sides overlapping or holes", zipsFlawed).add("zipped sides", zipped).add("segments split for zippers", zipSplits).add("segments joined for zippers", zipJoins)
 			.add("sides following a barrier", follow).add("sides with no barrier", gaps).add("sides short of their curve's center", plan.shortOfCenter)
 			.add("sides blended beside tight turns", blended[0]).add("segments split for blending", blendSplits)
 			.add("sides with barriers in front of another", combinedMade).add("sides kept apart", untangled[0]).add("corners of sides joined", gapsJoined[0])
@@ -4255,7 +4259,7 @@ public final class FeaturesImport
 		if (zips > 0)
 			results.add(zipped + " segment side" + (zipped == 1 ? " is" : "s are") + " zipped in " + zips + " corner" + (zips == 1 ? "" : "s")
 				+ " where the sides would overlap: they end where they meet, every corner shared" + zipEdits(zipSplits, zipJoins)
-				+ ".");
+				+ "." + (zipsFlawed == 0 ? "" : " In " + zipsFlawed + " of them some sides still overlap or leave a hole (listed under what was left unfinished)."));
 		if (combinedMade > 0)
 			results.add(context.getVariableBorderWidth()
 				? combinedMade + " segment side" + (combinedMade == 1 ? " has" : "s have") + " the barriers in front of another in the border, the side on to the one behind"
@@ -4474,6 +4478,29 @@ public final class FeaturesImport
 	{
 		if (stages != null)
 			stages.count(() -> host.during("Checking the track after the last stage...", () -> utils.Reports.found(context)));
+	}
+
+	/**
+	 * Says which zipped hairpins' sides, with everything done to them, still overlap or
+	 * leave a hole (left unfinished, for the report).
+	 *
+	 * @param zip what the zippers gave, null for none
+	 * @return how many
+	 */
+	private int flawedZippers(utils.circuit.Zipper.Result zip)
+	{
+		if (zip == null)
+			return 0;
+		utils.circuit.Zipper.findFlaws(context, zip);
+		for (double[] f : zip.flawed)
+		{
+			String what = f[3] == 0 ? "" : String.format(Locale.US, "its sides overlap by %.1f m\u00b2", f[3]);
+			if (f[4] > 0)
+				what += String.format(Locale.US, (what.isEmpty() ? "it leaves" : ", and it leaves") + " %.1f m\u00b2 of holes between its sides", f[4]);
+			unfinished.add("the zipper " + hand(f[0]) + " " + stretch(f[1], f[2]) + " isn't right: " + what
+				+ String.format(Locale.US, ", the worst at %.3f km along the lap; check it, and its barriers", f[5] / 1000));
+		}
+		return zip.flawed.size();
 	}
 
 	/** @return n and the thing, plural when n isn't 1: like 12 segments */

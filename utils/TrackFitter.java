@@ -1465,61 +1465,16 @@ public final class TrackFitter
 				result.startsAlong[i] = along[ends.get(i)];
 		}
 
-		// the lengths nudged so that it closes: the end is linear in them (a spiral's
-		// too: its radii grow with its length, its shape and turn staying the same)
-		double[] ux = new double[pieces], uy = new double[pieces];
-		h = startHeading;
+		// the lengths nudged so that it closes
+		double[] fitted = length.clone();
+		double open = close(length, arc, straight, shape, startHeading);
+		double most = 0;
 		for (int i = 0; i < pieces; i++)
-		{
-			if (straight[i] || Math.abs(arc[i]) < 1e-12)
-			{
-				ux[i] = Math.cos(h);
-				uy[i] = Math.sin(h);
-			}
-			else if (!Double.isNaN(shape[i]))
-			{
-				double rs = Spiral.startRadius(length[i], arc[i], shape[i], STEP_LENGTH);
-				double[][] e = Spiral.walk(rs, rs * shape[i], arc[i], STEP_LENGTH, 0, 0, h, new double[0]);
-				ux[i] = e[0][0] / length[i];
-				uy[i] = e[0][1] / length[i];
-			}
-			else
-			{
-				ux[i] = (Math.sin(h + arc[i]) - Math.sin(h)) / arc[i];
-				uy[i] = (Math.cos(h) - Math.cos(h + arc[i])) / arc[i];
-			}
-			h += arc[i];
-		}
-		double ex = 0, ey = 0;
-		for (int i = 0; i < pieces; i++)
-		{
-			ex += length[i] * ux[i];
-			ey += length[i] * uy[i];
-		}
-		// min sum (d_i / L_i)^2 with sum d_i u_i = -e
-		double a11 = 0, a12 = 0, a22 = 0;
-		for (int i = 0; i < pieces; i++)
-		{
-			double w = length[i] * length[i];
-			a11 += w * ux[i] * ux[i];
-			a12 += w * ux[i] * uy[i];
-			a22 += w * uy[i] * uy[i];
-		}
-		double det = a11 * a22 - a12 * a12;
-		if (Math.abs(det) > 1e-12)
-		{
-			double lx = (-a22 * ex + a12 * ey) / det;
-			double ly = (a12 * ex - a11 * ey) / det;
-			double most = 0;
-			for (int i = 0; i < pieces; i++)
-			{
-				double d = length[i] * length[i] * (ux[i] * lx + uy[i] * ly);
-				most = Math.max(most, Math.abs(d) / length[i]);
-				length[i] += d;
-			}
-			if (most > 0.1)
-				result.warnings.add(String.format(Locale.US, "Closing the track changed a segment's length by %.0f%%.", most * 100));
-		}
+			most = Math.max(most, Math.abs(length[i] - fitted[i]) / fitted[i]);
+		if (most > 0.1)
+			result.warnings.add(String.format(Locale.US, "Closing the track changed a segment's length by %.0f%%.", most * 100));
+		if (open > OPEN)
+			result.warnings.add(String.format(Locale.US, "The track doesn't close: its end is %.2f m from its start.", open));
 
 		// the segments, with the half widths where each ends (the fitted center line
 		// can be off the data's: the difference goes into the widths)
@@ -1632,8 +1587,9 @@ public final class TrackFitter
 				s = curve;
 				curves++;
 				s.setName("curve " + curves);
-				px += length[i] * ux[i];
-				py += length[i] * uy[i];
+				double[] end = move(length[i], arc[i], straight[i], shape[i], h);
+				px += end[0];
+				py += end[1];
 				h += arc[i];
 				double inner = arc[i] > 0 ? halfLeft : halfRight;
 				if (radius < inner + 1)
@@ -1691,8 +1647,9 @@ public final class TrackFitter
 		double radius = length / Math.abs(arc), radiusEnd = radius;
 		if (!Double.isNaN(shape))
 		{
-			radius = Spiral.startRadius(length, arc, shape, STEP_LENGTH);
-			radiusEnd = Spiral.steps(radius, radius * shape, arc, STEP_LENGTH) > 1 ? radius * shape : radius;
+			double[] radii = Spiral.radii(length, arc, shape, STEP_LENGTH);
+			radius = radii[0];
+			radiusEnd = Spiral.steps(radii[0], radii[1], arc, STEP_LENGTH) > 1 ? radii[1] : radius;
 		}
 		Curve curve = new Curve(arc > 0 ? "lft" : "rgt", previous);
 		curve.setRadiusStart(radius);
@@ -2158,8 +2115,8 @@ public final class TrackFitter
 			return Double.NaN;
 		if (Double.isNaN(p.shape[i]))
 			return p.length[i] / Math.abs(p.arc[i]);
-		double rs = Spiral.startRadius(p.length[i], p.arc[i], p.shape[i], STEP_LENGTH);
-		return Math.min(rs, rs * p.shape[i]);
+		double[] radii = Spiral.radii(p.length[i], p.arc[i], p.shape[i], STEP_LENGTH);
+		return Math.min(radii[0], radii[1]);
 	}
 
 	/**
@@ -2209,6 +2166,96 @@ public final class TrackFitter
 		return most;
 	}
 
+	/** how many times the lengths are nudged at most so that the track closes */
+	private static final int	CLOSE_PASSES	= 8;
+	/** a track whose end is this near its start is closed, m */
+	private static final double	CLOSED			= 1e-6;
+	/** and one whose end is further from it than this is said not to be, m */
+	private static final double	OPEN			= 0.01;
+	/** the straights and arcs alone close it when none changes more than this much of its length */
+	private static final double	CLOSE_CHANGE	= 0.01;
+
+	/**
+	 * The pieces' lengths nudged so that the track closes. Its end is linear in a
+	 * straight's length and an arc's, and nearly in a spiral's (the game's steps in it
+	 * change with its length): what the spirals leave open goes into the straights and arcs.
+	 *
+	 * @param length the pieces' lengths, m, changed
+	 * @param arc their turns, rad: positive to the left
+	 * @param straight whether each is a straight
+	 * @param shape their end radii over their start radii, NaN for a straight or an arc
+	 * @param startHeading the heading the first starts with, rad
+	 * @return how far the track's end still is from its start, m
+	 */
+	static double close(double[] length, double[] arc, boolean[] straight, double[] shape, double startHeading)
+	{
+		int pieces = length.length;
+		double[] ux = new double[pieces], uy = new double[pieces];
+		for (int pass = 0;; pass++)
+		{
+			double ex = 0, ey = 0, h = startHeading;
+			for (int i = 0; i < pieces; i++)
+			{
+				double[] end = move(length[i], arc[i], straight[i], shape[i], h);
+				ex += end[0];
+				ey += end[1];
+				ux[i] = end[0] / length[i];
+				uy[i] = end[1] / length[i];
+				h += arc[i];
+			}
+			double open = Math.hypot(ex, ey);
+			if (open < CLOSED || pass == CLOSE_PASSES)
+				return open;
+			// (all of them when the straights and arcs can't: hardly any, or all one way)
+			if ((pass == 0 || !nudge(length, ux, uy, shape, ex, ey, false)) && !nudge(length, ux, uy, shape, ex, ey, true))
+				return open;
+		}
+	}
+
+	/**
+	 * The pieces' lengths changed so that the track closes, each as little (of its
+	 * length) as can be: the least sum of (d / length)^2 with the ends moved by d (ux, uy).
+	 *
+	 * @param length the pieces' lengths, m, changed
+	 * @param ux how far along x each one's end moves for each m of its length
+	 * @param uy and along y
+	 * @param shape their shapes, NaN for a straight or an arc
+	 * @param ex how far the track's end is from its start along x, m
+	 * @param ey and along y
+	 * @param spirals whether the spirals' lengths are changed too
+	 * @return whether they were changed (without the spirals: not if it takes much)
+	 */
+	private static boolean nudge(double[] length, double[] ux, double[] uy, double[] shape, double ex, double ey, boolean spirals)
+	{
+		double a11 = 0, a12 = 0, a22 = 0;
+		for (int i = 0; i < length.length; i++)
+		{
+			if (!spirals && !Double.isNaN(shape[i]))
+				continue;
+			double w = length[i] * length[i];
+			a11 += w * ux[i] * ux[i];
+			a12 += w * ux[i] * uy[i];
+			a22 += w * uy[i] * uy[i];
+		}
+		double det = a11 * a22 - a12 * a12;
+		if (!(Math.abs(det) > 1e-12))
+			return false;
+		double lx = (-a22 * ex + a12 * ey) / det;
+		double ly = (a12 * ex - a11 * ey) / det;
+		double[] changed = length.clone();
+		for (int i = 0; i < length.length; i++)
+		{
+			if (!spirals && !Double.isNaN(shape[i]))
+				continue;
+			double d = length[i] * length[i] * (ux[i] * lx + uy[i] * ly);
+			if (!spirals && Math.abs(d) > CLOSE_CHANGE * length[i])
+				return false;
+			changed[i] += d;
+		}
+		System.arraycopy(changed, 0, length, 0, length.length);
+		return true;
+	}
+
 	/** @return where a piece starting with heading h ends, from where it starts */
 	private static double[] move(double length, double arc, boolean straight, double shape, double h)
 	{
@@ -2216,8 +2263,8 @@ public final class TrackFitter
 			return new double[] { length * Math.cos(h), length * Math.sin(h) };
 		if (!Double.isNaN(shape))
 		{
-			double rs = Spiral.startRadius(length, arc, shape, STEP_LENGTH);
-			double[][] e = Spiral.walk(rs, rs * shape, arc, STEP_LENGTH, 0, 0, h, new double[0]);
+			double[] radii = Spiral.radii(length, arc, shape, STEP_LENGTH);
+			double[][] e = Spiral.walk(radii[0], radii[1], arc, STEP_LENGTH, 0, 0, h, new double[0]);
 			return new double[] { e[0][0], e[0][1] };
 		}
 		return new double[] { length * (Math.sin(h + arc) - Math.sin(h)) / arc, length * (Math.cos(h) - Math.cos(h + arc)) / arc };
@@ -2923,13 +2970,72 @@ public final class TrackFitter
 			return arc;
 		}
 
-		/** the start radius of a curve this long turning this much whose end radius is shape times it */
-		static double startRadius(double length, double arc, double shape, double stepLength)
+		/**
+		 * how close (of its length) a spiral's radii may come to where the game builds it
+		 * in a step more or less: closer, what a track file rounds off could tip it over
+		 */
+		private static final double	STEP_EDGE	= 1e-5;
+
+		/**
+		 * The radii of a curve this long, as the game builds it, turning this much whose
+		 * end radius is shape times its start radius. The curve's length is in proportion
+		 * to its radii for a number of steps, but jumps where the radii make one more of
+		 * them: some lengths no radii of that shape have. For those the shape that comes
+		 * nearest to it, its radii as near that jump as they may be.
+		 *
+		 * @return the start and the end radius, m
+		 */
+		static double[] radii(double length, double arc, double shape, double stepLength)
 		{
-			double rs = 2 * length / (Math.abs(arc) * (1 + shape));
-			for (int k = 0; k < 12; k++)
-				rs *= length / length(rs, rs * shape, arc, stepLength);
-			return rs;
+			double mean = length / Math.abs(arc);
+			if (Math.abs(shape - 1) < 1e-9 || !(stepLength > 0))
+				return new double[] { mean, mean * shape };
+			// (the length by the radii's mean, that the steps are counted from, is this long
+			// or a little longer: this many steps at least)
+			int least = 1;
+			while (least * stepLength * (1 - STEP_EDGE) <= length * formulaRatio(shape, least))
+				least++;
+			// that many steps, when the radii that make it this long do make that many
+			if (least == 1 || length * formulaRatio(shape, least) >= (least - 1) * stepLength * (1 + STEP_EDGE))
+			{
+				double rs = mean * inverseSum(1, shape, least) / least;
+				return new double[] { rs, rs * shape };
+			}
+			// else between two numbers of steps: just short of the jump with the radii nearer
+			// each other, or just past it with them further apart, whichever changes less
+			double[] best = { mean, mean };
+			double change = Double.POSITIVE_INFINITY;
+			for (int steps = least - 1; steps <= least; steps++)
+			{
+				double formula = (least - 1) * stepLength * (steps < least ? 1 - STEP_EDGE : 1 + STEP_EDGE), ratio = formula / length;
+				if (ratio < 1)
+					continue;
+				// the shape, as a power of the one asked for (0: an arc), whose radii do it
+				double from = 0, to = 1;
+				while (formulaRatio(Math.pow(shape, to), steps) < ratio && to < 1e6)
+					to *= 2;
+				for (int k = 0; k < 60; k++)
+				{
+					double power = (from + to) / 2;
+					if (formulaRatio(Math.pow(shape, power), steps) < ratio)
+						from = power;
+					else
+						to = power;
+				}
+				double power = (from + to) / 2;
+				if (Math.abs(power - 1) >= change)
+					continue;
+				change = Math.abs(power - 1);
+				double end = Math.pow(shape, power), rs = 2 * formula / (Math.abs(arc) * (1 + end));
+				best = new double[] { rs, rs * end };
+			}
+			return best;
+		}
+
+		/** the length by its radii's mean (what the game counts its steps from) of a curve in this many steps, over its length */
+		private static double formulaRatio(double shape, int steps)
+		{
+			return (1 + shape) / 2 * inverseSum(1, shape, steps) / steps;
 		}
 
 		/**

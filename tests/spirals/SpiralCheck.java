@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.Map;
 
 import utils.check.LoadedTrack;
@@ -77,6 +78,8 @@ public class SpiralCheck
 		check(spiralsOff[2] <= arcsOff[2] + options.heightTolerance, "the edges' heights as near the data's as the arcs', but for the height tolerance",
 			String.format(Locale.US, "%.3f m at most", spiralsOff[2]));
 
+		lapsClosed(track.getTrackData().getSegments());
+
 		// the spirals split where their steps end, and in the middle of one
 		List<double[]> before = road(track);
 		int spiralCount = 0, pieces = 0, notArcs = 0;
@@ -121,6 +124,8 @@ public class SpiralCheck
 		moved = moved(before, road(track));
 		check(split > 0 && moved[0] <= 0.001 && moved[1] <= 0.002, "a spiral split anywhere: the road doesn't move",
 			String.format(Locale.US, "%d split, %.4f m, heights %.4f m", split, moved[0], moved[1]));
+
+		lengthsMet();
 
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
@@ -176,6 +181,73 @@ public class SpiralCheck
 			"%d pieces: %d one-step spirals; written as %d spirals and %d arcs", pieces.length, oneStep, spirals, arcs));
 		check(turnOff < 1e-6 && endOff < 0.001 && gameOff < 0.001, "each built as the game builds it turns and ends as the fitter walked it",
 			String.format(Locale.US, "turn off by %.5f degrees, end by %.4f m (the game's road %.4f m)", Math.toDegrees(turnOff), endOff, gameOff));
+	}
+
+	/**
+	 * The radii found for spirals of many lengths, turns and shapes (Spiral.radii): each
+	 * as long as asked for as the game builds it, also where one more of the game's steps
+	 * makes its length jump, and still once written to a track file (floats).
+	 */
+	private static void lengthsMet()
+	{
+		Random random = new Random(1);
+		double off = 0, written = 0, reshaped = 0;
+		int count = 200000, changed = 0;
+		for (int i = 0; i < count; i++)
+		{
+			double length = 9 + random.nextDouble() * 80, arc = 0.1 + random.nextDouble() * 1.5;
+			double shape = Math.exp((random.nextDouble() * 2 - 1) * 2.5);
+			double[] radii = TrackFitter.Spiral.radii(length, arc, shape, TrackFitter.STEP_LENGTH);
+			off = Math.max(off, Math.abs(TrackFitter.Spiral.length(radii[0], radii[1], arc, TrackFitter.STEP_LENGTH) - length));
+			written = Math.max(written, Math.abs(TrackFitter.Spiral.length((float) radii[0], (float) radii[1],
+				Math.toRadians((float) Math.toDegrees(arc)), TrackFitter.STEP_LENGTH) - length));
+			double power = Math.log(radii[1] / radii[0]) / Math.log(shape);
+			if (Math.abs(power - 1) > 1e-6)
+				changed++;
+			reshaped = Math.max(reshaped, Math.abs(radii[1] / radii[0] / shape - 1));
+		}
+		check(off < 1e-6 && written < 1e-3, "spirals as long as asked for as the game builds them", String.format(Locale.US,
+			"%d: %.1e m off at most, %.1e m once written; %d of another shape, by %.1f%% at most", count, off, written, changed, reshaped * 100));
+	}
+
+	/**
+	 * Fitted pieces' lengths nudged so that the lap closes (TrackFitter.close), as the
+	 * game builds them: the lap's own, each up to 1% longer or shorter, many times over.
+	 */
+	private static void lapsClosed(List<Segment> segments)
+	{
+		int n = segments.size(), laps = 200, open = 0, spirals = 0;
+		double[] length = new double[n], arc = new double[n], shape = new double[n];
+		boolean[] straight = new boolean[n];
+		for (int i = 0; i < n; i++)
+		{
+			length[i] = segments.get(i).getLength();
+			shape[i] = Double.NaN;
+			straight[i] = !(segments.get(i) instanceof Curve);
+			if (straight[i])
+				continue;
+			Curve curve = (Curve) segments.get(i);
+			arc[i] = "lft".equals(curve.getType()) ? curve.getArcRad() : -curve.getArcRad();
+			length[i] = TrackFitter.Spiral.length(curve.getRadiusStart(), curve.getValidRadiusEnd(), arc[i], TrackFitter.STEP_LENGTH);
+			if (curve.getValidRadiusEnd() != curve.getRadiusStart())
+			{
+				shape[i] = curve.getValidRadiusEnd() / curve.getRadiusStart();
+				spirals++;
+			}
+		}
+		Random random = new Random(1);
+		double worst = 0;
+		for (int lap = 0; lap < laps; lap++)
+		{
+			double[] nudged = length.clone();
+			for (int i = 0; i < n; i++)
+				nudged[i] *= 1 + 0.02 * (random.nextDouble() - 0.5);
+			double gap = TrackFitter.close(nudged, arc, straight, shape, 0);
+			worst = Math.max(worst, gap);
+			if (gap > 0.001)
+				open++;
+		}
+		check(open == 0 && spirals > 0, "laps with spirals close", String.format(Locale.US, "%d with %d spirals each: %d open, %.1e m at most", laps, spirals, open, worst));
 	}
 
 	private static void check(boolean ok, String what, String detail)
