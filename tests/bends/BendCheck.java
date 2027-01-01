@@ -28,6 +28,14 @@ public class BendCheck
 		bend("opening out", oval, new double[][] { { 10, 45 }, { 20, 20 }, { 15, 25 } }, new double[] { 15, 30 }, new double[] { 15, 30 });
 		bend("four curves", oval, new double[][] { { 30, 45 }, { 35, 40 }, { 30, 20 }, { 40, 15 } }, new double[] { 50, 30 }, new double[] { 5, 40 });
 
+		// segments of uneven lengths, some longer than a step: a step inside one has no width of its own
+		MouthCheck.uneven = 7;
+		bend("two curves, uneven segments", oval, new double[][] { { 20, 90 }, { 28, 60 } }, new double[] { 50, 14 }, new double[] { 65, 20 });
+		bend("a hairpin with them", oval, new double[][] { { 20, 90 }, { 20, 70 } }, new double[] { 75, 20 }, new double[] { 50, 17 });
+		MouthCheck.uneven = 16;
+		bend("a wide one with longer ones", oval, new double[][] { { 36, 90 }, { 36, 90 } }, new double[] { 50, 17 }, new double[] { 45, 20 });
+		MouthCheck.uneven = 0;
+
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}

@@ -208,6 +208,8 @@ public final class Zipper
 		final List<java.util.Set<Long>>		openings	= new ArrayList<java.util.Set<Long>>();
 		/** each zipper's mouth: the hand, and how far along its two lines are, m */
 		final List<double[]>				mouths		= new ArrayList<double[]>();
+		/** the runs of lines at the seam no zipper fits (zipRun), clipped instead: their hand, and from and to along the track, m */
+		final List<double[]>				unfitted	= new ArrayList<double[]>();
 		/**
 		 * for each hand, the lines of a clipped stretch with no barrier that were grown
 		 * out to the seam (target), by how far along they are (to a mm): a side with no
@@ -461,7 +463,17 @@ public final class Zipper
 					clipRun(all, r[0], r[1], hand, result, barriers, clippedMouth(all, r[0], r[1], hand, result, previous, barriers));
 			for (int[] run : runss.get(hand))
 				if (!spiralSteps(all, segments, run[0], run[1], hand, result))
-					zipRun(trackContext, segments, alongStart, all, run[0], run[1], hand, result, previous, barriers);
+				{
+					// (one zipRun found no zipper for in a round before: clipped again)
+					double[] clipped = previous == null ? null : clippedBefore(previous, hand, all.get(run[0]).along, all.get(run[1]).along);
+					if (clipped == null)
+						zipRun(trackContext, segments, alongStart, all, run[0], run[1], hand, result, previous, barriers);
+					else
+					{
+						result.unfitted.add(clipped);
+						clipRun(all, run[0], run[1], hand, result, barriers, clippedMouth(all, run[0], run[1], hand, result, previous, barriers));
+					}
+				}
 		}
 		Collections.sort(result.cuts);
 		return result;
@@ -1451,14 +1463,30 @@ public final class Zipper
 	 * with no seam, where each line ended where it first met another, and a nose the
 	 * innermost corner of the seam is too near.
 	 *
-	 * @param w the lines' widths, changed
-	 * @param seamed which lines are the seam's: no segment between two is split (align would
+	 * @param widths the lines' widths, changed
+	 * @param inSeam which lines are the seam's: no segment between two is split (align would
 	 *        join it again)
 	 * @return whether it needs segments split first (added to the result)
 	 */
-	private static boolean mend(List<ZLine> run, double[] w, boolean[] seamed, int hand, Result result)
+	private static boolean mend(List<ZLine> all, double[] widths, boolean[] inSeam, int hand, Result result)
 	{
+		// (not a step inside one of the seam's segments: it has no width of its own)
+		List<ZLine> run = new ArrayList<ZLine>();
+		List<Integer> at = new ArrayList<Integer>();
+		for (int k = 0; k < all.size(); k++)
+			if (!inSeam[k] || all.get(k).end && !all.get(k).added)
+			{
+				run.add(all.get(k));
+				at.add(k);
+			}
 		int n = run.size();
+		double[] w = new double[n];
+		boolean[] seamed = new boolean[n];
+		for (int k = 0; k < n; k++)
+		{
+			w[k] = widths[at.get(k)];
+			seamed[k] = inSeam[at.get(k)];
+		}
 		java.util.Set<Long> tried = new java.util.HashSet<Long>();
 		for (boolean again = true; again;)
 		{
@@ -1476,8 +1504,8 @@ public final class Zipper
 					Nose zip = Nose.zip(run.subList(a, b + 1), x[2], x[3], !result.noCuts);
 					boolean seam = false;
 					for (int k = a; zip != null && k < b; k++)
-						for (double at : zip.cutsAt)
-							seam |= seamed[k] && seamed[k + 1] && at > run.get(k).along && at < run.get(k + 1).along;
+						for (double cut : zip.cutsAt)
+							seam |= seamed[k] && seamed[k + 1] && cut > run.get(k).along && cut < run.get(k + 1).along;
 					if (seam)
 						zip = Nose.zip(run.subList(a, b + 1), x[2], x[3], false);
 					if (zip == null)
@@ -1504,7 +1532,7 @@ public final class Zipper
 					for (int k = a; k <= b; k++)
 						if (Math.abs(mended[k] - w[k]) > 1e-9)
 						{
-							w[k] = mended[k];
+							w[k] = widths[at.get(k)] = mended[k];
 							result.grown.get(hand).add(Math.round(run.get(k).along * 1000));
 						}
 					note(result, hand, run.get(0).along, run.get(n - 1).along, "zipped again inside %.2f/%.2f: %.2f m2 left or covered twice, %.2f before", run.get(a).along,
@@ -1883,6 +1911,37 @@ public final class Zipper
 	}
 
 	/**
+	 * @param at where a seam's corners are along one of its legs, m
+	 * @param ends the leg's segment ends
+	 * @param free those that can be moved or taken out, mm along the track
+	 * @return for each corner the end that's its own: the nearest within ALIGN_NEAR, each
+	 *         end one corner's, else the nearest left that can't move within MERGE_NEAR (a
+	 *         cut beside it would move the corner onto it, the cut joined again, and so on,
+	 *         the zipper never settling); null for none, a cut needed there
+	 */
+	static ZLine[] endsAt(double[] at, List<ZLine> ends, java.util.Set<Long> free)
+	{
+		ZLine[] theirs = new ZLine[at.length];
+		java.util.Set<ZLine> used = java.util.Collections.newSetFromMap(new IdentityHashMap<ZLine, Boolean>());
+		for (int pass = 0; pass < 2; pass++)
+			for (int c = 0; c < at.length; c++)
+			{
+				if (theirs[c] != null)
+					continue;
+				for (ZLine l : ends)
+				{
+					double off = Math.abs(l.along - at[c]);
+					if (!used.contains(l) && off <= (pass == 0 ? ALIGN_NEAR : MERGE_NEAR) && (pass == 0 || !free.contains(Math.round(l.along * 1000)))
+						&& (theirs[c] == null || off < Math.abs(theirs[c].along - at[c])))
+						theirs[c] = l;
+				}
+				if (theirs[c] != null)
+					used.add(theirs[c]);
+			}
+		return theirs;
+	}
+
+	/**
 	 * The seam between a clipped stretch's two legs, where they face each other: one
 	 * set of corners on it, each a segment end on both legs, so the two sides share
 	 * the seam's every corner (no hole between them, no overlap, no corner of one in
@@ -2146,20 +2205,25 @@ public final class Zipper
 				if (l.end && !l.added && l.along >= from - ALIGN_NEAR && l.along <= to + ALIGN_NEAR)
 					ends.add(l);
 			java.util.Set<ZLine> used = java.util.Collections.newSetFromMap(new IdentityHashMap<ZLine, Boolean>());
-			for (Corner c : all)
+			double[] at = new double[all.size()];
+			for (int c = 0; c < at.length; c++)
+				at[c] = leg == 0 ? all.get(c).a : all.get(c).b;
+			ZLine[] theirs = endsAt(at, ends, free);
+			for (int c = 0; c < at.length; c++)
 			{
-				double at = leg == 0 ? c.a : c.b;
-				ZLine near = null;
-				for (ZLine l : ends)
-					if (!used.contains(l) && Math.abs(l.along - at) <= ALIGN_NEAR && (near == null || Math.abs(l.along - at) < Math.abs(near.along - at)))
-						near = l;
-				if (near != null)
-					used.add(near);
-				else
+				if (theirs[c] == null)
 				{
-					result.cuts.add(at);
+					result.cuts.add(at[c]);
 					edits = true;
+					continue;
 				}
+				used.add(theirs[c]);
+				if (Math.abs(theirs[c].along - at[c]) <= ALIGN_NEAR)
+					continue;
+				if (leg == 0)
+					all.get(c).a = theirs[c].along;
+				else
+					all.get(c).b = theirs[c].along;
 			}
 			for (ZLine l : ends)
 				if (!used.contains(l) && l.along > from + ALIGN_NEAR && l.along < to - ALIGN_NEAR && free.contains(Math.round(l.along * 1000)))
@@ -3536,7 +3600,16 @@ public final class Zipper
 		return c;
 	}
 
-	/** The zipper of a run of lines at the seam, if it has one: its cuts, or its widths. */
+	/** @return the run of lines there, half of it or more, that a round before found no zipper for (see Result.unfitted); null for none */
+	private static double[] clippedBefore(Result previous, int hand, double from, double to)
+	{
+		for (double[] u : previous.unfitted)
+			if (u[0] == hand && 2 * (Math.min(u[2], to) - Math.max(u[1], from)) >= Math.max(u[2] - u[1], to - from))
+				return u;
+		return null;
+	}
+
+	/** The zipper of a run of lines at the seam, if it has one: its cuts, or its widths. With none, it's clipped (clipRun). */
 	private static void zipRun(TrackContext trackContext, SegmentVector segments, double[] alongStart, List<ZLine> all, int i, int j, int hand,
 		Result result, Result previous, List<BarrierSides.Line> barriers)
 	{
@@ -3664,7 +3737,11 @@ public final class Zipper
 					count(c.size(), "line"), putIn, count(found, "zipper"), kinds.isEmpty() ? "none found at all" : String.join(", ", kinds), cheapest == null ? "" : "; the cheapest's " + cheapest);
 				if (cheapestWhere != null && !cheapestWhere.isEmpty())
 					result.sketches.add(new Sketch(hand, "turned", "the cheapest zipper turned down: " + cheapest, cheapestWhere));
-				result.failed.add(new double[] { hand, all.get(i).along, all.get(j).along });
+				// clipped instead, as one whose sides overlap as planned is, each line out to the seam
+				if (mouth != null)
+					result.mouths.remove(result.mouths.size() - 1);
+				result.unfitted.add(new double[] { hand, all.get(i).along, all.get(j).along });
+				clipRun(all, i, j, hand, result, barriers, clippedMouth(all, i, j, hand, result, previous, barriers));
 				return;
 			}
 			List<double[]> bad = badSteps(trackContext, segments, alongStart, all, solver, good.pairs);

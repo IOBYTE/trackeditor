@@ -12,6 +12,11 @@ of them:
 - the zipper doesn't settle, or there's none;
 - the import's own check (`Zipper.findFlaws`) finds sides overlapping or a hole.
 
+The last three have segments of uneven lengths, some built in several steps, as an
+imported track's are. Inside a seam a step has no width of its own, so the sides can't
+be zipped with a corner at one: the zipper once took it they could, and left them
+overlapping.
+
     tests/bends/run.sh path/to/trackeditor.jar path/to/oval.xml
 
 The track is the checker's case `clean-csr`, for its header and surfaces only; its file

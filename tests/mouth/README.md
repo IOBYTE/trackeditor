@@ -32,6 +32,16 @@ infield, has the barrier it runs along, or the invisible one where there's none:
 it had none, so cars could leave it there and the terrain didn't meet it. It fails when
 more than 2 m of the sides' edges is open with no barrier, or on the seam with one.
 
+Two are larger, their legs far apart and the walls far out, so the sides as planned
+don't overlap. Where no zipper is found for such a hairpin it's clipped, as the others
+are. Before, it was left as planned, the ground between its legs missing. It fails when
+it isn't zipped, or there's an overlap or a hole.
+
+The last checks are of which segment end a seam's corner is at (`Zipper.endsAt`): one
+within 5 cm, or one that can't move within 25 cm. With only the first, a corner 6 cm from
+one that can't move had a cut put beside it and taken out again in turn, and the zipper
+never settled (Bahrain).
+
     tests/mouth/run.sh path/to/trackeditor.jar path/to/oval.xml
 
 The track is the checker's case `clean-csr`, for its header and surfaces only; its file
