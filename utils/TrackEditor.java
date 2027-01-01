@@ -51,6 +51,8 @@ public class TrackEditor
 	private static final String	CHECK	= "check";
 	/** the first argument that imports a track from OpenStreetMap instead of opening the editor */
 	private static final String	IMPORT	= "import";
+	/** the first argument that exports a track's 3D files instead of opening the editor */
+	private static final String	EXPORT	= "export";
 
 	/**
 	 * @return the editor's name (see AppName)
@@ -184,10 +186,12 @@ public class TrackEditor
 	{
 		// java -jar trackeditor.jar check ...: check tracks without a window (see
 		// TrackCheck), also on a computer without a display; import ...: import a
-		// track from OpenStreetMap the same way (see OsmTrackImport)
+		// track from OpenStreetMap the same way (see OsmTrackImport); export ...: make
+		// a track's 3D files the same way (see OsmTrackImport.runExport)
 		boolean check = args.length > 0 && args[0].equals(CHECK);
 		boolean importing = args.length > 0 && args[0].equals(IMPORT);
-		if (check || importing)
+		boolean exporting = args.length > 0 && args[0].equals(EXPORT);
+		if (check || importing || exporting)
 			System.setProperty("java.awt.headless", "true");
 
 		File jarFile = codeSource();
@@ -203,6 +207,8 @@ public class TrackEditor
 			System.exit(TrackCheck.run("java -jar " + jar + " " + CHECK, Arrays.copyOfRange(args, 1, args.length), System.out, System.err));
 		if (importing)
 			System.exit(OsmTrackImport.run("java -jar " + jar + " " + IMPORT, Arrays.copyOfRange(args, 1, args.length), System.out, System.err));
+		if (exporting)
+			System.exit(OsmTrackImport.runExport("java -jar " + jar + " " + EXPORT, Arrays.copyOfRange(args, 1, args.length), System.out, System.err));
 		if (args.length > 0 && (args[0].equals("-h") || args[0].equals("--help")))
 		{
 			System.out.println("Usage: java -jar " + jar + "            opens the track editor");
@@ -210,6 +216,8 @@ public class TrackEditor
 				+ "java -jar " + jar + " " + CHECK + " --help shows how");
 			System.out.println("       java -jar " + jar + " " + IMPORT + " ... imports a track from OpenStreetMap without opening it: "
 				+ "java -jar " + jar + " " + IMPORT + " --help shows how");
+			System.out.println("       java -jar " + jar + " " + EXPORT + " ... makes a track's 3D files without opening it: "
+				+ "java -jar " + jar + " " + EXPORT + " --help shows how");
 			return;
 		}
 		if (args.length > 0 && args[0].equals("--version"))

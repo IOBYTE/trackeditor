@@ -135,6 +135,7 @@ set(_JAVA_SRC
       utils/check/Trackgen.java
       utils/check/TrackgenOutput.java
       utils/TrackEditor.java
+      utils/TrackExport.java
       utils/TrackFitter.java
       utils/geo/BackgroundImageJob.java
       utils/geo/BarrierHeights.java

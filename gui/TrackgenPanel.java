@@ -26,7 +26,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -39,7 +38,6 @@ import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
-import utils.GameType;
 import utils.Properties;
 
 /**
@@ -53,7 +51,6 @@ public final class TrackgenPanel extends JDialog implements Runnable
 	private static final long serialVersionUID = 1L;
 
 	private final static String newline 			= "\n";
-	private final static String sep					= System.getProperty("file.separator");
 	private EditorFrame			editorFrame;
 	private String				additionalArgs		= null;
 	private Thread 				ac3d 				= new Thread(this);
@@ -177,40 +174,7 @@ public final class TrackgenPanel extends JDialog implements Runnable
 	/** @return the trackgen command for additionalArgs */
 	private List<String> trackgenCommand()
 	{
-		String path = Properties.getInstance().getPath();
-		String trackName = path.substring(path.lastIndexOf(sep) + 1);
-		String trackgen = editorFrame.getTrackgenPath();
-		ArrayList<String> cmd = new ArrayList<String>();
-
-		cmd.add(trackgen);
-		cmd.add("-c");
-		cmd.add(editorFrame.getTrackData().getHeader().getCategory());
-		cmd.add("-n");
-		cmd.add(trackName);
-		// where the track is (CSR and Speed Dreams)
-		cmd.addAll(editorFrame.getTrackgenFolderArgs());
-
-		// each option is its own argument, e.g. " -E 0" -> "-E", "0"
-		if (additionalArgs != null)
-		{
-			for (String arg : additionalArgs.trim().split("\\s+"))
-			{
-				if (!arg.isEmpty())
-					cmd.add(arg);
-			}
-		}
-
-		if (acc)
-		{
-			cmd.add("--acc");
-		}
-		// don't create everything for race line
-		else if (!cmd.contains("-r"))
-		{
-			cmd.add("-a");
-		}
-
-		return cmd;
+		return utils.TrackExport.trackgenCommand(editorFrame, editorFrame.getTrackgenPath(), Properties.getInstance().getPath(), additionalArgs, acc);
 	}
 
 	/** @return the program's exit status, or -1 when it couldn't run */
@@ -295,53 +259,12 @@ public final class TrackgenPanel extends JDialog implements Runnable
 
 	private void errorLine(String str, boolean accc)
 	{
-		// accc writes its progress to the error output too: only its errors are errors
-		if (accc)
-		{
-			String lower = str.toLowerCase();
-			if (lower.contains("couldn't") || lower.contains("cannot") || lower.contains("error"))
-				append(errorsTextArea, str);
-			else if (!str.trim().isEmpty())
-				outputLine(str);
-			return;
-		}
-
-		// TORCS trackgen writes its errors ("Cannot find ...") without a keyword
-		if (editorFrame.getGameType() == GameType.TORCS)
-		{
-			if (!str.trim().isEmpty())
-				append(errorsTextArea, str);
-			return;
-		}
-
-		int index = str.indexOf("Error");
-		if (index != -1)
-		{
-			if (!str.contains("not released"))
-			{
-				append(errorsTextArea, str.substring(index));
-			}
-		}
-		index = str.indexOf("Warning");
-		if (index != -1)
-		{
-			append(errorsTextArea, str.substring(index));
-		}
-		index = str.indexOf("FATAL:");
-		if (index != -1)
-		{
-			append(errorsTextArea, str.substring(index));
-		}
-		index = str.indexOf("WARNING:");
-		if (index != -1)
-		{
-			append(errorsTextArea, str.substring(index));
-		}
-		index = str.indexOf("libpng warning:");
-		if (index != -1)
-		{
-			append(errorsTextArea, str.substring(index));
-		}
+		List<String> problems = utils.TrackExport.problems(editorFrame.getGameType(), accc, str);
+		for (String problem : problems)
+			append(errorsTextArea, problem);
+		// accc writes its progress to the error output too
+		if (accc && problems.isEmpty() && !str.trim().isEmpty())
+			outputLine(str);
 	}
 
 	private void outputLine(String ls_str)

@@ -57,6 +57,21 @@ public final class Trackgen
 	}
 
 	/**
+	 * @return the game's accc, which makes an .acc track from trackgen's .ac files,
+	 *         found like trackgen (see path)
+	 */
+	public static String acccPath(GameType game, String binDirectory, String dataDirectory)
+	{
+		String accc = game.getAccc();
+		if (binDirectory != null && !binDirectory.isEmpty())
+			return binDirectory + sep + accc;
+		if (game == GameType.TORCS && dataDirectory != null && !dataDirectory.isEmpty() &&
+			(new File(dataDirectory, accc).isFile() || new File(dataDirectory, accc + ".exe").isFile()))
+			return dataDirectory + sep + accc;
+		return accc;
+	}
+
+	/**
 	 * @param trackPath the track's folder
 	 * @return the track's name, its folder's: also of a path that ends with a
 	 *         separator, or is written with the other kind of slash

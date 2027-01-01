@@ -68,7 +68,12 @@ import utils.geo.SmoothingSpline;
  * Properties > Pits does (Add Pits using lengths: utils.geo.OsmPitInputs,
  * utils.circuit.PitGenerator); with the values the file's [osm pits import] section
  * has (PitsSettings: the section the pits' saved report ends with). The ones a
- * section leaves out are as the dialog has them at first.
+ * section leaves out are as the dialog has them at first. With then export all it
+ * makes the track's 3D files once its own are written, as Export, All does
+ * (utils.TrackExport), with the options the file's [export all] section has
+ * (ExportSettings).
+ * The export command (java -jar trackeditor.jar export file) does only that, to the
+ * track as it is in the project folder the file says.
  */
 public final class OsmTrackImport
 {
@@ -99,7 +104,7 @@ public final class OsmTrackImport
 		"elevation source", "elevation spacing", "banking",
 		"width", "straighten", "width blend", "round tight corners", "tight turn blend", "spline tolerance", "kerb segment ends", "sample spacing",
 		"track step", "width smoothing", "heights within", "heading tolerance", "width tolerance", "spirals", "spiral tolerance",
-		"border margin", "then barriers", "then pits", "then background image", "then elevation map",
+		"border margin", "then barriers", "then pits", "then background image", "then elevation map", "then export all",
 		"fit smoothing", "fit height smoothing", "fit height tolerance", "fit fold offset", "fit straight radius", "fit default half width", "fit turn freedom", "fit snap distance", "fit zipped corners", "fit zipped tolerance", "fit height inset");
 
 	/** None are made: the command is run and main. */
@@ -131,6 +136,36 @@ public final class OsmTrackImport
 	 */
 	public static int run(String command, String[] args, PrintStream out, PrintStream err)
 	{
+		return run(command, args, false, out, err);
+	}
+
+	/**
+	 * Exports the track the file given says, as it is in its project folder.
+	 *
+	 * @param command how it was run, as --help shows it, like java -jar trackeditor.jar
+	 *            export
+	 * @param args the arguments after the command: the options and the file
+	 * @param out where --help and --version go
+	 * @param err where problems go
+	 * @return the exit code: OK, MESSAGES (exported, with something to say) or FAILED
+	 */
+	public static int runExport(String command, String[] args, PrintStream out, PrintStream err)
+	{
+		return run(command, args, true, out, err);
+	}
+
+	/**
+	 * Imports the track the file given says, or only exports it.
+	 *
+	 * @param command how it was run
+	 * @param args the arguments after the command
+	 * @param exporting whether it's the export command
+	 * @param out where --help and --version go
+	 * @param err where problems go
+	 * @return the exit code
+	 */
+	private static int run(String command, String[] args, boolean exporting, PrintStream out, PrintStream err)
+	{
 		try
 		{
 			String file = null;
@@ -146,7 +181,7 @@ public final class OsmTrackImport
 						continue;
 					case "-h":
 					case "--help":
-						out.print(help(command));
+						out.print(exporting ? exportHelp(command) : help(command));
 						return OK;
 					case "--version":
 						out.println("Track editor " + Properties.getInstance().version);
@@ -212,6 +247,49 @@ public final class OsmTrackImport
 					err.println(problem);
 				return FAILED;
 			}
+			// the export's options: its section, else an .ac track
+			List<CommandFile.Value> exportValues;
+			try
+			{
+				exportValues = CommandFile.read(f, TrackExport.SECTION);
+			}
+			catch (IOException e)
+			{
+				err.println("Can't read " + file + ": " + e);
+				return FAILED;
+			}
+			ExportSettings export = null;
+			if (settings.exportAll || exporting)
+			{
+				problems = names(exportValues != null ? exportValues : new ArrayList<CommandFile.Value>(), TrackExport.NAMES);
+				if (!problems.isEmpty())
+				{
+					for (String problem : problems)
+						err.println(file + ":" + problem);
+					return FAILED;
+				}
+				export = new ExportSettings(file, exportValues != null ? exportValues : new ArrayList<CommandFile.Value>(), settings, exporting);
+				if (!export.problems.isEmpty())
+				{
+					for (String problem : export.problems)
+						err.println(problem);
+					return FAILED;
+				}
+				// (said now: the import takes minutes)
+				TrackExport first = export.make(settings);
+				String cannot = first.programProblem(settings.game);
+				if (cannot == null && !exporting)
+					cannot = first.folderProblem(settings.game, new File(settings.project.path).getAbsoluteFile().toPath().normalize().toString(), settings.project.category);
+				if (cannot != null)
+				{
+					err.println(file + ": can't export: " + cannot);
+					return FAILED;
+				}
+				if (exporting)
+					return exportTrack(settings, export, out, err);
+			}
+			else if (exportValues != null)
+				settings.notes.add(file + ": the [" + TrackExport.SECTION + "] section is left out: then export all isn't yes");
 			// the barriers' options: the features' section, else as the dialog has them at first
 			List<CommandFile.Value> featureValues;
 			try
@@ -349,7 +427,7 @@ public final class OsmTrackImport
 			out.println("Run: " + run.line());
 			try
 			{
-				return importTrack(settings, features, pits, image, map, out, err);
+				return importTrack(settings, features, pits, image, map, export, out, err);
 			}
 			finally
 			{
@@ -362,7 +440,8 @@ public final class OsmTrackImport
 		{
 			// a bug: say so, with where
 			StackTraceElement[] trace = e.getStackTrace();
-			err.println("The import failed: " + e + (trace.length == 0 ? "" : " at " + trace[0]) + " (a bug in the import: please report it)");
+			String what = exporting ? "export" : "import";
+			err.println("The " + what + " failed: " + e + (trace.length == 0 ? "" : " at " + trace[0]) + " (a bug in the " + what + ": please report it)");
 			e.printStackTrace(err);
 			return FAILED;
 		}
@@ -549,8 +628,8 @@ public final class OsmTrackImport
 		 * default)
 		 */
 		double								borderMargin;
-		/** what's to be done after the import: barriers, the pits, a background image, an elevation map */
-		boolean								barriers, pits, backgroundImage, elevationMap;
+		/** what's to be done after the import: barriers, the pits, a background image, an elevation map, the 3D files */
+		boolean								barriers, pits, backgroundImage, elevationMap, exportAll;
 
 		/**
 		 * Reads the values.
@@ -681,6 +760,8 @@ public final class OsmTrackImport
 			pits = yes("then pits", true);
 			backgroundImage = yes("then background image", true);
 			elevationMap = yes("then elevation map", true);
+			// (not unless it's asked for: it runs the game's programs, and a file from before it has no such line)
+			exportAll = yes("then export all", false);
 			// and the fit's options the dialog doesn't set
 			options.smoothing = number("fit smoothing", options.smoothing, 0, 1e9);
 			options.foldOffset = yes("fit fold offset", options.foldOffset);
@@ -1026,6 +1107,174 @@ public final class OsmTrackImport
 	}
 
 	/**
+	 * The export's section's values ([export all]: utils.TrackExport), as the track is
+	 * exported once its files are written (then export all), or by the export command.
+	 */
+	static final class ExportSettings extends Values
+	{
+		/** whether to make an .acc track, and with the raceline layer */
+		final boolean	acc, raceline;
+		/** whether trackgen makes the start bridge, or null for the project's choice */
+		final Boolean	startBridge;
+		/** whether to export a track with no elevation map that could have one */
+		final boolean	withoutElevationMap;
+		/** where trackgen and accc are, or null for the folder set in the editor's Preferences */
+		final String	binDirectory;
+		/** how long each program may take, minutes; 0 for no limit */
+		final double	timeLimit;
+
+		/**
+		 * Reads the values.
+		 *
+		 * @param file the file, for the mistakes
+		 * @param values the section's values, their names known and each there once
+		 *            (none when there's no section)
+		 * @param s the import's settings
+		 * @param exporting whether it's the export command
+		 */
+		ExportSettings(String file, List<CommandFile.Value> values, Settings s, boolean exporting)
+		{
+			super(file, values);
+			String type = text("type", "ac");
+			acc = type.equals("acc");
+			if (!acc && !type.equals("ac"))
+				problem("type", "not ac or acc: " + type);
+			raceline = yes("raceline", false);
+			if (raceline && type.equals("ac"))
+				problem("raceline", "only with type = acc");
+			startBridge = given.containsKey("start bridge") ? yes("start bridge", true) : null;
+			if (Boolean.FALSE.equals(startBridge) && !s.game.hasNoBridgeTrackgen())
+				problem("start bridge", s.game.getName() + "' trackgen can't leave it out");
+			withoutElevationMap = yes("without elevation map", false);
+			if (!exporting && !s.elevationMap && !withoutElevationMap)
+				problems.add(file + ": then export all needs the elevation map: then elevation map = yes, or without elevation map = yes in the ["
+					+ TrackExport.SECTION + "] section");
+			String bin = text("bin folder", "");
+			if (!bin.isEmpty() && !new File(bin).isDirectory())
+				problem("bin folder", "not a folder: " + bin);
+			binDirectory = bin.isEmpty() ? null : bin;
+			timeLimit = number("time limit", 0, 0, 1e6);
+			sortProblems();
+		}
+
+		/**
+		 * The export these settings say, with the game's folders: the one the track is in
+		 * a tracks folder of, else the editor's (Preferences).
+		 *
+		 * @param s the import's settings
+		 * @return the export
+		 */
+		TrackExport make(Settings s)
+		{
+			TrackExport export = new TrackExport();
+			export.acc = acc;
+			export.raceline = raceline;
+			export.startBridge = startBridge;
+			export.withoutElevationMap = withoutElevationMap;
+			export.speedDreamsAccc = s.game.canExportAcc() && utils.check.TrackCheck.editorAccWithAccc();
+			// (as gui.EditorFrame's DATA_DIRECTORY and so on: 0 data, 1 bin, 3 local)
+			export.binDirectory = binDirectory != null ? binDirectory : utils.check.TrackCheck.editorFolder(s.game, 1);
+			String data = TrackFolders.dataDirectoryOf(new File(s.project.path).getAbsoluteFile());
+			export.dataDirectory = data != null ? data : utils.check.TrackCheck.editorFolder(s.game, 0);
+			export.localDirectory = s.game.hasLocalTracks() ? TrackFolders.localDirectory(s.game, utils.check.TrackCheck.editorFolder(s.game, 3)) : null;
+			export.timeLimit = timeLimit;
+			return export;
+		}
+	}
+
+	/**
+	 * The export command: exports the track as it is in the project folder, as the
+	 * editor's Export, All does. Its file is left as it is, but for the 3D file it
+	 * names (3d description) when that's of the other type.
+	 *
+	 * @param s the import's settings: the game and the project folder are used
+	 * @param settings the export's
+	 * @param out where what's done goes
+	 * @param err where problems go
+	 * @return the exit code
+	 */
+	private static int exportTrack(Settings s, ExportSettings settings, PrintStream out, PrintStream err)
+	{
+		File folder = new File(s.project.path).getAbsoluteFile().toPath().normalize().toFile();
+		File trackFile = new File(folder, folder.getName() + ".xml"), projectFile = new File(folder, folder.getName() + ".prj.xml");
+		if (!trackFile.isFile())
+		{
+			err.println("Not exported: there's no " + trackFile + ": import the track first");
+			return FAILED;
+		}
+		List<String> messages = new ArrayList<String>();
+		Reports.Run run = Reports.beginChain(TrackExport.SECTION);
+		out.println("Run: " + run.line());
+		boolean made;
+		try
+		{
+			Properties project = projectFile.isFile() ? ProjectFile.read(projectFile) : new Properties();
+			project.setPath(folder.getPath());
+			TrackExport export = settings.make(s);
+			LoadedTrack track = new LoadedTrack(s.game, export.dataDirectory, export.localDirectory);
+			track.setVariableBorderWidthPreference(s.csrExperimental);
+			track = TrackLoader.load(trackFile, track, (title, message, error) -> {
+				if (error)
+					messages.add(title + ": " + message);
+			});
+			// (after the load, which has settings of its own)
+			Properties.setInstance(project);
+			// (kept in the project where the track's file doesn't keep it)
+			utils.circuit.Georeference geo = track.getTrackData().getGeoreference(), kept = project.getGeoreference();
+			if (kept != null && (geo == null || geo.isEmpty()))
+				track.getTrackData().setGeoreference(kept);
+			NewTrack.shapes(track);
+			utils.circuit.Graphic graphic = track.getTrackData().getGraphic();
+			String description = export.description(graphic.getDescription(), folder.getName());
+			if (!description.equals(graphic.getDescription()))
+			{
+				name3dFile(trackFile, description);
+				out.println("The track's 3D file is now " + description + " (was " + graphic.getDescription() + ")");
+				graphic.setDescription(description);
+			}
+			String name = track.getTrackData().getHeader().getName();
+			made = export.run(track, folder.getPath(), name == null ? folder.getName() : name, out, messages);
+		}
+		catch (Exception e)
+		{
+			for (String m : messages)
+				err.println(m);
+			err.println("Not exported: " + (e instanceof IOException && e.getMessage() != null ? e.getMessage() : e));
+			return FAILED;
+		}
+		finally
+		{
+			Reports.endChain(run);
+		}
+		for (String m : messages)
+			err.println(m);
+		return !made ? FAILED : messages.isEmpty() ? OK : MESSAGES;
+	}
+
+	/** the track file's 3d description, its value between the two groups */
+	private static final java.util.regex.Pattern	DESCRIPTION	= java.util.regex.Pattern.compile("(<attstr\\s+name=\"3d description\"\\s+val=\")[^\"]*(\")");
+
+	/**
+	 * Has a track's file name another 3D file, the rest of it left as it is.
+	 *
+	 * @param trackFile the track's file
+	 * @param description the 3D file's name
+	 * @throws IOException when it can't be written, or doesn't name one
+	 */
+	static void name3dFile(File trackFile, String description) throws IOException
+	{
+		// (a character for each byte, so every one stays as it is)
+		java.nio.charset.Charset bytes = java.nio.charset.StandardCharsets.ISO_8859_1;
+		String text = new String(java.nio.file.Files.readAllBytes(trackFile.toPath()), bytes);
+		java.util.regex.Matcher m = DESCRIPTION.matcher(text);
+		if (!m.find())
+			throw new IOException(trackFile + " has no 3d description to change to " + description);
+		String name = new String(description.getBytes(java.nio.charset.StandardCharsets.UTF_8), bytes).replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;");
+		String changed = text.substring(0, m.end(1)) + name + text.substring(m.start(2));
+		AtomicFile.write(trackFile.toPath(), f -> java.nio.file.Files.write(f.toPath(), changed.getBytes(bytes)));
+	}
+
+	/**
 	 * The pits' section's values ([osm pits import], the section the pits dialog's
 	 * saved report ends with: utils.geo.PitsJob.section), as the pits are fitted
 	 * or added after the barriers (then pits): the downloads they're had from (the raceways and
@@ -1173,8 +1422,8 @@ public final class OsmTrackImport
 	 * @param err where problems go
 	 * @return the exit code: OK, MESSAGES (imported, with something to say) or FAILED
 	 */
-	private static int importTrack(Settings s, FeaturesSettings features, PitsSettings pits, ImageSettings image, MapSettings map, PrintStream out,
-		PrintStream err)
+	private static int importTrack(Settings s, FeaturesSettings features, PitsSettings pits, ImageSettings image, MapSettings map, ExportSettings export,
+		PrintStream out, PrintStream err)
 	{
 		List<String> messages = new ArrayList<String>(s.notes);
 		try
@@ -1421,7 +1670,7 @@ public final class OsmTrackImport
 			Properties.getInstance().setElevationSource(imp.projectSource());
 			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.pits ? "the pits" : "no pits") + ", "
 				+ (s.backgroundImage ? "a background image" : "no background image") + ", "
-				+ (s.elevationMap ? "an elevation map" : "no elevation map");
+				+ (s.elevationMap ? "an elevation map" : "no elevation map") + (s.exportAll ? ", export all" : "");
 			Properties.getInstance().setOsmImport(imp.describe(options, layout, s.leaveOut, s.kerbEnds, then, EditorJar.editor(), result));
 			List<String> kept = new ArrayList<String>(imp.saveDownloads(SourceFolder.of(project.path), project.name));
 			NewTrack.shapes(track);
@@ -1496,6 +1745,15 @@ public final class OsmTrackImport
 				importElevationMap(map, track, out, messages);
 			// the files are named after the folder, as the editor names them
 			String file = folder.getName();
+			// the export's choices that are the project's and the track's
+			TrackExport exporting = export != null ? export.make(s) : null;
+			if (exporting != null)
+			{
+				if (exporting.startBridge != null)
+					Properties.getInstance().setStartBridge(exporting.startBridge);
+				utils.circuit.Graphic graphic = track.getTrackData().getGraphic();
+				graphic.setDescription(exporting.description(graphic.getDescription(), file));
+			}
 			ProjectFile.storeGeoreference(Properties.getInstance(), track);
 			ProjectFile.storeGame(Properties.getInstance(), s.game, s.csrExperimental, track.getTrackData());
 			File projectFile = new File(folder, file + ".prj.xml"), trackFile = new File(folder, file + ".xml");
@@ -1539,6 +1797,9 @@ public final class OsmTrackImport
 			}
 			if (!kept.isEmpty())
 				out.println("Kept in its " + SourceFolder.NAME + " folder: " + String.join(", ", kept));
+			// the 3D files, from the track's file as it's written
+			if (exporting != null)
+				exporting.run(track, folder.getPath(), name, out, messages);
 			for (String m : messages)
 				err.println(m);
 			return messages.isEmpty() && !warned ? OK : MESSAGES;
@@ -2505,6 +2766,8 @@ public final class OsmTrackImport
 		line.accept("then pits", yesNo(s.pits));
 		line.accept("then background image", yesNo(s.backgroundImage));
 		line.accept("then elevation map", yesNo(s.elevationMap));
+		if (s.exportAll)
+			line.accept("then export all", "yes");
 		comment.accept("lengths in m, the heading tolerance in rad");
 		line.accept("fit smoothing", exact(options.smoothing));
 		line.accept("fit height smoothing", exact(options.heightSmoothing));
@@ -2954,6 +3217,58 @@ public final class OsmTrackImport
 	}
 
 	/**
+	 * The export's names, for the two commands' help.
+	 *
+	 * @param n the line separator
+	 * @return the lines
+	 */
+	private static String exportNames(String n)
+	{
+		return "The export's names (each once at most):" + n
+			+ wrapped(TrackExport.NAMES, n)
+			+ "type is ac (trackgen's) or acc (made with accc; Speed Dreams' by its trackgen," + n
+			+ "unless the editor's Preferences say accc): ac when it isn't given. raceline =" + n
+			+ "yes adds an .acc track's raceline layer. start bridge = no has trackgen leave" + n
+			+ "the start bridge out (not TORCS'); as the project says when not given. A track" + n
+			+ "without an elevation map, which could have one, is only exported with without" + n
+			+ "elevation map = yes. bin folder is where trackgen and accc are: when not given" + n
+			+ "the one set in the editor's Preferences, else the PATH. time limit is how many" + n
+			+ "minutes each of the programs may take, 0 (none) when not given." + n;
+	}
+
+	/**
+	 * The export command's help.
+	 *
+	 * @param command how it was run
+	 * @return the --help text
+	 */
+	private static String exportHelp(String command)
+	{
+		String n = System.lineSeparator();
+		return "Usage: " + command + " [options] file" + n
+			+ n
+			+ "Makes a track's 3D files without opening the editor, as its Export, All does:" + n
+			+ "it runs the game's trackgen, and accc for an .acc track. The file is the import" + n
+			+ "command's: the track is the one in the project folder its [osm track import]" + n
+			+ "section says, as it is now (nothing is imported, and then export all doesn't" + n
+			+ "matter), for the game it says; the options are its [export all] section's. The" + n
+			+ "track's file is left as it is, but for the 3D file's name in it (3d description)" + n
+			+ "when that's of the other type. Its report is saved in the reports folder." + n
+			+ n
+			+ exportNames(n)
+			+ n
+			+ "Options:" + n
+			+ "  --                   what follows is the file, even if it starts with -" + n
+			+ "  -h, --help           show this help" + n
+			+ "  --version            show the editor's version" + n
+			+ n
+			+ "Exit codes:" + n
+			+ "  0  the track is exported" + n
+			+ "  1  it is, with something to say: errors trackgen or accc went on after" + n
+			+ "  2  it isn't: a bad option or file, no track there, no trackgen, or it failed" + n;
+	}
+
+	/**
 	 * The help, as --help shows it.
 	 *
 	 * @param command how it was run
@@ -3014,6 +3329,13 @@ public final class OsmTrackImport
 			+ "\"To run it again\"; the ones it leaves out (or all, with no such section) are as" + n
 			+ "the dialog has them at first." + n
 			+ n
+			+ "With then export all = yes (no when it isn't given) it then makes the track's 3D" + n
+			+ "files as the editor's Export, All does, once its own files are written: it runs" + n
+			+ "the game's trackgen, and accc for an .acc track, with its own report in the" + n
+			+ "reports folder. Its options are the file's [export all] section's. When that" + n
+			+ "fails the track is still imported. The export command does only this, to a track" + n
+			+ "that's there already: --help after it shows how." + n
+			+ n
 			+ "Portugal's 0.5 m LIDAR terrain (DGT) needs a free account, made at" + n
 			+ Dgt.REGISTER + ". It signs in with the one saved on this computer" + n
 			+ "when there is one (the editor's sign-in saves it when asked, and so does this" + n
@@ -3036,6 +3358,7 @@ public final class OsmTrackImport
 			+ "  [background image]   starts the background image's section, the same way" + n
 			+ "  [elevation map]      starts the elevation map's section, the same way" + n
 			+ "  [osm pits import]    starts the pits' section, the same way" + n
+			+ "  [export all]         starts the export's section, the same way" + n
 			+ "  name = value         a value: the name is everything before the first =, the" + n
 			+ "                       value everything after it (it may be empty, and may have =" + n
 			+ "                       and # in it), each trimmed" + n
@@ -3087,6 +3410,8 @@ public final class OsmTrackImport
 			+ "and exit, the pits' start and end, the lane's width for the fit) is taken from" + n
 			+ "OpenStreetMap itself." + n
 			+ n
+			+ exportNames(n)
+			+ n
 			+ "Options:" + n
 			+ "  --                   what follows is the file, even if it starts with -" + n
 			+ "  -h, --help           show this help" + n
@@ -3097,7 +3422,7 @@ public final class OsmTrackImport
 			+ "  1  it is, with something to say: the fit's warnings, what isn't done here (the" + n
 			+ "     barriers that can't be downloaded, or have nothing to change; pits that" + n
 			+ "     can't be fitted or added; a background image or an elevation map that" + n
-			+ "     can't be downloaded)" + n
+			+ "     can't be downloaded; an export that fails, or has errors)" + n
 			+ "  2  it isn't: a bad option, no file or more than one, a file that can't be read," + n
 			+ "     a line that's none of the above, no [osm track import] section, a name in" + n
 			+ "     any section that's unknown or there twice, a value that isn't what its" + n

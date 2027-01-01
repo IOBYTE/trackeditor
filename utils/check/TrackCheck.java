@@ -77,6 +77,7 @@ public final class TrackCheck
 	private static final String	CARS_SPORTS_RACING		= "CarsSportsRacing";
 	private static final String	CHECK_DEFAULT_OBJECTS	= "CheckDefaultObjects";
 	private static final String	VARIABLE_BORDER_WIDTH	= "VariableBorderWidth";
+	private static final String	SPEED_DREAMS_ACC_WITH_ACCC	= "SpeedDreamsAccWithAccc";
 	private static final String[]	DIRECTORY_KEYS		= { "DataDirectory", "BinDirectory", "LibDirectory", "LocalDirectory" };
 
 	// a message about a line of the file, as Check says it, and as reading says it
@@ -638,6 +639,27 @@ public final class TrackCheck
 		{
 			return null;
 		}
+	}
+
+	/**
+	 * The editor's folder for a game, for the export command too (utils.TrackExport).
+	 *
+	 * @param game the game
+	 * @param kind which of the editor's directories (EditorFrame.DATA_DIRECTORY and so on)
+	 * @return the folder as set in the editor's Preferences, or null when there is none, or it isn't there
+	 */
+	public static String editorFolder(GameType game, int kind)
+	{
+		Preferences preferences = editorPreferences();
+		String folder = preferences == null ? null : preferenceFolder(preferences, game, preferencesGame(preferences), kind);
+		return folder != null && new File(folder).isDirectory() ? folder : null;
+	}
+
+	/** @return whether the editor makes Speed Dreams' .acc tracks with accc, as set in its Preferences */
+	public static boolean editorAccWithAccc()
+	{
+		Preferences preferences = editorPreferences();
+		return preferences != null && preferences.getBoolean(SPEED_DREAMS_ACC_WITH_ACCC, false);
 	}
 
 	/** @return the editor's game, or the old CSR preference's, or null */

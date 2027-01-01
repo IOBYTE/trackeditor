@@ -29,6 +29,7 @@ bash tests/projects/run.sh "$jar"
 bash tests/featuresimport/run.sh "$jar"
 bash tests/elevationmap/run.sh "$jar"
 bash tests/exportoffer/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/exportall/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/imagesection/run.sh "$jar"
 bash tests/pitssection/run.sh "$jar"
 bash tests/pitlengths/run.sh "$jar"

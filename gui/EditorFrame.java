@@ -959,15 +959,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 	 */
 	public String getAcccPath()
 	{
-		String accc = gameType.getAccc();
-		String bin = getBinDirectory();
-		if (bin != null && !bin.isEmpty())
-			return bin + sep + accc;
-		String data = getDataDirectory();
-		if (gameType == GameType.TORCS && data != null && !data.isEmpty() &&
-			(new File(data, accc).isFile() || new File(data, accc + ".exe").isFile()))
-			return data + sep + accc;
-		return accc;
+		return Trackgen.acccPath(gameType, getBinDirectory(), getDataDirectory());
 	}
 
 	/**
@@ -6009,17 +6001,11 @@ public final class EditorFrame extends JFrame implements TrackContext
 	private void exportAc3d(String additionalArgs, boolean acc, boolean askFileType)
 	{
 		//check for graphic objects with same name
-		Vector<GraphicObject> graphicObjects = trackData.getGraphicObjects();
-		for (int i = 0; i < graphicObjects.size() - 1; i++)
+		String twice = utils.TrackExport.duplicateObject(this);
+		if (twice != null)
 		{
-			for (int j = i + 1; j < graphicObjects.size(); j++)
-			{
-				if (graphicObjects.get(i).getName().equals(graphicObjects.get(j).getName()))
-				{
-					JOptionPane.showMessageDialog(this, "Graphic Objects has duplicate name: " + graphicObjects.get(i).getName(), "Exporting AC" + (acc ? "C" : ""), JOptionPane.ERROR_MESSAGE);
-					return;
-				}
-			}
+			JOptionPane.showMessageDialog(this, "Graphic Objects has duplicate name: " + twice, "Exporting AC" + (acc ? "C" : ""), JOptionPane.ERROR_MESSAGE);
+			return;
 		}
 
 		// TORCS and CSR (and Speed Dreams when chosen) make acc files with accc, which
@@ -6083,22 +6069,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 				return;
 		}
 
-		String reliefBorder = getTrackData().getGraphic().getTerrainGeneration().getReliefBorder();
-		String newArgs = additionalArgs;
-		if (reliefBorder !=  null && reliefBorder.equals("yes"))
-		{
-			if (newArgs == null)
-				newArgs = new String(" -B");
-			else
-				newArgs += " -B";
-		}
-		// the project's choice (Properties > Terrain)
-		if (!Properties.getInstance().isStartBridge() && gameType.hasNoBridgeTrackgen())
-			newArgs = (newArgs == null ? "" : newArgs) + " -nb";
-		// the stepped elevation map's height bands, for the exports that write it (Properties > Terrain)
-		int heightSteps = Properties.getInstance().getElevationHeightSteps();
-		if (heightSteps > 0 && additionalArgs != null && (additionalArgs.contains("-E 4") || additionalArgs.contains("-E 0")))
-			newArgs = (newArgs == null ? "" : newArgs) + " -H " + heightSteps;
+		String newArgs = utils.TrackExport.options(this, Properties.getInstance().isStartBridge(), additionalArgs);
 		String problem = getTrackgenProblem();
 		if (problem != null)
 		{
@@ -6152,88 +6123,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 	 */
 	private List<List<String>> getAcccSteps(String args)
 	{
-		String path = Properties.getInstance().getPath();
-		String trackName = path.substring(path.lastIndexOf(sep) + 1);
-		String category = getTrackData().getHeader().getCategory();
-
-		List<String> trackgen = new ArrayList<String>();
-		trackgen.add(getTrackgenPath());
-		trackgen.add("-c");
-		trackgen.add(category);
-		trackgen.add("-n");
-		trackgen.add(trackName);
-		// where the track is (CSR and Speed Dreams): accc reads the files trackgen makes there
-		trackgen.addAll(getTrackgenFolderArgs());
-
-		boolean raceline = false;
-		List<String> other = new ArrayList<String>();
-		if (args != null)
-		{
-			for (String arg : args.trim().split("\\s+"))
-			{
-				if (arg.equals("-r"))
-					raceline = true;
-				else if (!arg.isEmpty())
-					other.add(arg);
-			}
-		}
-
-		List<List<String>> steps = new ArrayList<List<String>>();
-
-		List<String> check = new ArrayList<String>(trackgen);
-		check.add("-z");
-		steps.add(check);
-
-		List<String> all = new ArrayList<String>(trackgen);
-		all.addAll(other);
-		all.add("-a");
-		if (gameType.hasQuietTrackgen())
-			all.add("-q");
-		steps.add(all);
-
-		// trackgen writes the files next to the track (see getTrackgenProblem for TORCS,
-		// and -i and -o above for the others)
-		String base = path + sep + trackName;
-		if (raceline)
-		{
-			List<String> racelineLayer = new ArrayList<String>(trackgen);
-			racelineLayer.add("-r");
-			steps.add(racelineLayer);
-		}
-
-		TerrainGeneration terrain = getTerrainGeneration();
-		List<String> accc = new ArrayList<String>();
-		accc.add(getAcccPath());
-		accc.add("-g");
-		accc.add(base + ".acc");
-		accc.add("-l0");
-		accc.add(base + ".ac");
-		if (raceline)
-		{
-			accc.add("-l1");
-			accc.add(base + "-trk-raceline.ac");
-		}
-		accc.add("-d3");
-		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(2)));
-		accc.add("-d2");
-		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(1)));
-		accc.add("-d1");
-		accc.add(acccNumber(terrain.getAccGroupDistanceOrDefault(0)));
-		accc.add("-S");
-		accc.add(acccNumber(terrain.getAccSplitDistanceOrDefault()));
-		if (terrain.getAccExtendedStripsOrDefault())
-			accc.add("-es");
-		steps.add(accc);
-
-		return steps;
-	}
-
-	/** @return the number as accc reads it: TORCS's accc reads whole numbers */
-	private static String acccNumber(double value)
-	{
-		if (value == Math.rint(value) && Math.abs(value) < 1e15)
-			return Long.toString((long) value);
-		return Double.toString(value);
+		return utils.TrackExport.acccCommands(this, getTrackgenPath(), getAcccPath(), Properties.getInstance().getPath(), args);
 	}
 
 	protected void propertiesDialog()
