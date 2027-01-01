@@ -60,6 +60,20 @@ public class ElevationCheck
 		}
 	};
 
+	/** 2 m data everywhere */
+	static final ElevationSource	EVERYWHERE	= new ElevationSource("everywhere", "everywhere data", 2, 2)
+	{
+		public boolean covers(double lat, double lon)
+		{
+			return true;
+		}
+
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress)
+		{
+			return new double[lat.length];
+		}
+	};
+
 	/** 0.5 m data, but it never answers */
 	static final ElevationSource	DOWN	= new ElevationSource("down", "no answer", 0.5, 2)
 	{
@@ -200,6 +214,20 @@ public class ElevationCheck
 		ElevationSource.Sampled none = COARSE.finest(lat, lon, null, Arrays.asList(COARSE, DOWN));
 		check(none.coarsest() == 25 && none.names().equals("coarse"), "no finer data: the chosen source's", String.format(Locale.US, "%s m", none.coarsest()));
 
+		// a finer source with all the heights: the chosen one, none of whose were used, isn't credited, but the project keeps it
+		ElevationSource.Sampled better = HILL_COARSE.finest(lat, lon, null, Arrays.asList(HILL_COARSE, EVERYWHERE));
+		check(better.names().equals("everywhere") && better.credit().equals("everywhere data"), "a source none of whose heights were used isn't credited",
+			"\"" + better.names() + "\", \"" + better.credit() + "\"");
+
+		// the DGT's password goes to its own hosts only
+		String form = "<input name=\"password\"><form action=\"%s\">", page = "https://auth.cdd.dgterritorio.gov.pt/realms/x";
+		String own = Dgt.signInAction(String.format(form, "/realms/x/login-actions/a?b=1&amp;c=2"), page), domain = Dgt.signInAction(String.format(form, "https://DGTerritorio.gov.pt/login-actions/a"), page);
+		String alike = Dgt.signInAction(String.format(form, "https://evildgterritorio.gov.pt/login-actions/a"), page),
+			other = Dgt.signInAction(String.format(form, "https://dgterritorio.gov.pt.example.com/login-actions/a"), page),
+			bare = Dgt.signInAction(String.format(form, "http://auth.cdd.dgterritorio.gov.pt/login-actions/a"), page);
+		check("https://auth.cdd.dgterritorio.gov.pt/realms/x/login-actions/a?b=1&c=2".equals(own) && domain != null && alike == null && other == null && bare == null,
+			"the DGT's password goes to its own hosts over https, not one whose name ends the same", own + ", " + alike + ", " + other + ", " + bare);
+
 		// MASE's Lombardy LIDAR: its map service's answers as it sends them, read; Monza's
 		// park covered; TINITALY the best source there (an elevation map's), MASE's
 		// finer for the edges (finest)
@@ -235,6 +263,15 @@ public class ElevationCheck
 		RacewayFit fit = RacewayFit.exact(0.5, -150);
 		EdgeHeights fine = EdgeHeights.edges(x, y, wr, wl, null, fit, 0.5, 0, HILL_FINE, null);
 		EdgeHeights coarse = EdgeHeights.edges(x, y, wr, wl, null, fit, 0.5, 0, HILL_COARSE, null);
+		RacewayImport imported = new RacewayImport(false);
+		String nothing = imported.projectSource();
+		imported.heights = fine;
+		imported.heightsSource = "everywhere";
+		imported.heightsAsked = HILL_COARSE;
+		String both = imported.projectSource();
+		imported.heightsSource = HILL_COARSE.name;
+		check(nothing == null && both.equals("everywhere, hill, 5 m") && imported.projectSource().equals("hill, 5 m"),
+			"the project keeps the source chosen with the ones the heights came from", nothing + "; " + both + "; " + imported.projectSource());
 		double worst = 0, banked = 0;
 		for (int i = 0; i < n; i++)
 		{

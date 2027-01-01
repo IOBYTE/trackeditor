@@ -36,7 +36,13 @@ public class UsgsFinenessCheck
 
 	private static String raster(int id, double pixel, String... rings)
 	{
-		return String.format(Locale.US, "{\"attributes\":{\"OBJECTID\":%d,\"pubdate\":20200101,\"LowPS\":%s},\"geometry\":{\"rings\":[%s]}}", id, pixel, String.join(",", rings));
+		return raster(id, pixel, 100 * id, "R" + id, "20140324", "\"20140421\"", rings);
+	}
+
+	private static String raster(int id, double pixel, int best, String name, String start, String end, String... rings)
+	{
+		String attributes = ",\"Best\":" + best + ",\"Name\":\"" + name + "\",\"StartDate\":" + start + ",\"EndDate\":" + end;
+		return String.format(Locale.US, "{\"attributes\":{\"OBJECTID\":%d,\"pubdate\":20200101,\"LowPS\":%s" + attributes + "},\"geometry\":{\"rings\":[%s]}}", id, pixel, String.join(",", rings));
 	}
 
 	/** @return how fine each height is said to be, or what went wrong */
@@ -126,6 +132,30 @@ public class UsgsFinenessCheck
 		String kept = fine(lat, lon);
 		check(kept.equals(known) && catalogs.get() == before && pieces.get() == got, "another session: from what's kept", kept + ", " + (catalogs.get() - before) + " asks");
 
+		// which survey each is from: the lidar's, the newer one on top where two are as fine, a model put together from many past them
+		delete(folder);
+		nextSession();
+		String had = catalog;
+		catalog = "{\"features\":[" + raster(1, 1.16, 90149, "TX_Old_2011", "20110103", "\"20110103\"", ring(x - 5000, y - 5000, x + 100 * m, y + 5000)) + ","
+			+ raster(3, 1.16, 19946, "TX_New_2019", "20190104", "\"20190221\"", ring(x - 200 * m, y - 200, x + 100 * m, y + 200)) + ","
+			+ raster(2, 10.3, 200000, "n31w098", "19540101", "\"20231220\"", ring(x - 50000, y - 50000, x + 50000, y + 50000)) + "]}";
+		String[] said3 = ElevationSource.USGS.sample(lat, lon, null).surveys;
+		nextSession();
+		before = catalogs.get();
+		String[] kept3 = ElevationSource.USGS.sample(lat, lon, null).surveys;
+		String many = "n31w098: put together from surveys of 1954 to 2023";
+		check(Arrays.equals(said3, new String[] { "TX_New_2019: surveyed 2019-01-04 to 2019-02-21", "TX_New_2019: surveyed 2019-01-04 to 2019-02-21", "TX_Old_2011: surveyed 2011-01-03", many, many })
+			&& Arrays.equals(said3, kept3) && catalogs.get() == before, "which survey each height is from and when it was, and the same from what's kept", Arrays.toString(said3));
+		ElevationSource.Area area = ElevationSource.USGS.area(lat[0] - 1e-4, lon[1], lat[0] + 1e-4, lon[4], 1, null);
+		boolean same = true;
+		for (int i = 0; i < lat.length; i++)
+			same &= said3[i].equals(area.survey(lat[i], lon[i]));
+		check(same, "an area says the same surveys", "");
+		delete(folder);
+		nextSession();
+		catalog = had;
+		fine(lat, lon);
+
 		double coarsest = ElevationSource.USGS.sample(new double[] { lat[0], lat[3] }, new double[] { lon[0], lon[3] }, null).coarsest();
 		double lidarOnly = ElevationSource.USGS.sample(new double[] { lat[0], lat[1] }, new double[] { lon[0], lon[1] }, null).coarsest();
 		check(RacewayImport.banking(coarsest) == RacewayImport.Banking.LEVEL && RacewayImport.banking(lidarOnly) == RacewayImport.Banking.BANK,
@@ -189,7 +219,7 @@ public class UsgsFinenessCheck
 	/** Forgets what USGS's source read this session: what it has next is what's kept. */
 	private static void nextSession() throws Exception
 	{
-		for (String name : new String[] { "pieces", "fineness" })
+		for (String name : new String[] { "pieces", "fineness", "surveys" })
 		{
 			java.lang.reflect.Field f = ElevationSource.USGS.getClass().getDeclaredField(name);
 			f.setAccessible(true);

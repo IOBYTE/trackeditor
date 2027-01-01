@@ -113,11 +113,94 @@ public abstract class ElevationSource
 			r[i] = resolution;
 	}
 
+	/**
+	 * Heights with the survey each came from (sample): a source that knows which, and
+	 * when it was, says so here, by the point's index in the heights asked for.
+	 */
+	private static final ThreadLocal<String[]>	SURVEYS		= new ThreadLocal<String[]>();
+
+	/** Says which survey the height at point i came from and when it was (see SURVEYS). */
+	protected static void surveyed(int i, String survey)
+	{
+		String[] s = SURVEYS.get();
+		if (s != null && i < s.length)
+			s[i] = survey;
+	}
+
+	/** when a source's heights are from, by its id, where it has no record of each place's: as its makers say */
+	private static final java.util.Map<String, String>	WHEN	= new java.util.HashMap<String, String>();
+	static
+	{
+		WHEN.put("ahn4", "surveyed 2020 to 2022");
+		WHEN.put("navarra-mdt", "surveyed July to September 2024 (earlier where that has none)");
+		WHEN.put("flanders-wallonia", "surveyed 2013 to 2015 in Flanders, 2021 and 2022 in Wallonia");
+		WHEN.put("emilia-romagna-dtm", "surveyed 2022 to 2026");
+		WHEN.put("virtual-shizuoka", "surveyed 2019 to 2025");
+		WHEN.put("pmsp-lidar", "surveyed in 2017");
+		WHEN.put("gem-15", "from satellite images up to 2024");
+		WHEN.put("srtm", "measured in February 2000");
+		WHEN.put("copernicus-dem", "measured December 2010 to January 2015");
+	}
+
+	/** @return this source's heights' survey where it has no record of each place's: its name and when, as far as its makers say */
+	String survey()
+	{
+		String when = WHEN.get(id);
+		return name + ": " + (when == null ? "date not known" : when);
+	}
+
+	/**
+	 * @return surveys by how many heights are from each, the most first
+	 * @param surveys each height's (surveyed); null for none
+	 */
+	static java.util.Map<String, Integer> mostFirst(Iterable<String> surveys)
+	{
+		java.util.Map<String, Integer> count = new java.util.LinkedHashMap<String, Integer>();
+		for (String s : surveys)
+			if (s != null)
+				count.merge(s, 1, Integer::sum);
+		return mostFirst(count);
+	}
+
+	static java.util.Map<String, Integer> mostFirst(java.util.Map<String, Integer> count)
+	{
+		List<java.util.Map.Entry<String, Integer>> most = new ArrayList<java.util.Map.Entry<String, Integer>>(count.entrySet());
+		most.sort((a, b) -> b.getValue() - a.getValue());
+		java.util.Map<String, Integer> sorted = new java.util.LinkedHashMap<String, Integer>();
+		for (java.util.Map.Entry<String, Integer> e : most)
+			sorted.put(e.getKey(), e.getValue());
+		return sorted;
+	}
+
+	/**
+	 * @return when a survey was, in words, from its first and last days: both, one when
+	 *         they're the same or there's only one, the years when they're years apart
+	 *         (a model put together from many)
+	 * @param first, last days as yyyymmdd, 0 for not known
+	 */
+	static String days(int first, int last)
+	{
+		if (first <= 0 && last <= 0)
+			return "date not known";
+		if (first <= 0 || last <= 0 || first == last)
+			return "surveyed " + (first <= 0 ? "up to " : last <= 0 ? "from " : "") + day(first > 0 ? first : last);
+		if (last / 10000 - first / 10000 > 3)
+			return "put together from surveys of " + first / 10000 + " to " + last / 10000;
+		return "surveyed " + day(first) + " to " + day(last);
+	}
+
+	private static String day(int ymd)
+	{
+		return String.format(Locale.US, "%d-%02d-%02d", ymd / 10000, ymd / 100 % 100, ymd % 100);
+	}
+
 	/** @return heights from another source within this one's (filling in): its fill-ins said by index into its own points, not this one's */
 	double[] inner(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
 	{
 		double[] outer = RESOLUTIONS.get();
 		RESOLUTIONS.set(null);
+		String[] outerSurveys = SURVEYS.get();
+		SURVEYS.set(null);
 		try
 		{
 			return heights(lat, lon, progress);
@@ -125,6 +208,7 @@ public abstract class ElevationSource
 		finally
 		{
 			RESOLUTIONS.set(outer);
+			SURVEYS.set(outerSurveys);
 		}
 	}
 
@@ -196,6 +280,8 @@ public abstract class ElevationSource
 		public final double[]		heights, resolution;
 		/** the source each height came from (null where there's none) */
 		public final ElevationSource[]	from;
+		/** the survey each height came from and when it was, as far as the source says (null where there's no height) */
+		public final String[]		surveys;
 		/** the sources the heights came from, the finest first */
 		public final List<ElevationSource>	sources	= new ArrayList<ElevationSource>();
 
@@ -204,6 +290,7 @@ public abstract class ElevationSource
 			this.heights = heights;
 			this.resolution = resolution;
 			this.from = new ElevationSource[heights.length];
+			this.surveys = new String[heights.length];
 		}
 
 		/** @return how far apart the coarsest data any height came from has its samples, m; NaN when there are none */
@@ -242,6 +329,8 @@ public abstract class ElevationSource
 		Arrays.fill(r, resolution);
 		double[] outer = RESOLUTIONS.get();
 		RESOLUTIONS.set(r);
+		String[] outerSurveys = SURVEYS.get(), surveys = new String[lat.length];
+		SURVEYS.set(surveys);
 		double[] z;
 		List<String> problems = new ArrayList<String>();
 		try
@@ -250,6 +339,7 @@ public abstract class ElevationSource
 		}
 		finally
 		{
+			SURVEYS.set(outerSurveys);
 			RESOLUTIONS.set(outer);
 		}
 		for (int i = 0; i < z.length; i++)
@@ -259,7 +349,10 @@ public abstract class ElevationSource
 		s.problems.addAll(problems);
 		for (int i = 0; i < z.length; i++)
 			if (!Double.isNaN(z[i]))
+			{
 				s.from[i] = this;
+				s.surveys[i] = surveys[i] != null ? surveys[i] : survey();
+			}
 		s.sources.add(this);
 		return s;
 	}
@@ -331,11 +424,20 @@ public abstract class ElevationSource
 					s.heights[i] = o.heights[k];
 					s.resolution[i] = o.resolution[k];
 					s.from[i] = other;
+					s.surveys[i] = o.surveys[k];
 					used = true;
 				}
 			}
 			if (used)
 				s.sources.add(0, other);
+		}
+		// (one whose every height is another's since isn't credited; with no heights at all, the one asked)
+		List<ElevationSource> kept = new ArrayList<ElevationSource>(s.sources);
+		kept.retainAll(Arrays.asList(s.from));
+		if (!kept.isEmpty())
+		{
+			s.sources.clear();
+			s.sources.addAll(kept);
 		}
 		return s;
 	}
@@ -361,6 +463,12 @@ public abstract class ElevationSource
 	{
 		/** @return the height at a latitude and longitude (degrees), NaN where there's none */
 		double at(double lat, double lon);
+
+		/** @return which survey the height there is from and when it was (see surveyed); null where only the source as a whole says (survey) */
+		default String survey(double lat, double lon)
+		{
+			return null;
+		}
 	}
 
 	/** the most pixels across or down an area's piece is asked for in */
@@ -442,13 +550,17 @@ public abstract class ElevationSource
 					continue;
 				double[] p = grid.projection.project(lat[i], lon[i]);
 				int pi = (int) Math.floor(p[0] / size), pj = (int) Math.floor(p[1] / size);
-				double[] fine = fineness(key(grid, pi, pj));
-				if (fine.length == 0)
-					continue;
-				int cells = (int) Math.round(Math.sqrt(fine.length));
-				int c = Math.min(cells - 1, (int) ((p[0] / size - pi) * cells)), r = Math.min(cells - 1, (int) ((p[1] / size - pj) * cells));
-				if (fine[r * cells + c] > 0)
-					fellBack(i, fine[r * cells + c]);
+				String key = key(grid, pi, pj);
+				double[] fine = fineness(key);
+				if (fine.length > 0)
+				{
+					int cell = cell(fine.length, p[0] / size - pi, p[1] / size - pj);
+					if (fine[cell] > 0)
+						fellBack(i, fine[cell]);
+				}
+				String survey = surveyAt(grid, p);
+				if (survey != null)
+					surveyed(i, survey);
 			}
 			return z;
 		}
@@ -457,6 +569,48 @@ public abstract class ElevationSource
 		private static final int					CELLS		= 50;
 		/** each piece's data's resolution by cell, rows from the south (one for the whole piece when it's all the same; none when not known), as read */
 		private final java.util.Map<String, double[]>	fineness	= new java.util.HashMap<String, double[]>();
+
+		/** each piece's data's survey by cell, as fineness has its resolution (null for one not known) */
+		private final java.util.Map<String, String[]>	surveys		= new java.util.HashMap<String, String[]>();
+
+		/** @return which of a piece's cells (one, or CELLS across and down) a place is in, x and y from its south west corner, 0 to 1 */
+		private int cell(int count, double x, double y)
+		{
+			int cells = (int) Math.round(Math.sqrt(count));
+			return Math.min(cells - 1, (int) (y * cells)) * cells + Math.min(cells - 1, (int) (x * cells));
+		}
+
+		/** @return the survey the data at a point of the grid is from and when it was, null for not known */
+		private String surveyAt(Grid grid, double[] p)
+		{
+			double size = PIECE * grid.px;
+			int i = (int) Math.floor(p[0] / size), j = (int) Math.floor(p[1] / size);
+			String[] of = surveys(key(grid, i, j));
+			return of.length == 0 ? null : of[cell(of.length, p[0] / size - i, p[1] / size - j)];
+		}
+
+		/** @return the survey a piece's data is from and when it was, by cell (see surveys), from its record */
+		private String[] surveys(String key)
+		{
+			synchronized (surveys)
+			{
+				String[] had = surveys.get(key);
+				if (had != null)
+					return had;
+				Object record = record(key);
+				List<Object> names = Json.array(record, "surveys"), from = Json.array(record, "from");
+				String[] cells = new String[from.size()];
+				for (int k = 0; k < cells.length; k++)
+				{
+					int n = from.get(k) instanceof Number ? ((Number) from.get(k)).intValue() : -1;
+					cells[k] = n >= 0 && n < names.size() && names.get(n) instanceof String ? (String) names.get(n) : null;
+				}
+				if (cells.length != 1 && cells.length != CELLS * CELLS)
+					cells = new String[0];
+				surveys.put(key, cells);
+				return cells;
+			}
+		}
 
 		/** @return how far apart a piece's data has its heights, m, by cell (see fineness; 0 for one not known), from its record */
 		private double[] fineness(String key)
@@ -478,33 +632,38 @@ public abstract class ElevationSource
 		}
 
 		/**
-		 * How far apart the data under a piece has its heights, by cell: the finest
-		 * raster's of those whose outline a cell's middle is in (the service shows the
-		 * best there first).
+		 * Which raster the data under a piece is from, by cell: the finest of those
+		 * whose outline a cell's middle is in, of those as fine the one the service
+		 * puts on top (the lowest "Best").
 		 *
-		 * @param rasters the catalog's: id, publication date, pixel size
+		 * @param rasters the catalog's: id, publication date, pixel size, "Best"
 		 * @param outlines each one's rings (the grid's units); null when the catalog gave none: taken as all over
-		 * @return for each cell, or one for all when they're the same; 0 where no raster is
+		 * @return for each cell the raster's place in the list, or one for all when they're the same; -1 where no raster is
 		 */
-		private double[] fineness(Grid grid, int i, int j, List<double[]> rasters, List<List<double[][]>> outlines)
+		private int[] rasterUnder(Grid grid, int i, int j, List<double[]> rasters, List<List<double[][]>> outlines)
 		{
 			double size = PIECE * grid.px;
-			double[] cells = new double[CELLS * CELLS];
+			int[] cells = new int[CELLS * CELLS];
 			boolean same = true;
 			for (int r = 0; r < CELLS; r++)
 				for (int c = 0; c < CELLS; c++)
 				{
 					double x = (i + (c + 0.5) / CELLS) * size, y = (j + (r + 0.5) / CELLS) * size, finest = 0;
+					int which = -1;
 					for (int k = 0; k < rasters.size(); k++)
 					{
 						double apart = EdgeHeights.usgsResolution(rasters.get(k)[2]);
-						if (apart > 0 && (finest == 0 || apart < finest) && (outlines.get(k) == null || inRings(outlines.get(k), x, y)))
+						if (apart > 0 && (which < 0 || apart < finest || apart == finest && rasters.get(k)[3] < rasters.get(which)[3])
+							&& (outlines.get(k) == null || inRings(outlines.get(k), x, y)))
+						{
 							finest = apart;
+							which = k;
+						}
 					}
-					cells[r * CELLS + c] = finest;
-					same &= finest == cells[0];
+					cells[r * CELLS + c] = which;
+					same &= which == cells[0];
 				}
-			return same ? new double[] { cells[0] } : cells;
+			return same ? new int[] { cells[0] } : cells;
 		}
 
 		/** @return whether a point is inside a polygon's rings (in a hole: not) */
@@ -664,13 +823,24 @@ public abstract class ElevationSource
 			downloadAll(grid, fresh, tiffs, done, tiffs.length, progress);
 			if (!fresh.isEmpty() || !due.isEmpty())
 				checkNewer(grid, fresh, due, tiffs);
-			return (lat, lon) -> {
-				double[] p = grid.projection.project(lat, lon);
-				int i = (int) Math.floor(p[0] / size), j = (int) Math.floor(p[1] / size);
-				if (i < i0 || i > i1 || j < j0 || j > j1)
-					return Double.NaN;
-				double z = tiffs[(j - j0) * across + (i - i0)].at(p[0], p[1]);
-				return !Double.isNaN(z) && z > -1000 ? z : Double.NaN;
+			return new Area()
+			{
+				@Override
+				public double at(double lat, double lon)
+				{
+					double[] p = grid.projection.project(lat, lon);
+					int i = (int) Math.floor(p[0] / size), j = (int) Math.floor(p[1] / size);
+					if (i < i0 || i > i1 || j < j0 || j > j1)
+						return Double.NaN;
+					double z = tiffs[(j - j0) * across + (i - i0)].at(p[0], p[1]);
+					return !Double.isNaN(z) && z > -1000 ? z : Double.NaN;
+				}
+
+				@Override
+				public String survey(double lat, double lon)
+				{
+					return surveyAt(grid, grid.projection.project(lat, lon));
+				}
 			};
 		}
 
@@ -810,11 +980,11 @@ public abstract class ElevationSource
 			throw last;
 		}
 
-		/** @return whether a kept piece's sources were last looked at longer ago than CHECK_EVERY (or never), or its record doesn't say how fine they are */
+		/** @return whether a kept piece's sources were last looked at longer ago than CHECK_EVERY (or never), or its record doesn't say how fine they are or which surveys */
 		private boolean checkDue(String key)
 		{
 			Object record = record(key);
-			if (Json.array(record, "resolutions").isEmpty())
+			if (Json.array(record, "resolutions").isEmpty() || Json.array(record, "from").isEmpty())
 				return true;
 			double checked = record == null ? Double.NaN : Json.number(record, "checked");
 			return !(System.currentTimeMillis() - checked < CHECK_EVERY);
@@ -838,7 +1008,8 @@ public abstract class ElevationSource
 		/**
 		 * Asks the service's catalog once which of its rasters are where the pieces are
 		 * (their id, publication date, finest pixel size and outline), and keeps that
-		 * beside each piece with when, and how fine the data under it is (fineness). A kept piece due a check whose finest raster is now
+		 * beside each piece with when, how fine the data under it is (fineness) and which
+		 * surveys it's from (surveys). A kept piece due a check whose finest raster is now
 		 * newer, or that now has a raster as fine or finer it didn't have, is
 		 * downloaded again. When the catalog doesn't answer, or the new one can't be
 		 * downloaded, the pieces are as they are, and checked next time.
@@ -858,13 +1029,14 @@ public abstract class ElevationSource
 			}
 			List<double[]> rasters = new ArrayList<double[]>();
 			List<List<double[][]>> outlines = new ArrayList<List<double[][]>>();
+			List<String> names = new ArrayList<String>();
 			boolean allSent;
 			try
 			{
 				String envelope = String.format(Locale.US, "{\"xmin\":%.3f,\"ymin\":%.3f,\"xmax\":%.3f,\"ymax\":%.3f,\"spatialReference\":{\"wkid\":%d}}",
 					left, bottom, right, top, grid.wkid);
 				String u = usgsCatalog + "?where=" + URLEncoder.encode("Category=1", "UTF-8") + "&geometry=" + URLEncoder.encode(envelope, "UTF-8")
-					+ "&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,pubdate,LowPS&returnGeometry=true&outSR="
+					+ "&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,pubdate,LowPS,Best,Name,StartDate,EndDate&returnGeometry=true&outSR="
 					+ grid.wkid + "&maxAllowableOffset=2&geometryPrecision=1&f=json";
 				Object answer = Json.parse(Web.text(Web.get(u)));
 				List<Object> features = Json.array(answer, "features");
@@ -876,7 +1048,9 @@ public abstract class ElevationSource
 				{
 					outlines.add(rings(feature));
 					Object a = Json.object(feature, "attributes");
-					rasters.add(new double[] { Json.number(a, "OBJECTID"), Json.number(a, "pubdate"), Json.number(a, "LowPS") });
+					rasters.add(new double[] { Json.number(a, "OBJECTID"), Json.number(a, "pubdate"), Json.number(a, "LowPS"), Json.number(a, "Best") });
+					String survey = Json.string(a, "Name");
+					names.add(survey == null || survey.isEmpty() ? null : survey + ": " + days(yyyymmdd(a, "StartDate"), yyyymmdd(a, "EndDate")));
 				}
 			}
 			catch (IOException | RuntimeException e)
@@ -914,9 +1088,23 @@ public abstract class ElevationSource
 			for (int[] p : all)
 			{
 				StringBuilder own = new StringBuilder(text);
-				double[] cells = allSent ? fineness(grid, p[0], p[1], rasters, outlines) : new double[0];
+				int[] from = allSent ? rasterUnder(grid, p[0], p[1], rasters, outlines) : new int[0];
+				double[] cells = new double[from.length];
+				String[] of = new String[from.length];
+				for (int k = 0; k < from.length; k++)
+				{
+					cells[k] = from[k] < 0 ? 0 : EdgeHeights.usgsResolution(rasters.get(from[k])[2]);
+					of[k] = from[k] < 0 ? null : names.get(from[k]);
+				}
 				if (allSent)
 				{
+					own.append(", \"surveys\": [");
+					for (int k = 0; k < names.size(); k++)
+						own.append(k == 0 ? "" : ", ").append(names.get(k) == null ? "null" : "\"" + names.get(k).replace("\\", "\\\\").replace("\"", "\\\"") + "\"");
+					own.append("], \"from\": [");
+					for (int k = 0; k < from.length; k++)
+						own.append(k == 0 ? "" : ", ").append(from[k]);
+					own.append("]");
 					own.append(", \"resolutions\": [");
 					for (int k = 0; k < cells.length; k++)
 						own.append(k == 0 ? "" : ", ").append(String.format(Locale.US, "%.1f", cells[k]));
@@ -928,7 +1116,19 @@ public abstract class ElevationSource
 				{
 					fineness.put(key, cells);
 				}
+				synchronized (surveys)
+				{
+					surveys.put(key, of);
+				}
 			}
+		}
+
+		/** @return a day the catalog gives as yyyymmdd, a number or text; 0 for none */
+		private int yyyymmdd(Object attributes, String name)
+		{
+			double n = Json.number(attributes, name);
+			String text = Double.isNaN(n) ? Json.string(attributes, name) : String.format(Locale.US, "%.0f", n);
+			return text != null && text.trim().matches("(19|20)\\d{6}") ? Integer.parseInt(text.trim()) : 0;
 		}
 
 		/**
@@ -1771,11 +1971,10 @@ public abstract class ElevationSource
 			}
 			if (!any)
 				return z;
-			RemoteTiff t = tiff();
-			t.loadPoints(0, x, y, progress);
+			RemoteTiff.Part t = tiff().loadPoints(0, x, y, progress);
 			for (int i = 0; i < lat.length; i++)
 				if (!Double.isNaN(x[i]))
-					z[i] = t.at(0, x[i], y[i]);
+					z[i] = t.at(x[i], y[i]);
 			return z;
 		}
 
@@ -1802,10 +2001,10 @@ public abstract class ElevationSource
 			if (x1 < t.left || x0 > t.right() || y1 < t.bottom() || y0 > t.top)
 				throw new IOException("Welsh Government LiDAR: no heights here");
 			final int level = t.levelFor(Math.max(resolution, 1e-3));
-			t.load(level, Math.max(x0, t.left), Math.max(y0, t.bottom()), Math.min(x1, t.right()), Math.min(y1, t.top), progress);
+			final RemoteTiff.Part part = t.load(level, Math.max(x0, t.left), Math.max(y0, t.bottom()), Math.min(x1, t.right()), Math.min(y1, t.top), progress);
 			return (lat, lon) -> {
 				double[] g = BritishGrid.fromLatLon(lat, lon);
-				return t.at(level, g[0], g[1]);
+				return part.at(g[0], g[1]);
 			};
 		}
 	};
@@ -2573,10 +2772,33 @@ public abstract class ElevationSource
 			if (squares.isEmpty())
 				return z;
 			java.util.Map<Long, float[]> read = squares(squares, progress);
+			java.util.Map<Long, Integer> years = years(squares, read);
 			for (int i = 0; i < lat.length; i++)
 				if (xy[i] != null)
-					z[i] = at(read, xy[i][0], xy[i][1]);
+				{
+					z[i] = heightAt(read, xy[i][0], xy[i][1]);
+					String survey = surveyAt(years, xy[i]);
+					if (survey != null)
+						surveyed(i, survey);
+				}
 			return z;
+		}
+
+		/** @return the years the files of the squares read are of, by key (0 for not known) */
+		private java.util.Map<Long, Integer> years(List<long[]> squares, java.util.Map<Long, float[]> read) throws IOException
+		{
+			java.util.Map<Long, Integer> years = new java.util.HashMap<Long, Integer>();
+			for (long[] s : squares)
+				if (read.containsKey(key(s[0], s[1])))
+					years.put(key(s[0], s[1]), year(s[0], s[1]));
+			return years;
+		}
+
+		/** @return what's said of the survey at a point of the Grid, null for not known */
+		private String surveyAt(java.util.Map<Long, Integer> years, double[] p)
+		{
+			Integer year = years.get(key((long) Math.floor(p[0] / SQUARE), (long) Math.floor(p[1] / SQUARE)));
+			return year == null || year <= 0 ? null : name + ": its files of " + year;
 		}
 
 		@Override
@@ -2611,14 +2833,26 @@ public abstract class ElevationSource
 			final java.util.Map<Long, float[]> read = squares(squares, progress);
 			if (read.isEmpty())
 				throw new IOException("Baden-Wuerttemberg DGM1: no heights here");
-			return (lat, lon) -> {
-				double[] p = projection.project(lat, lon);
-				return at(read, p[0], p[1]);
+			final java.util.Map<Long, Integer> years = years(squares, read);
+			return new Area()
+			{
+				@Override
+				public double at(double lat, double lon)
+				{
+					double[] p = projection.project(lat, lon);
+					return heightAt(read, p[0], p[1]);
+				}
+
+				@Override
+				public String survey(double lat, double lon)
+				{
+					return surveyAt(years, projection.project(lat, lon));
+				}
 			};
 		}
 
 		/** @return the height at a point of the Grid (m east and north): between the four nearest meters' middles; NaN where they've none */
-		private double at(java.util.Map<Long, float[]> read, double x, double y)
+		private double heightAt(java.util.Map<Long, float[]> read, double x, double y)
 		{
 			double fx = x - 0.5, fy = y - 0.5;
 			long i0 = (long) Math.floor(fx), j0 = (long) Math.floor(fy);
@@ -2728,6 +2962,57 @@ public abstract class ElevationSource
 		private String zipName(long sx, long sy)
 		{
 			return "dgm1_32_" + (2 * Math.floorDiv(sx - 1, 2) + 1) + "_" + 2 * Math.floorDiv(sy, 2) + "_2_bw.zip";
+		}
+
+		/** whether the portal didn't say a kept square's year this session: not asked again */
+		private boolean								noYears;
+
+		/**
+		 * @return the year in the name of square sx, sy's file in its zip, as kept
+		 *         beside the square; a square kept from before that was has it looked up in
+		 *         the zip's directory; 0 when it can't be had
+		 */
+		private synchronized int year(long sx, long sy) throws IOException
+		{
+			java.io.File file = new java.io.File(bwKept(), keptFile(sx, sy).getName() + ".year");
+			if (file.isFile())
+				try
+				{
+					return Integer.parseInt(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.US_ASCII).trim());
+				}
+				catch (IOException | NumberFormatException spoiled)
+				{
+					file.delete();
+				}
+			if (noYears || wholeZips)
+				return 0;
+			try
+			{
+				String zip = zipName(sx, sy);
+				List<Object[]> files = directories.get(zip);
+				if (files == null)
+				{
+					pause(PAUSE);
+					directories.put(zip, files = zipDirectory(Web.getTail(bwOpenGeoData + "/" + zip, TAIL)));
+				}
+				for (Object[] f : files)
+				{
+					java.util.regex.Matcher m = java.util.regex.Pattern.compile("_((?:19|20)\\d\\d)\\.xyz$").matcher(((String) f[0]).toLowerCase(Locale.ROOT));
+					if (isSquare((String) f[0], sx, sy) && m.find())
+					{
+						keep(file, m.group(1).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+						return Integer.parseInt(m.group(1));
+					}
+				}
+			}
+			catch (IOException e)
+			{
+				if (Web.isCancelled(e))
+					throw e;
+				// (the heights are here: only their year isn't)
+				noYears = true;
+			}
+			return 0;
 		}
 
 		/** @return whether a zip's file is square sx, sy's heights (dgm1_32_468_5463_1_bw_2022.xyz, its year the survey's) */
@@ -4114,9 +4399,9 @@ public abstract class ElevationSource
 					px[k] = x[e.getValue().get(k)];
 					py[k] = y[e.getValue().get(k)];
 				}
-				tiff.loadPoints(0, px, py, progress);
+				RemoteTiff.Part part = tiff.loadPoints(0, px, py, progress);
 				for (int i : e.getValue())
-					z[i] = tiff.at(0, x[i], y[i]);
+					z[i] = part.at(x[i], y[i]);
 			}
 			fillIn(z, lat, lon, progress);
 			return z;
@@ -4142,8 +4427,8 @@ public abstract class ElevationSource
 					y1 = Math.max(y1, xy[1]);
 				}
 			}
-			final List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
-			final List<Integer> levels = new ArrayList<Integer>();
+			List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
+			final List<RemoteTiff.Part> parts = new ArrayList<RemoteTiff.Part>();
 			for (long j = (long) Math.floor((y0 - SOUTH) / TILE); j <= (long) Math.floor((y1 - SOUTH) / TILE); j++)
 				for (long i = (long) Math.floor((x0 - WEST) / TILE); i <= (long) Math.floor((x1 - WEST) / TILE); i++)
 				{
@@ -4153,17 +4438,16 @@ public abstract class ElevationSource
 					if (tiff == null || tiles.contains(tiff))
 						continue;
 					int level = tiff.levelFor(Math.max(resolution, 1e-3));
-					tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress);
+					parts.add(tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress));
 					tiles.add(tiff);
-					levels.add(level);
 				}
 			if (tiles.isEmpty())
 				throw new IOException("HRDEM: no tile there");
 			return (lat, lon) -> {
 				double[] xy = Projections.CANADA_ATLAS_LAMBERT.project(lat, lon);
-				for (int k = 0; k < tiles.size(); k++)
-					if (tiles.get(k).contains(xy[0], xy[1]))
-						return tiles.get(k).at(levels.get(k), xy[0], xy[1]);
+				for (RemoteTiff.Part part : parts)
+					if (part.contains(xy[0], xy[1]))
+						return part.at(xy[0], xy[1]);
 				return Double.NaN;
 			};
 		}
@@ -4521,6 +4805,7 @@ public abstract class ElevationSource
 			{
 				z[rest.get(k)] = rz[k];
 				fellBack(rest.get(k), source.resolution);
+				surveyed(rest.get(k), source.survey());
 			}
 		}
 		if (failed != null)
@@ -4670,8 +4955,8 @@ public abstract class ElevationSource
 	 * Austria's airborne laser scan terrain model (BEV ALS DTM, 1 m, CC BY 4.0): 50
 	 * km tiles in ETRS89 LAEA (EPSG:3035), cloud-optimised GeoTIFFs a place's pixels
 	 * are read from a part at a time (RemoteTiff), at full resolution or the overview
-	 * as fine as asked for. The newest edition there is used; a tile is named by its
-	 * corner (N northing E easting, in m).
+	 * as fine as asked for. The newest edition there is used (an older one, noted, when
+	 * the newest fails); a tile is named by its corner (N northing E easting, in m).
 	 */
 	public static final ElevationSource			BEV			= new ElevationSource("bev-dtm", "BEV ALS DTM, 1 m (Austria)",
 		"ALS DTM (BEV, CC BY 4.0)", 1, 2)
@@ -4682,6 +4967,18 @@ public abstract class ElevationSource
 		private static final int TILE = 50000;
 		/** the tiles opened (null for one that isn't there), by their corner's name */
 		private final java.util.Map<String, RemoteTiff> opened = new java.util.HashMap<String, RemoteTiff>();
+		/** those of them opened in an older edition, a newer one having failed (rather than not being there) */
+		private final java.util.Set<String> older = new java.util.HashSet<String>();
+
+		/** Forgets the tiles opened in an older edition for want of a newer one: looked for again. */
+		private void newestAgain()
+		{
+			synchronized (opened)
+			{
+				opened.keySet().removeAll(older);
+				older.clear();
+			}
+		}
 
 		@Override
 		public boolean covers(double lat, double lon)
@@ -4698,6 +4995,7 @@ public abstract class ElevationSource
 		@Override
 		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
 		{
+			newestAgain();
 			double[] z = new double[lat.length];
 			Arrays.fill(z, Double.NaN);
 			double[] x = new double[lat.length], y = new double[lat.length];
@@ -4727,9 +5025,9 @@ public abstract class ElevationSource
 					px[k] = x[e.getValue().get(k)];
 					py[k] = y[e.getValue().get(k)];
 				}
-				tiff.loadPoints(0, px, py, progress);
+				RemoteTiff.Part part = tiff.loadPoints(0, px, py, progress);
 				for (int i : e.getValue())
-					z[i] = tiff.at(0, x[i], y[i]);
+					z[i] = part.at(x[i], y[i]);
 			}
 			return z;
 		}
@@ -4738,6 +5036,7 @@ public abstract class ElevationSource
 		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress)
 			throws IOException
 		{
+			newestAgain();
 			// the area's extent in the tiles' grid: its edges projected (LAEA's lines of latitude curve)
 			double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
 			for (int i = 0; i <= 8; i++)
@@ -4751,8 +5050,8 @@ public abstract class ElevationSource
 					y0 = Math.min(y0, xy[1]);
 					y1 = Math.max(y1, xy[1]);
 				}
-			final List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
-			final List<Integer> levels = new ArrayList<Integer>();
+			List<RemoteTiff> tiles = new ArrayList<RemoteTiff>();
+			final List<RemoteTiff.Part> parts = new ArrayList<RemoteTiff.Part>();
 			for (long ty = (long) Math.floor(y0 / TILE); ty <= (long) Math.floor(y1 / TILE); ty++)
 				for (long tx = (long) Math.floor(x0 / TILE); tx <= (long) Math.floor(x1 / TILE); tx++)
 				{
@@ -4761,17 +5060,16 @@ public abstract class ElevationSource
 					if (tiff == null || tiles.contains(tiff))
 						continue;
 					int level = tiff.levelFor(Math.max(resolution, 1e-3));
-					tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress);
+					parts.add(tiff.load(level, Math.max(x0, tiff.left), Math.max(y0, tiff.bottom()), Math.min(x1, tiff.right()), Math.min(y1, tiff.top), progress));
 					tiles.add(tiff);
-					levels.add(level);
 				}
 			if (tiles.isEmpty())
 				throw new IOException("BEV ALS DTM: no tile there");
 			return (lat, lon) -> {
 				double[] xy = Projections.LAEA_EUROPE.project(lat, lon);
-				for (int k = 0; k < tiles.size(); k++)
-					if (tiles.get(k).contains(xy[0], xy[1]))
-						return tiles.get(k).at(levels.get(k), xy[0], xy[1]);
+				for (RemoteTiff.Part part : parts)
+					if (part.contains(xy[0], xy[1]))
+						return part.at(xy[0], xy[1]);
 				return Double.NaN;
 			};
 		}
@@ -4822,9 +5120,13 @@ public abstract class ElevationSource
 			}
 			if (found == null && failed != null)
 				throw failed;
+			if (failed != null)
+				doneWithout("The newest edition of " + name, failed, "the heights are an older edition's");
 			synchronized (opened)
 			{
 				opened.put(key, found);
+				if (failed != null)
+					older.add(key);
 			}
 			return found;
 		}
@@ -5012,10 +5314,10 @@ public abstract class ElevationSource
 				return east >= bounds[0] && west <= bounds[2] && north >= bounds[1] && south <= bounds[3];
 			}
 
-			/** @return the terrain of its tiles over places wanted (on its zone), as dense as wanted */
-			CloudTerrain terrain(CloudTerrain.Wanted wanted, double density, EdgeHeights.Progress progress) throws IOException
+			/** @return its tiles over places wanted (on its zone) */
+			List<CopcFile> files(CloudTerrain.Wanted wanted) throws IOException
 			{
-				List<CloudTerrain.Piece> pieces = new ArrayList<CloudTerrain.Piece>();
+				List<CopcFile> files = new ArrayList<CopcFile>();
 				for (String name : index.tiles(wanted))
 				{
 					CopcFile f;
@@ -5026,8 +5328,17 @@ public abstract class ElevationSource
 							tiles.put(name, f = new CopcFile(pnoaLidar + "/" + folder + "/copc/" + name, new java.io.File(kept(), folder + java.io.File.separator + name),
 								CloudTerrain.classes(2)));
 					}
-					pieces.addAll(f.pieces(f.nodes(wanted, density), progress));
+					files.add(f);
 				}
+				return files;
+			}
+
+			/** @return the terrain of tiles (files) over places wanted, as dense as wanted */
+			CloudTerrain terrain(List<CopcFile> files, CloudTerrain.Wanted wanted, double density, EdgeHeights.Progress progress) throws IOException
+			{
+				List<CloudTerrain.Piece> pieces = new ArrayList<CloudTerrain.Piece>();
+				for (CopcFile f : files)
+					pieces.addAll(f.pieces(f.nodes(wanted, density), progress));
 				return new CloudTerrain(pieces);
 			}
 		}
@@ -5091,12 +5402,57 @@ public abstract class ElevationSource
 				}
 				if (west > east || !s.meets(west - reach, south - reach, east + reach, north + reach))
 					continue;
-				CloudTerrain t = s.terrain(CloudTerrain.near(x, y, reach), CloudTerrain.POINTS / (resolution * resolution), progress);
+				CloudTerrain.Wanted wanted = CloudTerrain.near(x, y, reach);
+				List<CopcFile> files = s.files(wanted);
+				CloudTerrain t = s.terrain(files, wanted, CloudTerrain.POINTS / (resolution * resolution), progress);
+				String[] flights = flights(files);
 				for (int i = 0; i < lat.length; i++)
 					if (!Double.isNaN(x[i]))
+					{
 						z[i] = t.heightAt(x[i], y[i]);
+						String flight = flightAt(files, flights, x[i], y[i]);
+						if (flight != null && !Double.isNaN(z[i]))
+							surveyed(i, flight);
+					}
 			}
 			return z;
+		}
+
+		/** @return the flight over a place: that of the tile it's on (the nearest one, for a place just off them all); null with no tiles */
+		private String flightAt(List<CopcFile> files, String[] flights, double x, double y)
+		{
+			int on = -1;
+			for (int k = 0; k < flights.length; k++)
+				if (on < 0 || files.get(k).away(x, y) < files.get(on).away(x, y))
+					on = k;
+			return on < 0 ? null : flights[on];
+		}
+
+		/** @return each tile's flight (see flight) */
+		private String[] flights(List<CopcFile> files)
+		{
+			String[] flights = new String[files.size()];
+			for (int k = 0; k < flights.length; k++)
+				flights[k] = flight(files.get(k));
+			return flights;
+		}
+
+		/**
+		 * @return the survey a tile is from and when it was flown over it: its name's
+		 *         start ("PNOA_2017_NAV") and the days its points' times say, where
+		 *         they're of the name's year or the next to it (some tiles' times are
+		 *         seconds of the week, or have points with none)
+		 */
+		private String flight(CopcFile tile)
+		{
+			String file = tile.url.substring(tile.url.lastIndexOf('/') + 1);
+			String survey = file.replaceFirst("_\\d+-\\d+_.*$", "").replaceFirst("\\.copc\\.laz$", "");
+			java.util.regex.Matcher m = java.util.regex.Pattern.compile("_((?:19|20)\\d\\d)(?:_|$)").matcher(survey);
+			int year = m.find() ? Integer.parseInt(m.group(1)) : 0;
+			int[] days = tile.days(year);
+			if (days[0] == 0 && days[1] == 0 && year > 0)
+				return survey + ": surveyed in " + year;
+			return survey + ": " + days(days[0], days[1]);
 		}
 
 		/** The terrain over the box: from each survey whose tiles meet it (on its zone, points along its sides), as many points as 2 m pixels want, or coarser ones. */
@@ -5125,21 +5481,202 @@ public abstract class ElevationSource
 				if (!s.meets(x0, y0, x1, y1))
 					continue;
 				final double bx0 = x0, by0 = y0, bx1 = x1, by1 = y1;
-				CloudTerrain t = s.terrain((w, so, e, n) -> e >= bx0 && w <= bx1 && n >= by0 && so <= by1, CloudTerrain.POINTS / (pixel * pixel), progress);
+				CloudTerrain.Wanted wanted = (w, so, e, n) -> e >= bx0 && w <= bx1 && n >= by0 && so <= by1;
+				List<CopcFile> files = s.files(wanted);
+				CloudTerrain t = s.terrain(files, wanted, CloudTerrain.POINTS / (pixel * pixel), progress);
 				if (t.size() > 0)
-					found.add(new Object[] { s, t });
+					found.add(new Object[] { s, t, files, flights(files) });
 			}
 			if (found.isEmpty())
 				throw new IOException("PNOA-LiDAR: no heights here");
-			return (lat, lon) -> {
-				for (Object[] f : found)
+			return new Area()
+			{
+				@Override
+				public double at(double lat, double lon)
 				{
-					double[] g = ((Survey) f[0]).utm.project(lat, lon);
-					double h = ((CloudTerrain) f[1]).heightAt(g[0], g[1]);
-					if (!Double.isNaN(h))
-						return h;
+					for (Object[] f : found)
+					{
+						double[] g = ((Survey) f[0]).utm.project(lat, lon);
+						double h = ((CloudTerrain) f[1]).heightAt(g[0], g[1]);
+						if (!Double.isNaN(h))
+							return h;
+					}
+					return Double.NaN;
 				}
-				return Double.NaN;
+
+				@Override
+				@SuppressWarnings("unchecked")
+				public String survey(double lat, double lon)
+				{
+					for (Object[] f : found)
+					{
+						double[] g = ((Survey) f[0]).utm.project(lat, lon);
+						if (!Double.isNaN(((CloudTerrain) f[1]).heightAt(g[0], g[1])))
+							return flightAt((List<CopcFile>) f[2], (String[]) f[3], g[0], g[1]);
+					}
+					return null;
+				}
+			};
+		}
+	};
+
+	/** Navarra's IDENA coverage service, see NAVARRA */
+	public static String	navarraWcs	= "https://idena.navarra.es/ogc/wcs";
+
+	/**
+	 * Navarra's digital terrain model of 2024 (Gobierno de Navarra, MDT, 2 m, CC BY
+	 * 4.0), from the lidar flown from July to September 2024: newer than the surveys
+	 * SPAIN_LIDAR has (2008 to 2021), so it has what was built since (the Circuito de
+	 * Navarra's extension of 2024). From IDENA's coverage service (WCS 2.0.1), squares
+	 * of its own cells (ETRS89 / UTM zone 30N) as GeoTIFFs, kept between sessions.
+	 * Where it has none (outside Navarra): none, another source fills in (finest); an
+	 * elevation map's area takes PNOA-LiDAR's there.
+	 */
+	public static final ElevationSource			NAVARRA		= new ElevationSource("navarra-mdt", "Navarra MDT 2024, 2 m (Navarra, Spain)",
+		"Informaci\u00f3n geogr\u00e1fica propiedad del Gobierno de Navarra (MDT 2024, 2 m, CC BY 4.0) via IDENA's WCS; elevation maps past Navarra's border PNOA-LiDAR (CC BY 4.0 scne.es)",
+		2, 2)
+	{
+		/** the model's grid: its left and top edges (UTM zone 30N, m), its cells' size, and how many there are across and down */
+		private static final double				LEFT		= 539160.375, TOP = 4796999.625, CELL = 2;
+		private static final int				ACROSS		= 73707, DOWN = 78500;
+		/** a square asked for, and how many more all round it (the blend at its edge has its neighbors), cells */
+		private static final int				SQUARE		= 500, MORE = 2;
+		private final Projections.Projection	utm			= Projections.utm(30, false);
+		private final java.io.File				kept		= new java.io.File(new java.io.File(System.getProperty("user.home"), ".trackeditor"), "navarra");
+
+		@Override
+		public boolean covers(double lat, double lon)
+		{
+			return inside(lat, lon, NAVARRA_OUTLINE);
+		}
+
+		@Override
+		public boolean sendsAreas()
+		{
+			return true;
+		}
+
+		private long column(double x)
+		{
+			return (long) Math.floor((x - LEFT) / (SQUARE * CELL));
+		}
+
+		private long row(double y)
+		{
+			return (long) Math.floor((TOP - y) / (SQUARE * CELL));
+		}
+
+		/** @return the square i across and j down, as kept, else downloaded and kept; null outside the model's grid */
+		private GeoTiff square(long i, long j) throws IOException
+		{
+			long c0 = Math.max(0, i * SQUARE - MORE), c1 = Math.min(ACROSS, (i + 1) * SQUARE + MORE);
+			long r0 = Math.max(0, j * SQUARE - MORE), r1 = Math.min(DOWN, (j + 1) * SQUARE + MORE);
+			if (i < 0 || j < 0 || i * SQUARE >= ACROSS || j * SQUARE >= DOWN)
+				return null;
+			String url = navarraWcs + String.format(Locale.US,
+				"?service=WCS&version=2.0.1&request=GetCoverage&coverageId=IDENA.WCS__ELEVAC_Ras_MDT_2M&format=image/tiff&subset=E(%.3f,%.3f)&subset=N(%.3f,%.3f)&geotiff:compression=DEFLATE",
+				LEFT + c0 * CELL, LEFT + c1 * CELL, TOP - r1 * CELL, TOP - r0 * CELL);
+			return withoutNoData(keptTiff(new java.io.File(kept, "mdt-2024-" + i + "-" + j + ".tif"), url, "IDENA"));
+		}
+
+		@Override
+		public double[] heights(double[] lat, double[] lon, EdgeHeights.Progress progress) throws IOException
+		{
+			double[] z = new double[lat.length];
+			Arrays.fill(z, Double.NaN);
+			double[][] xy = new double[lat.length][];
+			java.util.Map<String, List<Integer>> squares = new java.util.TreeMap<String, List<Integer>>();
+			for (int i = 0; i < lat.length; i++)
+			{
+				if (!valid(lat[i], lon[i]) || !covers(lat[i], lon[i]))
+					continue;
+				xy[i] = utm.project(lat[i], lon[i]);
+				String key = column(xy[i][0]) + " " + row(xy[i][1]);
+				List<Integer> points = squares.get(key);
+				if (points == null)
+					squares.put(key, points = new ArrayList<Integer>());
+				points.add(i);
+			}
+			int asked = 0;
+			for (List<Integer> points : squares.values())
+			{
+				double[] first = xy[points.get(0)];
+				GeoTiff tiff = square(column(first[0]), row(first[1]));
+				for (int p : points)
+					z[p] = tiff == null ? Double.NaN : tiff.at(xy[p][0], xy[p][1]);
+				asked += points.size();
+				Web.check(progress == null || progress.done(asked, lat.length));
+			}
+			return z;
+		}
+
+		/** The model over the box, its own cells; where it has none (past Navarra's border), PNOA-LiDAR's. */
+		@Override
+		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress) throws IOException
+		{
+			// the box on the model's grid: from points along its sides
+			final int along = 16;
+			double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
+			for (int k = 0; k <= along; k++)
+			{
+				double t = (double) k / along;
+				for (double[] ll : new double[][] { { south, west + (east - west) * t }, { north, west + (east - west) * t }, { south + (north - south) * t, west },
+					{ south + (north - south) * t, east } })
+				{
+					double[] g = utm.project(ll[0], ll[1]);
+					x0 = Math.min(x0, g[0]);
+					y0 = Math.min(y0, g[1]);
+					x1 = Math.max(x1, g[0]);
+					y1 = Math.max(y1, g[1]);
+				}
+			}
+			final long i0 = column(x0), i1 = column(x1), j0 = row(y1), j1 = row(y0);
+			final int across = (int) (i1 - i0 + 1), down = (int) (j1 - j0 + 1);
+			final GeoTiff[] squares = new GeoTiff[across * down];
+			for (int k = 0; k < squares.length; k++)
+			{
+				squares[k] = square(i0 + k % across, j0 + k / across);
+				Web.check(progress == null || progress.done(k + 1, squares.length));
+			}
+			final Area own = (lat, lon) -> {
+				double[] g = utm.project(lat, lon);
+				long i = column(g[0]) - i0, j = row(g[1]) - j0;
+				GeoTiff tiff = i < 0 || j < 0 || i >= across || j >= down ? null : squares[(int) (j * across + i)];
+				return tiff == null ? Double.NaN : tiff.at(g[0], g[1]);
+			};
+			// any of the box with none: a height each 8 m or so
+			int nx = (int) Math.ceil((x1 - x0) / 8) + 1, ny = (int) Math.ceil((y1 - y0) / 8) + 1;
+			boolean none = false;
+			for (int k = 0; k < nx * ny && !none; k++)
+				none = Double.isNaN(own.at(south + (north - south) * (k / nx) / (ny - 1), west + (east - west) * (k % nx) / (nx - 1)));
+			if (!none)
+				return own;
+			final Area rest;
+			try
+			{
+				rest = SPAIN_LIDAR.area(south, west, north, east, resolution, progress);
+			}
+			catch (IOException e)
+			{
+				if (Web.isCancelled(e))
+					throw e;
+				doneWithout(SPAIN_LIDAR.name, e, "no heights where " + name + " has none");
+				return own;
+			}
+			return new Area()
+			{
+				@Override
+				public double at(double lat, double lon)
+				{
+					double h = own.at(lat, lon);
+					return Double.isNaN(h) ? rest.at(lat, lon) : h;
+				}
+
+				@Override
+				public String survey(double lat, double lon)
+				{
+					return Double.isNaN(own.at(lat, lon)) ? rest.survey(lat, lon) : null;
+				}
 			};
 		}
 	};
@@ -5182,13 +5719,6 @@ public abstract class ElevationSource
 		{
 			this.tiff = tiff;
 			this.utm = utm;
-		}
-
-		/** @return the height at a latitude and longitude (degrees) at a level of the model, NaN where it has none or its tiles aren't loaded */
-		double at(int level, double lat, double lon)
-		{
-			double[] g = utm.project(lat, lon);
-			return tiff.at(level, g[0], g[1]);
 		}
 	}
 
@@ -5286,9 +5816,9 @@ public abstract class ElevationSource
 					x[k] = g[0];
 					y[k] = g[1];
 				}
-				c.tiff.loadPoints(0, x, y, progress);
+				RemoteTiff.Part part = c.tiff.loadPoints(0, x, y, progress);
 				for (int k = 0; k < x.length; k++)
-					z[points.get(k)] = c.tiff.at(0, x[k], y[k]);
+					z[points.get(k)] = part.at(x[k], y[k]);
 			}
 			return z;
 		}
@@ -5302,7 +5832,7 @@ public abstract class ElevationSource
 		public Area area(double south, double west, double north, double east, double resolution, EdgeHeights.Progress progress) throws IOException
 		{
 			final java.util.Map<String, Gem15Cell> squares = new java.util.HashMap<String, Gem15Cell>();
-			final java.util.Map<String, Integer> levels = new java.util.HashMap<String, Integer>();
+			final java.util.Map<String, RemoteTiff.Part> parts = new java.util.HashMap<String, RemoteTiff.Part>();
 			final int along = 16;
 			for (int la = (int) Math.floor(south); la <= (int) Math.floor(north); la++)
 				for (int lo = (int) Math.floor(west); lo <= (int) Math.floor(east); lo++)
@@ -5328,17 +5858,19 @@ public abstract class ElevationSource
 					if (x1 < t.left || x0 > t.right() || y1 < t.bottom() || y0 > t.top)
 						continue;
 					int level = t.levelFor(Math.max(resolution, 1e-3));
-					t.load(level, Math.max(x0, t.left), Math.max(y0, t.bottom()), Math.min(x1, t.right()), Math.min(y1, t.top), progress);
 					String square = gem15Cell(la + 0.5, lo + 0.5);
+					parts.put(square, t.load(level, Math.max(x0, t.left), Math.max(y0, t.bottom()), Math.min(x1, t.right()), Math.min(y1, t.top), progress));
 					squares.put(square, c);
-					levels.put(square, level);
 				}
 			if (squares.isEmpty())
 				throw new IOException("GEM-15: no heights here (no square of it: the sea?)");
 			return (lat, lon) -> {
 				String square = gem15Cell(lat, lon);
 				Gem15Cell c = squares.get(square);
-				return c == null ? Double.NaN : c.at(levels.get(square), lat, lon);
+				if (c == null)
+					return Double.NaN;
+				double[] g = c.utm.project(lat, lon);
+				return parts.get(square).at(g[0], g[1]);
 			};
 		}
 	};
@@ -5408,11 +5940,12 @@ public abstract class ElevationSource
 	 * the sources, best first where they overlap (Belgium before the Netherlands, whose
 	 * rough box takes in Flanders and Brussels; TINITALY before MASE's Lombardy, which
 	 * gives a height at a time: too slow for an elevation map's area, so it isn't the
-	 * best there, but finest takes its heights for the edges; GEM-15 where no national
+	 * best there, but finest takes its heights for the edges; Navarra's model before
+	 * PNOA-LiDAR, as fine but newer; GEM-15 where no national
 	 * one is, before EU-DEM, SRTM and Copernicus: finer, and bare ground)
 	 */
 	public static final List<ElevationSource>	ALL			= Collections.unmodifiableList(new ArrayList<ElevationSource>(
-		Arrays.asList(USGS, CANADA, BELGIUM, AHN, IGN, EA, WALES, NORWAY, SPAIN_LIDAR, SPAIN, SHIZUOKA, JAPAN, NZ_DEM, BW_DGM1, BEV, EMILIA_ROMAGNA, TINITALY, MASE_LOMBARDY, AUSTRALIA, PORTUGAL,
+		Arrays.asList(USGS, CANADA, BELGIUM, AHN, IGN, EA, WALES, NORWAY, NAVARRA, SPAIN_LIDAR, SPAIN, SHIZUOKA, JAPAN, NZ_DEM, BW_DGM1, BEV, EMILIA_ROMAGNA, TINITALY, MASE_LOMBARDY, AUSTRALIA, PORTUGAL,
 			SAO_PAULO, GEM15, EU_DEM, SRTM,
 			COPERNICUS)));
 
@@ -5455,6 +5988,20 @@ public abstract class ElevationSource
 		{ 42.62, 1.40 }, { 42.85, 0.70 }, { 42.70, 0.00 }, { 42.95, -0.60 }, { 43.10, -1.40 }, { 43.35, -1.79 },
 		{ 44.70, -1.30 }, { 46.20, -1.60 }, { 47.30, -2.60 }, { 47.80, -4.40 }, { 48.40, -4.90 }, { 48.80, -3.00 },
 		{ 48.60, -1.60 }, { 49.70, -1.95 }, { 49.50, 0.10 }, { 50.10, 1.50 } };
+
+	/**
+	 * Navarra (latitude, longitude, degrees): where its terrain model has heights
+	 * (NAVARRA), to a kilometer or so; not Petilla de Aragon, apart from the rest
+	 */
+	private static final double[][]	NAVARRA_OUTLINE	= { { 43.315, -1.779 }, { 43.253, -1.854 }, { 43.226, -1.941 }, { 43.127, -1.943 }, { 43.083, -2.005 },
+		{ 43.075, -2.079 }, { 42.958, -2.106 }, { 42.941, -2.278 }, { 42.833, -2.279 }, { 42.824, -2.316 }, { 42.761, -2.317 }, { 42.752, -2.354 },
+		{ 42.671, -2.354 }, { 42.663, -2.514 }, { 42.546, -2.515 }, { 42.528, -2.441 }, { 42.455, -2.442 }, { 42.446, -2.357 }, { 42.419, -2.357 },
+		{ 42.372, -2.102 }, { 42.336, -2.102 }, { 42.290, -1.933 }, { 42.227, -1.922 }, { 42.207, -1.776 }, { 42.180, -1.777 }, { 42.172, -1.850 },
+		{ 42.127, -1.850 }, { 42.110, -1.936 }, { 42.002, -1.937 }, { 41.944, -1.624 }, { 41.908, -1.600 }, { 41.907, -1.496 }, { 41.923, -1.375 },
+		{ 42.039, -1.275 }, { 42.075, -1.286 }, { 42.085, -1.347 }, { 42.220, -1.392 }, { 42.354, -1.303 }, { 42.426, -1.313 }, { 42.453, -1.264 },
+		{ 42.534, -1.262 }, { 42.541, -1.176 }, { 42.585, -1.114 }, { 42.621, -1.113 }, { 42.638, -1.014 }, { 42.691, -0.988 }, { 42.699, -0.927 },
+		{ 42.752, -0.839 }, { 42.833, -0.836 }, { 42.895, -0.797 }, { 42.911, -0.711 }, { 42.947, -0.709 }, { 42.966, -0.733 }, { 42.979, -0.966 },
+		{ 43.056, -1.235 }, { 43.119, -1.258 }, { 43.130, -1.381 }, { 43.237, -1.353 }, { 43.274, -1.377 }, { 43.313, -1.586 } };
 
 	/**
 	 * mainland Spain, roughly (latitude, longitude, degrees): a little generous along

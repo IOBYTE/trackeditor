@@ -195,7 +195,7 @@ public final class Dgt
 
 	/**
 	 * @return the sign-in form's address if the page is DGT's sign-in page (and the
-	 *         form posts to its own host, over https), else null
+	 *         form posts to a host of the DGT's, over https), else null
 	 */
 	static String signInAction(String page, String pageUrl) throws IOException
 	{
@@ -206,10 +206,17 @@ public final class Dgt
 		{
 			String action = m.group(1).replace("&amp;", "&");
 			URL to = new URL(new URL(pageUrl), action);
-			if ("https".equals(to.getProtocol()) && to.getHost().endsWith("dgterritorio.gov.pt") && to.getPath().contains("login-actions"))
+			if ("https".equals(to.getProtocol()) && ofDgt(to.getHost()) && to.getPath().contains("login-actions"))
 				return to.toString();
 		}
 		return null;
+	}
+
+	/** @return whether a host is the DGT's: its domain, or one in it (not another whose name only ends the same) */
+	private static boolean ofDgt(String host)
+	{
+		String h = host.toLowerCase(Locale.ROOT);
+		return h.equals("dgterritorio.gov.pt") || h.endsWith(".dgterritorio.gov.pt");
 	}
 
 	/** @return the sign-in page's message (a refused password, say), or null */

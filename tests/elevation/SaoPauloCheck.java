@@ -168,8 +168,27 @@ public class SaoPauloCheck
 		return n;
 	}
 
+	/** where what's printed to System.err goes (the library keeps the stream it finds there first) */
+	private static volatile OutputStream	errors;
+
 	public static void main(String[] args) throws Exception
 	{
+		final java.io.PrintStream err = System.err;
+		errors = err;
+		System.setErr(new java.io.PrintStream(new OutputStream()
+		{
+			@Override
+			public void write(int b) throws IOException
+			{
+				errors.write(b);
+			}
+
+			@Override
+			public void write(byte[] b, int from, int length) throws IOException
+			{
+				errors.write(b, from, length);
+			}
+		}, true));
 		// a home folder of its own, for what's kept
 		File home = java.nio.file.Files.createTempDirectory("saopaulo-check").toFile();
 		System.setProperty("user.home", home.getPath());
@@ -266,6 +285,9 @@ public class SaoPauloCheck
 				EptCloud mended = new EptCloud(address, UTM, new File(new File(new File(home, ".trackeditor"), "ept"), sp.id), 2, 20);
 				String problem = "";
 				double worstMended = 0;
+				// (the library that reads the points prints each cut file's error, as it's meant to fail: shown only when the check fails)
+				java.io.ByteArrayOutputStream printed = new java.io.ByteArrayOutputStream();
+				errors = printed;
 				try
 				{
 					double[] x = new double[3], y = new double[3];
@@ -283,6 +305,12 @@ public class SaoPauloCheck
 				{
 					problem = ", " + e;
 				}
+				finally
+				{
+					errors = err;
+				}
+				if (!problem.isEmpty() || !(worstMended < 1e-6) || changed(were) != 0)
+					System.out.print(printed);
 				check(problem.isEmpty() && worstMended < 1e-6 && changed(were) == 0,
 					"another session, every file kept " + (part == 1 ? "a byte short" : part == 0 ? "empty" : "cut in half") + ": downloaded again, the same heights",
 					were.size() + " files, " + changed(were) + " still damaged, " + worstMended + " m off" + problem);

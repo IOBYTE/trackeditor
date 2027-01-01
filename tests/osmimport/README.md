@@ -22,7 +22,10 @@ report. It fails when:
   before the editor keeps its downloads in the new track's source folder
   (`EditorFrame.createImported`, `OsmImportDialog.saveDownloads`), so what the
   dialog forgot on closing never reached the track, as happened until it stopped
-  forgetting them.
+  forgetting them;
+- with OpenStreetMap's servers not answering, the bridges and tunnels aren't the
+  newest an import of the same circuit before kept with a track (in the folders
+  `setTracksFolders` gives), or another circuit's are used.
 
     tests/osmimport/run.sh path/to/trackeditor.jar
 

@@ -32,6 +32,8 @@ public class MouthCheck
 	private static final double	AREA	= 0.5;
 	/** a wall this far or further inside the sides is run over, m, and how much of one may be (its end, between two segment ends), m */
 	private static final double	INSIDE	= 1, OVER = 3;
+	/** how much of the sides' outer edges may have a barrier on the seam, or none out in the open, m (a side partly both) */
+	private static final double	EDGE_OPEN	= 2;
 	private static int			failed;
 
 	public static void main(String[] args) throws Exception
@@ -52,6 +54,11 @@ public class MouthCheck
 		step("between two walls of a leg, one further out", oval, 1);
 		step("the same on the second leg", oval, 2);
 
+		// the sides' outer edges out in the open: a barrier there, on the seam none
+		open("a wall along each leg, the mouth between them", oval, 145, 16, new double[] { 15, 14 }, new double[] { 15, 14 });
+		open("no wall near the curve on the first leg", oval, 130, 20, new double[] { 55, 12 }, new double[] { 30, 8 });
+		open("nor on the second", oval, 130, 20, new double[] { 30, 8 }, new double[] { 55, 12 });
+
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}
@@ -70,6 +77,14 @@ public class MouthCheck
 		double[] r = zip(oval, arcs, near, next, wall(arcs, new double[] { 35, EDGE + 7 }, !second));
 		check(r[3] == 1 && r[2] >= 1 && r[5] == 0 && r[5 + leg] > 11.5 && r[5 + leg] < 12.5, what, String.format(Locale.US, "%s, the widest side there %.2f m, %.2f m2 overlapping or left as holes",
 			r[3] == 1 ? count((int) r[2]) : "doesn't settle", r[5 + leg], r[5]));
+	}
+
+	/** Zips a hairpin and checks which of its inside sides have a barrier: those with no other side beyond, not the seam's */
+	private static void open(String what, File oval, double turn, double radius, double[] first, double[] second) throws Exception
+	{
+		double[] r = zip(oval, new double[][] { { radius, turn } }, first, second);
+		check(r[3] == 1 && r[2] >= 1 && r[8] <= EDGE_OPEN && r[9] <= EDGE_OPEN && r[10] > 10, what, String.format(Locale.US,
+			"%s, %.1f m of sides open with no barrier, %.1f m of %.1f on the seam with one", r[3] == 1 ? count((int) r[2]) : "doesn't settle", r[8], r[9], r[10]));
 	}
 
 	/** Zips a hairpin and checks its inside sides */
@@ -102,7 +117,8 @@ public class MouthCheck
 		return zip(oval, arcs, wall(arcs, first, false), wall(arcs, second, true));
 	}
 
-	/** As zip with each leg's wall, with these walls; then how wide the widest of each leg's inside sides 25 to 35 m out is, m, too */
+	/** As zip with each leg's wall, with these walls; then how wide the widest of each leg's inside sides 25 to 35 m out is,
+	 * and how much of the outer edges is open with no barrier, on the seam with one, and on the seam, m, too */
 	private static double[] zip(File oval, double[][] arcs, BarrierSides.Line... walls) throws Exception
 	{
 		LoadedTrack settings = new LoadedTrack(utils.GameType.CARS_SPORTS_RACING, "", "");
@@ -189,8 +205,9 @@ public class MouthCheck
 						over += 0.5;
 			}
 		}
+		double[] edges = edges(track, along);
 		return new double[] { Zipper.flaws(sides, new ArrayList<double[][]>())[0], gaps, result.ready, settled ? 1 : 0, over, flaws, widest(along, track, LEG - 35, LEG - 25),
-			widest(along, track, along[along.length - 1] - LEG + 25, along[along.length - 1] - LEG + 35) };
+			widest(along, track, along[along.length - 1] - LEG + 25, along[along.length - 1] - LEG + 35), edges[0], edges[1], edges[2] };
 	}
 
 	/** @return whether a point and everything INSIDE of it is in the area */
@@ -200,6 +217,58 @@ public class MouthCheck
 		for (int k = 0; k < 8 && in; k++)
 			in = area.contains(x + INSIDE * Math.cos(k * Math.PI / 4), y + INSIDE * Math.sin(k * Math.PI / 4));
 		return in;
+	}
+
+	/** @return how much of the inside sides' outer edges has no barrier and no other side beyond, has one with another side beyond, and has another side beyond, m */
+	private static double[] edges(LoadedTrack track, double[] along)
+	{
+		double[] lengths = new double[3];
+		List<double[][]> sides = new ArrayList<double[][]>();
+		List<String> styles = new ArrayList<String>();
+		for (int s = 0; s + 1 < along.length; s++)
+		{
+			Segment segment = track.getTrackData().getSegments().get(s);
+			Point3D[] p = segment.getPoints();
+			for (int k = 0; k + 28 <= p.length; k += 28)
+			{
+				// inner start, inner end, outer end, outer start
+				sides.add(new double[][] { SeamCheck.xy(p[k + 23]), SeamCheck.xy(p[k + 22]), SeamCheck.xy(p[k + 21]), SeamCheck.xy(p[k + 20]) });
+				styles.add(GameSides.of(segment, true, track).barrierStyle);
+			}
+		}
+		String none = BarrierSides.noBarrierStyle(track);
+		for (int k = 0; k < sides.size(); k++)
+		{
+			double[] a = sides.get(k)[3], b = sides.get(k)[2], in = sides.get(k)[0];
+			double length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+			if (length < 0.5)
+				continue;
+			double x = -(b[1] - a[1]) / length * 0.1, y = (b[0] - a[0]) / length * 0.1;
+			if ((a[0] - in[0]) * x + (a[1] - in[1]) * y < 0)
+			{
+				x = -x;
+				y = -y;
+			}
+			int beyond = 0;
+			for (int i = 0; i < 10; i++)
+			{
+				double f = (i + 0.5) / 10;
+				boolean other = false;
+				for (int m = 0; m < sides.size() && !other; m++)
+					other = m != k && SeamCheck.path(sides.get(m)).contains(a[0] + (b[0] - a[0]) * f + x, a[1] + (b[1] - a[1]) * f + y);
+				if (other)
+					beyond++;
+			}
+			boolean barrier = !none.equals(styles.get(k));
+			if (beyond <= 5 && !barrier)
+				lengths[0] += length * (10 - beyond) / 10;
+			// (at a wall both legs' sides end at, each has it)
+			if (beyond > 5 && !"wall".equals(styles.get(k)))
+				lengths[2] += length;
+			if (beyond > 5 && barrier && !"wall".equals(styles.get(k)))
+				lengths[1] += length;
+		}
+		return lengths;
 	}
 
 	/** @return how wide the widest side inside the turn is between two places along the track, m */

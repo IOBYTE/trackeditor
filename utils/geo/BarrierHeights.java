@@ -59,6 +59,13 @@ public final class BarrierHeights
 	/** the barriers by their OpenStreetMap way id */
 	public final Map<Long, Way>	ways			= new LinkedHashMap<Long, Way>();
 
+	/**
+	 * the surveys the heights along the barriers are from and when they were
+	 * (ElevationSource.surveyed), with how many points each; kept in the file, none when
+	 * it was made before they were
+	 */
+	public final Map<String, Integer>	surveys	= new LinkedHashMap<String, Integer>();
+
 	/** what failed in the last download and was done without, a sentence each (ElevationSource.Sampled.problems); not kept in the file */
 	public final List<String>	problems	= new ArrayList<String>();
 
@@ -83,6 +90,8 @@ public final class BarrierHeights
 					h.road.add(new double[] { ((Number) p.get(0)).doubleValue(), ((Number) p.get(1)).doubleValue(),
 						p.size() > 2 && p.get(2) instanceof Number ? ((Number) p.get(2)).doubleValue() : Double.NaN });
 				}
+			for (Object survey : Json.array(root, "surveys"))
+				h.surveys.put(Json.string(survey, "survey"), (int) Json.number(survey, "points"));
 			for (Object way : Json.array(root, "ways"))
 			{
 				List<Object> points = Json.array(way, "points");
@@ -122,6 +131,17 @@ public final class BarrierHeights
 				double[] p = road.get(i);
 				s.append(i == 0 ? "" : ", ").append(String.format(Locale.US, "[%.7f, %.7f, %s]", p[0], p[1],
 					Double.isNaN(p[2]) ? "null" : String.format(Locale.US, "%.3f", p[2])));
+			}
+			s.append("],\n");
+		}
+		if (!surveys.isEmpty())
+		{
+			s.append("\"surveys\": [");
+			boolean first = true;
+			for (Map.Entry<String, Integer> e : surveys.entrySet())
+			{
+				s.append(first ? "" : ", ").append("{\"survey\": ").append(quote(e.getKey())).append(", \"points\": ").append(e.getValue()).append("}");
+				first = false;
 			}
 			s.append("],\n");
 		}
@@ -204,10 +224,14 @@ public final class BarrierHeights
 		{
 			ways.clear();
 			road.clear();
+			surveys.clear();
 		}
 		// the barriers again, closer together: the road's heights are the same
 		else if (!denseEnough(from))
+		{
 			ways.clear();
+			surveys.clear();
+		}
 		source = from.name;
 		credit = from.credit;
 		double spacing = spacing(from);
@@ -245,6 +269,12 @@ public final class BarrierHeights
 		problems.clear();
 		problems.addAll(got.problems);
 		double[] z = got.heights;
+		for (int i = 0; i < count; i++)
+			if (got.surveys[i] != null)
+				surveys.merge(got.surveys[i], 1, Integer::sum);
+		Map<String, Integer> most = ElevationSource.mostFirst(surveys);
+		surveys.clear();
+		surveys.putAll(most);
 		// (the source stays the one chosen, which kept heights are checked against; the credit is every one used)
 		credit = got.credit();
 		k = 0;

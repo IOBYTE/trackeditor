@@ -1300,8 +1300,23 @@ public final class OsmTrackImport
 				catch (IOException e)
 				{
 					imp.logDownload(what, started, -1, 0, "failed: " + e.getMessage());
-					imp.crossingsFailed(e.getMessage(), e.getMessage());
-					messages.add("the bridges and tunnels can't be downloaded from OpenStreetMap (" + e.getMessage() + "), so the heights aren't straightened across them");
+					// the ones an import before kept with the track, else none
+					RacewayImport.Crossings kept = imp.keptCrossings(SourceFolder.of(s.project.path));
+					if (kept != null)
+					{
+						imp.setCrossings(kept);
+						String asOf = Raceways.osmTimestamp(imp.crossingsJson);
+						String said = "the ones kept in the track's " + SourceFolder.NAME + " folder are used" + (asOf == null ? "" : " (OpenStreetMap's data as of " + asOf + ")");
+						out.println("Bridges and tunnels: can't be downloaded; " + said);
+						imp.logDownload("Bridges and tunnels the track crosses, read from the track's " + SourceFolder.NAME + " folder (" + RacewayImport.CROSSINGS_SAVED + ")",
+							System.currentTimeMillis(), kept.length(), 0, String.format(Locale.US, "%d crossing%s, from %d ways", kept.found.size(), kept.found.size() == 1 ? "" : "s", kept.ways()));
+						messages.add("the bridges and tunnels can't be downloaded from OpenStreetMap (" + e.getMessage() + "): " + said);
+					}
+					else
+					{
+						imp.crossingsFailed(e.getMessage(), e.getMessage());
+						messages.add("the bridges and tunnels can't be downloaded from OpenStreetMap (" + e.getMessage() + "), so the heights aren't straightened across them");
+					}
 				}
 			}
 			// the heights: the source given, else the finest there
@@ -1403,7 +1418,7 @@ public final class OsmTrackImport
 			});
 			track.setTrackData(new TrackData());
 			NewTrack.make(track, project, NewTrack.importedSegments(result), result);
-			Properties.getInstance().setElevationSource(imp.heights != null ? imp.heightsSource : null);
+			Properties.getInstance().setElevationSource(imp.projectSource());
 			String then = (s.barriers ? "barriers" : "no barriers") + ", " + (s.pits ? "the pits" : "no pits") + ", "
 				+ (s.backgroundImage ? "a background image" : "no background image") + ", "
 				+ (s.elevationMap ? "an elevation map" : "no elevation map");

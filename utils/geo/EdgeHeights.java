@@ -57,6 +57,9 @@ public final class EdgeHeights
 	public double	resolution	= Double.NaN;
 	/** what failed while they were downloaded and was done without, a sentence each (ElevationSource.Sampled.problems) */
 	public final List<String>	problems	= new ArrayList<>();
+	/** The surveys the edges' heights came from and when they were, as far as the sources say, with how many points each: the most first. */
+	public java.util.Map<String, Integer>	surveys	= new java.util.LinkedHashMap<>();
+
 	/** Comma-separated names of elevation sources used (finest first) and their combined attribution credits. */
 	public String	sources, credit;
 
@@ -98,6 +101,7 @@ public final class EdgeHeights
 	private int[]					sampleIndex;
 	private double[]				sampleResolution;
 	private ElevationSource[]		sampleFrom;
+	private String[]				sampleSurveys;
 	/** Elevation sources ordered from finest to coarsest as originally credited. */
 	private List<ElevationSource>	order;
 
@@ -168,6 +172,18 @@ public final class EdgeHeights
 			}
 		sources = names.toString();
 		credit = credits.toString();
+		countSurveys(replaced);
+	}
+
+	/** Counts the edges' points by the survey they're from into {@link #surveys}, leaving out replaced ones (null for none). */
+	private void countSurveys(boolean[] replaced)
+	{
+		List<String> each = new ArrayList<>();
+		int m = sampleIndex.length;
+		for (int j = 0; j < 2 * m; j++)
+			if (replaced == null || !replaced[sampleIndex[j % m]])
+				each.add(sampleSurveys[j]);
+		surveys = ElevationSource.mostFirst(each);
 	}
 
 	/**
@@ -277,6 +293,8 @@ public final class EdgeHeights
 		h.sampleIndex = index;
 		h.sampleResolution = got.resolution.clone();
 		h.sampleFrom = got.from.clone();
+		h.sampleSurveys = got.surveys.clone();
+		h.countSurveys(null);
 		h.order = new ArrayList<>(got.sources);
 		h.resolutions = resolutions(got.resolution, index, n);
 		double[] zl = new double[count], zr = new double[count];
@@ -891,13 +909,78 @@ public final class EdgeHeights
 		return bridgeSpan(z, at, from, to, known, null);
 	}
 
+	/**
+	 * Smallest change of grade over {@link #KINK_OVER} meters that a road's own profile doesn't
+	 * have: about 0.04 at most on laps with good data, real crests included, where the ground
+	 * sagging over a tunnel (Hockenheim's) or humped under a bridge (Mont-Tremblant's) has 0.1 or
+	 * more without a step as steep as {@link #BRIDGE_GRADE}.
+	 */
+	static final double			KINK			= 0.06;
+	/** Distance (in meters) the change of grade is measured over. */
+	static final double			KINK_OVER		= 4;
+	/** Maximum distance (in meters) from a crossing or bridge end to look for kinks. */
+	static final double			KINK_SEARCH		= 40;
+	/**
+	 * How many times the change of grade 98 in 100 of the lap's points stay under a kink has to
+	 * be: with rough or widely spaced heights, changes as large as {@link #KINK} are everywhere.
+	 */
+	static final double			KINK_TIMES		= 3;
+
+	/** @return the change of grade at a point, from that over the half of {@link #KINK_OVER} before it to that over the half after */
+	private static double kink(double[] z, double[] at, int i)
+	{
+		int n = z.length, p = i, q = i;
+		for (int k = 0; k < n / 2 && forward(at, at[n], p, i) < KINK_OVER / 2 - 1e-6; k++)
+			p = (p - 1 + n) % n;
+		for (int k = 0; k < n / 2 && forward(at, at[n], i, q) < KINK_OVER / 2 - 1e-6; k++)
+			q = (q + 1) % n;
+		double before = forward(at, at[n], p, i), after = forward(at, at[n], i, q);
+		return before > 0 && after > 0 ? Math.abs((z[q] - z[i]) / after - (z[i] - z[p]) / before) : 0;
+	}
+
+	/**
+	 * Finds where the ground beside a known crossing is kinked as a road isn't: the first and last
+	 * of two or more kinks within {@link #KINK_SEARCH} of it.
+	 *
+	 * @return the track indices, or {@code null} when there aren't two
+	 */
+	private static int[] kinks(double[] z, double[] at, int from, int to)
+	{
+		int n = z.length;
+		double[] all = new double[n];
+		for (int i = 0; i < n; i++)
+			all[i] = kink(z, at, i);
+		double[] sorted = all.clone();
+		Arrays.sort(sorted);
+		double least = Math.max(KINK, KINK_TIMES * sorted[(int) (0.98 * (n - 1))]);
+		int first = -1, last = -1, count = 0, start = from, end = to;
+		for (int k = 0; k < n / 2 && forward(at, at[n], start, from) < KINK_SEARCH; k++)
+			start = (start - 1 + n) % n;
+		for (int k = 0; k < n / 2 && forward(at, at[n], to, end) < KINK_SEARCH; k++)
+			end = (end + 1) % n;
+		for (int i = start;; i = (i + 1) % n)
+		{
+			if (all[i] >= least)
+			{
+				if (first < 0)
+					first = i;
+				last = i;
+				count++;
+			}
+			if (i == end)
+				break;
+		}
+		return count < 2 ? null : new int[] { first, last };
+	}
+
 	/** Maximum gap (in meters) between adjacent coarse-data points treated as part of the same bridge void. */
 	public static final double	BRIDGE_JOIN		= 8;
 
 	/**
 	 * Identifies the track index span {@code [a, b]} to linearly interpolate across a bridge
-	 * or tunnel anomaly, accounting for both steep grade steps ({@link #BRIDGE_GRADE}) and
-	 * stretches filled from coarser terrain data ({@code resolutions}).
+	 * or tunnel anomaly, accounting for steep grade steps ({@link #BRIDGE_GRADE}), stretches
+	 * filled from coarser terrain data ({@code resolutions}), and, where there's neither, kinks
+	 * a road's own profile doesn't have ({@link #KINK}).
 	 */
 	public static int[] bridgeSpan(double[] z, double[] at, int from, int to, boolean known, double[] resolutions)
 	{
@@ -980,6 +1063,19 @@ public final class EdgeHeights
 			int q = (i + 1) % n;
 			double run = forward(at, total, i, q);
 			steep = run > 0 && Math.abs(z[q] - z[i]) / run > BRIDGE_GRADE;
+		}
+		// A sag or hump with gentler sides: from its first kink to its last, the crossing included
+		if (!steep)
+		{
+			int[] kinks = kinks(z, at, from, to);
+			if (kinks != null)
+			{
+				if (forward(at, total, kinks[0], from) <= KINK_SEARCH + KINK_OVER)
+					first = kinks[0];
+				if (forward(at, total, to, kinks[1]) <= KINK_SEARCH + KINK_OVER)
+					last = kinks[1];
+				steep = true;
+			}
 		}
 		if (!steep && !known)
 			return null;

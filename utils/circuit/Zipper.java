@@ -198,6 +198,8 @@ public final class Zipper
 		 * from the barrier) has none, so no wall stands out in the infield
 		 */
 		final List<Map<Double, Boolean>>	walled		= new ArrayList<Map<Double, Boolean>>();
+		/** for each hand, the zipped sides whose outer edge no other side meets, by where each starts: the barrier it runs along, null when it's along none */
+		final List<Map<Double, BarrierSides.Line>>	open	= new ArrayList<Map<Double, BarrierSides.Line>>();
 		/**
 		 * for each hand, the segment ends whose line across goes through an opening in
 		 * the barrier near the track (a gap between two barriers' ends: an access gap),
@@ -291,6 +293,8 @@ public final class Zipper
 			outer.add(new HashMap<Double, Double>());
 			walled.add(new HashMap<Double, Boolean>());
 			walled.add(new HashMap<Double, Boolean>());
+			open.add(new HashMap<Double, BarrierSides.Line>());
+			open.add(new HashMap<Double, BarrierSides.Line>());
 			openings.add(new java.util.HashSet<Long>());
 			openings.add(new java.util.HashSet<Long>());
 			grown.add(new java.util.HashSet<Long>());
@@ -696,7 +700,20 @@ public final class Zipper
 					Boolean b = keepEnd ? Boolean.TRUE : flag(walled, plan.alongStart[s + 1]);
 					String none = BarrierSides.noBarrierStyle(trackContext);
 					if (none != null && (Boolean.FALSE.equals(a) || Boolean.FALSE.equals(b)))
+					{
 						c.style = none;
+						// but where its edge is the infield's: the barrier it runs along, or as a
+						// side with none beside it has, so cars don't leave it there and the
+						// terrain meets it
+						for (Map.Entry<Double, BarrierSides.Line> e : result.open.get(hand).entrySet())
+							if (Math.abs(e.getKey() - plan.alongStart[s]) < 0.01)
+							{
+								BarrierSides.Line along = e.getValue();
+								c.style = along == null ? BarrierSides.gapStyle(trackContext) : along.style;
+								if (along != null && !Double.isNaN(along.height))
+									c.height = along.height;
+							}
+					}
 				}
 				count++;
 			}
@@ -1344,8 +1361,82 @@ public final class Zipper
 				|| mouth != null && (l.along < mouth[0].along - 1e-9 || l.along > mouth[1].along + 1e-9))
 				result.grown.get(hand).add(Math.round(l.along * 1000));
 		}
+		openEdges(all, run, w, barriers, result.open.get(hand));
 		outside(all, new Object[] { run.get(0), w[0] }, false, result.outer.get(hand));
 		outside(all, new Object[] { run.get(n - 1), w[n - 1] }, true, result.outer.get(hand));
+	}
+
+	/** how far past a side's outer edge it's looked at for another side, m */
+	private static final double	EDGE_PAST	= 0.25;
+	/** how many places along a side's outer edge are looked at */
+	private static final int	EDGE_PLACES	= 9;
+
+	/**
+	 * Finds the sides of a finished zipper whose outer edge, half of it or more, no
+	 * other side is beyond: not the seam's, but where the legs' sides end at the mouth or
+	 * out in the infield.
+	 *
+	 * @param open for each of them, by where it starts, the barrier it runs along (null: none)
+	 */
+	private static void openEdges(List<ZLine> all, List<ZLine> run, double[] w, List<BarrierSides.Line> barriers, Map<Double, BarrierSides.Line> open)
+	{
+		// the zipper's sides, and those of the rest of the track as planned
+		List<Path2D.Double> sides = new ArrayList<Path2D.Double>();
+		int n = run.size();
+		for (int k = 0; k + 1 < n; k++)
+			sides.add(path(new double[][] { run.get(k).base, run.get(k + 1).base, corner(run.get(k + 1), w[k + 1]), corner(run.get(k), w[k]) }));
+		for (int k = 0; k + 1 < all.size(); k++)
+			if (all.get(k + 1).along <= run.get(0).along + 1e-9 || all.get(k).along >= run.get(n - 1).along - 1e-9)
+			{
+				double[][] side = plannedSide(all, k, false);
+				if (side != null)
+					sides.add(path(side));
+			}
+		for (int k = 0; k + 1 < n; k++)
+		{
+			double[] p = corner(run.get(k), w[k]), q = corner(run.get(k + 1), w[k + 1]), b = run.get(k).base;
+			double length = dist(p, q);
+			if (length < 2 * EDGE_PAST)
+				continue;
+			double x = -(q[1] - p[1]) / length * EDGE_PAST, y = (q[0] - p[0]) / length * EDGE_PAST;
+			if ((p[0] - b[0]) * x + (p[1] - b[1]) * y < 0)
+			{
+				x = -x;
+				y = -y;
+			}
+			int clear = 0;
+			for (int i = 0; i < EDGE_PLACES; i++)
+			{
+				double f = (i + 0.5) / EDGE_PLACES, px = p[0] + (q[0] - p[0]) * f + x, py = p[1] + (q[1] - p[1]) * f + y;
+				boolean covered = false;
+				for (int m = 0; m < sides.size() && !covered; m++)
+					covered = m != k && sides.get(m).contains(px, py);
+				if (!covered)
+					clear++;
+			}
+			if (2 * clear >= EDGE_PLACES)
+				open.put(run.get(k).along, alongside(p, q, barriers));
+		}
+	}
+
+	/** @return the barrier an edge runs along, no further than ON_BARRIER from it from end to end; null when there's none */
+	private static BarrierSides.Line alongside(double[] p, double[] q, List<BarrierSides.Line> barriers)
+	{
+		BarrierSides.Line best = null;
+		double least = ON_BARRIER;
+		for (BarrierSides.Line line : barriers)
+		{
+			List<BarrierSides.Line> one = java.util.Collections.singletonList(line);
+			double far = 0;
+			for (int i = 0; i <= 4 && far <= least; i++)
+				far = Math.max(far, nearest(new double[] { p[0] + (q[0] - p[0]) * i / 4, p[1] + (q[1] - p[1]) * i / 4 }, one));
+			if (far <= least)
+			{
+				least = far;
+				best = line;
+			}
+		}
+		return best;
 	}
 
 	/** how near two lines' ends are to be to where the two meet to share that corner, m */
@@ -3631,6 +3722,10 @@ public final class Zipper
 							result.openings.get(hand).add(Math.round(l.along * 1000));
 						chosen.get(k)[1] = w[k];
 					}
+					List<ZLine> lines = new ArrayList<ZLine>();
+					for (Object[] o : chosen)
+						lines.add((ZLine) o[0]);
+					openEdges(all, lines, w, barriers, result.open.get(hand));
 					outside(all, chosen.get(0), false, result.outer.get(hand));
 					outside(all, chosen.get(chosen.size() - 1), true, result.outer.get(hand));
 				}

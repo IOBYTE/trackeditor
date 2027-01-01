@@ -9,6 +9,7 @@
 package utils.geo;
 
 import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -37,8 +38,8 @@ public final class RemoteTiff
 		final int			blockW, blockH, compression, predictor, format, bytesPer;
 		/** where each tile starts in the file, and how long it is (0 for none) */
 		final Index			offsets, counts;
-		/** the tiles read, by index (null for one that's empty) */
-		final Map<Integer, float[]>	blocks	= new HashMap<Integer, float[]>();
+		/** the tiles read, by index (EMPTY for one that's empty): let go when memory's short, unless a Part has them */
+		private final Map<Integer, SoftReference<float[]>>	blocks	= new HashMap<Integer, SoftReference<float[]>>();
 
 		Level(int width, int height, int blockW, int blockH, int compression, int predictor, int format, int bytesPer, Index offsets,
 			Index counts)
@@ -113,6 +114,66 @@ public final class RemoteTiff
 		}
 	}
 
+	/** a tile with nothing in it */
+	private static final float[]	EMPTY	= new float[0];
+
+	/** Tiles of a level fetched (load, loadPoints), and the heights on them: kept as long as this is. */
+	public final class Part
+	{
+		private final Level					level;
+		/** how large its pixels are across and down (map units) */
+		private final double				across, down;
+		/** its tiles, by index (EMPTY for one that's empty) */
+		private final Map<Integer, float[]>	blocks	= new HashMap<Integer, float[]>();
+
+		private Part(int level)
+		{
+			this.level = levels.get(level);
+			across = pixel(level);
+			down = pixelDown(level);
+		}
+
+		/** @return whether a point (map units) is on the image */
+		public boolean contains(double x, double y)
+		{
+			return RemoteTiff.this.contains(x, y);
+		}
+
+		/** @return a pixel's height (NaN for none, or a tile not fetched) */
+		private double pixelValue(int c, int r)
+		{
+			if (c < 0 || r < 0 || c >= level.width || r >= level.height)
+				return Double.NaN;
+			float[] block = blocks.get((r / level.blockH) * level.across() + c / level.blockW);
+			return block == null || block == EMPTY ? Double.NaN : block[(r % level.blockH) * level.blockW + c % level.blockW];
+		}
+
+		/**
+		 * @return the height at x, y (map units), interpolated between the four pixels
+		 *         around (those with heights), NaN off the image, where it has none, or
+		 *         where its tiles weren't fetched
+		 */
+		public double at(double x, double y)
+		{
+			if (!contains(x, y))
+				return Double.NaN;
+			double fx = (x - left) / across - 0.5, fy = (top - y) / down - 0.5;
+			int c = (int) Math.floor(fx), r = (int) Math.floor(fy);
+			double tx = fx - c, ty = fy - r, sum = 0, weights = 0;
+			for (int dy = 0; dy <= 1; dy++)
+				for (int dx = 0; dx <= 1; dx++)
+				{
+					double v = pixelValue(Math.max(0, Math.min(level.width - 1, c + dx)), Math.max(0, Math.min(level.height - 1, r + dy)));
+					if (Double.isNaN(v))
+						continue;
+					double w = (dx == 0 ? 1 - tx : tx) * (dy == 0 ? 1 - ty : ty);
+					sum += w * v;
+					weights += w;
+				}
+			return weights > 1e-9 ? sum / weights : Double.NaN;
+		}
+	}
+
 	public final String			url;
 	private final ByteOrder		order;
 	/** the full resolution first, then the overviews, finer to coarser */
@@ -169,7 +230,13 @@ public final class RemoteTiff
 		return x >= left && x <= right() && y <= top && y >= bottom();
 	}
 
-	/** @return a level's pixel size (map units): the full resolution's, times how much smaller it is */
+	/** @return a level's pixel size down (map units): pixel's, but of its rows */
+	private double pixelDown(int level)
+	{
+		return pixelY * levels.get(0).height / (double) levels.get(level).height;
+	}
+
+	/** @return a level's pixel size across (map units): the full resolution's, times how much smaller it is */
 	public double pixel(int level)
 	{
 		return pixelX * levels.get(0).width / (double) levels.get(level).width;
@@ -180,7 +247,7 @@ public final class RemoteTiff
 	{
 		int best = 0;
 		for (int i = 1; i < levels.size(); i++)
-			if (pixel(i) <= resolution * 1.0001)
+			if (Math.max(pixel(i), pixelDown(i)) <= resolution * 1.0001)
 				best = i;
 		return best;
 	}
@@ -296,13 +363,14 @@ public final class RemoteTiff
 	 * request, unless they're here already.
 	 *
 	 * @param progress told as they arrive (tiles done, tiles in all), or null
+	 * @return the tiles, with the heights on them
 	 */
-	public void load(int level, double x0, double y0, double x1, double y1, EdgeHeights.Progress progress) throws IOException
+	public Part load(int level, double x0, double y0, double x1, double y1, EdgeHeights.Progress progress) throws IOException
 	{
 		Level l = levels.get(level);
-		double p = pixel(level);
+		double p = pixel(level), q = pixelDown(level);
 		int c0 = (int) Math.floor((Math.min(x0, x1) - left) / p) - 1, c1 = (int) Math.floor((Math.max(x0, x1) - left) / p) + 1;
-		int r0 = (int) Math.floor((top - Math.max(y0, y1)) / p) - 1, r1 = (int) Math.floor((top - Math.min(y0, y1)) / p) + 1;
+		int r0 = (int) Math.floor((top - Math.max(y0, y1)) / q) - 1, r1 = (int) Math.floor((top - Math.min(y0, y1)) / q) + 1;
 		c0 = Math.max(0, c0);
 		r0 = Math.max(0, r0);
 		c1 = Math.min(l.width - 1, c1);
@@ -311,20 +379,20 @@ public final class RemoteTiff
 		for (int by = r0 / l.blockH; by <= r1 / l.blockH && c0 <= c1 && r0 <= r1; by++)
 			for (int bx = c0 / l.blockW; bx <= c1 / l.blockW; bx++)
 				wanted.add(by * l.across() + bx);
-		loadBlocks(l, wanted, progress);
+		return loadBlocks(new Part(level), wanted, progress);
 	}
 
-	/** Fetches the tiles under points (map units) and their neighbours for interpolating. */
-	public void loadPoints(int level, double[] x, double[] y, EdgeHeights.Progress progress) throws IOException
+	/** Fetches the tiles under points (map units) and their neighbours for interpolating. @return them, with the heights on them */
+	public Part loadPoints(int level, double[] x, double[] y, EdgeHeights.Progress progress) throws IOException
 	{
 		Level l = levels.get(level);
-		double p = pixel(level);
+		double p = pixel(level), q = pixelDown(level);
 		TreeSet<Integer> wanted = new TreeSet<Integer>();
 		for (int i = 0; i < x.length; i++)
 		{
 			if (Double.isNaN(x[i]) || !contains(x[i], y[i]))
 				continue;
-			double fx = (x[i] - left) / p - 0.5, fy = (top - y[i]) / p - 0.5;
+			double fx = (x[i] - left) / p - 0.5, fy = (top - y[i]) / q - 0.5;
 			for (int dy = 0; dy <= 1; dy++)
 				for (int dx = 0; dx <= 1; dx++)
 				{
@@ -332,17 +400,26 @@ public final class RemoteTiff
 					wanted.add((r / l.blockH) * l.across() + c / l.blockW);
 				}
 		}
-		loadBlocks(l, wanted, progress);
+		return loadBlocks(new Part(level), wanted, progress);
 	}
 
-	private void loadBlocks(Level l, TreeSet<Integer> wanted, EdgeHeights.Progress progress) throws IOException
+	private Part loadBlocks(Part part, TreeSet<Integer> wanted, EdgeHeights.Progress progress) throws IOException
 	{
+		final Level l = part.level;
 		List<Integer> needed = new ArrayList<Integer>();
 		synchronized (l.blocks)
 		{
 			for (int index : wanted)
-				if (index < l.offsets.length && !l.blocks.containsKey(index))
+			{
+				if (index >= l.offsets.length)
+					continue;
+				SoftReference<float[]> had = l.blocks.get(index);
+				float[] block = had == null ? null : had.get();
+				if (block != null)
+					part.blocks.put(index, block);
+				else
 					needed.add(index);
+			}
 		}
 		// where they are in the file (a large file's list read only for them)
 		read(l.offsets, needed);
@@ -373,7 +450,7 @@ public final class RemoteTiff
 			for (int k = first; k <= i; k++)
 			{
 				int index = needed.get(k);
-				float[] block = null;
+				float[] block = EMPTY;
 				if (l.counts.get(index) > 0)
 				{
 					int from = (int) (l.offsets.get(index) - start);
@@ -384,13 +461,15 @@ public final class RemoteTiff
 				}
 				synchronized (l.blocks)
 				{
-					l.blocks.put(index, block);
+					l.blocks.put(index, new SoftReference<float[]>(block));
 				}
+				part.blocks.put(index, block);
 				done++;
 			}
 			i++;
 			Web.check(progress == null || progress.done(done, needed.size()));
 		}
+		return part;
 	}
 
 	/**
@@ -464,46 +543,6 @@ public final class RemoteTiff
 			values[k] = (!Double.isNaN(noData) && v == noData) || v <= -1000 || v > 10000 ? Float.NaN : (float) v;
 		}
 		return values;
-	}
-
-	/** @return a pixel's height (NaN for none, or a tile not loaded) */
-	private double pixelValue(Level l, int c, int r)
-	{
-		if (c < 0 || r < 0 || c >= l.width || r >= l.height)
-			return Double.NaN;
-		float[] block;
-		synchronized (l.blocks)
-		{
-			block = l.blocks.get((r / l.blockH) * l.across() + c / l.blockW);
-		}
-		return block == null ? Double.NaN : block[(r % l.blockH) * l.blockW + c % l.blockW];
-	}
-
-	/**
-	 * @return the height at x, y (map units) at a level, interpolated between the
-	 *         four pixels around (those with heights), NaN off the image, where it has
-	 *         none, or where its tiles aren't loaded (see load)
-	 */
-	public double at(int level, double x, double y)
-	{
-		if (!contains(x, y))
-			return Double.NaN;
-		Level l = levels.get(level);
-		double p = pixel(level);
-		double fx = (x - left) / p - 0.5, fy = (top - y) / p - 0.5;
-		int c = (int) Math.floor(fx), r = (int) Math.floor(fy);
-		double tx = fx - c, ty = fy - r, sum = 0, weights = 0;
-		for (int dy = 0; dy <= 1; dy++)
-			for (int dx = 0; dx <= 1; dx++)
-			{
-				double v = pixelValue(l, Math.max(0, Math.min(l.width - 1, c + dx)), Math.max(0, Math.min(l.height - 1, r + dy)));
-				if (Double.isNaN(v))
-					continue;
-				double w = (dx == 0 ? 1 - tx : tx) * (dy == 0 ? 1 - ty : ty);
-				sum += w * v;
-				weights += w;
-			}
-		return weights > 1e-9 ? sum / weights : Double.NaN;
 	}
 
 	/** an image file directory's tags */

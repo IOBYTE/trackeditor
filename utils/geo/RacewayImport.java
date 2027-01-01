@@ -120,6 +120,8 @@ public final class RacewayImport
 	public String							crossingsFailed;
 	/** why the crossings' download failed, in full (each server's answer); null when it didn't */
 	public String							crossingsFailedDetail;
+	/** which kept crossings are used as the download failed (the track they're from, their data's time), a phrase; null for downloaded ones */
+	public String							crossingsKept;
 	/** called as the crossings are forgotten (a new circuit), before they are: the dialog stops their download */
 	public Runnable							crossingsForgotten;
 
@@ -376,6 +378,10 @@ public final class RacewayImport
 		final List<RacewayCrossings.Feature>	features;
 		/** the crossings between them */
 		public final List<RacewayCrossings.Crossing>	found;
+		/** the track's folder they were kept in, used as the download failed; null for downloaded ones */
+		public File								keptWith;
+		/** why the download failed, when keptWith is set */
+		public String							failed;
 
 		/**
 		 * The crossings found.
@@ -428,6 +434,97 @@ public final class RacewayImport
 	}
 
 	/**
+	 * The crossings as an import before kept them in the track's source folder
+	 * (CROSSINGS_SAVED), for when they can't be downloaded: without them the road drops
+	 * into the ground model's gaps under its bridges.
+	 *
+	 * @param folder the track's source folder
+	 * @return the crossings, or null when there are none kept, they can't be read, or
+	 *         they aren't this circuit's (a way of its isn't among them)
+	 */
+	public Crossings keptCrossings(File folder)
+	{
+		return folder == null ? null : keptCrossings(new File(folder, CROSSINGS_SAVED), circuitWays());
+	}
+
+	/** @return the ids of the circuit's ways */
+	public Set<Long> circuitWays()
+	{
+		Set<Long> ids = new HashSet<Long>();
+		for (Raceways.Way w : mainWays)
+			if (w.id != 0)
+				ids.add(w.id);
+		return ids;
+	}
+
+	/**
+	 * The circuit's crossings as an import of it before kept them with any of the
+	 * tracks there are, for when they can't be downloaded and the new track has no
+	 * folder yet (the dialog): the ones of the newest OpenStreetMap data.
+	 *
+	 * @param tracks the folders the tracks' (or their categories') folders are in
+	 * @param ways the circuit's ways (circuitWays)
+	 * @return the crossings, with the track's folder they're from (keptWith), or null when no track has them
+	 */
+	public static Crossings keptCrossings(List<File> tracks, Set<Long> ways)
+	{
+		Crossings best = null;
+		String bestTime = "";
+		List<File> folders = new ArrayList<File>();
+		for (File top : tracks)
+			for (File a : foldersIn(top))
+			{
+				folders.add(a);
+				folders.addAll(java.util.Arrays.asList(foldersIn(a)));
+			}
+		for (File track : folders)
+		{
+			Crossings c = keptCrossings(new File(new File(track, utils.SourceFolder.NAME), CROSSINGS_SAVED), ways);
+			if (c == null)
+				continue;
+			String time = Raceways.osmTimestamp(c.json);
+			if (time == null)
+				time = "";
+			if (best == null || time.compareTo(bestTime) > 0)
+			{
+				best = c;
+				best.keptWith = track;
+				bestTime = time;
+			}
+		}
+		return best;
+	}
+
+	private static File[] foldersIn(File folder)
+	{
+		File[] in = folder == null ? null : folder.listFiles(File::isDirectory);
+		return in == null ? new File[0] : in;
+	}
+
+	/** @return a file's crossings, null when it isn't there, can't be read, or hasn't all of the ways */
+	private static Crossings keptCrossings(File file, Set<Long> ways)
+	{
+		if (!file.isFile() || ways.isEmpty())
+			return null;
+		try
+		{
+			String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+			// (another circuit's, mostly: not read further)
+			if (!json.contains(Long.toString(ways.iterator().next())))
+				return null;
+			List<RacewayCrossings.Feature> features = RacewayCrossings.parse(json);
+			Set<Long> there = new HashSet<Long>();
+			for (RacewayCrossings.Feature f : features)
+				there.add(f.id);
+			return !there.containsAll(ways) ? null : new Crossings(json, features, RacewayCrossings.find(features));
+		}
+		catch (IOException | RuntimeException e)
+		{
+			return null;
+		}
+	}
+
+	/**
 	 * Keeps the crossings found, for the heights across the track's bridges and tunnels.
 	 *
 	 * @param found findCrossings's
@@ -437,6 +534,9 @@ public final class RacewayImport
 		crossings = found.found;
 		crossingsJson = found.json;
 		crossingFeatures = found.features;
+		String time = found.keptWith == null ? null : Raceways.osmTimestamp(found.json);
+		crossingsKept = found.keptWith == null ? null : "the ones kept with the track " + found.keptWith.getName() + " are used"
+			+ (time == null ? "" : " (OpenStreetMap's data as of " + time + ")");
 	}
 
 	/**
@@ -460,6 +560,7 @@ public final class RacewayImport
 		crossingFeatures = new ArrayList<RacewayCrossings.Feature>();
 		crossingsAsked = false;
 		crossingsJson = null;
+		crossingsKept = null;
 		crossingsFailed = null;
 		crossingsFailedDetail = null;
 	}
@@ -786,6 +887,21 @@ public final class RacewayImport
 		return new Bridged(done, bridges.unknown);
 	}
 
+	/**
+	 * What the project keeps as its elevation source (Properties.setElevationSource):
+	 * the sources the heights came from, and the one chosen when none came from it, so
+	 * a source that only gives a height at a time isn't taken for the track's own where
+	 * a whole area is wanted (an elevation map's).
+	 *
+	 * @return their names; null without heights
+	 */
+	public String projectSource()
+	{
+		if (heights == null)
+			return null;
+		return heightsAsked == null || heightsSource.contains(heightsAsked.name) ? heightsSource : heightsSource + ", " + heightsAsked.name;
+	}
+
 	/** Whether heights bank the track (banking). */
 	public enum Banking
 	{
@@ -1057,7 +1173,7 @@ public final class RacewayImport
 	 * The elevation source and what the heights came from, a line each, for the
 	 * import's report: the source chosen (its credit, resolution, the spacing asked
 	 * for, whether it sends areas whole), and with heights the sources they came from
-	 * (finest first), how many points at each data spacing, the coarsest, missing
+	 * (finest first), the surveys and when they were, how many points at each data spacing, the coarsest, missing
 	 * points, banking and the edges' range.
 	 *
 	 * @param chosen the source chosen, null for none (flat)
@@ -1087,6 +1203,9 @@ public final class RacewayImport
 		b.append("Heights from: ").append(heightsSource).append('\n');
 		if (heights.credit != null)
 			b.append("  credit: ").append(heights.credit).append('\n');
+		// which surveys they're from and when those were: a road built since isn't in them
+		for (java.util.Map.Entry<String, Integer> e : heights.surveys.entrySet())
+			b.append("  survey: ").append(e.getKey()).append(String.format(Locale.US, " (%,d points)", e.getValue())).append('\n');
 		for (String problem : heights.problems)
 			b.append("  not all of it: ").append(problem).append('\n');
 		b.append(String.format(Locale.US, "  %,d points sampled, %,d missing (filled from their neighbors)%n", heights.sampled, heights.missing));

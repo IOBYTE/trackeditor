@@ -1657,9 +1657,9 @@ public class BarrierSides
 	 *         the import fits short of a curve's center): CSR's invisible barrier
 	 *         (experimental: with the preference on), which the cars still hit and
 	 *         trackgen's terrain still meets, else the game's no barrier
-	 *         (noBarrierStyle; null when it has none). Only a zipper's sides clipped
-	 *         short of their barrier get no barrier where there is an invisible one:
-	 *         trackgen leaves a side with no barrier out of the terrain's edge.
+	 *         (noBarrierStyle; null when it has none). Only a zipper's sides that meet
+	 *         another side out on the seam get no barrier where there is an invisible
+	 *         one: trackgen leaves a side with no barrier out of the terrain's edge.
 	 */
 	public static String gapStyle(TrackContext trackContext)
 	{

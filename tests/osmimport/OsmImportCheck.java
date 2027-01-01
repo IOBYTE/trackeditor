@@ -162,9 +162,107 @@ public class OsmImportCheck
 			"written: " + (written.isEmpty() ? "nothing" : String.join(", ", written)));
 		for (File f : folder.listFiles())
 			f.delete();
+		keptCrossings(folder);
 		folder.delete();
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
+	}
+
+	/**
+	 * The bridges and tunnels when OpenStreetMap's servers don't answer: the newest an
+	 * import of the same circuit before kept with its track, not another circuit's.
+	 *
+	 * @param folder an empty folder, left empty
+	 * @throws Exception when the dialog can't be made or the folder written
+	 */
+	private static void keptCrossings(File folder) throws Exception
+	{
+		com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/", x -> {
+			x.sendResponseHeaders(400, -1);
+			x.close();
+		});
+		server.start();
+		java.lang.reflect.Field servers = utils.geo.Raceways.class.getDeclaredField("servers");
+		servers.setAccessible(true);
+		Object before = servers.get(null);
+		servers.set(null, new String[] { "http://127.0.0.1:" + server.getAddress().getPort() + "/" });
+		String way = "{\"type\":\"way\",\"id\":%d,\"nodes\":[1,2],\"geometry\":[{\"lat\":42.5,\"lon\":-2.1},{\"lat\":42.5,\"lon\":-2.0}],\"tags\":{\"highway\":\"raceway\"}}";
+		String json = "{\"osm3s\":{\"timestamp_osm_base\":\"%s\"},\"elements\":[" + way + "]}";
+		// the same circuit's, an older and a newer, and another's newer still
+		Object[][] kept = { { "development/old", "2026-01-01T00:00:00Z", 11 }, { "development/new", "2026-06-01T00:00:00Z", 11 }, { "road/other", "2026-12-01T00:00:00Z", 12 } };
+		List<File> made = new ArrayList<File>();
+		for (Object[] k : kept)
+		{
+			File source = new File(folder, "tracks/" + k[0] + "/source");
+			source.mkdirs();
+			File f = new File(source, OsmImportDialog.CROSSINGS_SAVED);
+			Files.write(f.toPath(), String.format(java.util.Locale.ROOT, json, k[1], k[2]).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			for (File g = f; !g.equals(folder); g = g.getParentFile())
+				made.add(g);
+		}
+		String used = download(folder, 11), none = download(folder, 13);
+		check(used.startsWith("the ones kept with the track new are used (OpenStreetMap's data as of 2026-06-01T00:00:00Z)"),
+			"the servers not answering: the newest bridges and tunnels kept with a track of the same circuit", used);
+		check(none.startsWith("failed: "), "none kept of it: they failed", none);
+		servers.set(null, before);
+		server.stop(0);
+		for (int pass = 0; pass < 5; pass++)
+			for (File f : made)
+				f.delete();
+	}
+
+	/**
+	 * Downloads the bridges and tunnels of a circuit of one way in a dialog.
+	 *
+	 * @param folder where the tracks folder is
+	 * @param id the way's id
+	 * @return which kept ones are used, or "failed: " and why
+	 * @throws Exception when it can't be made
+	 */
+	private static String download(File folder, long id) throws Exception
+	{
+		String raceways = "{\"elements\":[{\"type\":\"way\",\"id\":" + id + ",\"nodes\":[1,2],\"geometry\":[{\"lat\":42.5,\"lon\":-2.1},{\"lat\":42.5,\"lon\":-2.0}],"
+			+ "\"tags\":{\"highway\":\"raceway\"}}]}";
+		final OsmImportDialog[] dialog = new OsmImportDialog[1];
+		final String[] got = new String[1];
+		SwingUtilities.invokeAndWait(() -> {
+			try
+			{
+				dialog[0] = new OsmImportDialog(new JFrame());
+				List<File> tracks = new ArrayList<File>();
+				tracks.add(new File(folder, "tracks"));
+				dialog[0].setTracksFolders(tracks);
+				set(dialog[0], "mainWays", new ArrayList<Object>(utils.geo.Raceways.parse(raceways)));
+				java.lang.reflect.Method m = OsmImportDialog.class.getDeclaredMethod("downloadCrossings");
+				m.setAccessible(true);
+				m.invoke(dialog[0]);
+			}
+			catch (ReflectiveOperationException | java.io.IOException e)
+			{
+				throw new RuntimeException(e);
+			}
+		});
+		for (int i = 0; i < 300 && got[0] == null; i++)
+		{
+			Thread.sleep(100);
+			SwingUtilities.invokeAndWait(() -> {
+				try
+				{
+					java.lang.reflect.Field f = OsmImportDialog.class.getDeclaredField("imp");
+					f.setAccessible(true);
+					utils.geo.RacewayImport imp = (utils.geo.RacewayImport) f.get(dialog[0]);
+					got[0] = imp.crossingsKept != null ? imp.crossingsKept + (imp.crossingsJson == null ? " (no json)" : "")
+						: imp.crossingsFailed != null ? "failed: " + imp.crossingsFailed : null;
+				}
+				catch (ReflectiveOperationException e)
+				{
+					throw new RuntimeException(e);
+				}
+			});
+		}
+		SwingUtilities.invokeAndWait(() -> dialog[0].dispose());
+		return String.valueOf(got[0]);
 	}
 
 	/**

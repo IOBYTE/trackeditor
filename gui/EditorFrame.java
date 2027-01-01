@@ -2214,6 +2214,7 @@ public final class EditorFrame extends JFrame implements TrackContext
 		if (trackData != null && !canClose())
 			return;
 		OsmImportDialog dialog = new OsmImportDialog(this);
+		dialog.setTracksFolders(getTracksDirectories());
 		dialog.setVisible(true);
 		utils.TrackFitter.Result imported = dialog.getResult();
 		if (imported == null)

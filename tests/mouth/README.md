@@ -26,6 +26,12 @@ Before, the side between them could go out past both, to whatever barrier was be
 them: a spike reaching across to the other leg's. It fails when a side there is wider
 than the further wall is out, or the import's own check finds an overlap or a hole.
 
+On the last three, which sides have a barrier. A side that meets another on the seam has
+none. One whose outer edge has no other side beyond it, at the mouth or out in the
+infield, has the barrier it runs along, or the invisible one where there's none: before,
+it had none, so cars could leave it there and the terrain didn't meet it. It fails when
+more than 2 m of the sides' edges is open with no barrier, or on the seam with one.
+
     tests/mouth/run.sh path/to/trackeditor.jar path/to/oval.xml
 
 The track is the checker's case `clean-csr`, for its header and surfaces only; its file

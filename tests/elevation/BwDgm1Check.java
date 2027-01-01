@@ -206,8 +206,16 @@ public class BwDgm1Check
 			String[] keptNames = kept.list();
 			java.util.Arrays.sort(keptNames == null ? new String[0] : keptNames);
 			check(new File(kept, "dgm1_32_468_5463_1_bw.xyz.deflate").isFile() && new File(kept, "dgm1_32_469_5463_1_bw.xyz.deflate").isFile()
-				&& new File(kept, "dgm1_32_469_5464_1_bw.xyz.deflate").isFile() && keptNames.length == 3,
-				"each square read kept, as the zip has it", String.join(", ", keptNames));
+				&& new File(kept, "dgm1_32_469_5464_1_bw.xyz.deflate").isFile() && keptNames.length == 6,
+				"each square read kept, as the zip has it, and its year beside it", String.join(", ", keptNames));
+			int asks = tails.get() + parts.get();
+			String survey = bw.sample(new double[] { lat[0] }, new double[] { lon[0] }, null).surveys[0];
+			check(survey.endsWith("its files of 2022") && tails.get() + parts.get() == asks, "each height says the year its square's file is of", survey);
+			check(survey.equals(bw.area(lat[0] - 1e-4, lon[0] - 1e-4, lat[0] + 1e-4, lon[0] + 1e-4, 1, null).survey(lat[0], lon[0])), "so does an area", "");
+			// a square kept from before its year was: looked up in the zip's directory
+			String year = "dgm1_32_468_5463_1_bw.xyz.deflate.year";
+			check(new File(kept, year).delete() && bw.sample(new double[] { lat[0] }, new double[] { lon[0] }, null).surveys[0].equals(survey) && new File(kept, year).isFile(),
+				"one kept without its year: looked up", "");
 
 			int before = tails.get() + parts.get() + wholes.get() + missing.get();
 			double[] again = bw.heights(lat, lon, null);

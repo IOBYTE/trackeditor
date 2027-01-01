@@ -8,6 +8,9 @@ data is and what it's used for:
 - the finest data there is is used: where the chosen source has none, or only coarser,
   a finer source's (GeoTIFF or points), and a source that doesn't answer is passed
   over; the credit names every source used;
+- a source none of whose heights were used isn't credited, and the project still keeps
+  the one chosen;
+- the DGT's password goes only to the DGT's own hosts, over https;
 - a track level across (no banking) keeps its climbs and dips;
 - data coarser than 5 m isn't used for banking (at 5 m it's the user's choice);
 - with data 5 m apart or coarser, the center line's heights are sampled too: a track
@@ -147,9 +150,46 @@ no tiles near. The points are on a sloping plane: the ground (class 2), with tre
 - only the tiles near the places asked about are read (their records in the index,
   not the others'), and only their nodes near the places; a page of the hierarchy of
   its own is read;
+- each height says which survey it's from and when it was flown: its tile's name, and
+  its points' times where they say a day;
 - asked again in a session, nothing is downloaded; in another session nothing either
   (the parts read are kept);
 - an elevation map's area has the same heights.
+
+`NavarraCheck` checks Navarra's terrain model of 2024 (2 m) against a made-up copy of
+IDENA's coverage service on this computer that answers as the real one does (its own
+cells, tiled big-endian GeoTIFFs, 3.4e38 for no data, an error off its grid), with a
+plane for ground and none past a border:
+
+- it covers the Circuito de Navarra and is the best source there, before PNOA-LiDAR
+  (as fine, but older), not outside Navarra, and is found by its id;
+- the heights are the plane's, with no step where the squares it's asked for in meet;
+  none past the border, where another source's are used and credited;
+- asked again nothing is downloaded, and a square kept cut short is downloaded again;
+- an elevation map's area has the same heights, and PNOA-LiDAR's past the border (none,
+  and said so, when PNOA-LiDAR doesn't answer); all inside Navarra, it isn't asked.
+
+`KeptBridgesCheck` checks the heights across a bridge when OpenStreetMap's servers
+don't answer: whole imports (the import command) of a made-up lap over a road in a
+cutting, its ground from a made-up copy of Navarra's service:
+
+- the servers answering, the road goes straight across and the bridges and tunnels are
+  kept in the track's source folder; not answering, the kept ones are used, and the
+  report says so and how old they are;
+- with none kept, or another circuit's, the road goes into the cutting and the report
+  says why;
+- the report says which survey the heights came from and when it was; so do the
+  barriers' import's (experimental CSR: the ground's heights along them, and again from
+  what's kept) and the elevation map's.
+
+`BridgeKinkCheck` checks where the heights are taken straight across a known bridge or
+tunnel whose sides in the ground model aren't steep (`EdgeHeights.bridgeSpan`):
+
+- the ground sagging 1 m over a tunnel (Hockenheim's), or humped 0.4 m under a bridge
+  (Mont-Tremblant's): straight across; so is a cutting with steep sides, as before;
+- a rolling road, a crest of 110 m radius, heights 10 m apart, 2 cm of noise and a sag
+  200 m away are left; so is Algarve's lap (`tests/heights`) with a crossing put at any
+  of its points.
 
 `CloudFitCheck` checks the height a point cloud's terrain gives a place (the plane
 fitted to the nearest ground points) on made-up ground: a sloping plane, its points at
@@ -240,7 +280,19 @@ catalog of the rasters it's made from:
   10 m apart isn't used for banking, and a finer source is asked there;
 - a piece kept from before its record said so has its record made again, the piece not
   downloaded again; a kept one says the same in another session;
+- each height says which survey it's from and when it was, the one the service puts on
+  top where two are as fine;
 - a catalog that doesn't answer, or that doesn't send all its rasters: 1 m, as the
   source says, and asked again next time;
 - heights a point at a time say what their services do; a pixel size in Web Mercator's
   meters is taken as the 3DEP product it is, from Hawaii to the north of Alaska.
+
+`RemoteTiffCheck` checks GeoTIFFs read a part at a time, against made-up ones on a
+server on this computer (with a small heap):
+
+- pixels longer across than down: the heights between them are right, at full
+  resolution and at an overview;
+- the tiles read aren't asked for again, are let go when memory's short, and not while
+  an area's heights are still wanted from them;
+- Austria's newest edition failing: an older one's heights, noted for the reports, and
+  the newest again when it's back.

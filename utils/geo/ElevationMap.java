@@ -61,6 +61,8 @@ public final class ElevationMap
 	public static final double	PIXEL			= 2;
 	/** the most pixels across or down (trackgen reads a map of any size: this keeps the download and the memory sensible) */
 	public static final int		MAX_PIXELS		= 4096;
+	/** the most pixels across or down whose survey is looked up, for the report */
+	private static final int	SURVEYED		= 200;
 	/** how many points around the lap the ground is compared with the road at */
 	public static final int		ROAD_POINTS		= 60;
 
@@ -118,6 +120,8 @@ public final class ElevationMap
 		/** the grid's spacing, m, its points, and how many had no height (filled from their neighbors) */
 		public double			spacing;
 		public int				samples, missing;
+		/** the surveys the ground's heights are from and when they were (ElevationSource.surveyed), with how many of those looked at are from each, the most first */
+		public java.util.Map<String, Integer>	surveys	= new java.util.LinkedHashMap<String, Integer>();
 		/** how many buildings have flat ground under them */
 		public int				pads;
 		/** the map's pixel size, m (the larger of across and down) */
@@ -290,6 +294,18 @@ public final class ElevationMap
 				double[] ll = frame.latLon(road.x[i], road.y[i]);
 				roadGround[i] = whole.at(ll[0], ll[1]);
 			}
+			// the surveys they're from, at up to SURVEYED pixels across and down
+			List<String> surveys = new ArrayList<String>();
+			int step = Math.max(1, (Math.max(columns, rows) + SURVEYED - 1) / SURVEYED);
+			for (int row = step / 2; row < rows; row += step)
+				for (int col = step / 2; col < columns; col += step)
+					if (!Double.isNaN(ground[row * columns + col]))
+					{
+						double[] ll = frame.latLon(sampleX(area, col, columns), sampleY(area, row, rows));
+						String survey = whole.survey(ll[0], ll[1]);
+						surveys.add(survey != null ? survey : source.survey());
+					}
+			result.surveys = ElevationSource.mostFirst(surveys);
 			result.missing = fill(ground, columns, rows);
 		}
 		else
@@ -315,7 +331,9 @@ public final class ElevationMap
 				lat[nx * ny + i] = ll[0];
 				lon[nx * ny + i] = ll[1];
 			}
-			double[] z = ElevationSource.noting(result.problems, () -> source.heights(lat, lon, progress));
+			ElevationSource.Sampled got = ElevationSource.noting(result.problems, () -> source.sample(lat, lon, progress));
+			double[] z = got.heights;
+			result.surveys = ElevationSource.mostFirst(java.util.Arrays.asList(got.surveys).subList(0, nx * ny));
 
 			double[] grid = new double[nx * ny];
 			System.arraycopy(z, 0, grid, 0, grid.length);

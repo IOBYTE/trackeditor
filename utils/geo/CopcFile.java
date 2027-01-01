@@ -45,6 +45,10 @@ final class CopcFile implements CloudTerrain.Octree
 	private int						lazAt	= -1, lazLength;
 	/** the octree's cube: its middle and half its size (m) */
 	private double					cx, cy, half;
+	/** its points' extent (the header's): west, south, east, north */
+	private double					west, south, east, north;
+	/** its points' first and last times, as the copc VLR has them (see days) */
+	private double					firstTime, lastTime;
 	/** the hierarchy's entries by key: where the node's chunk is, its size and how many points (-1: where its page of the hierarchy is) */
 	private final Map<String, long[]>		entries	= new HashMap<String, long[]>();
 	/** the nodes over each square of a depth ("D-X-Y"): their Z */
@@ -84,6 +88,10 @@ final class CopcFile implements CloudTerrain.Octree
 		ByteBuffer b = le(h);
 		if (h.length < HEADER || h[0] != 'L' || h[1] != 'A' || h[2] != 'S' || h[3] != 'F' || h[24] != 1 || h[25] != 4)
 			throw new IOException("COPC: not a LAS 1.4 file: " + url);
+		east = b.getDouble(179);
+		west = b.getDouble(187);
+		north = b.getDouble(195);
+		south = b.getDouble(203);
 		int vlrs = b.getInt(100);
 		int at = b.getShort(94) & 0xffff;
 		long root = -1, rootSize = 0;
@@ -101,6 +109,8 @@ final class CopcFile implements CloudTerrain.Octree
 				half = b.getDouble(d + 24);
 				root = b.getLong(d + 40);
 				rootSize = b.getLong(d + 48);
+				firstTime = length >= 72 ? b.getDouble(d + 56) : 0;
+				lastTime = length >= 72 ? b.getDouble(d + 64) : 0;
 			}
 			else if (user.equals("laszip encoded") && id == 22204)
 			{
@@ -115,6 +125,40 @@ final class CopcFile implements CloudTerrain.Octree
 			throw new IOException("COPC: compressed points but no laszip VLR: " + url);
 		headRead = h;
 		return new long[] { root, rootSize };
+	}
+
+	/** @return how far off its points' extent a place is, m (0 on it); once it's been read (nodes) */
+	double away(double x, double y)
+	{
+		return Math.hypot(Math.max(0, Math.max(west - x, x - east)), Math.max(0, Math.max(south - y, y - north)));
+	}
+
+	/**
+	 * @return the days its first and last points were measured, as yyyymmdd; 0 for one
+	 *         its time doesn't say: seconds of a week, none, or not of the year it's
+	 *         said to be from (0: any since 1995) or one next to it. Once it's been read
+	 */
+	int[] days(int year)
+	{
+		return new int[] { day(firstTime, year), day(lastTime, year) };
+	}
+
+	/** seconds from 1970 to GPS's start, January 6th 1980 */
+	private static final long	GPS_START	= 315964800L;
+
+	private static int day(double time, int year)
+	{
+		// seconds of the week (or none) say no day
+		if (!(Math.abs(time) > 7 * 86400) || Math.abs(time) > 1e10)
+			return 0;
+		// "adjusted" GPS time has a billion taken off (some files that do don't say so): whichever gives the year
+		for (double off : new double[] { 1e9, 0 })
+		{
+			java.time.LocalDate d = java.time.LocalDate.ofEpochDay((long) Math.floor((time + off + GPS_START) / 86400));
+			if (year > 0 ? Math.abs(d.getYear() - year) <= 1 : d.getYear() >= 1995 && !d.isAfter(java.time.LocalDate.now()))
+				return d.getYear() * 10000 + d.getMonthValue() * 100 + d.getDayOfMonth();
+		}
+		return 0;
 	}
 
 	/** Reads a page of the hierarchy: its entries. */

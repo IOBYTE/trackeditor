@@ -549,7 +549,26 @@ public final class ElevationMapJob
 					+ lb.small == 0 ? "" : String.format(Locale.US, " (none along %d too near the track, %d near the terrain's edge, %d near another building, "
 						+ "%d too small)", lb.nearTrack, lb.nearEdge, lb.crowded, lb.small)))
 				.append('\n');
-			b.append("credit: ").append(ElevationMap.creditOf(source)).append('\n');
+			b.append(surveys(r)).append("credit: ").append(ElevationMap.creditOf(source)).append('\n');
+			return b.toString();
+		}
+
+		/**
+		 * The surveys the ground's heights are from and when they were: what was built
+		 * since isn't in them.
+		 *
+		 * @param r the map made
+		 * @return a line each, with how much of the map's heights are from it, when from more than one
+		 */
+		private String surveys(ElevationMap.Result r)
+		{
+			int all = 0;
+			for (int n : r.surveys.values())
+				all += n;
+			StringBuilder b = new StringBuilder();
+			for (java.util.Map.Entry<String, Integer> e : r.surveys.entrySet())
+				b.append("survey: ").append(e.getKey()).append(r.surveys.size() == 1 ? ""
+					: String.format(Locale.US, " (%s%% of the map)", e.getValue() * 200 < all ? "less than 1" : Math.round(100.0 * e.getValue() / all) + "")).append('\n');
 			return b.toString();
 		}
 

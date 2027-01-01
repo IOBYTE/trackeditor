@@ -4657,6 +4657,11 @@ public final class FeaturesImport
 		b.append("Source: ").append(heightsFrom.name).append(" (").append(heightsFrom.id).append(")\n");
 		b.append("  chosen as ").append(heightsWhy != null ? heightsWhy : "not known").append('\n');
 		b.append("  credit: ").append(heights.credit != null ? heights.credit : heightsFrom.credit).append('\n');
+		// the surveys the heights along the barriers are from: what was built since isn't in them
+		for (Map.Entry<String, Integer> e : heights.surveys.entrySet())
+			b.append("  survey: ").append(e.getKey()).append(String.format(Locale.US, " (%,d points)", e.getValue())).append('\n');
+		if (heights.surveys.isEmpty())
+			b.append("  survey: not noted when these heights were downloaded\n");
 		b.append("  resolution: ").append(format(heightsFrom.resolution).replaceFirst("\\.0$", "")).append(" m; points every ")
 			.append(format(Double.isNaN(heights.spacing) ? BarrierHeights.spacing(heightsFrom) : heights.spacing).replaceFirst("\\.0$", ""))
 			.append(" m along the barriers at most\n");

@@ -163,7 +163,7 @@ public final class OsmImportDialog extends JDialog
 	/** @return the elevation source the imported track's heights were downloaded from; null for none */
 	public String elevationSource()
 	{
-		return imp.heights != null ? imp.heightsSource : null;
+		return imp.projectSource();
 	}
 
 	/** @return whether to open Pits from OpenStreetMap after the import (OsmPitsDialog), after the barriers */
@@ -1043,6 +1043,20 @@ public final class OsmImportDialog extends JDialog
 		updateState();
 	}
 
+	/** the folders the editor's tracks are in, where a circuit's bridges and tunnels may be kept from an import before */
+	private List<File>	tracksFolders	= new ArrayList<File>();
+
+	/**
+	 * Says where the tracks are: when the bridges and tunnels can't be downloaded, the
+	 * ones an import of the same circuit before kept with its track are used.
+	 *
+	 * @param folders the folders the tracks' categories are in (EditorFrame.getTracksDirectories)
+	 */
+	public void setTracksFolders(List<File> folders)
+	{
+		tracksFolders = new ArrayList<File>(folders);
+	}
+
 	/** The crossings before (another place's, or another layout's) forgotten, and their download stopped. */
 	private void forgetCrossings()
 	{
@@ -1061,12 +1075,26 @@ public final class OsmImportDialog extends JDialog
 		if (query == null)
 			return;
 		final long started = System.currentTimeMillis();
+		final java.util.Set<Long> ways = imp.circuitWays();
+		final List<File> tracks = new ArrayList<File>(tracksFolders);
 		SwingWorker<RacewayImport.Crossings, Void> w = new SwingWorker<RacewayImport.Crossings, Void>()
 		{
 			@Override
 			protected RacewayImport.Crossings doInBackground() throws Exception
 			{
-				return RacewayImport.findCrossings(query);
+				try
+				{
+					return RacewayImport.findCrossings(query);
+				}
+				catch (java.io.IOException e)
+				{
+					// the ones an import of this circuit before kept with its track, else none
+					RacewayImport.Crossings kept = isCancelled() ? null : RacewayImport.keptCrossings(tracks, ways);
+					if (kept == null)
+						throw e;
+					kept.failed = e.getMessage() == null ? e.toString() : e.getMessage();
+					return kept;
+				}
 			}
 
 			@Override
@@ -1080,8 +1108,13 @@ public final class OsmImportDialog extends JDialog
 				{
 					RacewayImport.Crossings found = get();
 					imp.setCrossings(found);
-					imp.logDownload(what, started, found.length(), 0,
-						String.format(Locale.US, "%d crossing%s, from %d ways", found.found.size(), found.found.size() == 1 ? "" : "s", found.ways()));
+					if (found.keptWith != null)
+					{
+						imp.logDownload(what, started, -1, 0, "failed: " + found.failed);
+						what = "Bridges and tunnels the track crosses, read from " + new File(new File(found.keptWith, utils.SourceFolder.NAME), CROSSINGS_SAVED);
+					}
+					imp.logDownload(what, found.keptWith != null ? System.currentTimeMillis() : started, found.length(), 0, (found.keptWith != null ? imp.crossingsKept + ": " : "")
+						+ String.format(Locale.US, "%d crossing%s, from %d ways", found.found.size(), found.found.size() == 1 ? "" : "s", found.ways()));
 				}
 				catch (InterruptedException | ExecutionException e)
 				{
@@ -1709,6 +1742,8 @@ public final class OsmImportDialog extends JDialog
 					if (imp.crossingsJson == null)
 						text += "<br><span style='color:#854F0B'>" + (imp.crossingsFailed != null ? "The bridges and tunnels can't be downloaded from OpenStreetMap: " + escape(imp.crossingsFailed)
 							: "The bridges and tunnels from OpenStreetMap hadn't arrived") + ", so the heights aren't straightened across them: download the elevations again.</span>";
+					if (imp.crossingsKept != null)
+						text += "<br><span style='color:#854F0B'>The bridges and tunnels can't be downloaded from OpenStreetMap: " + escape(imp.crossingsKept) + ".</span>";
 					if (bridges.unknown > 0)
 						text += String.format(Locale.US, "<br><span style='color:#854F0B'>%d crossing%s with the track had no bridge, tunnel or layer tags in OpenStreetMap: check the profile for dips there.</span>",
 							bridges.unknown, bridges.unknown == 1 ? "" : "s");

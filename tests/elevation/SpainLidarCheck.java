@@ -49,6 +49,9 @@ public class SpainLidarCheck
 	private static final Map<String, AtomicLong>	asked	= new ConcurrentHashMap<String, AtomicLong>();
 	private static final String					NEW		= "/cnig/Lidar_2015-2021_epsg25831", OLD = "/cnig/Lidar_2008-2015_epsg25831";
 
+	/** the times of a tile's first and last points that its copc VLR says */
+	static double	firstTime, lastTime;
+
 	/** the made-up ground: a sloping plane (the zone's coordinates, m); the older survey's is 5 m higher */
 	static double plane(double x, double y, boolean old)
 	{
@@ -121,7 +124,7 @@ public class SpainLidarCheck
 			b.putLong(0);
 		// the copc VLR
 		b.putShort((short) 0).put(java.util.Arrays.copyOf("copc".getBytes(StandardCharsets.US_ASCII), 16)).putShort((short) 1).putShort((short) 160).put(new byte[32]);
-		b.putDouble(cx).putDouble(cy).putDouble(cz).putDouble(half).putDouble(spacing[0]).putLong(page1).putLong(page1Size).putDouble(0).putDouble(0);
+		b.putDouble(cx).putDouble(cy).putDouble(cz).putDouble(half).putDouble(spacing[0]).putLong(page1).putLong(page1Size).putDouble(firstTime).putDouble(lastTime);
 		for (int i = 0; i < 11; i++)
 			b.putLong(0);
 		int i = 0;
@@ -229,8 +232,15 @@ public class SpainLidarCheck
 		byte[][] idx = index(corners, names);
 		files.put(NEW + "/shp/files_bbox_Lidar_2015-2021_epsg25831.shp", idx[0]);
 		files.put(NEW + "/shp/files_bbox_Lidar_2015-2021_epsg25831.dbf", idx[1]);
+		// (the first tile's times as some are: a billion off GPS's, none at first; the second's seconds of the week)
 		for (int k = 0; k < 3; k++)
+		{
+			firstTime = k == 1 ? 378931.4 : 0;
+			lastTime = k == 1 ? 381009.2 : 154271009.5;
 			files.put(NEW + "/copc/" + names[k], copc(corners[k][0], corners[k][1], false));
+		}
+		firstTime = -74000000;
+		lastTime = -73990000 + 86400 * 2;
 		// the older survey: the first tile again (its ground 5 m higher), and one east of the others that only it has
 		String[] oldNames = { "PNOA_2009_Lote_438-4602_ORT-CLA-COL.copc.laz", "PNOA_2009_Lote_440-4602_ORT-CLA-COL.copc.laz" };
 		double[][] oldCorners = { { 438000, 4600000 }, { 440000, 4600000 } };
@@ -307,6 +317,11 @@ public class SpainLidarCheck
 				"the heights are the ground's plane (trees and buildings left out), across two tiles, from the newest survey that has the place, the older where only it has; none off every tile",
 				String.format(Locale.US, "%.3f, %.3f, %.3f, %.3f, %.3f (older), %s m: %.4f m off at worst", z[0], z[1], z[2], z[3], z[4], z[5], worst));
 
+			String[] surveys = es.sample(lat, lon, null).surveys;
+			check("PNOA_2016_CAT: surveyed up to 2016-08-03".equals(surveys[0]) && surveys[0].equals(surveys[1]) && surveys[0].equals(surveys[2])
+				&& "PNOA_2016_CAT: surveyed in 2016".equals(surveys[3]) && "PNOA_2009_Lote: surveyed 2009-05-10 to 2009-05-12".equals(surveys[4]) && surveys[5] == null,
+				"which survey each height is from and when it was flown, from its tile's name and its points' times", java.util.Arrays.toString(surveys));
+
 			long far = asked(NEW + "/copc/" + names[2]), oldFirst = asked(OLD + "/copc/" + oldNames[0]);
 			long records = asked(NEW + "/shp/files_bbox_Lidar_2015-2021_epsg25831.dbf#bytes=");
 			long pages = 0, nodes = 0;
@@ -359,6 +374,7 @@ public class SpainLidarCheck
 			double a = area.at(lat[0], lon[0]);
 			double[] g0 = UTM.project(lat[0], lon[0]);
 			check(es.sendsAreas() && Math.abs(a - plane(g0[0], g0[1], false)) < 0.005, "an elevation map's area has the same heights", String.format(Locale.US, "%.3f m", a));
+			check(surveys[0].equals(area.survey(lat[0], lon[0])), "and says the same survey", area.survey(lat[0], lon[0]));
 		}
 		finally
 		{
