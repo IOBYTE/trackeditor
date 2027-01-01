@@ -23,6 +23,9 @@ public class NoseCheck
 		zipped("tightening to the tip and opening out", 0, new double[][] { { 40, 20 }, { 25, 30 }, { 12, 30 }, { 7, 60 }, { 12, 30 }, { 40, 30 } });
 		zipped("two tight arcs with a wide one between, where the seam forks and a line is cut", 1, new double[][] { { 600, 7 }, { 6, 70 }, { 40, 50 }, { 7, 58 }, { 600, 7 } });
 		zipped("two others", 1, new double[][] { { 600, 7 }, { 11, 70 }, { 25, 60 }, { 10, 48 }, { 600, 7 } });
+		// arcs that differ a little: their centers near each other, not at one place
+		zipped("a tip of slightly different arcs", 1, new double[][] { { 600, 7 }, { 13.4, 10 }, { 13.6, 25 }, { 15.7, 15 }, { 18.8, 30 }, { 17.4, 35 }, { 600, 7 } });
+		zipped("one of more of them", 1, new double[][] { { 600, 7 }, { 10.8, 10 }, { 11.2, 15 }, { 13.1, 10 }, { 12.2, 20 }, { 9.4, 20 }, { 12.3, 10 }, { 13.2, 20 }, { 9, 10 }, { 11.7, 20 }, { 600, 7 } });
 		// no lines may be cut in the last round: zipped without, or not at all
 		List<Zipper.ZLine> lines = lines(new double[][] { { 600, 7 }, { 6, 70 }, { 40, 50 }, { 7, 58 }, { 600, 7 } });
 		double[] x = Zipper.meet(lines.get(0), lines.get(lines.size() - 1));

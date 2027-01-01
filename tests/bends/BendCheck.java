@@ -34,6 +34,19 @@ public class BendCheck
 		bend("a hairpin with them", oval, new double[][] { { 20, 90 }, { 20, 70 } }, new double[] { 75, 20 }, new double[] { 50, 17 });
 		MouthCheck.uneven = 16;
 		bend("a wide one with longer ones", oval, new double[][] { { 36, 90 }, { 36, 90 } }, new double[] { 50, 17 }, new double[] { 45, 20 });
+
+		// a wide curve between two tight ones: another bend branches off the seam
+		MouthCheck.uneven = 6;
+		bend("a second bend off the seam", oval, new double[][] { { 10, 90 }, { 120, 30 }, { 13, 70 } }, new double[] { 85, 14 }, new double[] { 70, 11 });
+		bend("another, the first the wider", oval, new double[][] { { 16, 100 }, { 180, 20 }, { 22, 60 } }, new double[] { 75, 14 }, new double[] { 65, 17 });
+		MouthCheck.uneven = 0;
+		bend("one on even segments", oval, new double[][] { { 19, 70 }, { 240, 10 }, { 10, 100 } }, new double[] { 55, 8 }, new double[] { 80, 17 });
+
+		// the two legs parallel: a seam's corner has both its lines on one line
+		MouthCheck.uneven = 9;
+		bend("parallel legs", oval, new double[][] { { 24, 100 }, { 16, 80 } }, new double[] { 50, 20 }, new double[] { 35, 8 });
+		MouthCheck.uneven = 11;
+		bend("others", oval, new double[][] { { 28, 90 }, { 16, 90 } }, new double[] { 75, 8 }, new double[] { 45, 8 });
 		MouthCheck.uneven = 0;
 
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);

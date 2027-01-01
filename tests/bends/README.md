@@ -12,10 +12,18 @@ of them:
 - the zipper doesn't settle, or there's none;
 - the import's own check (`Zipper.findFlaws`) finds sides overlapping or a hole.
 
-The last three have segments of uneven lengths, some built in several steps, as an
+Three have segments of uneven lengths, some built in several steps, as an
 imported track's are. Inside a seam a step has no width of its own, so the sides can't
 be zipped with a corner at one: the zipper once took it they could, and left them
 overlapping.
+
+Three more have a wide curve between two tight ones, so a second bend branches off the
+seam partway along it. The seam has to end just outside the branch, both bends zipped
+with the nose (`Zipper.branch`); paired across it, the legs left the second bend out.
+
+In the last two the legs are parallel. The two lines of a seam's corner are one line
+there, so they meet anywhere on it or nowhere: each ends at the corner itself. Before,
+both kept their full width, one leg's sides over the other's.
 
     tests/bends/run.sh path/to/trackeditor.jar path/to/oval.xml
 

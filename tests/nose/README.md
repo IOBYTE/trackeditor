@@ -11,7 +11,9 @@ when a nose isn't zipped, or its sides don't fill it, overlap or leave a hole, f
 - one arc, a tight one between two wide ones, two legs that differ, and one that
   tightens to its tip and opens out;
 - two tight arcs with a wide one between, where the seam forks: a segment must be
-  split for a line out to the fork, once, and then no more.
+  split for a line out to the fork, once, and then no more;
+- a tip of several arcs that differ a little, whose lines nearly meet at one place but
+  miss it by more than 3 cm.
 
 It also fails when a nose asks for a split where none are allowed (the import's last
 round).

@@ -1588,6 +1588,8 @@ public final class Zipper
 	private static final double	FACING_APART	= 20;
 	/** how near along the track the line a seam point faces and the line through it on the other leg are, for the two legs to face each other there, m */
 	private static final double	AGREE		= 2;
+	/** how far from a seam's corner its two lines may meet to end there, m: further, they're nearly one line, and it's the corner */
+	private static final double	PARALLEL_OFF	= 0.5;
 	/** how near a segment end is to where a seam's corner is for it to be that corner's, m (more than the import's SAME_CUT) */
 	private static final double	ALIGN_NEAR	= 0.05;
 	/**
@@ -2076,6 +2078,10 @@ public final class Zipper
 		if (!(outer.a < inner.a) || !(outer.b > inner.b))
 			return noSeam(result, hand, lo, hi, String.format(java.util.Locale.US, "the innermost corner %.2f/%.2f isn't inside the outermost %.2f/%.2f", inner.a, inner.b,
 				outer.a, outer.b));
+		// (and no further in than where another bend branches off it: zipped with the nose)
+		Corner branch = branch(run, legA, legB, outer, inner);
+		if (branch != null)
+			inner = branch;
 		// the ends that can't move: each a corner, its partner on the other leg through it
 		java.util.Set<Long> free = result.free.get(hand);
 		// (those whose seam point is past the seam's end)
@@ -2297,8 +2303,10 @@ public final class Zipper
 			if (ka < 0 || kb < 0)
 				continue;
 			double[] x = meet(run.get(ka), run.get(kb));
-			if (x == null)
-				continue;
+			// (the legs parallel, the two one line: anywhere on it, or nowhere. The seam's
+			// point, then)
+			if (x == null || Math.hypot(x[0] - c.p[0], x[1] - c.p[1]) > PARALLEL_OFF)
+				x = new double[] { c.p[0], c.p[1], dist(run.get(ka).base, c.p), dist(run.get(kb).base, c.p) };
 			w[ka] = x[2];
 			w[kb] = x[3];
 			locked[ka] = locked[kb] = true;
@@ -2395,6 +2403,62 @@ public final class Zipper
 		return false;
 	}
 
+	/** how much further on along the other leg, than along its own, the next line faces where another bend branches off the seam, m, at least */
+	private static final double	BRANCH			= 15;
+	/** how many lines outside a branch are tried for the corner the seam ends at */
+	private static final int	BRANCH_TRIES	= 8;
+
+	/**
+	 * Where another bend branches off a seam: along one leg the lines face the other
+	 * further and further in, then the next one faces it much further in, the lines
+	 * between those two facing into the other bend. Corners paired across from there in
+	 * would leave those out.
+	 *
+	 * @return the seam's corner just outside the outermost branch, when everything inside
+	 *         it can be zipped as a nose is (Nose, which forks); null for none
+	 */
+	private static Corner branch(List<ZLine> run, List<ZLine> legA, List<ZLine> legB, Corner outer, Corner inner)
+	{
+		for (int leg = 0; leg < 2; leg++)
+		{
+			List<ZLine> own = new ArrayList<ZLine>();
+			for (ZLine l : leg == 0 ? legA : legB)
+				if (l.atSeam && !Double.isNaN(l.aF) && (leg == 0 ? l.along > outer.a + ALIGN_NEAR && l.along < inner.a : l.along < outer.b - ALIGN_NEAR && l.along > inner.b))
+					own.add(l);
+			if (leg == 1)
+				Collections.reverse(own);
+			for (int k = 0; k + 1 < own.size(); k++)
+			{
+				ZLine u = own.get(k), v = own.get(k + 1);
+				double on = leg == 0 ? u.aF - v.aF : v.aF - u.aF;
+				if (!(on > BRANCH + 2 * Math.abs(v.along - u.along)))
+					continue;
+				for (int t = k; t >= 0 && t > k - BRANCH_TRIES; t--)
+				{
+					ZLine l = own.get(t);
+					double[] p = corner(l, l.seam);
+					ZLine o = through(leg == 0 ? legB : legA, p);
+					if (o == null || Math.abs(o.along - l.aF) > AGREE)
+						continue;
+					ZLine a = leg == 0 ? l : o, b = leg == 0 ? o : l;
+					if (!(a.along > outer.a + ALIGN_NEAR && b.along < outer.b - ALIGN_NEAR && a.along < inner.a && b.along > inner.b))
+						continue;
+					List<ZLine> nose = new ArrayList<ZLine>();
+					nose.add(a);
+					for (ZLine m : run)
+						if (m.along > a.along + ALIGN_NEAR && m.along < b.along - ALIGN_NEAR)
+							nose.add(m);
+					nose.add(b);
+					double[] x = meet(a, b);
+					if (x != null && Nose.zip(nose, x[2], x[3], true) != null)
+						return new Corner(a.along, b.along, p);
+				}
+				break;
+			}
+		}
+		return null;
+	}
+
 	/** how many lines one after another on a leg may end on the seam between two corners, not at one */
 	private static final int	NOSE_SKIP		= 6;
 	/** a nose of more lines than this isn't zipped so */
@@ -2405,6 +2469,8 @@ public final class Zipper
 	private static final double	NOSE_FORK		= 0.5, NOSE_CUT = 3;
 	/** how far past where they cross two lines next to each other may go, m (at a curve's center) */
 	private static final double	NOSE_FOLD		= 0.03;
+	/** the same, tried one after another for a nose that can't be zipped within that: its curves' centers near each other, not at one place */
+	private static final double[]	NOSE_LOOSE		= { 0.03, 0.1, 0.25 };
 
 	/**
 	 * Zips a hairpin's nose, from the innermost corner of its seam on round the tip:
@@ -2424,6 +2490,8 @@ public final class Zipper
 		private final double		sign;
 		/** whether a fork may ask for a line that isn't there */
 		private final boolean		cuts;
+		/** how far past where they cross two lines next to each other may go, m */
+		private final double		fold;
 		/** where each two lines meet: x, y, how far out on each; null when they don't, or too far out */
 		private final double[][][]	at;
 		/** for each two that end where they meet, what the cheapest way on inside them costs, and the next: two lines, LAST, or FORK and the lines either side of the fork's */
@@ -2451,17 +2519,23 @@ public final class Zipper
 		{
 			if (lines.size() < 2 || lines.size() > NOSE_LINES)
 				return null;
-			Nose nose = new Nose(lines, first, last, cuts, true);
+			Nose nose = new Nose(lines, first, last, cuts, true, NOSE_FOLD);
 			if (nose.find())
 				return nose;
-			nose = new Nose(lines, first, last, cuts, false);
-			return nose.find() ? nose : null;
+			for (double fold : NOSE_LOOSE)
+			{
+				nose = new Nose(lines, first, last, cuts, false, fold);
+				if (nose.find())
+					return nose;
+			}
+			return null;
 		}
 
-		private Nose(List<ZLine> lines, double first, double last, boolean cuts, boolean strict)
+		private Nose(List<ZLine> lines, double first, double last, boolean cuts, boolean strict, double fold)
 		{
 			this.lines = lines;
 			this.cuts = cuts;
+			this.fold = fold;
 			size = lines.size();
 			widths = new double[size];
 			Arrays.fill(widths, Double.NaN);
@@ -2655,14 +2729,14 @@ public final class Zipper
 				ZLine l = k < b ? lines.get(k) : lb;
 				if (k < b)
 				{
-					double[] c = dist(x, y) < NOSE_FOLD ? null : crossing(l, x, y);
+					double[] c = dist(x, y) < fold ? null : crossing(l, x, y);
 					double t;
 					if (c != null)
 						t = dist(l.base, c);
 					else
 					{
 						t = (x[0] - l.base[0]) * l.dir[0] + (x[1] - l.base[1]) * l.dir[1];
-						if (!(t > 0) || dist(x, y) >= NOSE_FOLD || dist(corner(l, t), x) > NOSE_FOLD)
+						if (!(t > 0) || dist(x, y) >= fold || dist(corner(l, t), x) > fold)
 							return false;
 					}
 					if (t > most[k])
@@ -2679,7 +2753,7 @@ public final class Zipper
 			return true;
 		}
 
-		/** @return whether a side isn't folded (but for NOSE_FOLD at its outer corners) and turns the way the others do */
+		/** @return whether a side isn't folded (but for fold at its outer corners) and turns the way the others do */
 		private boolean whole(double[] p, double[] q, double[] r, double[] s)
 		{
 			double[][] quad = { p, q, r, s };
@@ -2688,11 +2762,11 @@ public final class Zipper
 			if (simple(quad))
 				return true;
 			// (where the two lines cross: no further back than this, as clipRun ends them there)
-			if (dist(r, s) > NOSE_FOLD || !cross(p, s, q, r))
+			if (dist(r, s) > fold || !cross(p, s, q, r))
 				return false;
 			double ux = s[0] - p[0], uy = s[1] - p[1], vx = r[0] - q[0], vy = r[1] - q[1], den = ux * vy - uy * vx;
 			double t = ((q[0] - p[0]) * vy - (q[1] - p[1]) * vx) / den;
-			return (1 - t) * Math.hypot(ux, uy) <= NOSE_FOLD;
+			return (1 - t) * Math.hypot(ux, uy) <= fold;
 		}
 	}
 
