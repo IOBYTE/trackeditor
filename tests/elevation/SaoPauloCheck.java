@@ -259,6 +259,37 @@ public class SaoPauloCheck
 			double kept = t.heightAt(p0[0], p0[1]);
 			check(allAsked() == before && Math.abs(kept - z[0]) < 1e-6, "another session: what's kept is read, nothing downloaded", (allAsked() - before) + " requests, " + t.size() + " terrain points");
 
+			// more sessions, every file kept (ept.json, the hierarchy, the nodes) cut short: those read are downloaded again
+			for (double part : new double[] { 0.5, 1, 0 })
+			{
+				Map<File, byte[]> were = cut(new File(new File(home, ".trackeditor"), "ept"), part);
+				EptCloud mended = new EptCloud(address, UTM, new File(new File(new File(home, ".trackeditor"), "ept"), sp.id), 2, 20);
+				String problem = "";
+				double worstMended = 0;
+				try
+				{
+					double[] x = new double[3], y = new double[3];
+					for (int k = 0; k < 3; k++)
+					{
+						double[] g = UTM.project(lat[k], lon[k]);
+						x[k] = g[0];
+						y[k] = g[1];
+					}
+					CloudTerrain m = mended.terrain(mended.nodes(CloudTerrain.near(x, y, 4), CloudTerrain.POINTS), null);
+					for (int k = 0; k < 3; k++)
+						worstMended = Math.max(worstMended, Math.abs(m.heightAt(x[k], y[k]) - z[k]));
+				}
+				catch (IOException | RuntimeException e)
+				{
+					problem = ", " + e;
+				}
+				check(problem.isEmpty() && worstMended < 1e-6 && changed(were) == 0,
+					"another session, every file kept " + (part == 1 ? "a byte short" : part == 0 ? "empty" : "cut in half") + ": downloaded again, the same heights",
+					were.size() + " files, " + changed(were) + " still damaged, " + worstMended + " m off" + problem);
+				for (Map.Entry<File, byte[]> e : were.entrySet())
+					java.nio.file.Files.write(e.getKey().toPath(), e.getValue());
+			}
+
 			// an elevation map's area, in a home of its own (nothing kept): 2 m pixels' points, not depth 3's
 			File home2 = java.nio.file.Files.createTempDirectory("saopaulo-check2").toFile();
 			System.setProperty("user.home", home2.getPath());
@@ -278,6 +309,34 @@ public class SaoPauloCheck
 		}
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
+	}
+
+	/** Cuts every file kept in a folder short: to a part of its length (0: empty), or less a byte (1). @return their bytes before */
+	static Map<File, byte[]> cut(File folder, double part) throws IOException
+	{
+		Map<File, byte[]> were = new java.util.TreeMap<File, byte[]>();
+		File[] in = folder.listFiles();
+		if (in != null)
+			for (File f : in)
+				if (f.isDirectory())
+					were.putAll(cut(f, part));
+				else
+				{
+					byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+					were.put(f, b);
+					java.nio.file.Files.write(f.toPath(), java.util.Arrays.copyOf(b, part == 1 ? b.length - 1 : (int) (b.length * part)));
+				}
+		return were;
+	}
+
+	/** @return how many files aren't as they were */
+	static int changed(Map<File, byte[]> were) throws IOException
+	{
+		int n = 0;
+		for (Map.Entry<File, byte[]> e : were.entrySet())
+			if (!e.getKey().isFile() || !java.util.Arrays.equals(java.nio.file.Files.readAllBytes(e.getKey().toPath()), e.getValue()))
+				n++;
+		return n;
 	}
 
 	private static void check(boolean ok, String what, String detail)

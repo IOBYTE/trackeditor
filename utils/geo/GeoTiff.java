@@ -96,7 +96,20 @@ public final class GeoTiff
 		return new GeoTiff(width, height, values, left, top, pixelX, pixelY, Double.NaN);
 	}
 
+	/** Reads a file or a part of it; one cut short or damaged is an IOException too, whatever goes wrong in it. */
 	private static GeoTiff read(byte[] bytes, double[] box, double[] window) throws IOException
+	{
+		try
+		{
+			return parse(bytes, box, window);
+		}
+		catch (RuntimeException e)
+		{
+			throw new IOException("TIFF: cut short or damaged (" + bytes.length + " bytes)", e);
+		}
+	}
+
+	private static GeoTiff parse(byte[] bytes, double[] box, double[] window) throws IOException
 	{
 		if (bytes.length < 8)
 			throw new IOException("not a TIFF");
@@ -123,6 +136,9 @@ public final class GeoTiff
 			long n = big ? b.getLong(at + 4) : b.getInt(at + 4) & 0xffffffffL;
 			int size = typeSize(type);
 			long bytesNeeded = n * size;
+			// (a damaged count: nothing that long is in the file)
+			if (n < 0 || n > bytes.length || bytesNeeded > bytes.length)
+				throw new IOException("TIFF: cut short or damaged (a tag longer than the file)");
 			int valueAt = bytesNeeded <= (big ? 8 : 4) ? at + (big ? 12 : 8) : (int) (big ? b.getLong(at + 12) : b.getInt(at + 8) & 0xffffffffL);
 			if (type == 2)
 			{

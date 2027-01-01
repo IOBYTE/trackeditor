@@ -5187,7 +5187,11 @@ public final class FeaturesImport
 			}
 		}
 		logDownload(job.what, job.started, -1, 0, came);
-		return String.format(Locale.US, "The ground's heights along %d barriers, from %s.", heights.ways.size(), job.source.name);
+		// what failed on the way: the heights came, but not the best there are
+		for (String problem : heights.problems)
+			logDownload("The ground's heights along the barriers, a part of them", job.started, -1, 0, "failed: " + problem);
+		return String.format(Locale.US, "The ground's heights along %d barriers, from %s.%s", heights.ways.size(), job.source.name,
+			heights.problems.isEmpty() ? "" : " Not all of it: " + String.join("; ", heights.problems) + ".");
 	}
 
 	/**

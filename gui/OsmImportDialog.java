@@ -1702,6 +1702,8 @@ public final class OsmImportDialog extends JDialog
 					if (!imp.heightsSource.equals(source.name))
 						text += " (from " + imp.heightsSource + ": finer data where " + source.name + " has only coarser)";
 					text += ".<br>" + RacewayImport.heightRange(imp.heights.left, imp.heights.right);
+					for (String problem : got.problems)
+						text += "<br><span style='color:#854F0B'>" + escape(problem) + "</span>";
 					if (across != null)
 						text += "<br>" + across;
 					if (imp.crossingsJson == null)

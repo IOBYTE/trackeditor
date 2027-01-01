@@ -354,7 +354,7 @@ public final class Web
 	/**
 	 * Downloads an inclusive byte range {@code [first, last]} using an HTTP Range
 	 * request (used for reading tiles from cloud-optimized GeoTIFF files; see
-	 * {@code RemoteTiff}): up to 3 tries.
+	 * {@code RemoteTiff}): up to 3 tries, waiting out HTTP 429 answers.
 	 *
 	 * @throws IOException if the server does not support range requests and returns
 	 *                     HTTP 200 instead of HTTP 206, or if all 3 attempts fail
@@ -376,31 +376,10 @@ public final class Web
 		return ranged(url, "-" + bytes, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, bytes)));
 	}
 
-	/** a Range request for the bytes spec says (as the header has it, after "bytes="), up to 3 tries */
+	/** a Range request for the bytes spec says (as the header has it, after "bytes="), up to 3 tries, waiting out busy answers (HTTP 429) as get does */
 	private static byte[] ranged(String url, String spec, int expectedSize) throws IOException
 	{
-		LAST_WAS_BUSY.set(false);
-		long startEpoch = CANCEL_EPOCH.get();
-		IOException failed = null;
-		for (int attempt = 0; attempt < 3; attempt++)
-		{
-			checkCancelled(startEpoch, null);
-			try
-			{
-				return range(url, spec, expectedSize, startEpoch);
-			}
-			catch (IOException e)
-			{
-				checkCancelled(startEpoch, null);
-				failed = e;
-				// (a server that doesn't send parts of files won't on asking again)
-				if (isClientError(e) || e instanceof NoRanges)
-					throw e;
-				if (attempt < 2)
-					sleep(2000L * (attempt + 1), startEpoch);
-			}
-		}
-		throw failed;
+		return retrying(url, 3, true, (target, hostState, attempt, startEpoch) -> range(target, hostState, spec, expectedSize, startEpoch));
 	}
 
 	/**
@@ -654,6 +633,9 @@ public final class Web
 		if (code >= 500 && code < 600)
 			return target + " encountered an internal server error (HTTP " + code + ").";
 
+		if (cause(e, CutOff.class) != null)
+			return "The download from " + target + " was cut off before all of it came.";
+
 		Throwable root = rootCause(e);
 		if (notConnected(e) && root instanceof SocketTimeoutException)
 			return "Couldn't connect to " + target + " (no answer in " + (connectMs + 999) / 1000 + " s).";
@@ -765,9 +747,8 @@ public final class Web
 		HOST_LIMITS.remove(normalizeHost(urlOrHost));
 	}
 
-	private static byte[] range(String url, String spec, int expectedSize, long startEpoch) throws IOException
+	private static byte[] range(URL target, HostRateLimit hostState, String spec, int expectedSize, long startEpoch) throws IOException
 	{
-		URL target = new URL(url);
 		ActiveRequest active = register();
 		HttpURLConnection c = null;
 		boolean keepAlive = false;
@@ -782,6 +763,8 @@ public final class Web
 			c.setRequestProperty("Range", "bytes=" + spec);
 			connect(c, target, startEpoch, active);
 			int code = c.getResponseCode();
+			if (code == 429)
+				throw busy(c, target, hostState);
 			if (code != 206)
 			{
 				if (code == 200)
@@ -789,6 +772,7 @@ public final class Web
 				String said = errorText(c);
 				throw new HttpError(code, target.getHost(), said);
 			}
+			long wanted = partLength(c, spec, target.getHost());
 			try (InputStream in = decodeResponseStream(c, c.getInputStream()))
 			{
 				ByteArrayOutputStream bytes = new ByteArrayOutputStream(expectedSize);
@@ -799,6 +783,9 @@ public final class Web
 					checkCancelled(startEpoch, active);
 					bytes.write(buffer, 0, n);
 				}
+				if (wanted >= 0 && bytes.size() < wanted)
+					throw new CutOff(target.getHost(), bytes.size(), wanted);
+				whole(c, bytes.size(), target.getHost());
 				keepAlive = true;
 				return bytes.toByteArray();
 			}
@@ -901,7 +888,8 @@ public final class Web
 			{
 				checkCancelled(startEpoch, null);
 				last = e;
-				if (isClientError(e))
+				// (a server that doesn't send parts of files won't on asking again)
+				if (isClientError(e) || e instanceof NoRanges)
 					throw e;
 				if (attempt == tries - 1)
 					break;
@@ -955,6 +943,7 @@ public final class Web
 			try (InputStream in = decodeResponseStream(c, c.getInputStream()))
 			{
 				byte[] bytes = body(in, received, attempt, startEpoch, active);
+				whole(c, bytes.length, target.getHost());
 				keepAlive = true;
 				return bytes;
 			}
@@ -1010,6 +999,8 @@ public final class Web
 				try (InputStream in = decodeResponseStream(c, raw))
 				{
 					bytes = body(in, null, 0, startEpoch, active);
+					if (code == 200)
+						whole(c, bytes.length, target.getHost());
 				}
 			keepAlive = true;
 			return new Answer(code, bytes, headerFields(c), target);
@@ -1057,6 +1048,67 @@ public final class Web
 	}
 
 	/**
+	 * Makes sure an answer came whole: Java ends one whose connection was lost before
+	 * all its Content-Length bytes came as if that were all of it. (One sent in chunks,
+	 * or compressed, says itself when it's cut short.)
+	 *
+	 * @param c      the connection, its answer read
+	 * @param length how many bytes came
+	 * @param host   where from
+	 * @throws CutOff when fewer came than the answer said
+	 */
+	private static void whole(HttpURLConnection c, long length, String host) throws CutOff
+	{
+		String encoding = c.getContentEncoding();
+		if (encoding != null && !encoding.trim().isEmpty() && !encoding.trim().equalsIgnoreCase("identity")
+			|| c.getHeaderField("Transfer-Encoding") != null)
+			return;
+		long said = c.getContentLengthLong();
+		if (said >= 0 && length < said)
+			throw new CutOff(host, length, said);
+	}
+
+	/**
+	 * How long a part of a file should be: what was asked for, less what's past the
+	 * file's end (from Content-Range, "bytes 0-999/5000").
+	 *
+	 * @param c    the connection, its answer 206
+	 * @param spec what was asked for: "0-999", or "-1000" for the last 1000 bytes
+	 * @param host where from
+	 * @return its length, bytes; -1 when the answer doesn't say where in the file it is
+	 * @throws CutOff when the server's part starts elsewhere or ends sooner
+	 */
+	private static long partLength(HttpURLConnection c, String spec, String host) throws CutOff
+	{
+		String range = c.getHeaderField("Content-Range");
+		java.util.regex.Matcher m = range == null ? null
+			: java.util.regex.Pattern.compile("(?i)\\s*bytes\\s+(\\d{1,18})-(\\d{1,18})/(\\d{1,18}|\\*)\\s*").matcher(range);
+		if (m == null || !m.matches())
+			return -1;
+		long from = Long.parseLong(m.group(1)), to = Long.parseLong(m.group(2));
+		long total = m.group(3).equals("*") ? -1 : Long.parseLong(m.group(3));
+		int dash = spec.indexOf('-');
+		long first, last;
+		if (dash == 0)
+		{
+			if (total < 0)
+				return to - from + 1;
+			first = Math.max(0, total - Long.parseLong(spec.substring(1)));
+			last = total - 1;
+		}
+		else
+		{
+			first = Long.parseLong(spec.substring(0, dash));
+			last = Long.parseLong(spec.substring(dash + 1));
+			// (a file whose length isn't said may end sooner)
+			last = total < 0 ? Math.min(last, to) : Math.min(last, total - 1);
+		}
+		if (from != first || to < last)
+			throw new CutOff(host, from != first ? 0 : to - from + 1, last - first + 1);
+		return last - first + 1;
+	}
+
+	/**
 	 * The answer, uncompressed when it came compressed (Content-Encoding gzip, or
 	 * deflate though it's only gzip that's asked for). "deflate" should be zlib
 	 * (RFC 1950: a 2-byte header, then deflate) but some servers send bare deflate:
@@ -1098,6 +1150,8 @@ public final class Web
 				return ((TooMany) c).host;
 			if (c instanceof NotConnected)
 				return ((NotConnected) c).host;
+			if (c instanceof CutOff)
+				return ((CutOff) c).host;
 		}
 		return "";
 	}
@@ -1434,6 +1488,19 @@ public final class Web
 		NoRanges(String host)
 		{
 			super(200, host, "server doesn't send parts of files");
+		}
+	}
+
+	/** Thrown when only the start of an answer came (the connection was lost): asked for again like any other failure. */
+	static final class CutOff extends IOException
+	{
+		private static final long	serialVersionUID	= 1L;
+		final String				host;
+
+		CutOff(String host, long came, long wanted)
+		{
+			super("the download from " + host + " was cut off: " + came + " of " + wanted + " bytes came");
+			this.host = host == null ? "" : host;
 		}
 	}
 

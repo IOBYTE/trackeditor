@@ -124,6 +124,8 @@ public final class ElevationMap
 		public double			pixel;
 		/** whether the source sent the area whole (a GeoTIFF), its pixels then the samples */
 		public boolean			fromArea;
+		/** what failed and was done without, a sentence each (ElevationSource.noting) */
+		public final List<String>	problems	= new ArrayList<String>();
 		/** why the source couldn't send the area whole when it can, and points were asked for instead; null otherwise */
 		public String			fallback;
 	}
@@ -252,7 +254,8 @@ public final class ElevationMap
 			// at the map's pixel size: the source's own resolution when the map fits in
 			// MAX_PIXELS at it, the same pixels the track's and the barriers' heights are
 			// read from (see ElevationSource.USGS); coarser only for a large track
-			whole = source.area(b[0], b[1], b[2], b[3], Math.min(pixel, PIXEL), progress);
+			final double finest = Math.min(pixel, PIXEL);
+			whole = ElevationSource.noting(result.problems, () -> source.area(b[0], b[1], b[2], b[3], finest, progress));
 		}
 		catch (IOException e)
 		{
@@ -312,7 +315,7 @@ public final class ElevationMap
 				lat[nx * ny + i] = ll[0];
 				lon[nx * ny + i] = ll[1];
 			}
-			double[] z = source.heights(lat, lon, progress);
+			double[] z = ElevationSource.noting(result.problems, () -> source.heights(lat, lon, progress));
 
 			double[] grid = new double[nx * ny];
 			System.arraycopy(z, 0, grid, 0, grid.length);
@@ -514,11 +517,13 @@ public final class ElevationMap
 
 	/**
 	 * Fills the grid's points with no height from their neighbors, ring by ring
-	 * inwards from those that have one.
+	 * inwards from those that have one: each the mean of its neighbors that had one
+	 * a ring before.
 	 *
 	 * @return how many had none (all of them when none has one: then it's left as it is)
+	 * @throws IOException Web.Cancelled, when the thread is interrupted
 	 */
-	static int fill(double[] grid, int nx, int ny)
+	static int fill(double[] grid, int nx, int ny) throws IOException
 	{
 		int missing = 0;
 		for (double v : grid)
@@ -526,36 +531,66 @@ public final class ElevationMap
 				missing++;
 		if (missing == 0 || missing == grid.length)
 			return missing;
-		boolean changed = true;
-		while (changed)
+		// the points next to one that has a height: the ring to fill
+		int[] ring = new int[1024];
+		int count = 0;
+		java.util.BitSet waiting = new java.util.BitSet(grid.length);
+		for (int k = 0; k < grid.length; k++)
+			if (Double.isNaN(grid[k]) && !Double.isNaN(around(grid, nx, ny, k)))
+			{
+				if (count == ring.length)
+					ring = java.util.Arrays.copyOf(ring, 2 * count);
+				ring[count++] = k;
+				waiting.set(k);
+			}
+		while (count > 0)
 		{
-			changed = false;
-			double[] next = grid.clone();
-			for (int j = 0; j < ny; j++)
-				for (int i = 0; i < nx; i++)
-				{
-					if (!Double.isNaN(grid[j * nx + i]))
-						continue;
-					double sum = 0;
-					int count = 0;
-					for (int dj = -1; dj <= 1; dj++)
-						for (int di = -1; di <= 1; di++)
-						{
-							int a = i + di, b = j + dj;
-							if ((di != 0 || dj != 0) && a >= 0 && a < nx && b >= 0 && b < ny && !Double.isNaN(grid[b * nx + a]))
-							{
-								sum += grid[b * nx + a];
-								count++;
-							}
-						}
-					if (count > 0)
+			Web.check(true);
+			// all worked out before any is filled in: a ring's points don't count for each other
+			double[] heights = new double[count];
+			for (int k = 0; k < count; k++)
+				heights[k] = around(grid, nx, ny, ring[k]);
+			for (int k = 0; k < count; k++)
+				grid[ring[k]] = heights[k];
+			// the next: those with none beside them
+			int[] next = new int[Math.max(1024, count)];
+			int nextCount = 0;
+			for (int k = 0; k < count; k++)
+			{
+				int i = ring[k] % nx, j = ring[k] / nx;
+				for (int b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++)
+					for (int a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++)
 					{
-						next[j * nx + i] = sum / count;
-						changed = true;
+						int at = b * nx + a;
+						if (!Double.isNaN(grid[at]) || waiting.get(at))
+							continue;
+						if (nextCount == next.length)
+							next = java.util.Arrays.copyOf(next, 2 * nextCount);
+						next[nextCount++] = at;
+						waiting.set(at);
 					}
-				}
-			System.arraycopy(next, 0, grid, 0, grid.length);
+			}
+			ring = next;
+			count = nextCount;
 		}
 		return missing;
+	}
+
+	/** @return the mean of the heights of the up to 8 points round one, NaN when none has one */
+	private static double around(double[] grid, int nx, int ny, int k)
+	{
+		int i = k % nx, j = k / nx, count = 0;
+		double sum = 0;
+		for (int b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++)
+			for (int a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++)
+			{
+				double h = grid[b * nx + a];
+				if (b * nx + a != k && !Double.isNaN(h))
+				{
+					sum += h;
+					count++;
+				}
+			}
+		return count == 0 ? Double.NaN : sum / count;
 	}
 }

@@ -1333,6 +1333,7 @@ public final class OsmTrackImport
 				RacewayImport.Bridged bridged = imp.setHeights(job, got);
 				out.println(String.format(Locale.US, "  %,d heights%s%s, from %s", sampled, got.missing > 0 ? String.format(Locale.US, ", %,d missing", got.missing) : "",
 					got.putRight > 0 ? String.format(Locale.US, ", %,d edge heights put right", got.putRight) : "", imp.heightsSource));
+				messages.addAll(got.problems);
 				if (bridged.text != null)
 					out.println("  " + bridged.text);
 				if (bridged.unknown > 0)

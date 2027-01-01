@@ -21,6 +21,10 @@ data is and what it's used for:
   are straightened across them they aren't counted: the data's spacing is the fine
   data's again.
 
+- an elevation map's holes are filled ring by ring as filling the whole grid at a time
+  did, to the last bit, in moments for a map half at sea, and it can be stopped;
+- Norway's model covers its circuits and the towns near its borders, and not Sweden's,
+  Finland's, Russia's or Denmark's;
 - each source has its own short id that doesn't change with its name (lower case,
   words joined with hyphens: `usgs-3dep`), and `ElevationSource.find` finds it by
   that id (in any case) and by its name; a command file's section names a source by
@@ -188,3 +192,55 @@ The check fails when any of these doesn't hold.
 
 It prints a line for each check (`ok` or `FAILED`), then `ok` or `FAILED n`, and
 exits 0 when everything passes.
+
+`BwDgm1Check`, `SaoPauloCheck` and `SpainLidarCheck` also cut the files kept between
+sessions short (in half, by a byte, to nothing), as a download that was cut off used
+to leave them: each is thrown away and downloaded again, and the heights are the same.
+
+`CutShortCheck` checks downloads that end too soon, against a server on this computer
+that stops sending, and GeoTIFFs cut short:
+
+- an answer with fewer bytes than its Content-Length, or a part of a file shorter than
+  was asked for, isn't taken as whole: it's asked for again, and when that one's whole
+  it's used; when none is, the download fails and says it was cut off;
+- a part that ends at the file's end, a file's last bytes, an answer with no length and
+  one sent in chunks are taken as they are;
+- a GeoTIFF cut at any length is an IOException (what the callers ask again on, or pass
+  over), never another kind of exception, and so is one read a part at a time.
+
+`DoneWithoutCheck` checks what becomes of the heights when one of the services they're
+from fails, against made-up services on this computer:
+
+- the source that fills in another's holes: the heights there are come, the holes are
+  the next source's or stay, and it's noted for the reports; only no heights at all is
+  a failure, and a cancel still stops it (IGN's too, while it's waited for);
+- USGS's newer survey not to be had: the piece kept from before it stays and is used,
+  and the newer one is asked for again next time;
+- MASE's map service sending a page: asked again; an answer that's neither a height nor
+  none isn't kept as none;
+- the edges and the center line are asked for together, so a finer source that fails
+  halfway isn't used for some of them only, and the data's spacing says what's used;
+- where the center line's data is coarser than both edges', they keep their own heights;
+- a square of a survey that can't be downloaded is noted.
+
+`PieceEdgeCheck` checks the heights where two pieces of a terrain model meet, for the
+sources that download it in pieces (TINITALY, Australia's, Norway's, Flanders',
+Emilia-Romagna's), against made-up services whose ground is a plane:
+
+- across a piece's edges and its corner the heights are the plane's, with no step (each
+  piece is asked for with a pixel or more all round it);
+- a piece kept from before they were is used while the service is down, and replaced
+  once it's up.
+
+`UsgsFinenessCheck` checks how fine USGS 3DEP's data is said to be (it's lidar at 1 m
+in most places, 3 to 30 m where there's none), against a made-up image service and
+catalog of the rasters it's made from:
+
+- each height says the finest raster's spacing of those whose outline it's in, so data
+  10 m apart isn't used for banking, and a finer source is asked there;
+- a piece kept from before its record said so has its record made again, the piece not
+  downloaded again; a kept one says the same in another session;
+- a catalog that doesn't answer, or that doesn't send all its rasters: 1 m, as the
+  source says, and asked again next time;
+- heights a point at a time say what their services do; a pixel size in Web Mercator's
+  meters is taken as the 3DEP product it is, from Hawaii to the north of Alaska.

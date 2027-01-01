@@ -43,6 +43,8 @@ bash tests/zippedfit/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/longruns/run.sh "$jar" tests/check/cases/barriers-missing-csr/oval/oval.xml tests/check/cases/barriers-missing-short-csr/oval/oval.xml
 bash tests/zipflaws/run.sh "$jar" tests/check/cases/barriers-missing-short-csr/oval/oval.xml
 bash tests/nose/run.sh "$jar"
+bash tests/mouth/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
+bash tests/bends/run.sh "$jar" tests/check/cases/clean-csr/oval/oval.xml
 bash tests/dgtlogin/run.sh "$jar"
 # the import dialog needs a screen: on Linux with none (CI), a virtual one when
 # there's xvfb-run; with neither, the test says so and passes

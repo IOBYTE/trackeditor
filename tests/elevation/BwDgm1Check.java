@@ -256,6 +256,30 @@ public class BwDgm1Check
 				"what's kept read with no downloads: a zip downloaded by hand, a square's file out of its zip", String.format(Locale.US, "%.3f, %.3f m", gh[0], gh[1]));
 			up = true;
 
+			// J in square 472 5463, its file out of the zip kept but cut in half: downloaded again
+			double[] j = { 472300.7, 5463400.2 };
+			zips.put("dgm1_32_471_5462_2_bw.zip", zip("dgm1_32_471_5462_2_bw.zip", new long[][] { { 472, 5463 } }, new double[][] { j }));
+			ByteArrayOutputStream cut = new ByteArrayOutputStream();
+			try (DeflaterOutputStream d = new DeflaterOutputStream(cut, new Deflater(Deflater.DEFAULT_COMPRESSION, true)))
+			{
+				d.write(xyz(472, 5463, new double[][] { j }));
+			}
+			File cutFile = new File(kept, "dgm1_32_472_5463_1_bw.xyz.deflate");
+			java.nio.file.Files.write(cutFile.toPath(), java.util.Arrays.copyOf(cut.toByteArray(), cut.size() / 2));
+			double[] jl = latLon(j[0], j[1]), jp = UTM.project(jl[0], jl[1]);
+			double jz = Double.NaN;
+			String problem = "";
+			try
+			{
+				jz = bw.heights(new double[] { jl[0] }, new double[] { jl[1] }, null)[0];
+			}
+			catch (IOException e)
+			{
+				problem = ", " + e;
+			}
+			check(Math.abs(jz - expected(jp[0], jp[1])) < 1e-3 && !cutFile.isFile(), "a kept square cut in half: thrown away and downloaded again",
+				jz + " m" + problem);
+
 			// an elevation map's area: the same heights
 			ElevationSource.Area area = bw.area(lat[0] - 0.001, lon[0] - 0.001, lat[0] + 0.001, lon[0] + 0.001, 1, null);
 			double[] p0 = UTM.project(lat[0], lon[0]);

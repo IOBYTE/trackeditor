@@ -250,7 +250,7 @@ public class SpainLidarCheck
 
 		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		com.sun.net.httpserver.HttpHandler handler = x -> {
-			String path = x.getRequestURI().getPath().replaceFirst("^/cnig2/", "/cnig/");
+			String path = x.getRequestURI().getPath().replaceFirst("^/cnig\\d/", "/cnig/");
 			byte[] file = files.get(path);
 			String range = x.getRequestHeaders().getFirst("Range");
 			asked.computeIfAbsent(path + (range == null ? "" : "#" + range), p -> new AtomicLong()).incrementAndGet();
@@ -276,7 +276,8 @@ public class SpainLidarCheck
 			}
 		};
 		server.createContext("/cnig/", handler);
-		server.createContext("/cnig2/", handler);
+		for (int k = 2; k <= 5; k++)
+			server.createContext("/cnig" + k + "/", handler);
 		server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
 		server.start();
 		ElevationSource.pnoaLidar = "http://127.0.0.1:" + server.getAddress().getPort() + "/cnig";
@@ -331,6 +332,29 @@ public class SpainLidarCheck
 			double[] kept = es.heights(lat, lon, null);
 			check(java.util.Arrays.equals(kept, z) && asked("/") == before, "another session: what's kept is read, nothing downloaded", (asked("/") - before) + " requests");
 
+			// more sessions, every file kept (the index's parts, the tiles' headers, hierarchies and nodes) cut short: each downloaded again
+			double[] parts = { 0.5, 1, 0 };
+			for (int k = 0; k < parts.length; k++)
+			{
+				Map<File, byte[]> were = cut(new File(new File(home, ".trackeditor"), "copc"), parts[k]);
+				ElevationSource.pnoaLidar = "http://127.0.0.1:" + server.getAddress().getPort() + "/cnig" + (3 + k);
+				String problem = "";
+				double[] mended = null;
+				try
+				{
+					mended = es.heights(lat, lon, null);
+				}
+				catch (IOException | RuntimeException e)
+				{
+					problem = ", " + e;
+				}
+				check(java.util.Arrays.equals(mended, z) && changed(were) == 0 && were.size() > 20,
+					"another session, every file kept " + (parts[k] == 1 ? "a byte short" : parts[k] == 0 ? "empty" : "cut in half") + ": downloaded again, the same heights",
+					were.size() + " files, " + changed(were) + " still damaged" + problem);
+				for (Map.Entry<File, byte[]> e : were.entrySet())
+					java.nio.file.Files.write(e.getKey().toPath(), e.getValue());
+			}
+
 			ElevationSource.Area area = es.area(lat[0] - 0.002, lon[0] - 0.002, lat[0] + 0.002, lon[0] + 0.002, 1, null);
 			double a = area.at(lat[0], lon[0]);
 			double[] g0 = UTM.project(lat[0], lon[0]);
@@ -342,6 +366,38 @@ public class SpainLidarCheck
 		}
 		System.out.println(failed == 0 ? "ok" : "FAILED " + failed);
 		System.exit(failed == 0 ? 0 : 1);
+	}
+
+	/** Cuts every file kept in a folder short: to a part of its length (0: empty), or less a byte (1). @return their bytes before */
+	static Map<File, byte[]> cut(File folder, double part) throws IOException
+	{
+		Map<File, byte[]> were = new java.util.TreeMap<File, byte[]>();
+		File[] in = folder.listFiles();
+		if (in != null)
+			for (File f : in)
+				if (f.isDirectory())
+					were.putAll(cut(f, part));
+				else
+				{
+					byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+					were.put(f, b);
+					java.nio.file.Files.write(f.toPath(), java.util.Arrays.copyOf(b, part == 1 ? b.length - 1 : (int) (b.length * part)));
+				}
+		return were;
+	}
+
+	/** @return how many files aren't as they were (a tile's header cut past what's read of it, kept as it is, isn't one) */
+	static int changed(Map<File, byte[]> were) throws IOException
+	{
+		int n = 0;
+		for (Map.Entry<File, byte[]> e : were.entrySet())
+		{
+			if (e.getKey().getName().equals("head") && e.getKey().length() > 1000)
+				continue;
+			if (!e.getKey().isFile() || !java.util.Arrays.equals(java.nio.file.Files.readAllBytes(e.getKey().toPath()), e.getValue()))
+				n++;
+		}
+		return n;
 	}
 
 	private static void check(boolean ok, String what, String detail)

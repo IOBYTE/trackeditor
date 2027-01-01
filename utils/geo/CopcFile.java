@@ -69,7 +69,18 @@ final class CopcFile implements CloudTerrain.Octree
 	{
 		if (head != null)
 			return;
-		byte[] h = range("head", 0, HEAD - 1);
+		long[] root = range("head", 0, HEAD - 1, this::readHead);
+		readPage(root[0], root[1]);
+		head = headRead;
+	}
+
+	/** the header as read, before the hierarchy's first page is (then it's head) */
+	private byte[]					headRead;
+
+	/** Reads the header and the VLRs. @return where the hierarchy's first page is, and its size */
+	private long[] readHead(byte[] h) throws IOException
+	{
+		lazAt = -1;
 		ByteBuffer b = le(h);
 		if (h.length < HEADER || h[0] != 'L' || h[1] != 'A' || h[2] != 'S' || h[3] != 'F' || h[24] != 1 || h[25] != 4)
 			throw new IOException("COPC: not a LAS 1.4 file: " + url);
@@ -102,8 +113,8 @@ final class CopcFile implements CloudTerrain.Octree
 			throw new IOException("COPC: no copc VLR (not a cloud optimized point cloud): " + url);
 		if ((h[104] & 0x80) != 0 && lazAt < 0)
 			throw new IOException("COPC: compressed points but no laszip VLR: " + url);
-		readPage(root, rootSize);
-		head = h;
+		headRead = h;
+		return new long[] { root, rootSize };
 	}
 
 	/** Reads a page of the hierarchy: its entries. */
@@ -111,7 +122,7 @@ final class CopcFile implements CloudTerrain.Octree
 	{
 		if (size % 32 != 0 || size <= 0 || size > (1 << 26))
 			throw new IOException("COPC: a hierarchy page of " + size + " bytes: " + url);
-		ByteBuffer p = le(range("h" + at + "-" + size, at, at + size - 1));
+		ByteBuffer p = le(range("h" + at + "-" + size, at, at + size - 1, b -> whole(b, size)));
 		for (int o = 0; o + 32 <= p.capacity(); o += 32)
 		{
 			String key = p.getInt(o) + "-" + p.getInt(o + 4) + "-" + p.getInt(o + 8) + "-" + p.getInt(o + 12);
@@ -193,15 +204,15 @@ final class CopcFile implements CloudTerrain.Octree
 	/** @return a node's terrain, read from its chunk */
 	private CloudTerrain.Piece piece(String key) throws IOException
 	{
-		long[] e;
+		final long[] e;
 		synchronized (this)
 		{
 			e = entries.get(key);
 		}
 		if (e == null || e[2] <= 0)
 			return new CloudTerrain.Piece(cx - half, cy - half, new float[0]);
-		byte[] chunk = range("n" + e[0] + "-" + e[1], e[0], e[0] + e[1] - 1);
-		CloudTerrain.Piece p = CloudTerrain.read(las(chunk, (int) e[2]), terrain, cx - half, cy - half);
+		CloudTerrain.Piece p = range("n" + e[0] + "-" + e[1], e[0], e[0] + e[1] - 1,
+			chunk -> CloudTerrain.read(las(whole(chunk, e[1]), (int) e[2]), terrain, cx - half, cy - half));
 		synchronized (this)
 		{
 			nodes.put(key, new SoftReference<CloudTerrain.Piece>(p));
@@ -245,15 +256,17 @@ final class CopcFile implements CloudTerrain.Octree
 		return o.array();
 	}
 
-	/** @return a part of the file (first to last byte): kept, else downloaded and kept under a name */
-	private byte[] range(String name, long first, long last) throws IOException
+	/** @return a part's bytes, all size of them there */
+	private byte[] whole(byte[] part, long size) throws IOException
 	{
-		File f = new File(kept, name);
-		byte[] bytes = CloudTerrain.kept(f);
-		if (bytes != null)
-			return bytes;
-		bytes = Web.getRange(url, first, last);
-		CloudTerrain.keep(f, bytes);
-		return bytes;
+		if (part.length != size)
+			throw new IOException("COPC: " + part.length + " of a part's " + size + " bytes: " + url);
+		return part;
+	}
+
+	/** @return what's in a part of the file (first to last byte): kept, else downloaded and kept under a name (CloudTerrain.read) */
+	private <T> T range(String name, long first, long last, CloudTerrain.Parse<T> parse) throws IOException
+	{
+		return CloudTerrain.read(new File(kept, name), () -> Web.getRange(url, first, last), parse);
 	}
 }

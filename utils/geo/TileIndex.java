@@ -45,11 +45,13 @@ final class TileIndex
 	/** @return the tiles' extent: west, south, east, north (the outlines' header, its first 100 bytes) */
 	double[] bounds() throws IOException
 	{
-		ByteBuffer h = ByteBuffer.wrap(part("shp-head", ".shp", 0, 99)).order(ByteOrder.LITTLE_ENDIAN);
-		if (h.capacity() < 100 || h.order(ByteOrder.BIG_ENDIAN).getInt(0) != 9994)
-			throw new IOException("tile index: not a shapefile: " + url + ".shp");
-		h.order(ByteOrder.LITTLE_ENDIAN);
-		return new double[] { h.getDouble(36), h.getDouble(44), h.getDouble(52), h.getDouble(60) };
+		return part("shp-head", ".shp", 0, 99, head -> {
+			ByteBuffer h = ByteBuffer.wrap(head);
+			if (h.order(ByteOrder.BIG_ENDIAN).getInt(0) != 9994)
+				throw new IOException("tile index: not a shapefile: " + url + ".shp");
+			h.order(ByteOrder.LITTLE_ENDIAN);
+			return new double[] { h.getDouble(36), h.getDouble(44), h.getDouble(52), h.getDouble(60) };
+		});
 	}
 
 	/** @return the file names of the tiles over places wanted (their outlines' boxes, the dataset's coordinates) */
@@ -71,8 +73,16 @@ final class TileIndex
 	{
 		if (boxes != null)
 			return boxes;
-		byte[] shp = whole("shp", ".shp");
+		return boxes = CloudTerrain.read(new File(kept, "shp"), () -> Web.get(url + ".shp"), this::readBoxes);
+	}
+
+	/** @return the outlines' boxes, from the whole file of them */
+	private double[][] readBoxes(byte[] shp) throws IOException
+	{
 		ByteBuffer b = ByteBuffer.wrap(shp);
+		// the header says how long the file is (in 16 bit words)
+		if (shp.length < 100 || b.getInt(0) != 9994 || 2L * b.getInt(24) > shp.length)
+			throw new IOException("tile index: not a shapefile, or cut short: " + url + ".shp");
 		List<double[]> out = new ArrayList<double[]>();
 		for (int at = 100; at + 8 <= shp.length;)
 		{
@@ -86,7 +96,7 @@ final class TileIndex
 			out.add(type == 0 || length < 36 ? null : new double[] { b.getDouble(at + 12), b.getDouble(at + 20), b.getDouble(at + 28), b.getDouble(at + 36) });
 			at += 8 + length;
 		}
-		return boxes = out.toArray(new double[out.size()][]);
+		return out.toArray(new double[out.size()][]);
 	}
 
 	/** @return a tile's file name, from its record */
@@ -101,10 +111,7 @@ final class TileIndex
 				readHeader();
 		}
 		long at = headerLength + (long) record * recordLength;
-		byte[] r = part("dbf-" + record, ".dbf", at, at + recordLength - 1);
-		if (r.length < nameAt + nameLength)
-			throw new IOException("tile index: record " + record + " cut short: " + url + ".dbf");
-		String n = new String(r, nameAt, nameLength, StandardCharsets.ISO_8859_1).trim();
+		String n = part("dbf-" + record, ".dbf", at, at + recordLength - 1, r -> new String(r, nameAt, nameLength, StandardCharsets.ISO_8859_1).trim());
 		synchronized (this)
 		{
 			names.put(record, n);
@@ -115,9 +122,9 @@ final class TileIndex
 	/** Reads the attributes' header: where the name field is. */
 	private void readHeader() throws IOException
 	{
-		ByteBuffer start = ByteBuffer.wrap(part("dbf-start", ".dbf", 0, 31)).order(ByteOrder.LITTLE_ENDIAN);
+		ByteBuffer start = ByteBuffer.wrap(part("dbf-start", ".dbf", 0, 31, b -> b)).order(ByteOrder.LITTLE_ENDIAN);
 		int length = start.getShort(8) & 0xffff, record = start.getShort(10) & 0xffff;
-		byte[] h = part("dbf-head", ".dbf", 0, length - 1);
+		byte[] h = part("dbf-head", ".dbf", 0, length - 1, b -> b);
 		// the fields, 32 bytes each, after the first 32; a record starts with its deletion mark
 		int at = 1;
 		for (int f = 32; f + 32 <= h.length && h[f] != 0x0d; f += 32)
@@ -140,27 +147,13 @@ final class TileIndex
 		throw new IOException("tile index: no " + field + " field: " + url + ".dbf");
 	}
 
-	/** @return one of the index's files whole: kept, else downloaded and kept */
-	private byte[] whole(String name, String extension) throws IOException
+	/** @return what's in a part of one of the index's files (all its bytes there): kept, else downloaded and kept (CloudTerrain.read) */
+	private <T> T part(String name, String extension, long first, long last, CloudTerrain.Parse<T> parse) throws IOException
 	{
-		File f = new File(kept, name);
-		byte[] bytes = CloudTerrain.kept(f);
-		if (bytes != null)
-			return bytes;
-		bytes = Web.get(url + extension);
-		CloudTerrain.keep(f, bytes);
-		return bytes;
-	}
-
-	/** @return a part of one of the index's files: kept, else downloaded and kept */
-	private byte[] part(String name, String extension, long first, long last) throws IOException
-	{
-		File f = new File(kept, name);
-		byte[] bytes = CloudTerrain.kept(f);
-		if (bytes != null)
-			return bytes;
-		bytes = Web.getRange(url + extension, first, last);
-		CloudTerrain.keep(f, bytes);
-		return bytes;
+		return CloudTerrain.read(new File(kept, name), () -> Web.getRange(url + extension, first, last), bytes -> {
+			if (bytes.length != last - first + 1)
+				throw new IOException("tile index: " + name + " cut short: " + url + extension);
+			return parse.parse(bytes);
+		});
 	}
 }

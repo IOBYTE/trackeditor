@@ -139,8 +139,10 @@ final class CloudTerrain
 			double dx = h.getXOffset() - ox, dy = h.getYOffset() - oy, dz = h.getZOffset();
 			float[] out = new float[3 * 1024];
 			int n = 0;
+			long points = 0, said = h.getNumberOfPointRecords() > 0 ? h.getNumberOfPointRecords() : h.getLegacyNumberOfPointRecords() & 0xffffffffL;
 			for (LASPoint p : LASReader.getPoints(new ByteArrayInputStream(las)))
 			{
+				points++;
 				if (!classes[p.getClassification() & 255])
 					continue;
 				if (3 * n + 3 > out.length)
@@ -150,6 +152,8 @@ final class CloudTerrain
 				out[3 * n + 2] = (float) (p.getZ() * sz + dz);
 				n++;
 			}
+			if (points < said)
+				throw new IOException("LAZ: cut short: " + points + " of " + said + " points");
 			return new Piece(ox, oy, Arrays.copyOf(out, 3 * n));
 		}
 		catch (RuntimeException e)
@@ -165,6 +169,55 @@ final class CloudTerrain
 		for (int k : wanted)
 			c[k & 255] = true;
 		return c;
+	}
+
+	/** gets a file's bytes from the server (see read) */
+	interface Download
+	{
+		byte[] get() throws IOException;
+	}
+
+	/** makes what's wanted of a file's bytes; fails when they're cut short or damaged (see read) */
+	interface Parse<T>
+	{
+		T parse(byte[] bytes) throws IOException;
+	}
+
+	/**
+	 * What's in a file: as kept between sessions, else downloaded, and kept once it's
+	 * been read. A kept one that can't be read (damaged, or cut short) is deleted and
+	 * downloaded again, rather than failing till it's KEEP_DAYS old.
+	 *
+	 * @param f where it's kept
+	 * @param download gets it
+	 * @param parse reads it (from its bytes alone: its failing says they're bad)
+	 * @return what parse made of it
+	 * @throws IOException when it can't be had, or what was downloaded can't be read
+	 */
+	static <T> T read(File f, Download download, Parse<T> parse) throws IOException
+	{
+		byte[] had = kept(f);
+		if (had != null)
+			try
+			{
+				return parse.parse(had);
+			}
+			catch (IOException | RuntimeException damaged)
+			{
+				f.delete();
+			}
+		byte[] bytes = download.get();
+		T made;
+		try
+		{
+			made = parse.parse(bytes);
+		}
+		catch (RuntimeException e)
+		{
+			throw new IOException("a download that can't be read (" + f.getName() + "): " + e, e);
+		}
+		keep(f, bytes);
+		return made;
 	}
 
 	/** @return a file kept between sessions, null when there's none or it's KEEP_DAYS old */

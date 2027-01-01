@@ -45,6 +45,8 @@ couldn't start a server on this computer).
   wrapping Web's (a message saying "HTTP 404" isn't a 404); a server that doesn't send
   parts of files is asked once; `getRange` doesn't pause after its last try;
   `describeError` on a busy service, waited out or not.
+- `getRange` waits out busy answers as `get` does, for as long as the service asks, and
+  gives up after as many.
 - `wasBusy`: this thread's last download only; waiting for the busy time another
   download was told counts.
 - Compressed answers: plain, gzip, zlib and bare deflate all come whole; only gzip

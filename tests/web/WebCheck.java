@@ -63,7 +63,7 @@ public class WebCheck
 	private static final String		BUSY_TEXT	= "Too many requests, slow down";
 	private static final String		EXCEPTION	= "<?xml version=\"1.0\"?><ows:ExceptionReport><ows:Exception exceptionCode=\"InvalidSubsetting\">"
 		+ "<ows:ExceptionText>Subset outside the coverage</ows:ExceptionText></ows:Exception></ows:ExceptionReport>";
-	private static final AtomicInteger	busyOnce = new AtomicInteger(), down = new AtomicInteger(), whole = new AtomicInteger(), busy = new AtomicInteger(),
+	private static final AtomicInteger	busyOnce = new AtomicInteger(), busyPart = new AtomicInteger(), down = new AtomicInteger(), whole = new AtomicInteger(), busy = new AtomicInteger(),
 		redirectTargets = new AtomicInteger();
 	private static volatile String	askedEncoding	= "", askedAgent = "";
 	private static String			big;
@@ -171,6 +171,16 @@ public class WebCheck
 		server.createContext("/whole", x -> {
 			whole.incrementAndGet();
 			answer(x, 200, "the whole file");
+		});
+		// the same, busy (Retry-After 1 s) every one but each fourth
+		server.createContext("/busypart", x -> {
+			if (busyPart.incrementAndGet() % 4 != 0)
+			{
+				busy(x);
+				return;
+			}
+			x.getResponseHeaders().add("Content-Range", "bytes 1-2/4");
+			answer(x, 206, "bc");
 		});
 		server.createContext("/part", x -> {
 			x.getResponseHeaders().add("Content-Range", "bytes 1-2/4");
@@ -665,6 +675,24 @@ public class WebCheck
 			d.startsWith("The Test service still had too many requests (HTTP 429) after being asked " + busy.get() + " times, waiting in between.")
 				&& d.toLowerCase().endsWith("retry-after: 1; " + BUSY_TEXT.toLowerCase()) && busy.get() == 5 && System.currentTimeMillis() - t < 7000);
 		is("still too many (HTTP 429)", Web.tooMany(e));
+		// a part of a file: as a whole one
+		pastBusy();
+		t = System.currentTimeMillis();
+		String part = text(() -> Web.getRange(base + "/busypart", 1, 2));
+		took = System.currentTimeMillis() - t;
+		is("getRange busy three times: waited out as the service asks (" + busyPart.get() + " asks, " + took + " ms), and it says so: " + part,
+			part.equals("bc") && busyPart.get() == 4 && took >= 2900 && took < 5500 && Web.wasBusy());
+		pastBusy();
+		busy.set(0);
+		e = fail(() -> Web.getRange(base + "/busy", 0, 1));
+		is("getRange always busy: gives up after " + busy.get() + " asks, still too many (HTTP 429)", busy.get() == 5 && Web.tooMany(e) && Web.wasBusy());
+		// told busy by another download of the host: waited for before asking
+		t = System.currentTimeMillis();
+		pastBusy();
+		fail(() -> Web.getOnce(base + "/busy"));
+		t = System.currentTimeMillis();
+		part = text(() -> Web.getRange(base + "/part", 1, 2));
+		is("getRange of a host just busy: asked (" + (System.currentTimeMillis() - t) + " ms): " + part, part.equals("bc"));
 		pastBusy();
 	}
 

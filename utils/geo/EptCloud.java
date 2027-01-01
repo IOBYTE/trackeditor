@@ -57,7 +57,15 @@ final class EptCloud implements CloudTerrain.Octree
 	{
 		if (bounds != null)
 			return;
-		Object ept = Json.parse(new String(file("ept.json"), "UTF-8"));
+		double[] cube = file("ept.json", this::readBounds);
+		readHierarchy("0-0-0-0");
+		bounds = cube;
+	}
+
+	/** @return ept.json's cube, from its text */
+	private double[] readBounds(byte[] json) throws IOException
+	{
+		Object ept = Json.parse(new String(json, "UTF-8"));
 		List<Object> b = Json.array(ept, "bounds");
 		if (b.size() != 6)
 			throw new IOException("EPT: no bounds in " + url + "/ept.json");
@@ -67,16 +75,18 @@ final class EptCloud implements CloudTerrain.Octree
 		double[] cube = new double[6];
 		for (int i = 0; i < 6; i++)
 			cube[i] = ((Number) b.get(i)).doubleValue();
-		readHierarchy("0-0-0-0");
-		bounds = cube;
+		return cube;
 	}
 
 	/** Reads one of the hierarchy's files: its nodes' counts. */
 	private synchronized void readHierarchy(String key) throws IOException
 	{
-		Object h = Json.parse(new String(file("ept-hierarchy/" + key + ".json"), "UTF-8"));
-		if (!(h instanceof Map))
-			throw new IOException("EPT: " + url + "/ept-hierarchy/" + key + ".json isn't a hierarchy");
+		Object h = file("ept-hierarchy/" + key + ".json", json -> {
+			Object tree = Json.parse(new String(json, "UTF-8"));
+			if (!(tree instanceof Map))
+				throw new IOException("EPT: " + url + "/ept-hierarchy/" + key + ".json isn't a hierarchy");
+			return tree;
+		});
 		for (Map.Entry<?, ?> e : ((Map<?, ?>) h).entrySet())
 			if (e.getValue() instanceof Number)
 			{
@@ -161,7 +171,7 @@ final class EptCloud implements CloudTerrain.Octree
 			}
 		}
 		pieces.addAll(readAll(toRead, keys.size() - toRead.size(), keys.size(), k -> {
-			CloudTerrain.Piece p = CloudTerrain.read(file("ept-data/" + k + ".laz"), terrain, bounds[0], bounds[1]);
+			CloudTerrain.Piece p = file("ept-data/" + k + ".laz", laz -> CloudTerrain.read(laz, terrain, bounds[0], bounds[1]));
 			synchronized (EptCloud.this)
 			{
 				nodes.put(k, new SoftReference<CloudTerrain.Piece>(p));
@@ -228,15 +238,9 @@ final class EptCloud implements CloudTerrain.Octree
 		return out;
 	}
 
-	/** @return one of the cloud's files (a path under url): kept, else downloaded and kept */
-	private byte[] file(String path) throws IOException
+	/** @return what's in one of the cloud's files (a path under url): kept, else downloaded and kept (CloudTerrain.read) */
+	private <T> T file(String path, CloudTerrain.Parse<T> parse) throws IOException
 	{
-		File f = new File(kept, path.replace('/', File.separatorChar));
-		byte[] bytes = CloudTerrain.kept(f);
-		if (bytes != null)
-			return bytes;
-		bytes = Web.get(url + "/" + path);
-		CloudTerrain.keep(f, bytes);
-		return bytes;
+		return CloudTerrain.read(new File(kept, path.replace('/', File.separatorChar)), () -> Web.get(url + "/" + path), parse);
 	}
 }

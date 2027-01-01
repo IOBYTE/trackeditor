@@ -580,6 +580,8 @@ public final class ElevationMapJob
 			ElevationMap.Result r = result;
 			if (this.failed)
 				failed.add("the map wasn't made: " + outcome);
+			if (r != null)
+				failed.addAll(r.problems);
 			if (r != null && r.missing > 0)
 				failed.add(String.format(Locale.US, "%,d of %,d heights had none from %s, filled from around them, within the map's area: x %.1f to %.1f m, y %.1f to %.1f m"
 					+ " in the track's frame", r.missing, r.samples, source.name, area.left, area.right, area.bottom, area.top));

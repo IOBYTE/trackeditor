@@ -55,6 +55,8 @@ public final class EdgeHeights
 	public int		putRight;
 	/** Coarsest data spacing (in meters) among all elevation samples used ({@link ElevationSource.Sampled#coarsest()}). */
 	public double	resolution	= Double.NaN;
+	/** what failed while they were downloaded and was done without, a sentence each (ElevationSource.Sampled.problems) */
+	public final List<String>	problems	= new ArrayList<>();
 	/** Comma-separated names of elevation sources used (finest first) and their combined attribution credits. */
 	public String	sources, credit;
 
@@ -237,7 +239,8 @@ public final class EdgeHeights
 				count++;
 		}
 		int[] index = new int[count];
-		double[] lat = new double[2 * count], lon = new double[2 * count];
+		// the left edge's samples, the right's, then the center line's: asked for together, so all three are from the same sources
+		double[] lat = new double[3 * count], lon = new double[3 * count];
 		for (int i = 0, k = 0; i < n; i++)
 		{
 			if (!pick[i])
@@ -249,12 +252,24 @@ public final class EdgeHeights
 			ll = fit.mapToLatLon(r[i][0], r[i][1]);
 			lat[count + k] = ll[0];
 			lon[count + k] = ll[1];
+			ll = fit.mapToLatLon(mid[i][0], mid[i][1]);
+			lat[2 * count + k] = ll[0];
+			lon[2 * count + k] = ll[1];
 			k++;
 		}
 		// Query the finest available resolution at each sample location
 		ElevationSource.Sampled got = source.finest(lat, lon, progress);
-		double[] z = got.heights;
-		h.resolution = got.coarsest();
+		h.problems.addAll(got.problems);
+		// the center line's where its data is no coarser than the edges': an edge follows it (smoothCrossfall)
+		double[] zc = Arrays.copyOfRange(got.heights, 2 * count, 3 * count);
+		for (int k = 0; k < count; k++)
+			if (!Double.isNaN(got.heights[k]) && !Double.isNaN(got.heights[count + k])
+				&& got.resolution[2 * count + k] > Math.max(got.resolution[k], got.resolution[count + k]) + 1e-9)
+				zc[k] = Double.NaN;
+		double[] z = Arrays.copyOf(got.heights, 2 * count);
+		for (int j = 0; j < z.length; j++)
+			if (!Double.isNaN(z[j]) && !(got.resolution[j] <= h.resolution))
+				h.resolution = got.resolution[j];
 		h.sources = got.names();
 		h.credit = got.credit();
 		h.sampled = 2 * count;
@@ -275,15 +290,9 @@ public final class EdgeHeights
 		if (h.missing == z.length)
 			throw new IOException("no heights: " + source.name + " has no terrain here");
 		// the center line too: an edge off where the other edge and the middle aren't is put right from them
-		double[] cl = new double[count], co = new double[count], sampledAt = new double[count];
+		double[] sampledAt = new double[count];
 		for (int k = 0; k < count; k++)
-		{
-			double[] ll = fit.mapToLatLon(mid[index[k]][0], mid[index[k]][1]);
-			cl[k] = ll[0];
-			co[k] = ll[1];
 			sampledAt[k] = at[index[k]];
-		}
-		double[] zc = source.finest(cl, co, progress).heights;
 		double[] rl = putRight(zl, zr, zc, sampledAt, at[n]), rr = putRight(zr, zl, zc, sampledAt, at[n]);
 		for (int k = 0; k < count; k++)
 		{
@@ -606,7 +615,7 @@ public final class EdgeHeights
 			{
 				for (int i = s; i < e; i++)
 				{
-					z[i] = point(lat[i], lon[i]);
+					z[i] = point(lat[i], lon[i], i, null);
 					Web.check(progress == null || progress.done(i + 1, lat.length));
 				}
 			}
@@ -629,7 +638,7 @@ public final class EdgeHeights
 		if (onePoint[0])
 		{
 			for (int i = s; i < e; i++)
-				z[i] = point(lat[i], lon[i]);
+				z[i] = point(lat[i], lon[i], i, null);
 			return;
 		}
 		StringBuilder points = new StringBuilder("{\"points\":[");
@@ -673,7 +682,7 @@ public final class EdgeHeights
 			{
 				// Even a single-point batch failed on getSamples; switch remaining points to EPQS
 				onePoint[0] = true;
-				z[s] = point(lat[s], lon[s], m);
+				z[s] = point(lat[s], lon[s], s, m);
 				return;
 			}
 			refused = m;
@@ -702,22 +711,39 @@ public final class EdgeHeights
 			double id = Json.number(sample, "locationId"), value = Json.number(sample, "value");
 			// Filter out NoData sentinel values (reported as large negative numbers)
 			if (!Double.isNaN(id) && id >= 0 && id < count && value > -1000)
+			{
 				z[ids[(int) id]] = value;
+				double apart = usgsResolution(Json.number(sample, "resolution"));
+				if (apart > 0)
+					ElevationSource.fellBack(ids[(int) id], apart);
+			}
 		}
 	}
 
-	private static double point(double lat, double lon) throws IOException
+	/**
+	 * How far apart USGS's data has its heights (in meters), from a raster's pixel size as
+	 * its services give it: in Web Mercator's meters, longer than the ground's the
+	 * farther from the equator, so taken as the nearest of 3DEP's kinds: 1 m lidar,
+	 * 1/9 arc second (3 m), 5 m (Alaska), 1/3 (10 m), 1 (30 m) and 2 (60 m).
+	 *
+	 * @param pixel the pixel size, or {@code Double.NaN}
+	 * @return the spacing; 0 when it isn't known
+	 */
+	static double usgsResolution(double pixel)
 	{
-		return point(lat, lon, null);
+		if (!(pixel > 0))
+			return 0;
+		return pixel <= 3.2 ? 1 : pixel <= 4 ? 3 : pixel <= 7 ? 5 : pixel <= 20 ? 10 : pixel <= 45 ? 30 : 60;
 	}
 
 	/**
 	 * Queries USGS's single-point EPQS service for one coordinate, returning elevation in meters
 	 * or {@code Double.NaN} if no data exists at that location.
 	 *
+	 * @param i   which of the heights asked for it is, to say how fine its data is ({@link ElevationSource#fellBack})
 	 * @param why optional upstream error reason from {@code getSamples} to include if EPQS also fails
 	 */
-	private static double point(double lat, double lon, String why) throws IOException
+	private static double point(double lat, double lon, int i, String why) throws IOException
 	{
 		if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180))
 			return Double.NaN;
@@ -736,6 +762,9 @@ public final class EdgeHeights
 				+ "). Try again later.", ex);
 		}
 		double value = Json.number(answer, "value");
+		double apart = usgsResolution(Json.number(answer, "resolution"));
+		if (apart > 0)
+			ElevationSource.fellBack(i, apart);
 		// Filter out NoData sentinel values (reported as large negative numbers)
 		return value > -1000 ? value : Double.NaN;
 	}

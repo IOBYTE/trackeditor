@@ -2366,7 +2366,8 @@ public final class RoadSurface
 	 */
 	public static Map<Segment, List<Double>> borderTaperCuts(TrackContext trackContext)
 	{
-		Map<Segment, List<Double>> cuts = new IdentityHashMap<Segment, List<Double>>();
+		// (in order along the track: the pieces split off are named in it, the same each time)
+		Map<Segment, List<Double>> cuts = new java.util.LinkedHashMap<Segment, List<Double>>();
 		for (Bare bare : bareSides(trackContext))
 		{
 			double first = bare.startTaper(), last = bare.endTaper();

@@ -142,6 +142,45 @@ public class ElevationCheck
 		}
 	};
 
+	/** the holes filled a whole grid at a time, each ring from a copy (as ElevationMap.fill was) */
+	private static int fillPlainly(double[] grid, int nx, int ny)
+	{
+		int missing = 0;
+		for (double v : grid)
+			if (Double.isNaN(v))
+				missing++;
+		if (missing == 0 || missing == grid.length)
+			return missing;
+		boolean changed = true;
+		while (changed)
+		{
+			changed = false;
+			double[] next = grid.clone();
+			for (int j = 0; j < ny; j++)
+				for (int i = 0; i < nx; i++)
+				{
+					if (!Double.isNaN(grid[j * nx + i]))
+						continue;
+					double sum = 0;
+					int count = 0;
+					for (int b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++)
+						for (int a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++)
+							if (!Double.isNaN(grid[b * nx + a]))
+							{
+								sum += grid[b * nx + a];
+								count++;
+							}
+					if (count > 0)
+					{
+						next[j * nx + i] = sum / count;
+						changed = true;
+					}
+				}
+			System.arraycopy(next, 0, grid, 0, grid.length);
+		}
+		return missing;
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		double[] lat = { 0.1, 0.2, 0.3, 0.4 }, lon = { -150, -150, -150, -150 };
@@ -233,6 +272,57 @@ public class ElevationCheck
 			"a bridge: the points filled from coarser data under its deck taken into its span, and not counted once straightened",
 			String.format(Locale.US, "%d points filled, the data %s m apart before and %s m after, the span %s (without the data's spacings: %s)", under, before,
 				decked.resolution, span == null ? "none" : span[0] + " to " + span[1], plain == null ? "none" : plain[0] + " to " + plain[1]));
+
+		// the map's holes filled ring by ring: as filling them a whole grid at a time does, to the last bit, and soon
+		java.util.Random random = new java.util.Random(7);
+		int differ = 0;
+		for (int round = 0; round < 60; round++)
+		{
+			int w = 2 + random.nextInt(40), h = 2 + random.nextInt(40);
+			double[] grid = new double[w * h];
+			double empty = random.nextDouble();
+			int x0 = random.nextInt(w), y0 = random.nextInt(h);
+			for (int i = 0; i < grid.length; i++)
+				grid[i] = random.nextDouble() < empty * 0.2 || i % w > x0 && i / w >= y0 ? Double.NaN : 100 * random.nextDouble();
+			double[] plainly = grid.clone();
+			int had = ElevationMap.fill(grid, w, h);
+			if (had != fillPlainly(plainly, w, h) || !Arrays.equals(grid, plainly))
+				differ++;
+		}
+		double[] sea = new double[3000 * 3000];
+		for (int i = 0; i < sea.length; i++)
+			sea[i] = i % 3000 < 1500 ? Double.NaN : 5;
+		long began = System.currentTimeMillis();
+		int empty = ElevationMap.fill(sea, 3000, 3000);
+		long took = System.currentTimeMillis() - began;
+		check(differ == 0 && empty == 1500 * 3000 && sea[0] == 5 && took < 5000, "the map's holes filled as before, and soon",
+			differ + " of 60 differ; half of 3000 by 3000 in " + took + " ms");
+		Thread.currentThread().interrupt();
+		String stopped;
+		try
+		{
+			ElevationMap.fill(new double[] { 1, Double.NaN, Double.NaN, Double.NaN }, 2, 2);
+			stopped = "went on";
+		}
+		catch (IOException e)
+		{
+			stopped = Web.isCancelled(e) ? "stopped" : e.toString();
+		}
+		Thread.interrupted();
+		check(stopped.equals("stopped"), "filling them can be stopped", stopped);
+
+		// Norway's model: its circuits and towns near its borders, not its neighbors'
+		double[][] norway = { { 59.367, 11.263 }, { 59.13, 11.39 }, { 59.21, 10.94 }, { 60.70, 11.89 }, { 66.43, 14.42 }, { 61.31, 12.26 }, { 69.73, 30.05 },
+			{ 58.97, 5.73 }, { 68.23, 14.56 }, { 59.91, 10.75 }, { 63.43, 10.40 }, { 69.47, 25.5 } };
+		double[][] beside = { { 63.40, 13.08 }, { 63.18, 14.64 }, { 67.86, 20.23 }, { 58.94, 11.17 }, { 59.65, 12.59 }, { 66.50, 25.73 }, { 57.73, 10.58 }, { 69.40, 30.9 } };
+		int out = 0, in = 0;
+		for (double[] p : norway)
+			if (!ElevationSource.NORWAY.covers(p[0], p[1]) || ElevationSource.best(p[0], p[1]) != ElevationSource.NORWAY)
+				out++;
+		for (double[] p : beside)
+			if (ElevationSource.NORWAY.covers(p[0], p[1]))
+				in++;
+		check(out == 0 && in == 0, "Norway's model covers Rudskogen, Halden, the Valerbanen, Kirkenes, not Are, Kiruna, Stromstad or Skagen", out + " left out, " + in + " taken in");
 
 		// each source found by a short id that doesn't change with its name (a command file's)
 		java.util.Set<String> ids = new java.util.HashSet<String>();

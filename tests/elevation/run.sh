@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks how fine the import's elevation data is and what it's used for, Baden-Wuerttemberg's DGM1, the Welsh Government's LiDAR, Canada's HRDEM, Emilia-Romagna's LIDAR, Google's GEM-15, Sao Paulo's LiDAR point cloud, Spain's PNOA-LiDAR, the heights the point clouds give, and how an edge off where the other edge and the middle aren't is put right and each edge's crossfall from the middle smoothed (see ElevationCheck.java, BwDgm1Check.java, WalesCheck.java, CanadaCheck.java, EmiliaRomagnaCheck.java, Gem15Check.java, SaoPauloCheck.java, SpainLidarCheck.java, CloudFitCheck.java, EdgeRepairCheck.java and README.md).
+# Checks how fine the import's elevation data is and what it's used for, Baden-Wuerttemberg's DGM1, the Welsh Government's LiDAR, Canada's HRDEM, Emilia-Romagna's LIDAR, Google's GEM-15, Sao Paulo's LiDAR point cloud, Spain's PNOA-LiDAR, the heights the point clouds give, how a download cut short is told and asked for again, what becomes of the heights when one of their services fails, the heights where a terrain model's pieces meet, how fine USGS's data is said to be, and how an edge off where the other edge and the middle aren't is put right and each edge's crossfall from the middle smoothed (see ElevationCheck.java, BwDgm1Check.java, WalesCheck.java, CanadaCheck.java, EmiliaRomagnaCheck.java, Gem15Check.java, SaoPauloCheck.java, SpainLidarCheck.java, CloudFitCheck.java, EdgeRepairCheck.java, CutShortCheck.java, DoneWithoutCheck.java, PieceEdgeCheck.java, UsgsFinenessCheck.java and README.md).
 #   run.sh path/to/trackeditor.jar
 set -u
 jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -18,7 +18,7 @@ for lib in "$(dirname "$jar")"/*.jar; do
 done
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/ElevationCheck.java")" "$(native "$here/BwDgm1Check.java")" "$(native "$here/WalesCheck.java")" "$(native "$here/CanadaCheck.java")" "$(native "$here/EmiliaRomagnaCheck.java")" "$(native "$here/Gem15Check.java")" "$(native "$here/SaoPauloCheck.java")" "$(native "$here/SpainLidarCheck.java")" "$(native "$here/CloudFitCheck.java")" "$(native "$here/EdgeRepairCheck.java")" || exit 2
+javac -nowarn -encoding UTF-8 -d "$(native "$classes")" -cp "$cp" "$(native "$here/ElevationCheck.java")" "$(native "$here/BwDgm1Check.java")" "$(native "$here/WalesCheck.java")" "$(native "$here/CanadaCheck.java")" "$(native "$here/EmiliaRomagnaCheck.java")" "$(native "$here/Gem15Check.java")" "$(native "$here/SaoPauloCheck.java")" "$(native "$here/SpainLidarCheck.java")" "$(native "$here/CloudFitCheck.java")" "$(native "$here/EdgeRepairCheck.java")" "$(native "$here/CutShortCheck.java")" "$(native "$here/DoneWithoutCheck.java")" "$(native "$here/PieceEdgeCheck.java")" "$(native "$here/UsgsFinenessCheck.java")" || exit 2
 java -cp "$(native "$classes")$sep$cp" utils.geo.ElevationCheck 2>&1 | grep -v "^Picked up "
 status=${PIPESTATUS[0]}
 # Baden-Wuerttemberg's DGM1, against a made-up Open GeoData portal on this computer
@@ -47,5 +47,17 @@ java -cp "$(native "$classes")$sep$cp" utils.geo.CloudFitCheck 2>&1 | grep -v "^
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 # an edge off where the other edge and the middle aren't, put right from them, and each edge's crossfall from the middle smoothed, on a made-up lap
 java -cp "$(native "$classes")$sep$cp" utils.geo.EdgeRepairCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# downloads cut short, against a server on this computer that stops sending, and GeoTIFFs cut anywhere
+java -cp "$(native "$classes")$sep$cp" utils.geo.CutShortCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# heights when one of the services they're from fails, against made-up ones on this computer
+java -cp "$(native "$classes")$sep$cp" utils.geo.DoneWithoutCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# the heights where two pieces of a terrain model meet, against made-up coverage services on this computer
+java -cp "$(native "$classes")$sep$cp" utils.geo.PieceEdgeCheck 2>&1 | grep -v "^Picked up "
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+# how fine USGS's data is said to be, against a made-up image service and catalog on this computer
+java -cp "$(native "$classes")$sep$cp" utils.geo.UsgsFinenessCheck 2>&1 | grep -v "^Picked up "
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 exit "$status"

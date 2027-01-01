@@ -59,6 +59,9 @@ public final class BarrierHeights
 	/** the barriers by their OpenStreetMap way id */
 	public final Map<Long, Way>	ways			= new LinkedHashMap<Long, Way>();
 
+	/** what failed in the last download and was done without, a sentence each (ElevationSource.Sampled.problems); not kept in the file */
+	public final List<String>	problems	= new ArrayList<String>();
+
 	/** @return the heights kept in the file, or null when there's none or it can't be read */
 	public static BarrierHeights read(File file)
 	{
@@ -239,6 +242,8 @@ public final class BarrierHeights
 		}
 		// the finest data there is: the source's, or a finer one's where it has only coarser
 		ElevationSource.Sampled got = from.finest(lat, lon, progress);
+		problems.clear();
+		problems.addAll(got.problems);
 		double[] z = got.heights;
 		// (the source stays the one chosen, which kept heights are checked against; the credit is every one used)
 		credit = got.credit();

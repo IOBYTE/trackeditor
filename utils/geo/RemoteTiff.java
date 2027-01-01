@@ -185,8 +185,20 @@ public final class RemoteTiff
 		return best;
 	}
 
-	/** Reads a file's header and directories. */
+	/** Reads a file's header and directories; one that's damaged is an IOException too, whatever goes wrong in it. */
 	public static RemoteTiff open(String url) throws IOException
+	{
+		try
+		{
+			return parse(url);
+		}
+		catch (RuntimeException e)
+		{
+			throw new IOException("TIFF: damaged: " + url, e);
+		}
+	}
+
+	private static RemoteTiff parse(String url) throws IOException
 	{
 		byte[] head = Web.getRange(url, 0, HEAD - 1);
 		if (head.length < 16)
@@ -424,7 +436,20 @@ public final class RemoteTiff
 		}
 	}
 
+	/** @return a tile's heights, row by row from the top, NaN for none; one that's damaged is an IOException, whatever goes wrong in it */
 	private float[] decode(Level l, byte[] raw) throws IOException
+	{
+		try
+		{
+			return values(l, raw);
+		}
+		catch (RuntimeException e)
+		{
+			throw new IOException("TIFF: a tile is damaged: " + url, e);
+		}
+	}
+
+	private float[] values(Level l, byte[] raw) throws IOException
 	{
 		int expected = l.blockW * l.blockH * l.bytesPer;
 		byte[] block = GeoTiff.decompress(raw, l.compression, expected);
@@ -526,7 +551,10 @@ public final class RemoteTiff
 				throw new IOException("TIFF: a tag is too long: " + url);
 			if (at + length <= head.length)
 				return ByteBuffer.wrap(head, (int) at, (int) length).slice().order(order);
-			return ByteBuffer.wrap(Web.getRange(url, at, at + length - 1)).order(order);
+			byte[] part = Web.getRange(url, at, at + length - 1);
+			if (part.length < length)
+				throw new IOException("TIFF: a directory came short: " + url);
+			return ByteBuffer.wrap(part).order(order);
 		}
 
 		Directory directory(long at, boolean big) throws IOException

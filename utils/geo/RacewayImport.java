@@ -777,6 +777,9 @@ public final class RacewayImport
 		String done = bridgeHeights(heights, job.at, bridges);
 		heightsSource = heights.sources != null ? heights.sources : job.source.name;
 		heightsAsked = job.source;
+		// what failed on the way: the heights came, but not the best there are
+		for (String problem : got.problems)
+			logDownload("Elevations along the edges, a part of them", System.currentTimeMillis(), -1, 0, "failed: " + problem);
 		final String credit = heights.credit != null ? heights.credit : job.source.credit;
 		boundsWriter = (out, name) -> EdgeHeights.writeBounds(out, name, job.d[0], job.d[1], job.d[2], job.d[3], got.left, got.right, job.centre, job.f,
 			INSET, credit, Raceways.osmTimestamp(racewaysJson));
@@ -1084,6 +1087,8 @@ public final class RacewayImport
 		b.append("Heights from: ").append(heightsSource).append('\n');
 		if (heights.credit != null)
 			b.append("  credit: ").append(heights.credit).append('\n');
+		for (String problem : heights.problems)
+			b.append("  not all of it: ").append(problem).append('\n');
 		b.append(String.format(Locale.US, "  %,d points sampled, %,d missing (filled from their neighbors)%n", heights.sampled, heights.missing));
 		if (heights.putRight > 0)
 			b.append(String.format(Locale.US, "  %,d edge heights put right from the other edge and the middle (off where they weren't)%n", heights.putRight));
